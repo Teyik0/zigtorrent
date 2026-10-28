@@ -1,6 +1,6 @@
 const std = @import("std");
-const Io = std.Io;
 const zigtorrent = @import("zigtorrent");
+const Io = std.Io;
 
 const source_bytes_max: usize = 1 << 20;
 const nodes_len_max: usize = 64 * 1024;
@@ -51,7 +51,13 @@ pub fn main(init: std.process.Init) !void {
     const node_capacity = @min(source.len / 2 + 2, nodes_len_max);
     const node_buffer = try arena.alloc(zigtorrent.bencode.Node, node_capacity);
 
-    const torrent = zigtorrent.torrent.parse(source, node_buffer) catch |err| {
+    const files = try arena.alloc(zigtorrent.torrent.File, node_capacity);
+    const path_components = try arena.alloc(zigtorrent.bencode.Span, node_capacity);
+    const torrent = zigtorrent.torrent.parse(source, .{
+        .nodes = node_buffer,
+        .files = files,
+        .path_components = path_components,
+    }) catch |err| {
         try stdout_writer.print("torrent error: {s}\n", .{@errorName(err)});
         try stdout_writer.flush();
         return err;
@@ -64,7 +70,13 @@ test "main: validated torrent summary includes hexadecimal info hash" {
     var nodes: [32]zigtorrent.bencode.Node = undefined;
     const source = "d8:announce1:x4:infod6:lengthi1e4:name1:x" ++
         "12:piece lengthi4e6:pieces20:01234567890123456789ee";
-    const torrent = try zigtorrent.torrent.parse(source, &nodes);
+    var files: [1]zigtorrent.torrent.File = undefined;
+    var path_components: [1]zigtorrent.bencode.Span = undefined;
+    const torrent = try zigtorrent.torrent.parse(source, .{
+        .nodes = &nodes,
+        .files = &files,
+        .path_components = &path_components,
+    });
     var out_buffer: [256]u8 = undefined;
     var writer: Io.Writer = .fixed(&out_buffer);
     try print_torrent_summary(torrent, &writer);
