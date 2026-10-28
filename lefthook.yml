@@ -1,0 +1,12 @@
+pre-commit:
+  parallel: true
+  commands:
+    fmt:
+      glob: "*.zig"
+      run: zig fmt --check {staged_files}
+
+    build:
+      run: zig build
+
+    test:
+      run: zig build test
