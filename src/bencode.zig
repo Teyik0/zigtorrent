@@ -785,3 +785,83 @@ test "bencode: u32 offsets limit without giant allocation" {
         try std.testing.expectError(error.SourceTooLarge, validate_source_len(source_len));
     }
 }
+
+test "bencode: fuzz arbitrary bytes" {
+    const valid_sources = [_][]const u8{
+        "i0e",
+        "0:",
+        "le",
+        "de",
+        "d0:0:1:al3:a\x00bee",
+    };
+    var nodes: [258]Node = undefined;
+    for (valid_sources) |source| {
+        const tree = try parse_with_buffer(source, &nodes, .{});
+        try check_fuzz_tree(tree);
+    }
+
+    try std.testing.fuzz({}, fuzz_arbitrary_bytes, .{});
+}
+
+fn fuzz_arbitrary_bytes(_: void, smith: *std.testing.Smith) !void {
+    var source_buffer: [512]u8 = undefined;
+    const source_len = smith.index(source_buffer.len + 1);
+    const source = source_buffer[0..source_len];
+    for (source) |*byte| {
+        byte.* = smith.value(u8);
+    }
+
+    var nodes: [258]Node = undefined;
+    var diagnostic: ?Diagnostic = null;
+    const tree = parse_with_buffer(source, &nodes, .{
+        .diagnostic = &diagnostic,
+    }) catch |err| {
+        try std.testing.expect(diagnostic != null);
+        try std.testing.expectEqual(err, diagnostic.?.code);
+        try std.testing.expect(diagnostic.?.offset <= source.len);
+        return;
+    };
+
+    try std.testing.expect(diagnostic == null);
+    try check_fuzz_tree(tree);
+}
+
+fn check_fuzz_tree(tree: Tree) !void {
+    try std.testing.expect(tree.root() != null);
+    const root = tree.root().?;
+    try std.testing.expectEqualStrings(
+        tree.source,
+        tree.bytes(root.raw) orelse return error.TestUnexpectedResult,
+    );
+    try std.testing.expect(root.next_sibling == .null);
+
+    for (tree.nodes[1..], 1..) |node, index| {
+        try std.testing.expect(tree.bytes(node.key) != null);
+        try std.testing.expect(tree.bytes(node.raw) != null);
+        try std.testing.expect(node.raw.start < node.raw.end);
+
+        if (node.data == .string) {
+            const span = node.data.string;
+            try std.testing.expect(tree.bytes(span) != null);
+            try std.testing.expect(span.start >= node.raw.start);
+            try std.testing.expect(span.end <= node.raw.end);
+        }
+        if (node.data != .list and node.data != .dict) {
+            try std.testing.expectEqual(@as(u32, 0), node.child_count);
+        }
+
+        try std.testing.expect(node.child_count < tree.nodes.len);
+        var current = node.first_child;
+        var previous_end = node.raw.start;
+        for (0..node.child_count) |_| {
+            try std.testing.expect(@backingInt(current) > index);
+            const child = tree.get_node(current) orelse
+                return error.TestUnexpectedResult;
+            try std.testing.expect(child.raw.start >= previous_end);
+            try std.testing.expect(child.raw.end <= node.raw.end);
+            previous_end = child.raw.end;
+            current = child.next_sibling;
+        }
+        try std.testing.expect(current == .null);
+    }
+}

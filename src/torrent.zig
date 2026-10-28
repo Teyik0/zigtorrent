@@ -815,3 +815,187 @@ fn fuzz_single_file(_: void, smith: *std.testing.Smith) !void {
         source[torrent.name.start..torrent.name.end],
     );
 }
+
+const fuzz_path_alphabet = "abcdefghijklmnopqrstuvwxyz012345";
+
+test "torrent: fuzz generated multi-file metadata" {
+    try std.testing.fuzz({}, fuzz_multi_file, .{});
+}
+
+fn fuzz_multi_file(_: void, smith: *std.testing.Smith) !void {
+    const files_count = smith.valueRangeAtMost(u32, 1, 8);
+    const piece_length_bytes = smith.valueRangeAtMost(u32, 1, 256);
+    var expected_files: [8]File = undefined;
+    var length_bytes: u64 = 0;
+    var components_count: u32 = 0;
+
+    var source_buffer: [24 * 1024]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&source_buffer);
+    try writer.writeAll("d8:announce1:x4:infod5:filesl");
+
+    for (expected_files[0..files_count]) |*file| {
+        file.* = .{
+            .length_bytes = smith.valueRangeAtMost(u32, 0, 128),
+            .path_components_start = components_count,
+            .path_components_count = smith.valueRangeAtMost(u32, 1, 4),
+        };
+        length_bytes += file.length_bytes;
+        try writer.print("d6:lengthi{d}e4:pathl", .{file.length_bytes});
+        for (0..file.path_components_count) |_| {
+            try writer.print("1:{c}", .{fuzz_path_alphabet[components_count]});
+            components_count += 1;
+        }
+        try writer.writeAll("ee");
+    }
+
+    var remaining_bytes = length_bytes;
+    var piece_count_expected: u32 = 0;
+    while (remaining_bytes > 0) {
+        remaining_bytes -= @min(remaining_bytes, piece_length_bytes);
+        piece_count_expected += 1;
+    }
+    try writer.print(
+        "e4:name4:root12:piece lengthi{d}e6:pieces{d}:",
+        .{ piece_length_bytes, piece_count_expected * hash_bytes_len },
+    );
+    for (0..piece_count_expected) |_| {
+        try writer.writeAll("01234567890123456789");
+    }
+    try writer.writeAll("ee");
+
+    var nodes: [128]bencode.Node = undefined;
+    var files: [8]File = undefined;
+    var path_components: [32]bencode.Span = undefined;
+    const torrent = try parse(writer.buffered(), .{
+        .nodes = &nodes,
+        .files = &files,
+        .path_components = &path_components,
+    });
+
+    try check_fuzz_torrent(torrent);
+    try std.testing.expectEqual(length_bytes, torrent.length_bytes);
+    try std.testing.expectEqual(
+        @as(u64, piece_length_bytes),
+        torrent.piece_length_bytes,
+    );
+    try std.testing.expectEqual(piece_count_expected, torrent.piece_count());
+    try check_fuzz_multi_file(torrent, expected_files[0..files_count]);
+    try check_fuzz_buffer_capacities(torrent);
+    try check_fuzz_piece_count_mutations(torrent);
+}
+
+fn check_fuzz_piece_count_mutations(torrent: Torrent) !void {
+    const pieces_count = torrent.piece_count();
+
+    if (pieces_count > 0) {
+        try check_fuzz_invalid_piece_count(torrent, pieces_count - 1);
+    }
+    try check_fuzz_invalid_piece_count(torrent, pieces_count + 1);
+}
+
+fn check_fuzz_invalid_piece_count(
+    torrent: Torrent,
+    pieces_count: u32,
+) !void {
+    const source = torrent.source;
+    const pieces = source[torrent.pieces.start..torrent.pieces.end];
+    const pieces_bytes_len = pieces_count * hash_bytes_len;
+
+    var length_start: usize = torrent.pieces.start - 1;
+    while (length_start > 0 and std.ascii.isDigit(source[length_start - 1])) {
+        length_start -= 1;
+    }
+
+    var source_buffer: [24 * 1024]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&source_buffer);
+    try writer.writeAll(source[0..length_start]);
+    try writer.print("{d}:", .{pieces_bytes_len});
+
+    if (pieces_bytes_len < pieces.len) {
+        try writer.writeAll(pieces[0..pieces_bytes_len]);
+    } else {
+        try writer.writeAll(pieces);
+        try writer.writeAll("01234567890123456789");
+    }
+    try writer.writeAll(source[torrent.pieces.end..]);
+
+    var nodes: [128]bencode.Node = undefined;
+    var files: [8]File = undefined;
+    var path_components: [32]bencode.Span = undefined;
+    try std.testing.expectError(
+        error.InvalidPieces,
+        parse(writer.buffered(), .{
+            .nodes = &nodes,
+            .files = &files,
+            .path_components = &path_components,
+        }),
+    );
+}
+
+fn check_fuzz_multi_file(torrent: Torrent, expected_files: []const File) !void {
+    try std.testing.expectEqualDeep(expected_files, torrent.files);
+    try std.testing.expectEqualStrings(
+        "root",
+        torrent.source[torrent.name.start..torrent.name.end],
+    );
+
+    var components_count: usize = 0;
+    for (expected_files) |file| {
+        components_count += file.path_components_count;
+    }
+    try std.testing.expectEqual(components_count, torrent.path_components.len);
+
+    for (torrent.path_components, 0..) |span, index| {
+        try std.testing.expectEqualSlices(
+            u8,
+            fuzz_path_alphabet[index .. index + 1],
+            torrent.source[span.start..span.end],
+        );
+    }
+}
+
+fn check_fuzz_buffer_capacities(expected: Torrent) !void {
+    const files_count = expected.files.len;
+    const components_count = expected.path_components.len;
+    const nodes_count = 8 + 3 * files_count + components_count;
+
+    var nodes: [128]bencode.Node = undefined;
+    var files: [8]File = undefined;
+    var path_components: [32]bencode.Span = undefined;
+    const buffers = Buffers{
+        .nodes = nodes[0..nodes_count],
+        .files = files[0..files_count],
+        .path_components = path_components[0..components_count],
+    };
+
+    const actual = try parse(expected.source, buffers);
+    try check_fuzz_torrent(actual);
+    try std.testing.expectEqualDeep(expected, actual);
+
+    for ([_]usize{ 0, nodes_count - 1 }) |capacity| {
+        var limited = buffers;
+        limited.nodes = nodes[0..capacity];
+        try std.testing.expectError(
+            error.BufferTooSmall,
+            parse(expected.source, limited),
+        );
+    }
+
+    for ([_]usize{ 0, files_count - 1 }) |capacity| {
+        var limited = buffers;
+        limited.files = files[0..capacity];
+        try std.testing.expectError(
+            error.BufferTooSmall,
+            parse(expected.source, limited),
+        );
+    }
+
+    for ([_]usize{ 0, components_count - 1 }) |capacity| {
+        var limited = buffers;
+        limited.path_components = path_components[0..capacity];
+        try std.testing.expectError(
+            error.BufferTooSmall,
+            parse(expected.source, limited),
+        );
+    }
+}
