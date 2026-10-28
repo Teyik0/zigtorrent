@@ -1,0 +1,28 @@
+src/main.zig
+  s_fd94881ede3d33::t_544bde8776890f 54-55,58-59
+  s_fd94881ede3d33::t_a3af5f96005d09 56-57,60,73-79
+src/torrent.zig
+  s_fd94881ede3d33::t_f3bb73444d57e6 13,232-275,433-490
+  s_fd94881ede3d33::t_908f328bc5b8ce 649-759
+  s_fd94881ede3d33::t_544bde8776890f 64,66-67,89-90,145-178,345
+  s_fd94881ede3d33::t_c43ebaf85ebb1f 584-648
+  s_fd94881ede3d33::t_a3af5f96005d09 18-29,32-33,48,50,281-287,290-300,320-321,324,330,369-370,372-376,382-393,395-399,404-432
+  s_fd94881ede3d33::t_90be778c14cc4e 140-144,179-231,491-582
+  s_fd94881ede3d33::t_73f0d0290e311b 583,760-816
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fd898c2611aab92fc775eba912b7ebda47c359d9",
+  "prompts": {},
+  "sessions": {
+    "s_fd94881ede3d33": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a18258-877d-7322-9dac-5838b1f82cd5",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
