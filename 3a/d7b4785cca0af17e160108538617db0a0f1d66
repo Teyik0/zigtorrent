@@ -1,0 +1,31 @@
+src/torrent.zig
+  s_86e46b9b553af7::t_2fe307b1929a54 884-932
+  s_86e46b9b553af7::t_7cede7b8cd7aeb 883,953-998
+  s_abaa43d66f8bda::t_2e43100a67d081 818-882,933-952,999-1001
+src/bencode.zig
+  s_86e46b9b553af7::t_9ce27cfcb74399 788-867
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3ad7b4785cca0af17e160108538617db0a0f1d66",
+  "prompts": {},
+  "sessions": {
+    "s_86e46b9b553af7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a182d8-304d-73a0-9ad6-310c2024cff7",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_abaa43d66f8bda": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a182cd-48fa-7542-b4a3-a80c8ff439f4",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
