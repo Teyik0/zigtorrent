@@ -1,0 +1,39 @@
+LICENSE
+  s_dc73c88c2e31e1::t_c580be6ca93e9b 1-21
+.gitattributes
+  s_dc73c88c2e31e1::t_e8a6e6b3e81b2e 1
+.github/FUNDING.yml
+  s_dc73c88c2e31e1::t_0c9e56b53a81ab 1
+.github/pull_request_template.md
+  s_dc73c88c2e31e1::t_963da16a558759 1-18
+.github/workflows/ci.yaml
+  s_478e3758891341::t_76e41a7fae74b9 1-28
+CHANGELOG.md
+  s_478e3758891341::t_88474ee874d882 1-20
+README.md
+  s_dc73c88c2e31e1::t_10f27d185e9276 1-91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a0000263315cbf22d8ecef8a2faf5b1f5760258d",
+  "prompts": {},
+  "sessions": {
+    "s_478e3758891341": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e73b583e3ffet3tEszw8LYN0iv",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_dc73c88c2e31e1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a18c3c-f9b4-7912-be13-71319c71847f",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
