@@ -1,7 +1,7 @@
 import { mkdirSync, existsSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export type SeedFixture = Readonly<{ directory: string; name: string; torrent: Uint8Array }>;
+export type SeedFixture = Readonly<{ directory: string; name: string; torrent: Uint8Array; magnet: string }>;
 
 const piece_bytes = 256 * 1024;
 const encoder = new TextEncoder();
@@ -55,10 +55,11 @@ function payload(index: number, bytes_len: number): Uint8Array {
 
 export function seed_fixture(root: string, index: number, bytes_len: number): SeedFixture {
     const name = `idle-seed-${index}.bin`;
-    const directory = join(root, `seed-${index}`);
+    const directory = join(root, `seed-${bytes_len}-${index}`);
     const torrent_path = join(directory, "seed.torrent");
     if (existsSync(torrent_path)) {
-        return { directory, name, torrent: new Uint8Array(readFileSync(torrent_path)) };
+        const torrent = new Uint8Array(readFileSync(torrent_path));
+        return { directory, magnet: magnet_of(torrent, name), name, torrent };
     }
     mkdirSync(directory, { recursive: true });
     const data = payload(index, bytes_len);
@@ -72,5 +73,23 @@ export function seed_fixture(root: string, index: number, bytes_len: number): Se
     const info = { length: data.length, name, "piece length": piece_bytes, pieces: concat(hashes) };
     const torrent = concat(encode({ "created by": "idle-bench", info }));
     writeFileSync(torrent_path, torrent);
-    return { directory, name, torrent };
+    return { directory, magnet: magnet_of(torrent, name), name, torrent };
+}
+
+export function fixture_bytes(): number {
+    return Number(process.env.IDLE_BYTES ?? 4 * 1024 * 1024);
+}
+
+function magnet_of(torrent: Uint8Array, name: string): string {
+    const marker = new TextEncoder().encode("4:info");
+    let start = -1;
+    for (let index = 0; index + marker.length <= torrent.length; index += 1) {
+        if (marker.every((byte, offset) => torrent[index + offset] === byte)) {
+            start = index + marker.length;
+        }
+    }
+    const info = torrent.subarray(start, torrent.length - 1);
+    const hasher = new Bun.CryptoHasher("sha1");
+    hasher.update(info);
+    return `magnet:?xt=urn:btih:${hasher.digest("hex")}&dn=${encodeURIComponent(name)}`;
 }

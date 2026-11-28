@@ -1,0 +1,31 @@
+# Idle footprint and wakeup harness
+
+Measures an idle engine the way Tofu runs it: one Bun process, the Bun FFI SDK,
+Tofu's capacities (`transfers_max` 4096, `active_transfers_max` 32,
+`seed_peers_max` 128, `download_peers_max` 64), a 250 ms `post_torrent_updates`
+and `pop_alerts` poll, DHT on (bootstrap to a dead loopback port), LSD, UPnP and
+NAT-PMP off. The same torrents run against the libtorrent reference binding.
+
+```sh
+export ZIGTORRENT_NODE=/path/to/zigtorrent.node          # ReleaseSafe addon
+export LIBTORRENT_NODE=/path/to/tofu-libtorrent.node     # reference, read only
+export IDLE_ROOT=/tmp/zigtorrent-idle                     # fixtures and downloads
+bun bench/idle/measure.ts zigtorrent,libtorrent 0,1,8,32 seed 250
+IDLE_WATCH=1 bun bench/idle/measure.ts zigtorrent,libtorrent 1,8,32 seed 250
+bun bench/idle/measure.ts zigtorrent,libtorrent 1,8,32 transfer 250
+```
+
+Scenarios:
+
+- `seed`: N complete seeds with no peers.
+- `seed` with `IDLE_WATCH=1`: each seed also holds one idle TCP peer (`watcher.ts`)
+  that completes the handshake and then only sends keep-alives.
+- `transfer`: N torrents are downloaded from a libtorrent seeder in another
+  process (`seeder.ts`). The seeder is then killed, so the engine is left with
+  idle seeds that have already moved data.
+
+Each line of output is one JSON record. It gives the physical footprint and the
+interrupt-wakeup rate over the window, both from `proc_pid_rusage`, `top` CPU and
+thread count, and the `vmmap -summary` VM_ALLOCATE row. Set `IDLE_VMMAP_DIR` to
+keep the full `vmmap -noCoalesce` output. `IDLE_SDK` selects another SDK entry
+point, which lets you compare an older addon with its matching SDK.
