@@ -1,0 +1,39 @@
+<!doctype html><html><head><style>
+:root{font-family:var(--font-sans);color:var(--foreground)}
+body{margin:0}h3{font-size:16px;margin:0 0 10px}h4{font-size:14px;margin:18px 0 10px}
+p{font-size:13px;color:var(--muted-foreground);line-height:1.5}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+button{font:inherit;font-size:13px;padding:6px 12px;border:1px solid var(--border);
+border-radius:var(--radius);background:var(--secondary);color:var(--foreground);cursor:pointer}
+button[aria-pressed=true]{background:var(--primary);color:var(--primary-foreground)}
+.row{display:flex;align-items:center;gap:8px;margin:10px 0;font-size:13px}
+.name{width:85px}.track{flex:1;background:var(--secondary);height:24px;border-radius:4px}
+.bar{height:24px;border-radius:4px}.value{width:94px;text-align:right;font-variant-numeric:tabular-nums}
+</style></head><body>
+<h3>Deux scénarios supplémentaires · Zig et libtorrent natifs</h3>
+<nav aria-label="Mesure"><button aria-pressed="true" onclick="draw('mib_s',this)">Débit</button>
+<button aria-pressed="false" onclick="draw('cpu_s',this)">Temps CPU</button>
+<button aria-pressed="false" onclick="draw('rss_mib',this)">Pic mémoire</button></nav>
+<div id="chart" aria-live="polite"></div>
+<p id="description"></p>
+<p>Médianes sur 5 essais par client, hors échauffement. 24 fichiers reçus et vérifiés.<br>
+TCP local, un pair, même seeder Zig. Machine non isolée ; écarts de débit non conclusifs.</p>
+<script>
+const data=[{"scenario":"1 Gio · pièces 256 Kio","report":"results-native-1gib-256kib.json","clients":[{"engine":"zigtorrent","mib_s":193.26307533429255,"cpu_s":2.28,"rss_mib":2.671875,"mib_s_min":155.13620132800546,"mib_s_max":224.79181304669402},{"engine":"libtorrent","mib_s":190.26945913421062,"cpu_s":2.4699999999999998,"rss_mib":119.171875,"mib_s_min":176.02260298543945,"mib_s_max":291.4306372473288}]},{"scenario":"256 Mio · pièces 1 Mio","report":"results-native-256mib-1mib.json","clients":[{"engine":"zigtorrent","mib_s":230.6121660754416,"cpu_s":0.56,"rss_mib":3.34375,"mib_s_min":215.45532137296797,"mib_s_max":244.26834117703444},{"engine":"libtorrent","mib_s":229.54336703968127,"cpu_s":0.49,"rss_mib":19.078125,"mib_s_min":212.10639364747047,"mib_s_max":237.68318317203057}]}];
+const units={mib_s:'Mio/s',cpu_s:'s CPU',rss_mib:'Mio'};
+const notes={mib_s:'Plus élevé = plus rapide. Plages observées : 1 Gio, Zig 155–225 / libtorrent 176–291 Mio/s ; pièces 1 Mio, Zig 215–244 / libtorrent 212–238 Mio/s.',
+cpu_s:'Temps CPU utilisateur + système de tous les threads. Les volumes transférés diffèrent entre scénarios.',
+rss_mib:'Pic de mémoire résidente du processus client, hors seeder et pilote. Ce chiffre ne mesure pas la mémoire virtuelle réservée.'};
+function draw(metric,button){
+document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+const max=Math.max(...data.flatMap(s=>s.clients.map(c=>c[metric])));
+document.getElementById('chart').innerHTML=data.map(s=>'<h4>'+s.scenario+'</h4>'+
+s.clients.map((c,i)=>'<div class="row"><span class="name">'+(i?'libtorrent':'Zig')+
+'</span><div class="track"><div class="bar" style="width:'+(100*c[metric]/max)+
+'%;background:var(--chart-'+(i+1)+')"></div></div><span class="value">'+
+c[metric].toLocaleString('fr-FR',{maximumFractionDigits:metric==='mib_s'?1:2})+' '+
+units[metric]+'</span></div>').join('')).join('');
+document.getElementById('description').textContent=notes[metric];
+}
+draw('mib_s',document.querySelector('button'));
+</script></body></html>

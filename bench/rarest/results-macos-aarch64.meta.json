@@ -1,0 +1,32 @@
+{
+  "scope": "scheduler_claim_commit_only",
+  "machine_cpu_brand": "Apple M2",
+  "benchmark_sha256": "7e05f1063450e57381fc190d802171cabc1cbe508e949e3738253a48e4fe01b4",
+  "scheduler_sha256": "0281f020b99e1a75070de69b1fbb1f93525907695424c30cb5b06f231e5b228e",
+  "source_files": [
+    "bench/rarest/main.zig",
+    "src/torrent/scheduler.zig"
+  ],
+  "build_command": "zig build-exe -OReleaseSafe --dep zigtorrent -Mroot=bench/rarest/main.zig -OReleaseSafe -Mzigtorrent=src/root.zig -femit-bin=/tmp/zigtorrent-rarest-bench",
+  "run_command": "/tmp/zigtorrent-rarest-bench",
+  "repetitions": 3,
+  "pieces": [
+    4096,
+    16384
+  ],
+  "warmup_runs": 0,
+  "network_disk_hashing_inventory_mutex_js_included": false,
+  "clock": "std.Io.Clock.awake",
+  "measurement_order": "alternating sequential/rarest by repetition",
+  "results_file": "results-macos-aarch64.jsonl",
+  "cpu_affinity": null,
+  "frequency_controlled": false,
+  "other_workloads_controlled": false,
+  "archived_scheduler": "baseline/scheduler.zig",
+  "archived_benchmark": "baseline/main.zig",
+  "archived_scheduler_sha256": "0281f020b99e1a75070de69b1fbb1f93525907695424c30cb5b06f231e5b228e",
+  "archived_benchmark_sha256": "7614774fb8ac21bc38af1901d1735cffcc38bc15ef154130f55303b861c40a86",
+  "archived_benchmark_change": "Only the Scheduler import selects the frozen baseline module. Reversing that line restores benchmark_sha256.",
+  "baseline_build_command": "zig build-exe -OReleaseSafe --dep zigtorrent --dep baseline_scheduler -Mroot=bench/rarest/baseline/main.zig -OReleaseSafe -Mzigtorrent=src/root.zig -OReleaseSafe -Mbaseline_scheduler=bench/rarest/baseline/scheduler.zig -femit-bin=/tmp/zigtorrent-rarest-baseline",
+  "baseline_rebuild_verified": true
+}

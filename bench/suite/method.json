@@ -1,0 +1,25 @@
+{
+    "upstream": "oven-sh/bun",
+    "commit": "a4c3a5eee9a6560171ccf808268d2e24ad55ace1",
+    "inspected_files": [
+        "https://github.com/oven-sh/bun/blob/a4c3a5eee9a6560171ccf808268d2e24ad55ace1/bench/site/README.md",
+        "https://github.com/oven-sh/bun/blob/a4c3a5eee9a6560171ccf808268d2e24ad55ace1/bench/site/run-all.sh",
+        "https://github.com/oven-sh/bun/blob/a4c3a5eee9a6560171ccf808268d2e24ad55ace1/bench/site/bench/http.sh",
+        "https://github.com/oven-sh/bun/blob/a4c3a5eee9a6560171ccf808268d2e24ad55ace1/bench/site/bench/ws.sh",
+        "https://github.com/oven-sh/bun/blob/a4c3a5eee9a6560171ccf808268d2e24ad55ace1/bench/site/env.sh"
+    ],
+    "adopted": [
+        "fixed native artifacts and source workload",
+        "separate warmup and measurements",
+        "bounded sequential scenarios with complete logs",
+        "CPU over matching active windows where instrumented",
+        "native process RSS with explicit accounting limits",
+        "individual samples, median and spread",
+        "separate profiling from measurements"
+    ],
+    "not_copied": [
+        "HTTP load generators are not BitTorrent peers",
+        "JavaScript heap tools do not measure Zig heap",
+        "Bun dedicated Linux runner is not this macOS development host"
+    ]
+}

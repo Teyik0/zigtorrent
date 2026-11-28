@@ -1,0 +1,1600 @@
+{
+  "schema_version": 2,
+  "created_at": "2026-10-30T21:55:29.070Z",
+  "os": "darwin 25.3.0",
+  "cpu": "Apple M2",
+  "bun": "1.4.4",
+  "bytes_len": 268435456,
+  "piece_len": 262144,
+  "mode": "complete",
+  "seeder": "libtorrent",
+  "file_manifest": [
+    {
+      "path": "payload",
+      "length": 268435456,
+      "offset": 0
+    }
+  ],
+  "instrumented": true,
+  "rounds": 4,
+  "binary": "/tmp/zigtorrent-bench-phases/bin/zig-phases",
+  "binary_sha256": "b4307078c82106ac765334d2faf8ff62af37c7c988331b5587b39989b469f453",
+  "reference": "/tmp/zigtorrent-bench-release/libtorrent-phases",
+  "reference_sha256": "22f43b8c0882a3f69ff505902057f87adac5f45b2e554beaf05121387f2dc481",
+  "library": "/opt/homebrew/opt/libtorrent-rasterbar/lib/libtorrent-rasterbar.2.1.dylib",
+  "library_sha256": "3b1d5647399f255ed9857a8f3265d27971ef7c53227cc6b340cb0359c2cb2a26",
+  "scenario": "single TCP peer on loopback, warm cache, verified output and fsync",
+  "rate_basis": "expected missing bytes divided by full process wall time",
+  "records": [
+    {
+      "engine": "zigtorrent",
+      "round": 0,
+      "warmup": true,
+      "elapsed_s": 0.37074241700000016,
+      "mib_s": null,
+      "existing_bytes": 268435456,
+      "initial_sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "corrupted_pieces": [],
+      "expected_missing_bytes": 0,
+      "uploaded_bytes": 0,
+      "user_s": 0.32,
+      "system_s": 0.02,
+      "rss_bytes": 2686976,
+      "usage": {
+        "user_s": 0.32,
+        "system_s": 0.02,
+        "rss_bytes": 2686976
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "profiled": false,
+      "analysis": {
+        "phases": {
+          "startup": {
+            "wall_s": 0.0010249999999999999,
+            "cpu_s": 0.00065
+          },
+          "verifying": {
+            "wall_s": 0.355102,
+            "cpu_s": 0.34666800000000003
+          },
+          "shutdown": {
+            "wall_s": 0.000126000000000015,
+            "cpu_s": 0.00047399999999997444
+          }
+        },
+        "window": null,
+        "observation_interval_ms": 10,
+        "warmup_s": 1,
+        "window_s_min": 3
+      },
+      "version": "zig-instrumented",
+      "samples": [
+        {
+          "wall_s": 0.000002,
+          "cpu_s": 0.001787,
+          "phase": "startup",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.001027,
+          "cpu_s": 0.002437,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.001028,
+          "cpu_s": 0.002439,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.013541,
+          "cpu_s": 0.014947,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.026053,
+          "cpu_s": 0.027471,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.038561,
+          "cpu_s": 0.039749,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.050558,
+          "cpu_s": 0.051914,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.063069,
+          "cpu_s": 0.064468,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.073285,
+          "cpu_s": 0.07462,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.083367,
+          "cpu_s": 0.084754,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.095882,
+          "cpu_s": 0.097271,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.10839,
+          "cpu_s": 0.109697,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.120896,
+          "cpu_s": 0.122256,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.133406,
+          "cpu_s": 0.13475,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.145913,
+          "cpu_s": 0.14715,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.158425,
+          "cpu_s": 0.159551,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.170931,
+          "cpu_s": 0.172232,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.183439,
+          "cpu_s": 0.184746,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.195946,
+          "cpu_s": 0.1972,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.208455,
+          "cpu_s": 0.209668,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.220961,
+          "cpu_s": 0.22196,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.233467,
+          "cpu_s": 0.234609,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.245974,
+          "cpu_s": 0.247022,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.258481,
+          "cpu_s": 0.259604,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.270988,
+          "cpu_s": 0.272129,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.283495,
+          "cpu_s": 0.28461,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.296005,
+          "cpu_s": 0.296954,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.308516,
+          "cpu_s": 0.309489,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.321023,
+          "cpu_s": 0.322056,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.333538,
+          "cpu_s": 0.334631,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.346052,
+          "cpu_s": 0.346946,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.356129,
+          "cpu_s": 0.349105,
+          "phase": "shutdown",
+          "bytes": 268435456
+        },
+        {
+          "wall_s": 0.356255,
+          "cpu_s": 0.349579,
+          "phase": "completed",
+          "bytes": 268435456
+        }
+      ]
+    },
+    {
+      "engine": "libtorrent",
+      "round": 0,
+      "warmup": true,
+      "elapsed_s": 0.15478641700000026,
+      "mib_s": null,
+      "existing_bytes": 268435456,
+      "initial_sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "corrupted_pieces": [],
+      "expected_missing_bytes": 0,
+      "uploaded_bytes": 0,
+      "user_s": 0.12,
+      "system_s": 0.03,
+      "rss_bytes": 16449536,
+      "usage": {
+        "user_s": 0.12,
+        "system_s": 0.03,
+        "rss_bytes": 16449536
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "profiled": false,
+      "analysis": {
+        "phases": {
+          "startup": {
+            "wall_s": 0.010718541,
+            "cpu_s": 0.010816
+          },
+          "verifying": {
+            "wall_s": 0.134804584,
+            "cpu_s": 0.136477
+          },
+          "flushing": {
+            "wall_s": 0.00016325000000000367,
+            "cpu_s": 0.00017800000000001148
+          },
+          "shutdown": {
+            "wall_s": 0.0006871660000000168,
+            "cpu_s": 0.0007500000000000007
+          }
+        },
+        "window": null,
+        "observation_interval_ms": 10,
+        "warmup_s": 1,
+        "window_s_min": 3
+      },
+      "version": "2.1.2.0",
+      "samples": [
+        {
+          "wall_s": 0.0000015,
+          "cpu_s": 0.005336,
+          "phase": "startup",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.010720041,
+          "cpu_s": 0.016152,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.011961083,
+          "cpu_s": 0.017066,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.024499,
+          "cpu_s": 0.03019,
+          "phase": "verifying",
+          "bytes": 25952256
+        },
+        {
+          "wall_s": 0.037034125,
+          "cpu_s": 0.043336,
+          "phase": "verifying",
+          "bytes": 51118080
+        },
+        {
+          "wall_s": 0.048054458,
+          "cpu_s": 0.055027,
+          "phase": "verifying",
+          "bytes": 74186752
+        },
+        {
+          "wall_s": 0.060566583,
+          "cpu_s": 0.068267,
+          "phase": "verifying",
+          "bytes": 100663296
+        },
+        {
+          "wall_s": 0.072704458,
+          "cpu_s": 0.081116,
+          "phase": "verifying",
+          "bytes": 126353408
+        },
+        {
+          "wall_s": 0.085241208,
+          "cpu_s": 0.094397,
+          "phase": "verifying",
+          "bytes": 152567808
+        },
+        {
+          "wall_s": 0.097780375,
+          "cpu_s": 0.107649,
+          "phase": "verifying",
+          "bytes": 179044352
+        },
+        {
+          "wall_s": 0.107879125,
+          "cpu_s": 0.118302,
+          "phase": "verifying",
+          "bytes": 200802304
+        },
+        {
+          "wall_s": 0.120414541,
+          "cpu_s": 0.131537,
+          "phase": "verifying",
+          "bytes": 226754560
+        },
+        {
+          "wall_s": 0.132944,
+          "cpu_s": 0.144772,
+          "phase": "verifying",
+          "bytes": 252968960
+        },
+        {
+          "wall_s": 0.145524625,
+          "cpu_s": 0.152629,
+          "phase": "flushing",
+          "bytes": 268435456
+        },
+        {
+          "wall_s": 0.145687875,
+          "cpu_s": 0.152807,
+          "phase": "shutdown",
+          "bytes": 268435456
+        },
+        {
+          "wall_s": 0.146375041,
+          "cpu_s": 0.153557,
+          "phase": "completed",
+          "bytes": 268435456
+        }
+      ]
+    },
+    {
+      "engine": "libtorrent",
+      "round": 1,
+      "warmup": false,
+      "elapsed_s": 0.1553609590000001,
+      "mib_s": null,
+      "existing_bytes": 268435456,
+      "initial_sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "corrupted_pieces": [],
+      "expected_missing_bytes": 0,
+      "uploaded_bytes": 0,
+      "user_s": 0.12,
+      "system_s": 0.03,
+      "rss_bytes": 16498688,
+      "usage": {
+        "user_s": 0.12,
+        "system_s": 0.03,
+        "rss_bytes": 16498688
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "profiled": false,
+      "analysis": {
+        "phases": {
+          "startup": {
+            "wall_s": 0.0108625,
+            "cpu_s": 0.010955
+          },
+          "verifying": {
+            "wall_s": 0.1348215,
+            "cpu_s": 0.136299
+          },
+          "flushing": {
+            "wall_s": 0.00015562499999999257,
+            "cpu_s": 0.00017100000000000448
+          },
+          "shutdown": {
+            "wall_s": 0.0006833330000000082,
+            "cpu_s": 0.0007489999999999997
+          }
+        },
+        "window": null,
+        "observation_interval_ms": 10,
+        "warmup_s": 1,
+        "window_s_min": 3
+      },
+      "version": "2.1.2.0",
+      "samples": [
+        {
+          "wall_s": 0.000001542,
+          "cpu_s": 0.005616,
+          "phase": "startup",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.010864042,
+          "cpu_s": 0.016571,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.012009917,
+          "cpu_s": 0.017367,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.022138084,
+          "cpu_s": 0.028111,
+          "phase": "verifying",
+          "bytes": 21233664
+        },
+        {
+          "wall_s": 0.032275667,
+          "cpu_s": 0.038876,
+          "phase": "verifying",
+          "bytes": 42467328
+        },
+        {
+          "wall_s": 0.04238975,
+          "cpu_s": 0.049571,
+          "phase": "verifying",
+          "bytes": 63700992
+        },
+        {
+          "wall_s": 0.05243175,
+          "cpu_s": 0.060182,
+          "phase": "verifying",
+          "bytes": 84672512
+        },
+        {
+          "wall_s": 0.062572917,
+          "cpu_s": 0.070902,
+          "phase": "verifying",
+          "bytes": 105906176
+        },
+        {
+          "wall_s": 0.07266275,
+          "cpu_s": 0.081601,
+          "phase": "verifying",
+          "bytes": 127139840
+        },
+        {
+          "wall_s": 0.082728625,
+          "cpu_s": 0.092245,
+          "phase": "verifying",
+          "bytes": 148111360
+        },
+        {
+          "wall_s": 0.092763209,
+          "cpu_s": 0.102852,
+          "phase": "verifying",
+          "bytes": 169082880
+        },
+        {
+          "wall_s": 0.10286125,
+          "cpu_s": 0.113524,
+          "phase": "verifying",
+          "bytes": 190316544
+        },
+        {
+          "wall_s": 0.112989834,
+          "cpu_s": 0.124227,
+          "phase": "verifying",
+          "bytes": 211550208
+        },
+        {
+          "wall_s": 0.123032334,
+          "cpu_s": 0.134844,
+          "phase": "verifying",
+          "bytes": 232783872
+        },
+        {
+          "wall_s": 0.133110084,
+          "cpu_s": 0.145484,
+          "phase": "verifying",
+          "bytes": 254017536
+        },
+        {
+          "wall_s": 0.145685542,
+          "cpu_s": 0.15287,
+          "phase": "flushing",
+          "bytes": 268435456
+        },
+        {
+          "wall_s": 0.145841167,
+          "cpu_s": 0.153041,
+          "phase": "shutdown",
+          "bytes": 268435456
+        },
+        {
+          "wall_s": 0.1465245,
+          "cpu_s": 0.15379,
+          "phase": "completed",
+          "bytes": 268435456
+        }
+      ]
+    },
+    {
+      "engine": "zigtorrent",
+      "round": 1,
+      "warmup": false,
+      "elapsed_s": 0.3507476670000001,
+      "mib_s": null,
+      "existing_bytes": 268435456,
+      "initial_sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "corrupted_pieces": [],
+      "expected_missing_bytes": 0,
+      "uploaded_bytes": 0,
+      "user_s": 0.31,
+      "system_s": 0.02,
+      "rss_bytes": 2686976,
+      "usage": {
+        "user_s": 0.31,
+        "system_s": 0.02,
+        "rss_bytes": 2686976
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "profiled": false,
+      "analysis": {
+        "phases": {
+          "startup": {
+            "wall_s": 0.000327,
+            "cpu_s": 0.0004580000000000001
+          },
+          "verifying": {
+            "wall_s": 0.34542,
+            "cpu_s": 0.34119000000000005
+          },
+          "shutdown": {
+            "wall_s": 0.00016599999999999948,
+            "cpu_s": 0.0007809999999999762
+          }
+        },
+        "window": null,
+        "observation_interval_ms": 10,
+        "warmup_s": 1,
+        "window_s_min": 3
+      },
+      "version": "zig-instrumented",
+      "samples": [
+        {
+          "wall_s": 0.000001,
+          "cpu_s": 0.001817,
+          "phase": "startup",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.000328,
+          "cpu_s": 0.002275,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.00033,
+          "cpu_s": 0.002276,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.012838,
+          "cpu_s": 0.014554,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.025348,
+          "cpu_s": 0.027274,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.037854,
+          "cpu_s": 0.039745,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.050368,
+          "cpu_s": 0.05218,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.062883,
+          "cpu_s": 0.064616,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.074857,
+          "cpu_s": 0.076668,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.087154,
+          "cpu_s": 0.088737,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.099415,
+          "cpu_s": 0.101123,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.111673,
+          "cpu_s": 0.113558,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.123937,
+          "cpu_s": 0.125619,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.136199,
+          "cpu_s": 0.137601,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.146476,
+          "cpu_s": 0.147911,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.158986,
+          "cpu_s": 0.160271,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.171497,
+          "cpu_s": 0.173017,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.184005,
+          "cpu_s": 0.185488,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.196511,
+          "cpu_s": 0.197953,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.20813,
+          "cpu_s": 0.209449,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.22064,
+          "cpu_s": 0.221988,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.233147,
+          "cpu_s": 0.234618,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.245658,
+          "cpu_s": 0.247088,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.258169,
+          "cpu_s": 0.259604,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.27068,
+          "cpu_s": 0.272099,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.283187,
+          "cpu_s": 0.284591,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.295697,
+          "cpu_s": 0.297289,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.308208,
+          "cpu_s": 0.309687,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.320716,
+          "cpu_s": 0.322068,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.333227,
+          "cpu_s": 0.334703,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.345748,
+          "cpu_s": 0.343465,
+          "phase": "shutdown",
+          "bytes": 268435456
+        },
+        {
+          "wall_s": 0.345914,
+          "cpu_s": 0.344246,
+          "phase": "completed",
+          "bytes": 268435456
+        }
+      ]
+    },
+    {
+      "engine": "zigtorrent",
+      "round": 2,
+      "warmup": false,
+      "elapsed_s": 0.3500953749999999,
+      "mib_s": null,
+      "existing_bytes": 268435456,
+      "initial_sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "corrupted_pieces": [],
+      "expected_missing_bytes": 0,
+      "uploaded_bytes": 0,
+      "user_s": 0.31,
+      "system_s": 0.02,
+      "rss_bytes": 2719744,
+      "usage": {
+        "user_s": 0.31,
+        "system_s": 0.02,
+        "rss_bytes": 2719744
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "profiled": false,
+      "analysis": {
+        "phases": {
+          "startup": {
+            "wall_s": 0.00037600000000000003,
+            "cpu_s": 0.0005880000000000004
+          },
+          "verifying": {
+            "wall_s": 0.34407599999999994,
+            "cpu_s": 0.333272
+          },
+          "shutdown": {
+            "wall_s": 0.00015500000000001624,
+            "cpu_s": 0.0008380000000000054
+          }
+        },
+        "window": null,
+        "observation_interval_ms": 10,
+        "warmup_s": 1,
+        "window_s_min": 3
+      },
+      "version": "zig-instrumented",
+      "samples": [
+        {
+          "wall_s": 0.000002,
+          "cpu_s": 0.002315,
+          "phase": "startup",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.000378,
+          "cpu_s": 0.002903,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.00038,
+          "cpu_s": 0.002905,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.012893,
+          "cpu_s": 0.015374,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.025401,
+          "cpu_s": 0.027663,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.037909,
+          "cpu_s": 0.040112,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.050416,
+          "cpu_s": 0.052876,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.062926,
+          "cpu_s": 0.065324,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.075436,
+          "cpu_s": 0.077815,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.087946,
+          "cpu_s": 0.090324,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.100128,
+          "cpu_s": 0.102621,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.112638,
+          "cpu_s": 0.114965,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.125018,
+          "cpu_s": 0.127389,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.137524,
+          "cpu_s": 0.139586,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.15003,
+          "cpu_s": 0.152314,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.162542,
+          "cpu_s": 0.164829,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.175053,
+          "cpu_s": 0.177221,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.187562,
+          "cpu_s": 0.189657,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.200078,
+          "cpu_s": 0.20176,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.212598,
+          "cpu_s": 0.214276,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.225109,
+          "cpu_s": 0.226532,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.237625,
+          "cpu_s": 0.239266,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.250136,
+          "cpu_s": 0.251746,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.260453,
+          "cpu_s": 0.262119,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.27296,
+          "cpu_s": 0.274355,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.284203,
+          "cpu_s": 0.28561,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.296709,
+          "cpu_s": 0.298101,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.30922,
+          "cpu_s": 0.310782,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.32173,
+          "cpu_s": 0.323136,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.334236,
+          "cpu_s": 0.335854,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.344454,
+          "cpu_s": 0.336175,
+          "phase": "shutdown",
+          "bytes": 268435456
+        },
+        {
+          "wall_s": 0.344609,
+          "cpu_s": 0.337013,
+          "phase": "completed",
+          "bytes": 268435456
+        }
+      ]
+    },
+    {
+      "engine": "libtorrent",
+      "round": 2,
+      "warmup": false,
+      "elapsed_s": 0.15494637499999953,
+      "mib_s": null,
+      "existing_bytes": 268435456,
+      "initial_sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "corrupted_pieces": [],
+      "expected_missing_bytes": 0,
+      "uploaded_bytes": 0,
+      "user_s": 0.12,
+      "system_s": 0.02,
+      "rss_bytes": 16515072,
+      "usage": {
+        "user_s": 0.12,
+        "system_s": 0.02,
+        "rss_bytes": 16515072
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "profiled": false,
+      "analysis": {
+        "phases": {
+          "startup": {
+            "wall_s": 0.010731834,
+            "cpu_s": 0.010822
+          },
+          "verifying": {
+            "wall_s": 0.135061,
+            "cpu_s": 0.134571
+          },
+          "flushing": {
+            "wall_s": 0.00016591600000001594,
+            "cpu_s": 0.00018099999999998673
+          },
+          "shutdown": {
+            "wall_s": 0.0006922919999999833,
+            "cpu_s": 0.0007520000000000027
+          }
+        },
+        "window": null,
+        "observation_interval_ms": 10,
+        "warmup_s": 1,
+        "window_s_min": 3
+      },
+      "version": "2.1.2.0",
+      "samples": [
+        {
+          "wall_s": 0.0000015,
+          "cpu_s": 0.005202,
+          "phase": "startup",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.010733334,
+          "cpu_s": 0.016024,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.011948375,
+          "cpu_s": 0.016867,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.022030334,
+          "cpu_s": 0.027436,
+          "phase": "verifying",
+          "bytes": 20709376
+        },
+        {
+          "wall_s": 0.032185417,
+          "cpu_s": 0.038208,
+          "phase": "verifying",
+          "bytes": 42467328
+        },
+        {
+          "wall_s": 0.042243417,
+          "cpu_s": 0.048847,
+          "phase": "verifying",
+          "bytes": 63963136
+        },
+        {
+          "wall_s": 0.052374334,
+          "cpu_s": 0.059573,
+          "phase": "verifying",
+          "bytes": 85721088
+        },
+        {
+          "wall_s": 0.062435375,
+          "cpu_s": 0.070213,
+          "phase": "verifying",
+          "bytes": 107216896
+        },
+        {
+          "wall_s": 0.072558959,
+          "cpu_s": 0.080931,
+          "phase": "verifying",
+          "bytes": 128712704
+        },
+        {
+          "wall_s": 0.082696584,
+          "cpu_s": 0.09167,
+          "phase": "verifying",
+          "bytes": 150208512
+        },
+        {
+          "wall_s": 0.092815584,
+          "cpu_s": 0.102413,
+          "phase": "verifying",
+          "bytes": 171704320
+        },
+        {
+          "wall_s": 0.1029295,
+          "cpu_s": 0.113119,
+          "phase": "verifying",
+          "bytes": 193200128
+        },
+        {
+          "wall_s": 0.113028584,
+          "cpu_s": 0.123801,
+          "phase": "verifying",
+          "bytes": 214695936
+        },
+        {
+          "wall_s": 0.123159292,
+          "cpu_s": 0.1345,
+          "phase": "verifying",
+          "bytes": 236191744
+        },
+        {
+          "wall_s": 0.133217542,
+          "cpu_s": 0.145124,
+          "phase": "verifying",
+          "bytes": 257687552
+        },
+        {
+          "wall_s": 0.145794334,
+          "cpu_s": 0.150595,
+          "phase": "flushing",
+          "bytes": 268435456
+        },
+        {
+          "wall_s": 0.14596025,
+          "cpu_s": 0.150776,
+          "phase": "shutdown",
+          "bytes": 268435456
+        },
+        {
+          "wall_s": 0.146652542,
+          "cpu_s": 0.151528,
+          "phase": "completed",
+          "bytes": 268435456
+        }
+      ]
+    },
+    {
+      "engine": "libtorrent",
+      "round": 3,
+      "warmup": false,
+      "elapsed_s": 0.14827387499999986,
+      "mib_s": null,
+      "existing_bytes": 268435456,
+      "initial_sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "corrupted_pieces": [],
+      "expected_missing_bytes": 0,
+      "uploaded_bytes": 0,
+      "user_s": 0.12,
+      "system_s": 0.02,
+      "rss_bytes": 16547840,
+      "usage": {
+        "user_s": 0.12,
+        "system_s": 0.02,
+        "rss_bytes": 16547840
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "profiled": false,
+      "analysis": {
+        "phases": {
+          "startup": {
+            "wall_s": 0.011185958999999999,
+            "cpu_s": 0.010979000000000003
+          },
+          "verifying": {
+            "wall_s": 0.127890875,
+            "cpu_s": 0.134459
+          },
+          "flushing": {
+            "wall_s": 0.00016662500000000358,
+            "cpu_s": 0.00017500000000000848
+          },
+          "shutdown": {
+            "wall_s": 0.0006840409999999963,
+            "cpu_s": 0.0007479999999999987
+          }
+        },
+        "window": null,
+        "observation_interval_ms": 10,
+        "warmup_s": 1,
+        "window_s_min": 3
+      },
+      "version": "2.1.2.0",
+      "samples": [
+        {
+          "wall_s": 0.000001291,
+          "cpu_s": 0.005286,
+          "phase": "startup",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.01118725,
+          "cpu_s": 0.016265,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.012631791,
+          "cpu_s": 0.017078,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.022661875,
+          "cpu_s": 0.027741,
+          "phase": "verifying",
+          "bytes": 21233664
+        },
+        {
+          "wall_s": 0.032764791,
+          "cpu_s": 0.038441,
+          "phase": "verifying",
+          "bytes": 42729472
+        },
+        {
+          "wall_s": 0.042867208,
+          "cpu_s": 0.049113,
+          "phase": "verifying",
+          "bytes": 64225280
+        },
+        {
+          "wall_s": 0.055374833,
+          "cpu_s": 0.062344,
+          "phase": "verifying",
+          "bytes": 90963968
+        },
+        {
+          "wall_s": 0.067919208,
+          "cpu_s": 0.075628,
+          "phase": "verifying",
+          "bytes": 117702656
+        },
+        {
+          "wall_s": 0.07804875,
+          "cpu_s": 0.086303,
+          "phase": "verifying",
+          "bytes": 139198464
+        },
+        {
+          "wall_s": 0.088175916,
+          "cpu_s": 0.09698,
+          "phase": "verifying",
+          "bytes": 160432128
+        },
+        {
+          "wall_s": 0.098319125,
+          "cpu_s": 0.107693,
+          "phase": "verifying",
+          "bytes": 181927936
+        },
+        {
+          "wall_s": 0.108437833,
+          "cpu_s": 0.118379,
+          "phase": "verifying",
+          "bytes": 203423744
+        },
+        {
+          "wall_s": 0.118523791,
+          "cpu_s": 0.129031,
+          "phase": "verifying",
+          "bytes": 224919552
+        },
+        {
+          "wall_s": 0.128634916,
+          "cpu_s": 0.139712,
+          "phase": "verifying",
+          "bytes": 246415360
+        },
+        {
+          "wall_s": 0.139078125,
+          "cpu_s": 0.150724,
+          "phase": "flushing",
+          "bytes": 268435456
+        },
+        {
+          "wall_s": 0.13924475,
+          "cpu_s": 0.150899,
+          "phase": "shutdown",
+          "bytes": 268435456
+        },
+        {
+          "wall_s": 0.139928791,
+          "cpu_s": 0.151647,
+          "phase": "completed",
+          "bytes": 268435456
+        }
+      ]
+    },
+    {
+      "engine": "zigtorrent",
+      "round": 3,
+      "warmup": false,
+      "elapsed_s": 0.36994950000000065,
+      "mib_s": null,
+      "existing_bytes": 268435456,
+      "initial_sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "corrupted_pieces": [],
+      "expected_missing_bytes": 0,
+      "uploaded_bytes": 0,
+      "user_s": 0.33,
+      "system_s": 0.02,
+      "rss_bytes": 2686976,
+      "usage": {
+        "user_s": 0.33,
+        "system_s": 0.02,
+        "rss_bytes": 2686976
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "profiled": false,
+      "analysis": {
+        "phases": {
+          "startup": {
+            "wall_s": 0.00030399999999999996,
+            "cpu_s": 0.00043099999999999996
+          },
+          "verifying": {
+            "wall_s": 0.35733,
+            "cpu_s": 0.35222699999999996
+          },
+          "shutdown": {
+            "wall_s": 0.0000960000000000405,
+            "cpu_s": 0.00031800000000004047
+          }
+        },
+        "window": null,
+        "observation_interval_ms": 10,
+        "warmup_s": 1,
+        "window_s_min": 3
+      },
+      "version": "zig-instrumented",
+      "samples": [
+        {
+          "wall_s": 0.000001,
+          "cpu_s": 0.003002,
+          "phase": "startup",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.000305,
+          "cpu_s": 0.003433,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.000307,
+          "cpu_s": 0.003437,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.012817,
+          "cpu_s": 0.015871,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.024262,
+          "cpu_s": 0.027262,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.036768,
+          "cpu_s": 0.039649,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.049274,
+          "cpu_s": 0.052253,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.061781,
+          "cpu_s": 0.064577,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.074263,
+          "cpu_s": 0.077099,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.086774,
+          "cpu_s": 0.089682,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.09928,
+          "cpu_s": 0.102031,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.111787,
+          "cpu_s": 0.114617,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.1243,
+          "cpu_s": 0.127113,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.136807,
+          "cpu_s": 0.139546,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.149312,
+          "cpu_s": 0.15201,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.161819,
+          "cpu_s": 0.164491,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.174362,
+          "cpu_s": 0.176995,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.186868,
+          "cpu_s": 0.189446,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.199374,
+          "cpu_s": 0.201894,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.211791,
+          "cpu_s": 0.214373,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.224299,
+          "cpu_s": 0.226867,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.234919,
+          "cpu_s": 0.237423,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.247427,
+          "cpu_s": 0.249863,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.259954,
+          "cpu_s": 0.262428,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.27247,
+          "cpu_s": 0.274232,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.284908,
+          "cpu_s": 0.286671,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.297416,
+          "cpu_s": 0.299399,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.309922,
+          "cpu_s": 0.311768,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.322432,
+          "cpu_s": 0.324419,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.33494,
+          "cpu_s": 0.336971,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.347451,
+          "cpu_s": 0.349456,
+          "phase": "verifying",
+          "bytes": 0
+        },
+        {
+          "wall_s": 0.357635,
+          "cpu_s": 0.35566,
+          "phase": "shutdown",
+          "bytes": 268435456
+        },
+        {
+          "wall_s": 0.357731,
+          "cpu_s": 0.355978,
+          "phase": "completed",
+          "bytes": 268435456
+        }
+      ]
+    }
+  ]
+}

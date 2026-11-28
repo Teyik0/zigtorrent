@@ -1,0 +1,34 @@
+{
+  "scope": "scheduler_claim_commit_only",
+  "machine_cpu_brand": "Apple M2",
+  "benchmark_sha256": "6ff5421b91078747212b78f2933e9fd412fcc512c2acc4ceae0410d170a32e42",
+  "scheduler_sha256": "3f320324c20c862e9d1fcd621d2ecad84027d25123834e9c8f86865a0794a2bb",
+  "strict_methods_unchanged_from_frozen_baseline": [
+    "claim",
+    "claim_rarest",
+    "find",
+    "rarest_range",
+    "eligible_byte",
+    "validate_rarity"
+  ],
+  "build_command": "zig build bench-rarest -Doptimize=ReleaseSafe -j1",
+  "direct_build_command": "zig build-exe -OReleaseSafe --dep zigtorrent -Mroot=bench/rarest/main.zig -OReleaseSafe -Mzigtorrent=src/root.zig -femit-bin=/tmp/zigtorrent-rarest-observed-bench",
+  "repetitions": 3,
+  "pieces": [
+    4096,
+    16384
+  ],
+  "generation": 1,
+  "measurement_order": "cyclic three-way order, each backend first once",
+  "uniform_proof": "true for one_peer/two_peers; false for mixed",
+  "warmup_runs": 0,
+  "cpu_affinity": null,
+  "frequency_controlled": false,
+  "other_workloads_controlled": false,
+  "network_disk_hashing_inventory_mutex_js_included": false,
+  "clock": "std.Io.Clock.awake",
+  "checksums_equal_observed_and_strict": true,
+  "results_file": "results-observed-macos-aarch64.jsonl",
+  "historical_raw_results": "results-macos-aarch64.jsonl",
+  "target_build_verified": true
+}

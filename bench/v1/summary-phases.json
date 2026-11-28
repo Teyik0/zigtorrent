@@ -1,0 +1,65 @@
+{
+  "steady": [
+    {
+      "engine": "zigtorrent",
+      "mib_s": 178.64241742778205,
+      "mib_s_min": 135.90898628218636,
+      "mib_s_max": 191.9513501465417,
+      "cpu_s_per_gib": 2.1619074509803924,
+      "process_s": 17.13072616600001
+    },
+    {
+      "engine": "libtorrent",
+      "mib_s": 176.26157739160377,
+      "mib_s_min": 163.56817980206625,
+      "mib_s_max": 201.03233218126692,
+      "cpu_s_per_gib": 1.8753633891890493,
+      "process_s": 13.984236749999996
+    }
+  ],
+  "recheck": [
+    {
+      "engine": "zigtorrent",
+      "process_s": 0.3507476670000001,
+      "phases": {
+        "startup": {
+          "wall_s": 0.000327,
+          "cpu_s": 0.0004580000000000001
+        },
+        "verifying": {
+          "wall_s": 0.34542,
+          "cpu_s": 0.34119000000000005
+        },
+        "transferring": null,
+        "flushing": null,
+        "shutdown": {
+          "wall_s": 0.00015500000000001624,
+          "cpu_s": 0.0007809999999999762
+        }
+      }
+    },
+    {
+      "engine": "libtorrent",
+      "process_s": 0.15494637499999953,
+      "phases": {
+        "startup": {
+          "wall_s": 0.0108625,
+          "cpu_s": 0.010955
+        },
+        "verifying": {
+          "wall_s": 0.1348215,
+          "cpu_s": 0.134571
+        },
+        "transferring": null,
+        "flushing": {
+          "wall_s": 0.00016591600000001594,
+          "cpu_s": 0.00017500000000000848
+        },
+        "shutdown": {
+          "wall_s": 0.0006840409999999963,
+          "cpu_s": 0.0007489999999999997
+        }
+      }
+    }
+  ]
+}

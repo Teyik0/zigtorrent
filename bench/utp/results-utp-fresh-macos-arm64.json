@@ -1,0 +1,289 @@
+{
+  "schema_version": 2,
+  "created_at": "2026-11-01T07:55:20.364Z",
+  "os": "darwin 25.3.0",
+  "cpu": "Apple M2",
+  "bun": "1.4.4",
+  "bytes_len": 268435456,
+  "piece_len": 262144,
+  "mode": "fresh",
+  "binary": "/tmp/zigtorrent-bench-release/bin/zigtorrent",
+  "binary_sha256": "22dc854dcd94aef46d3d10536c1af4eb654cbf5c20675e2804065fc68f0849ac",
+  "reference": "/tmp/zigtorrent-bench-release/libtorrent-client",
+  "reference_sha256": "db13214d40158f391efaba37acf2e751970819e4e744077d03f78f6cfcc6d001",
+  "rounds": 6,
+  "scenario": "single loopback peer, warm cache, verified output and fsync",
+  "rate_basis": "expected missing bytes divided by full process wall time",
+  "records": [
+    {
+      "transport": "utp",
+      "round": 0,
+      "warmup": true,
+      "elapsed_s": 6.2027761660000005,
+      "mib_s": 41.271842341054096,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 1.55,
+        "system_s": 2.68,
+        "rss_bytes": 3178496
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "transport": "tcp",
+      "round": 0,
+      "warmup": true,
+      "elapsed_s": 1.1387527919999993,
+      "mib_s": 224.8073522176709,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 0.33,
+        "system_s": 0.21,
+        "rss_bytes": 2916352
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "transport": "lt-utp",
+      "round": 0,
+      "warmup": true,
+      "elapsed_s": 3.2445750000000007,
+      "mib_s": 78.90093463704798,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 0.72,
+        "system_s": 1.84,
+        "rss_bytes": 17776640
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "transport": "lt-utp",
+      "round": 1,
+      "warmup": false,
+      "elapsed_s": 3.285554959000001,
+      "mib_s": 77.91682172253687,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 0.84,
+        "system_s": 1.89,
+        "rss_bytes": 17547264
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "transport": "tcp",
+      "round": 1,
+      "warmup": false,
+      "elapsed_s": 1.4579253339999996,
+      "mib_s": 175.59198268242733,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 0.34,
+        "system_s": 0.23,
+        "rss_bytes": 2916352
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "transport": "utp",
+      "round": 1,
+      "warmup": false,
+      "elapsed_s": 6.097398375000001,
+      "mib_s": 41.98511959619171,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 1.58,
+        "system_s": 2.57,
+        "rss_bytes": 3178496
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "transport": "utp",
+      "round": 2,
+      "warmup": false,
+      "elapsed_s": 6.132374250000001,
+      "mib_s": 41.74565829865977,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 1.6,
+        "system_s": 2.57,
+        "rss_bytes": 3178496
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "transport": "tcp",
+      "round": 2,
+      "warmup": false,
+      "elapsed_s": 1.2278888329999973,
+      "mib_s": 208.48792913486864,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 0.34,
+        "system_s": 0.22,
+        "rss_bytes": 2916352
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "transport": "lt-utp",
+      "round": 2,
+      "warmup": false,
+      "elapsed_s": 3.3100423329999975,
+      "mib_s": 77.34040058876799,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 0.72,
+        "system_s": 1.96,
+        "rss_bytes": 17530880
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "transport": "lt-utp",
+      "round": 3,
+      "warmup": false,
+      "elapsed_s": 2.970546000000002,
+      "mib_s": 86.17944310574549,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 0.58,
+        "system_s": 1.82,
+        "rss_bytes": 17629184
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "transport": "tcp",
+      "round": 3,
+      "warmup": false,
+      "elapsed_s": 1.1034300000000004,
+      "mib_s": 232.0038425636424,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 0.33,
+        "system_s": 0.2,
+        "rss_bytes": 2932736
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "transport": "utp",
+      "round": 3,
+      "warmup": false,
+      "elapsed_s": 6.238693749999999,
+      "mib_s": 41.034230923741056,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 1.58,
+        "system_s": 2.63,
+        "rss_bytes": 3194880
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "transport": "utp",
+      "round": 4,
+      "warmup": false,
+      "elapsed_s": 6.088783833000002,
+      "mib_s": 42.04452104417482,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 1.53,
+        "system_s": 2.59,
+        "rss_bytes": 3178496
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "transport": "tcp",
+      "round": 4,
+      "warmup": false,
+      "elapsed_s": 1.1020080420000014,
+      "mib_s": 232.30320491617582,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 0.33,
+        "system_s": 0.2,
+        "rss_bytes": 2932736
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "transport": "lt-utp",
+      "round": 4,
+      "warmup": false,
+      "elapsed_s": 3.3629789999999993,
+      "mib_s": 76.1229850082323,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 0.8,
+        "system_s": 1.93,
+        "rss_bytes": 18825216
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "transport": "lt-utp",
+      "round": 5,
+      "warmup": false,
+      "elapsed_s": 3.2504338750000024,
+      "mib_s": 78.75871648058056,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 0.83,
+        "system_s": 1.87,
+        "rss_bytes": 17580032
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "transport": "tcp",
+      "round": 5,
+      "warmup": false,
+      "elapsed_s": 1.140127250000005,
+      "mib_s": 224.53634013220793,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 0.34,
+        "system_s": 0.21,
+        "rss_bytes": 2916352
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "transport": "utp",
+      "round": 5,
+      "warmup": false,
+      "elapsed_s": 6.458737208000006,
+      "mib_s": 39.63623100858012,
+      "expected_missing_bytes": 268435456,
+      "usage": {
+        "user_s": 1.57,
+        "system_s": 2.55,
+        "rss_bytes": 3162112
+      },
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    }
+  ]
+}

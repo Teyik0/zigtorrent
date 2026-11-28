@@ -1,0 +1,48 @@
+[
+  {
+    "scenario": "Reprise à 50 %",
+    "mode": "half",
+    "report": "results-native-resume-half.json",
+    "clients": [
+      {
+        "engine": "zigtorrent",
+        "elapsed_s": 0.7614719999999997,
+        "elapsed_s_min": 0.7298277499999986,
+        "elapsed_s_max": 0.7779310409999998,
+        "cpu_s": 0.45,
+        "rss_mib": 2.625
+      },
+      {
+        "engine": "libtorrent",
+        "elapsed_s": 0.8380460000000003,
+        "elapsed_s_min": 0.8016515829999998,
+        "elapsed_s_max": 0.8582430830000012,
+        "cpu_s": 0.4,
+        "rss_mib": 17.203125
+      }
+    ]
+  },
+  {
+    "scenario": "Fichier déjà complet",
+    "mode": "complete",
+    "report": "results-native-recheck-complete.json",
+    "clients": [
+      {
+        "engine": "zigtorrent",
+        "elapsed_s": 0.3468444580000014,
+        "elapsed_s_min": 0.3359506670000001,
+        "elapsed_s_max": 0.3580665829999998,
+        "cpu_s": 0.34,
+        "rss_mib": 2.609375
+      },
+      {
+        "engine": "libtorrent",
+        "elapsed_s": 0.15253070799999932,
+        "elapsed_s_min": 0.14823929200000022,
+        "elapsed_s_max": 0.16021854200000007,
+        "cpu_s": 0.15,
+        "rss_mib": 15.078125
+      }
+    ]
+  }
+]

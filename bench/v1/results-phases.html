@@ -1,0 +1,14 @@
+<!doctype html><html><head><style>
+:root{font-family:var(--font-sans);color:var(--foreground)}body{margin:0}
+h3{font-size:16px;margin:0 0 10px}h4{font-size:14px;margin:18px 0 4px}
+p{font-size:13px;color:var(--muted-foreground);line-height:1.5;margin:6px 0 12px}
+.row{display:flex;align-items:center;gap:8px;margin:10px 0;font-size:13px}
+.name{width:85px}.track{flex:1;background:var(--secondary);height:24px;border-radius:4px}
+.bar{height:24px;border-radius:4px}.value{width:94px;text-align:right;font-variant-numeric:tabular-nums}
+</style></head><body><h3>Mesures natives · phases séparées et CPU par Gio</h3>
+<h4>Transfert · fenêtre après échauffement</h4><p>Plus élevé = plus rapide</p><div class="row"><span class="name">Zig</span><div class="track"><div class="bar" style="width:100%;background:var(--chart-1)"></div></div><span class="value">178,6 Mio/s</span></div><div class="row"><span class="name">libtorrent</span><div class="track"><div class="bar" style="width:98.66725939423611%;background:var(--chart-2)"></div></div><span class="value">176,3 Mio/s</span></div><h4>CPU sur cette même fenêtre</h4><p>Plus bas = moins de CPU par volume vérifié</p><div class="row"><span class="name">Zig</span><div class="track"><div class="bar" style="width:100%;background:var(--chart-1)"></div></div><span class="value">2,16 s/Gio</span></div><div class="row"><span class="name">libtorrent</span><div class="track"><div class="bar" style="width:86.74577574255551%;background:var(--chart-2)"></div></div><span class="value">1,88 s/Gio</span></div><h4>Revalidation de 256 Mio · CPU observé</h4><p>Mesure sans profiler · phase de vérification</p><div class="row"><span class="name">Zig</span><div class="track"><div class="bar" style="width:100%;background:var(--chart-1)"></div></div><span class="value">341,2 ms</span></div><div class="row"><span class="name">libtorrent</span><div class="track"><div class="bar" style="width:39.44166007210058%;background:var(--chart-2)"></div></div><span class="value">134,6 ms</span></div>
+<p>Médianes de 3 essais par client, hors échauffement. Transferts de 2 Gio, un pair TCP local.<br>
+Fenêtre : 1 s d’échauffement de progression, puis au moins 3 s continues.<br>
+Débit de fenêtre observé : Zig 135,9–192,0 ; libtorrent 163,6–201,0 Mio/s.<br>
+Machine non isolée et variations importantes : aucun classement général établi.</p>
+</body></html>

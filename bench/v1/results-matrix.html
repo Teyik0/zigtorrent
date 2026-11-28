@@ -1,0 +1,39 @@
+<!doctype html><html><head><style>
+:root{font-family:var(--font-sans);color:var(--foreground)}body{margin:0}
+h3{font-size:16px;margin:0 0 10px}h4{font-size:14px;margin:18px 0 10px}
+p{font-size:13px;color:var(--muted-foreground);line-height:1.5}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+button{font:inherit;font-size:13px;padding:6px 12px;border:1px solid var(--border);
+border-radius:var(--radius);background:var(--secondary);color:var(--foreground);cursor:pointer}
+button[aria-pressed=true]{background:var(--primary);color:var(--primary-foreground)}
+.row{display:flex;align-items:center;gap:8px;margin:10px 0;font-size:13px}
+.name{width:85px}.track{flex:1;background:var(--secondary);height:24px;border-radius:4px}
+.bar{height:24px;border-radius:4px}.value{width:94px;text-align:right;font-variant-numeric:tabular-nums}
+</style></head><body>
+<h3>v1 natif · seeder indépendant, réparation et multifichier</h3>
+<nav aria-label="Mesure"><button aria-pressed="true" onclick="draw('elapsed_s',this)">Durée totale</button>
+<button aria-pressed="false" onclick="draw('cpu_s',this)">Temps CPU</button>
+<button aria-pressed="false" onclick="draw('rss_mib',this)">Pic mémoire</button></nav>
+<div id="chart" aria-live="polite"></div><p id="description"></p>
+<p>256 Mio, pièces de 256 Kio. Médianes sur 5 essais par client, hors échauffement.<br>
+60 résultats vérifiés ; 48 compteurs d’envoi exacts avec le seeder libtorrent.<br>
+TCP local, cache chaud, machine non isolée. Plages détaillées dans le protocole.</p>
+<script>
+const data=[{"scenario":"Contrôle · seeder Zig","case":"control-zig-seeder","report":"results-matrix-control-zig-seeder.json","clients":[{"engine":"zigtorrent","elapsed_s":1.2010826670000005,"elapsed_s_min":1.107656417,"elapsed_s_max":1.5723529589999998,"mib_s":213.1410326979599,"cpu_s":0.54,"rss_mib":2.65625},{"engine":"libtorrent","elapsed_s":1.0909482079999997,"elapsed_s_min":1.0814362090000005,"elapsed_s_max":1.7745183749999998,"mib_s":234.6582524474893,"cpu_s":0.63,"rss_mib":18.6875}]},{"scenario":"Seeder libtorrent","case":"libtorrent-seeder","report":"results-matrix-libtorrent-seeder.json","clients":[{"engine":"zigtorrent","elapsed_s":1.4327716250000013,"elapsed_s_min":1.1001370829999997,"elapsed_s_max":3.4125799999999997,"mib_s":178.6746718968557,"cpu_s":0.61,"rss_mib":2.609375},{"engine":"libtorrent","elapsed_s":1.6182631249999977,"elapsed_s_min":1.5139067080000004,"elapsed_s_max":1.6499122909999997,"mib_s":158.1942985940561,"cpu_s":1.07,"rss_mib":76.28125}]},{"scenario":"Réparation · 1 pièce","case":"repair-one","report":"results-matrix-repair-one.json","clients":[{"engine":"zigtorrent","elapsed_s":0.39277337499999887,"elapsed_s_min":0.3765362499999992,"elapsed_s_max":0.413604292,"mib_s":0.6364993553852797,"cpu_s":0.37,"rss_mib":2.65625},{"engine":"libtorrent","elapsed_s":0.5354421670000001,"elapsed_s_min":0.5300850840000003,"elapsed_s_max":0.5776689590000006,"mib_s":0.4669038327719153,"cpu_s":0.16,"rss_mib":15.875}]},{"scenario":"Réparation · 16 pièces","case":"repair-many","report":"results-matrix-repair-many.json","clients":[{"engine":"zigtorrent","elapsed_s":0.42372058299999843,"elapsed_s_min":0.41193995799999994,"elapsed_s_max":0.4960540830000009,"mib_s":9.440183367254583,"cpu_s":0.38,"rss_mib":2.640625},{"engine":"libtorrent","elapsed_s":0.5608642909999999,"elapsed_s_min":0.5520369169999995,"elapsed_s_max":0.5758276249999998,"mib_s":7.131850011110799,"cpu_s":0.19,"rss_mib":16.09375}]},{"scenario":"Multifichier · 64 fichiers","case":"multi64","report":"results-matrix-multi64.json","clients":[{"engine":"zigtorrent","elapsed_s":1.5361087079999998,"elapsed_s_min":1.346632375000001,"elapsed_s_max":1.935095583000002,"mib_s":166.65487192850418,"cpu_s":0.63,"rss_mib":2.609375},{"engine":"libtorrent","elapsed_s":1.8381494590000003,"elapsed_s_min":1.388817583,"elapsed_s_max":2.851651458,"mib_s":139.2705031392118,"cpu_s":1.05,"rss_mib":36.265625}]}];
+const units={elapsed_s:'s',cpu_s:'s CPU',rss_mib:'Mio'};
+const notes={elapsed_s:'Plus court = plus rapide. Démarrage, vérification, transfert, flush et fermeture inclus. Les réparations et téléchargements complets représentent des volumes réseau différents.',
+cpu_s:'Temps CPU utilisateur + système du processus client, tous threads cumulés. Seeder et pilote exclus.',
+rss_mib:'Pic de mémoire résidente du client. Les fichiers projetés et le cache système sont comptabilisés différemment ; cette mesure ne représente pas toute la RAM mobilisée.'};
+function draw(metric,button){
+document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+const max=Math.max(...data.flatMap(s=>s.clients.map(c=>c[metric])));
+document.getElementById('chart').innerHTML=data.map(s=>'<h4>'+s.scenario+'</h4>'+
+s.clients.map((c,i)=>'<div class="row"><span class="name">'+(i?'libtorrent':'Zig')+
+'</span><div class="track"><div class="bar" style="width:'+(100*c[metric]/max)+
+'%;background:var(--chart-'+(i+1)+')"></div></div><span class="value">'+
+c[metric].toLocaleString('fr-FR',{maximumFractionDigits:metric==='elapsed_s'?3:2})+' '+
+units[metric]+'</span></div>').join('')).join('');
+document.getElementById('description').textContent=notes[metric];
+}
+draw('elapsed_s',document.querySelector('button'));
+</script></body></html>

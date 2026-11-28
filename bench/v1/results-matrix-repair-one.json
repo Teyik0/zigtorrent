@@ -1,0 +1,255 @@
+{
+  "created_at": "2026-10-30T21:13:59.647Z",
+  "os": "darwin 25.3.0",
+  "cpu": "Apple M2",
+  "bun": "1.4.4",
+  "bytes_len": 268435456,
+  "piece_len": 262144,
+  "mode": "corrupt-one",
+  "seeder": "libtorrent",
+  "file_manifest": [
+    {
+      "path": "payload",
+      "length": 268435456,
+      "offset": 0
+    }
+  ],
+  "binary": "/tmp/zigtorrent-bench-release/bin/zigtorrent",
+  "binary_sha256": "869eef1bd6775bff9e9ba190c5f845784801251fb653a25854ce8d2cb29c81e0",
+  "reference": "/tmp/zigtorrent-bench-release/libtorrent-client-matrix",
+  "reference_sha256": "d1846f3e675e8269e7f21d62c3dbb3136fbc6853c5bdca365672cadbebcf3eac",
+  "library": "/opt/homebrew/opt/libtorrent-rasterbar/lib/libtorrent-rasterbar.2.1.dylib",
+  "library_sha256": "3b1d5647399f255ed9857a8f3265d27971ef7c53227cc6b340cb0359c2cb2a26",
+  "scenario": "single TCP peer on loopback, warm cache, verified output and fsync",
+  "rate_basis": "expected missing bytes divided by full process wall time",
+  "records": [
+    {
+      "engine": "zigtorrent",
+      "round": 0,
+      "warmup": true,
+      "elapsed_s": 0.525492209,
+      "mib_s": 0.4757444462892122,
+      "existing_bytes": 268435456,
+      "initial_sha256": "23033975e425c19a3ec5038badd88dac2f99247ff5b5a0befc915dd33d108086",
+      "corrupted_pieces": [
+        512
+      ],
+      "expected_missing_bytes": 262144,
+      "uploaded_bytes": 262144,
+      "user_s": 0.36,
+      "system_s": 0.05,
+      "rss_bytes": 2768896,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "engine": "libtorrent",
+      "round": 0,
+      "warmup": true,
+      "elapsed_s": 0.6113668329999996,
+      "mib_s": 0.40891979496702624,
+      "existing_bytes": 268435456,
+      "initial_sha256": "23033975e425c19a3ec5038badd88dac2f99247ff5b5a0befc915dd33d108086",
+      "corrupted_pieces": [
+        512
+      ],
+      "expected_missing_bytes": 262144,
+      "uploaded_bytes": 262144,
+      "user_s": 0.14,
+      "system_s": 0.06,
+      "rss_bytes": 16023552,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "engine": "libtorrent",
+      "round": 1,
+      "warmup": false,
+      "elapsed_s": 0.5354421670000001,
+      "mib_s": 0.4669038327719153,
+      "existing_bytes": 268435456,
+      "initial_sha256": "23033975e425c19a3ec5038badd88dac2f99247ff5b5a0befc915dd33d108086",
+      "corrupted_pieces": [
+        512
+      ],
+      "expected_missing_bytes": 262144,
+      "uploaded_bytes": 262144,
+      "user_s": 0.14,
+      "system_s": 0.04,
+      "rss_bytes": 16728064,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "engine": "zigtorrent",
+      "round": 1,
+      "warmup": false,
+      "elapsed_s": 0.413604292,
+      "mib_s": 0.6044424703407092,
+      "existing_bytes": 268435456,
+      "initial_sha256": "23033975e425c19a3ec5038badd88dac2f99247ff5b5a0befc915dd33d108086",
+      "corrupted_pieces": [
+        512
+      ],
+      "expected_missing_bytes": 262144,
+      "uploaded_bytes": 262144,
+      "user_s": 0.34,
+      "system_s": 0.03,
+      "rss_bytes": 2785280,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "engine": "zigtorrent",
+      "round": 2,
+      "warmup": false,
+      "elapsed_s": 0.3951912080000002,
+      "mib_s": 0.6326051666615009,
+      "existing_bytes": 268435456,
+      "initial_sha256": "23033975e425c19a3ec5038badd88dac2f99247ff5b5a0befc915dd33d108086",
+      "corrupted_pieces": [
+        512
+      ],
+      "expected_missing_bytes": 262144,
+      "uploaded_bytes": 262144,
+      "user_s": 0.34,
+      "system_s": 0.03,
+      "rss_bytes": 2785280,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "engine": "libtorrent",
+      "round": 2,
+      "warmup": false,
+      "elapsed_s": 0.5776689590000006,
+      "mib_s": 0.432773816396113,
+      "existing_bytes": 268435456,
+      "initial_sha256": "23033975e425c19a3ec5038badd88dac2f99247ff5b5a0befc915dd33d108086",
+      "corrupted_pieces": [
+        512
+      ],
+      "expected_missing_bytes": 262144,
+      "uploaded_bytes": 262144,
+      "user_s": 0.13,
+      "system_s": 0.03,
+      "rss_bytes": 16695296,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "engine": "libtorrent",
+      "round": 3,
+      "warmup": false,
+      "elapsed_s": 0.5407709159999995,
+      "mib_s": 0.462302968971061,
+      "existing_bytes": 268435456,
+      "initial_sha256": "23033975e425c19a3ec5038badd88dac2f99247ff5b5a0befc915dd33d108086",
+      "corrupted_pieces": [
+        512
+      ],
+      "expected_missing_bytes": 262144,
+      "uploaded_bytes": 262144,
+      "user_s": 0.14,
+      "system_s": 0.04,
+      "rss_bytes": 16515072,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "engine": "zigtorrent",
+      "round": 3,
+      "warmup": false,
+      "elapsed_s": 0.39277337499999887,
+      "mib_s": 0.6364993553852797,
+      "existing_bytes": 268435456,
+      "initial_sha256": "23033975e425c19a3ec5038badd88dac2f99247ff5b5a0befc915dd33d108086",
+      "corrupted_pieces": [
+        512
+      ],
+      "expected_missing_bytes": 262144,
+      "uploaded_bytes": 262144,
+      "user_s": 0.34,
+      "system_s": 0.03,
+      "rss_bytes": 2818048,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "engine": "zigtorrent",
+      "round": 4,
+      "warmup": false,
+      "elapsed_s": 0.3765362499999992,
+      "mib_s": 0.6639466983590572,
+      "existing_bytes": 268435456,
+      "initial_sha256": "23033975e425c19a3ec5038badd88dac2f99247ff5b5a0befc915dd33d108086",
+      "corrupted_pieces": [
+        512
+      ],
+      "expected_missing_bytes": 262144,
+      "uploaded_bytes": 262144,
+      "user_s": 0.33,
+      "system_s": 0.02,
+      "rss_bytes": 2768896,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "engine": "libtorrent",
+      "round": 4,
+      "warmup": false,
+      "elapsed_s": 0.5316412920000002,
+      "mib_s": 0.4702418788042519,
+      "existing_bytes": 268435456,
+      "initial_sha256": "23033975e425c19a3ec5038badd88dac2f99247ff5b5a0befc915dd33d108086",
+      "corrupted_pieces": [
+        512
+      ],
+      "expected_missing_bytes": 262144,
+      "uploaded_bytes": 262144,
+      "user_s": 0.13,
+      "system_s": 0.03,
+      "rss_bytes": 16646144,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "engine": "libtorrent",
+      "round": 5,
+      "warmup": false,
+      "elapsed_s": 0.5300850840000003,
+      "mib_s": 0.4716224009049835,
+      "existing_bytes": 268435456,
+      "initial_sha256": "23033975e425c19a3ec5038badd88dac2f99247ff5b5a0befc915dd33d108086",
+      "corrupted_pieces": [
+        512
+      ],
+      "expected_missing_bytes": 262144,
+      "uploaded_bytes": 262144,
+      "user_s": 0.13,
+      "system_s": 0.03,
+      "rss_bytes": 16629760,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "engine": "zigtorrent",
+      "round": 5,
+      "warmup": false,
+      "elapsed_s": 0.38851795799999855,
+      "mib_s": 0.6434708997415274,
+      "existing_bytes": 268435456,
+      "initial_sha256": "23033975e425c19a3ec5038badd88dac2f99247ff5b5a0befc915dd33d108086",
+      "corrupted_pieces": [
+        512
+      ],
+      "expected_missing_bytes": 262144,
+      "uploaded_bytes": 262144,
+      "user_s": 0.34,
+      "system_s": 0.03,
+      "rss_bytes": 2801664,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    }
+  ]
+}

@@ -1,0 +1,546 @@
+{
+  "created_at": "2026-10-30T21:14:57.746Z",
+  "os": "darwin 25.3.0",
+  "cpu": "Apple M2",
+  "bun": "1.4.4",
+  "bytes_len": 268435456,
+  "piece_len": 262144,
+  "mode": "multi64",
+  "seeder": "libtorrent",
+  "file_manifest": [
+    {
+      "path": "payload/part-00",
+      "length": 4194321,
+      "offset": 0
+    },
+    {
+      "path": "payload/part-01",
+      "length": 4194321,
+      "offset": 4194321
+    },
+    {
+      "path": "payload/part-02",
+      "length": 4194321,
+      "offset": 8388642
+    },
+    {
+      "path": "payload/part-03",
+      "length": 4194321,
+      "offset": 12582963
+    },
+    {
+      "path": "payload/part-04",
+      "length": 4194321,
+      "offset": 16777284
+    },
+    {
+      "path": "payload/part-05",
+      "length": 4194321,
+      "offset": 20971605
+    },
+    {
+      "path": "payload/part-06",
+      "length": 4194321,
+      "offset": 25165926
+    },
+    {
+      "path": "payload/part-07",
+      "length": 4194321,
+      "offset": 29360247
+    },
+    {
+      "path": "payload/part-08",
+      "length": 4194321,
+      "offset": 33554568
+    },
+    {
+      "path": "payload/part-09",
+      "length": 4194321,
+      "offset": 37748889
+    },
+    {
+      "path": "payload/part-10",
+      "length": 4194321,
+      "offset": 41943210
+    },
+    {
+      "path": "payload/part-11",
+      "length": 4194321,
+      "offset": 46137531
+    },
+    {
+      "path": "payload/part-12",
+      "length": 4194321,
+      "offset": 50331852
+    },
+    {
+      "path": "payload/part-13",
+      "length": 4194321,
+      "offset": 54526173
+    },
+    {
+      "path": "payload/part-14",
+      "length": 4194321,
+      "offset": 58720494
+    },
+    {
+      "path": "payload/part-15",
+      "length": 4194321,
+      "offset": 62914815
+    },
+    {
+      "path": "payload/part-16",
+      "length": 4194321,
+      "offset": 67109136
+    },
+    {
+      "path": "payload/part-17",
+      "length": 4194321,
+      "offset": 71303457
+    },
+    {
+      "path": "payload/part-18",
+      "length": 4194321,
+      "offset": 75497778
+    },
+    {
+      "path": "payload/part-19",
+      "length": 4194321,
+      "offset": 79692099
+    },
+    {
+      "path": "payload/part-20",
+      "length": 4194321,
+      "offset": 83886420
+    },
+    {
+      "path": "payload/part-21",
+      "length": 4194321,
+      "offset": 88080741
+    },
+    {
+      "path": "payload/part-22",
+      "length": 4194321,
+      "offset": 92275062
+    },
+    {
+      "path": "payload/part-23",
+      "length": 4194321,
+      "offset": 96469383
+    },
+    {
+      "path": "payload/part-24",
+      "length": 4194321,
+      "offset": 100663704
+    },
+    {
+      "path": "payload/part-25",
+      "length": 4194321,
+      "offset": 104858025
+    },
+    {
+      "path": "payload/part-26",
+      "length": 4194321,
+      "offset": 109052346
+    },
+    {
+      "path": "payload/part-27",
+      "length": 4194321,
+      "offset": 113246667
+    },
+    {
+      "path": "payload/part-28",
+      "length": 4194321,
+      "offset": 117440988
+    },
+    {
+      "path": "payload/part-29",
+      "length": 4194321,
+      "offset": 121635309
+    },
+    {
+      "path": "payload/part-30",
+      "length": 4194321,
+      "offset": 125829630
+    },
+    {
+      "path": "payload/part-31",
+      "length": 4194321,
+      "offset": 130023951
+    },
+    {
+      "path": "payload/part-32",
+      "length": 4194321,
+      "offset": 134218272
+    },
+    {
+      "path": "payload/part-33",
+      "length": 4194321,
+      "offset": 138412593
+    },
+    {
+      "path": "payload/part-34",
+      "length": 4194321,
+      "offset": 142606914
+    },
+    {
+      "path": "payload/part-35",
+      "length": 4194321,
+      "offset": 146801235
+    },
+    {
+      "path": "payload/part-36",
+      "length": 4194321,
+      "offset": 150995556
+    },
+    {
+      "path": "payload/part-37",
+      "length": 4194321,
+      "offset": 155189877
+    },
+    {
+      "path": "payload/part-38",
+      "length": 4194321,
+      "offset": 159384198
+    },
+    {
+      "path": "payload/part-39",
+      "length": 4194321,
+      "offset": 163578519
+    },
+    {
+      "path": "payload/part-40",
+      "length": 4194321,
+      "offset": 167772840
+    },
+    {
+      "path": "payload/part-41",
+      "length": 4194321,
+      "offset": 171967161
+    },
+    {
+      "path": "payload/part-42",
+      "length": 4194321,
+      "offset": 176161482
+    },
+    {
+      "path": "payload/part-43",
+      "length": 4194321,
+      "offset": 180355803
+    },
+    {
+      "path": "payload/part-44",
+      "length": 4194321,
+      "offset": 184550124
+    },
+    {
+      "path": "payload/part-45",
+      "length": 4194321,
+      "offset": 188744445
+    },
+    {
+      "path": "payload/part-46",
+      "length": 4194321,
+      "offset": 192938766
+    },
+    {
+      "path": "payload/part-47",
+      "length": 4194321,
+      "offset": 197133087
+    },
+    {
+      "path": "payload/part-48",
+      "length": 4194321,
+      "offset": 201327408
+    },
+    {
+      "path": "payload/part-49",
+      "length": 4194321,
+      "offset": 205521729
+    },
+    {
+      "path": "payload/part-50",
+      "length": 4194321,
+      "offset": 209716050
+    },
+    {
+      "path": "payload/part-51",
+      "length": 4194321,
+      "offset": 213910371
+    },
+    {
+      "path": "payload/part-52",
+      "length": 4194321,
+      "offset": 218104692
+    },
+    {
+      "path": "payload/part-53",
+      "length": 4194321,
+      "offset": 222299013
+    },
+    {
+      "path": "payload/part-54",
+      "length": 4194321,
+      "offset": 226493334
+    },
+    {
+      "path": "payload/part-55",
+      "length": 4194321,
+      "offset": 230687655
+    },
+    {
+      "path": "payload/part-56",
+      "length": 4194321,
+      "offset": 234881976
+    },
+    {
+      "path": "payload/part-57",
+      "length": 4194321,
+      "offset": 239076297
+    },
+    {
+      "path": "payload/part-58",
+      "length": 4194321,
+      "offset": 243270618
+    },
+    {
+      "path": "payload/part-59",
+      "length": 4194321,
+      "offset": 247464939
+    },
+    {
+      "path": "payload/part-60",
+      "length": 4194321,
+      "offset": 251659260
+    },
+    {
+      "path": "payload/part-61",
+      "length": 4194321,
+      "offset": 255853581
+    },
+    {
+      "path": "payload/part-62",
+      "length": 4194321,
+      "offset": 260047902
+    },
+    {
+      "path": "payload/part-63",
+      "length": 4193233,
+      "offset": 264242223
+    }
+  ],
+  "binary": "/tmp/zigtorrent-bench-release/bin/zigtorrent",
+  "binary_sha256": "869eef1bd6775bff9e9ba190c5f845784801251fb653a25854ce8d2cb29c81e0",
+  "reference": "/tmp/zigtorrent-bench-release/libtorrent-client-matrix",
+  "reference_sha256": "d1846f3e675e8269e7f21d62c3dbb3136fbc6853c5bdca365672cadbebcf3eac",
+  "library": "/opt/homebrew/opt/libtorrent-rasterbar/lib/libtorrent-rasterbar.2.1.dylib",
+  "library_sha256": "3b1d5647399f255ed9857a8f3265d27971ef7c53227cc6b340cb0359c2cb2a26",
+  "scenario": "single TCP peer on loopback, warm cache, verified output and fsync",
+  "rate_basis": "expected missing bytes divided by full process wall time",
+  "records": [
+    {
+      "engine": "zigtorrent",
+      "round": 0,
+      "warmup": true,
+      "elapsed_s": 1.111952083,
+      "mib_s": 230.22574795608347,
+      "existing_bytes": 0,
+      "expected_missing_bytes": 268435456,
+      "initial_sha256": null,
+      "corrupted_pieces": [],
+      "uploaded_bytes": 268435456,
+      "user_s": 0.37,
+      "system_s": 0.22,
+      "rss_bytes": 2736128,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "engine": "libtorrent",
+      "round": 0,
+      "warmup": true,
+      "elapsed_s": 3.4871809579999997,
+      "mib_s": 73.41173374232449,
+      "existing_bytes": 0,
+      "expected_missing_bytes": 268435456,
+      "initial_sha256": null,
+      "corrupted_pieces": [],
+      "uploaded_bytes": 268435456,
+      "user_s": 0.46,
+      "system_s": 0.66,
+      "rss_bytes": 141803520,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "engine": "libtorrent",
+      "round": 1,
+      "warmup": false,
+      "elapsed_s": 1.8381494590000003,
+      "mib_s": 139.2705031392118,
+      "existing_bytes": 0,
+      "expected_missing_bytes": 268435456,
+      "initial_sha256": null,
+      "corrupted_pieces": [],
+      "uploaded_bytes": 268435456,
+      "user_s": 0.36,
+      "system_s": 0.36,
+      "rss_bytes": 56049664,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "engine": "zigtorrent",
+      "round": 1,
+      "warmup": false,
+      "elapsed_s": 1.5361087079999998,
+      "mib_s": 166.65487192850418,
+      "existing_bytes": 0,
+      "expected_missing_bytes": 268435456,
+      "initial_sha256": null,
+      "corrupted_pieces": [],
+      "uploaded_bytes": 268435456,
+      "user_s": 0.37,
+      "system_s": 0.26,
+      "rss_bytes": 2818048,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "engine": "zigtorrent",
+      "round": 2,
+      "warmup": false,
+      "elapsed_s": 1.7509555,
+      "mib_s": 146.20588587202815,
+      "existing_bytes": 0,
+      "expected_missing_bytes": 268435456,
+      "initial_sha256": null,
+      "corrupted_pieces": [],
+      "uploaded_bytes": 268435456,
+      "user_s": 0.38,
+      "system_s": 0.26,
+      "rss_bytes": 2736128,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "engine": "libtorrent",
+      "round": 2,
+      "warmup": false,
+      "elapsed_s": 1.388817583,
+      "mib_s": 184.32946351889612,
+      "existing_bytes": 0,
+      "expected_missing_bytes": 268435456,
+      "initial_sha256": null,
+      "corrupted_pieces": [],
+      "uploaded_bytes": 268435456,
+      "user_s": 0.4,
+      "system_s": 0.49,
+      "rss_bytes": 38027264,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "engine": "libtorrent",
+      "round": 3,
+      "warmup": false,
+      "elapsed_s": 1.722918084000001,
+      "mib_s": 148.58512565243925,
+      "existing_bytes": 0,
+      "expected_missing_bytes": 268435456,
+      "initial_sha256": null,
+      "corrupted_pieces": [],
+      "uploaded_bytes": 268435456,
+      "user_s": 0.47,
+      "system_s": 0.63,
+      "rss_bytes": 132481024,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "engine": "zigtorrent",
+      "round": 3,
+      "warmup": false,
+      "elapsed_s": 1.346632375000001,
+      "mib_s": 190.1038507261492,
+      "existing_bytes": 0,
+      "expected_missing_bytes": 268435456,
+      "initial_sha256": null,
+      "corrupted_pieces": [],
+      "uploaded_bytes": 268435456,
+      "user_s": 0.37,
+      "system_s": 0.21,
+      "rss_bytes": 2736128,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "engine": "zigtorrent",
+      "round": 4,
+      "warmup": false,
+      "elapsed_s": 1.4110003340000004,
+      "mib_s": 181.43156584114595,
+      "existing_bytes": 0,
+      "expected_missing_bytes": 268435456,
+      "initial_sha256": null,
+      "corrupted_pieces": [],
+      "uploaded_bytes": 268435456,
+      "user_s": 0.39,
+      "system_s": 0.25,
+      "rss_bytes": 2736128,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    },
+    {
+      "engine": "libtorrent",
+      "round": 4,
+      "warmup": false,
+      "elapsed_s": 2.2346742080000004,
+      "mib_s": 114.55808595433521,
+      "existing_bytes": 0,
+      "expected_missing_bytes": 268435456,
+      "initial_sha256": null,
+      "corrupted_pieces": [],
+      "uploaded_bytes": 268435456,
+      "user_s": 0.49,
+      "system_s": 0.66,
+      "rss_bytes": 18399232,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "engine": "libtorrent",
+      "round": 5,
+      "warmup": false,
+      "elapsed_s": 2.851651458,
+      "mib_s": 89.7725419008763,
+      "existing_bytes": 0,
+      "expected_missing_bytes": 268435456,
+      "initial_sha256": null,
+      "corrupted_pieces": [],
+      "uploaded_bytes": 268435456,
+      "user_s": 0.46,
+      "system_s": 0.59,
+      "rss_bytes": 33210368,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": "2.1.2.0"
+    },
+    {
+      "engine": "zigtorrent",
+      "round": 5,
+      "warmup": false,
+      "elapsed_s": 1.935095583000002,
+      "mib_s": 132.2932067278662,
+      "existing_bytes": 0,
+      "expected_missing_bytes": 268435456,
+      "initial_sha256": null,
+      "corrupted_pieces": [],
+      "uploaded_bytes": 268435456,
+      "user_s": 0.38,
+      "system_s": 0.24,
+      "rss_bytes": 2736128,
+      "sha256": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+      "version": null
+    }
+  ]
+}

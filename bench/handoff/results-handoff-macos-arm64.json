@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "created_at": "2026-11-01T08:08:25.653Z",
+  "rounds": 5,
+  "binary": "/tmp/zigtorrent-bench-release/bin/zigtorrent",
+  "bytes_len": 268435456,
+  "expected_hash": "e74b733aab68cac88359c276fa9b22abd29f1cbe86597829185009b8035c1635",
+  "records": [
+    {
+      "round": 0,
+      "completed_s": 4.120433417,
+      "seeding_s": 4.123302125,
+      "handoff_ms": 2.868708000000275
+    },
+    {
+      "round": 1,
+      "completed_s": 3.6991644580000003,
+      "seeding_s": 3.699460666,
+      "handoff_ms": 0.2962079999995204
+    },
+    {
+      "round": 2,
+      "completed_s": 3.5314272920000005,
+      "seeding_s": 3.531706542,
+      "handoff_ms": 0.279249999999287
+    },
+    {
+      "round": 3,
+      "completed_s": 3.7204995409999992,
+      "seeding_s": 3.720751541,
+      "handoff_ms": 0.2520000000005851
+    },
+    {
+      "round": 4,
+      "completed_s": 4.330934458,
+      "seeding_s": 4.331224833,
+      "handoff_ms": 0.290375000000509
+    }
+  ],
+  "scenario": "magnet download with seed_after_download, seeded listener wait",
+  "metric": "start to complete-phase and start to first seeding-listener snapshot"
+}
