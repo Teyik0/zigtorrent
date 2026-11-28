@@ -2504,4 +2504,7 @@ export declare const error_codes: readonly [
     "RtcReofferTooSlow",
     "TransferEndedEarly",
     "JobCapacityExceeded",
+    "TestBufferTooSmall",
+    "TestPacingStall",
+    "TestRetransmissionMissing",
 ];

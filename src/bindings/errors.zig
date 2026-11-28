@@ -2506,6 +2506,9 @@ pub const Code = enum(u32) {
     RtcReofferTooSlow = 2502,
     TransferEndedEarly = 2503,
     JobCapacityExceeded = 2504,
+    TestBufferTooSmall = 2505,
+    TestPacingStall = 2506,
+    TestRetransmissionMissing = 2507,
 };
 
 pub fn from_name(name: []const u8) Code {

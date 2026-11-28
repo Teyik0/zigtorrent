@@ -2504,4 +2504,7 @@ export const error_codes = [
     "RtcReofferTooSlow",
     "TransferEndedEarly",
     "JobCapacityExceeded",
+    "TestBufferTooSmall",
+    "TestPacingStall",
+    "TestRetransmissionMissing",
 ] as const;
