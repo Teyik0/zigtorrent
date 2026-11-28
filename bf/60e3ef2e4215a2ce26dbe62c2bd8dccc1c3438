@@ -1,0 +1,269 @@
+bench/idle/fixture.ts
+  s_ecfa0ac8022887::t_bf063409679d08 1-76
+bench/idle/zigtorrent_session.ts
+  s_ecfa0ac8022887::t_9e319bff721ec9 1-122
+bench/handoff/results-handoff-macos-arm64.json
+  s_5f96d2c8ed364a::t_1dd2f129aa2455 1-42
+bench/handoff/run.ts
+  s_10c312a5342571::t_e336dc9f18ea2c 1-139
+bench/rarest/README.md
+  s_dc73c88c2e31e1::t_604e11d7ad5bc1 1-108
+bench/rarest/baseline/main.zig
+  s_dc73c88c2e31e1::t_66137a661100bf 1-134
+bench/rarest/baseline/scheduler.zig
+  s_dc73c88c2e31e1::t_48368b90b9bf5e 1-534
+bench/rarest/main.zig
+  s_dc73c88c2e31e1::t_916569aca50ae9 1-157
+bench/rarest/results-macos-aarch64.jsonl
+  s_dc73c88c2e31e1::t_ff4d8aedcd1090 1-6
+bench/rarest/results-macos-aarch64.meta.json
+  s_dc73c88c2e31e1::t_162d428eee9983 1-32
+bench/rarest/results-observed-macos-aarch64.jsonl
+  s_dc73c88c2e31e1::t_3672050e279c87 1-6
+bench/rarest/results-observed-macos-aarch64.meta.json
+  s_dc73c88c2e31e1::t_b89acc3e2a59fc 1-34
+bench/rarest/results-observed-macos-aarch64.svg
+  s_dc73c88c2e31e1::t_9117379119c0b8 1-68
+bench/sdk/cached.mjs
+  s_10c312a5342571::t_2514a4989eaf8c 1-175
+bench/sdk/run.mjs
+  s_10c312a5342571::t_d278dfb6ff7eae 1-337
+bench/suite/README.md
+  s_67186a039ba057::t_e98936fddfed0d 1-157
+bench/suite/cases.test.ts
+  s_10c312a5342571::t_e73d72aed208e6 1-30
+bench/suite/cases.ts
+  s_10c312a5342571::t_e08ee6d3ae1f05 1-157
+bench/suite/method.json
+  s_10c312a5342571::t_6770e19029fae8 1-25
+bench/suite/run.ts
+  s_10c312a5342571::t_cb8195228a6a9a 1-399
+bench/suite/summary.test.ts
+  s_10c312a5342571::t_1c18d5cc36fa46 1-15
+bench/suite/summary.ts
+  s_10c312a5342571::t_52209e7b7da61a 1-21
+bench/upstream/CMakeLists.txt
+  s_10c312a5342571::t_457ca257c61980 1-13
+bench/upstream/README.md
+  s_10c312a5342571::t_893967e10091ac 1-77
+bench/upstream/corpus.ts
+  s_10c312a5342571::t_9e781b28b2d013 1-98
+bench/upstream/corpus.zig
+  s_10c312a5342571::t_9b5b62d85903e3 1-49
+bench/upstream/run.ts
+  s_10c312a5342571::t_9cae74d655b94f 1-90
+bench/utp/README.md
+  s_10c312a5342571::t_b31b0cb834bd0b 1-187
+bench/utp/fuzz.py
+  s_05939466d0a8c3::t_9be28d2159c851 1-84
+bench/utp/order.test.ts
+  s_9c40821d8dd3fe::t_f35f63e6b7b354 1-42
+bench/utp/order.ts
+  s_9c40821d8dd3fe::t_a21a86ee0a002f 1-17
+bench/utp/relay.test.ts
+  s_67186a039ba057::t_cc9b79f757557d 1-210
+bench/utp/relay.ts
+  s_67186a039ba057::t_d6a7d7c0f47835 1-263
+bench/utp/results-utp-fresh-macos-arm64.json
+  s_5f96d2c8ed364a::t_9be0b888503dcd 1-289
+bench/utp/run.ts
+  s_67186a039ba057::t_699262bd4dfa62 1-584
+bench/utp/summarize_source.py
+  s_10c312a5342571::t_96b1791e4f833f 1-84
+bench/utp/usage.test.ts
+  s_10c312a5342571::t_0b0cea0acae0c2 1-42
+bench/utp/usage.ts
+  s_10c312a5342571::t_8fe900c40d6572 1-33
+bench/v1/README.md
+  s_10c312a5342571::t_9348430891310d 1-116
+bench/v1/analyze.test.ts
+  s_10c312a5342571::t_fcb068a8bd0ffa 1-34
+bench/v1/analyze.ts
+  s_10c312a5342571::t_e63a974cc8e869 1-53
+bench/v1/app-paths.md
+  s_10c312a5342571::t_b1eac7f2f51988 1-63
+bench/v1/engine_phases.zig
+  s_05939466d0a8c3::t_9012e5fd73eb1f 1-151
+bench/v1/hash.cc
+  s_9c40821d8dd3fe::t_74ff06d1a3ff38 1-43
+bench/v1/hash.zig
+  s_10c312a5342571::t_7b565144d3861a 1-38
+bench/v1/libtorrent.cc
+  s_10c312a5342571::t_26331cb22b81ae 1-191
+bench/v1/matrix-linkage.txt
+  s_10c312a5342571::t_7035b712460694 1-6
+bench/v1/matrix.md
+  s_10c312a5342571::t_e7763f629af28b 1-145
+bench/v1/measure.zig
+  s_10c312a5342571::t_9a3483f4ff774d 1-59
+bench/v1/native-linkage.txt
+  s_10c312a5342571::t_edf43032d26d90 1-6
+bench/v1/phases.hpp
+  s_10c312a5342571::t_9e0ad8022d0e3e 1-97
+bench/v1/phases.md
+  s_10c312a5342571::t_339522c3bc3d39 1-192
+bench/v1/phases.zig
+  s_10c312a5342571::t_7ef5d617b6fd80 1-107
+bench/v1/results-app-paths-macos-arm64.json
+  s_10c312a5342571::t_814796ab17f66b 1-111
+bench/v1/results-app-paths.html
+  s_10c312a5342571::t_36c7b177461d38 1
+bench/v1/results-matrix-control-zig-seeder.json
+  s_dc73c88c2e31e1::t_cf7199476cc8a3 1-231
+bench/v1/results-matrix-libtorrent-seeder.json
+  s_dc73c88c2e31e1::t_e84b9f129a7a82 1-231
+bench/v1/results-matrix-multi64.json
+  s_dc73c88c2e31e1::t_ce2b98bdaf68aa 1-546
+bench/v1/results-matrix-repair-many.json
+  s_dc73c88c2e31e1::t_581e61cdf92a03 1-435
+bench/v1/results-matrix-repair-one.json
+  s_dc73c88c2e31e1::t_e371b379e78b4e 1-255
+bench/v1/results-matrix.html
+  s_dc73c88c2e31e1::t_5d6b15950001ea 1-39
+bench/v1/results-native-1gib-256kib.json
+  s_dc73c88c2e31e1::t_c5a96f43f45a2b 1-161
+bench/v1/results-native-256mib-1mib.json
+  s_dc73c88c2e31e1::t_690c9d42f417ea 1-161
+bench/v1/results-native-macos-arm64.json
+  s_10c312a5342571::t_3f875bb2312b1e 1-161
+bench/v1/results-native-recheck-complete.json
+  s_10c312a5342571::t_a79f31aff2cb7e 1-187
+bench/v1/results-native-resume-half.json
+  s_10c312a5342571::t_e5e7a08f742fcf 1-187
+bench/v1/results-phases.html
+  s_dc73c88c2e31e1::t_2b33a1217d3d70 1-14
+bench/v1/results-recheck-phases.json
+  s_10c312a5342571::t_ef62ef5cdb9d93 1-1600
+bench/v1/results-recheck-profile.json
+  s_10c312a5342571::t_4fe964d750a043 1-17384
+bench/v1/results-scenarios.html
+  s_dc73c88c2e31e1::t_900c7e2856771a 1-39
+bench/v1/results-steady.json
+  s_10c312a5342571::t_b24d96ce215723 1-63768
+bench/v1/resume.md
+  s_10c312a5342571::t_ea0dfa11124ab8 1-63
+bench/v1/run.ts
+  s_10c312a5342571::t_4403300a05ffb4 1-371
+bench/v1/scenarios.md
+  s_10c312a5342571::t_5ba042b59ef4d5 1-72
+bench/v1/summary-matrix.json
+  s_10c312a5342571::t_38ed68892cf1e7 1-127
+bench/v1/summary-phases.json
+  s_10c312a5342571::t_573d8a7204ee2f 1-65
+bench/v1/summary-resume.json
+  s_10c312a5342571::t_b264dfecfef47c 1-48
+bench/v1/summary-scenarios.json
+  s_10c312a5342571::t_62ea87295e1a5f 1-46
+bench/v1/utp_phases.zig
+  s_67186a039ba057::t_6547bea8ae4c76 1-82
+bench/v2/README.md
+  s_dc73c88c2e31e1::t_928026e12aaf4e 1-65
+bench/v2/fixture.ts
+  s_dc73c88c2e31e1::t_c894baa6d3b9f3 1-162
+bench/v2/results-hybrid-fresh-lt-seeder.json
+  s_5f96d2c8ed364a::t_abcd5033ba361a 1-235
+bench/v2/results-hybrid-fresh-zig-seeder.json
+  s_5f96d2c8ed364a::t_3294b47c8a9ba6 1-235
+bench/v2/results-v2-fresh-lt-seeder.json
+  s_5f96d2c8ed364a::t_662fc85ec20b63 1-235
+bench/v2/results-v2-fresh-zig-seeder.json
+  s_5f96d2c8ed364a::t_6203630c068697 1-235
+bench/v2/results-v2-half-zig-seeder.json
+  s_5f96d2c8ed364a::t_fd6b136f3c039b 1-235
+bench/v2/run.ts
+  s_10c312a5342571::t_8a080a962c9ad1 1-310
+tools/capture_validation.py
+  s_67186a039ba057::t_2ff57393a744eb 1-175
+tools/proxy_gate.py
+  s_96d41f93dcfb7d::t_61ae5246a57c6a 1-155
+tools/test_capture_validation.py
+  s_67186a039ba057::t_b29c1ed1a78685 1-183
+tools/test_reachability.py
+  s_05939466d0a8c3::t_5068407977e027 1-45
+bench/bencode/bench.zig
+  s_05939466d0a8c3::t_e2d1c08e35befa 1-200
+bench/bencode/debug_parse.zig
+  s_05939466d0a8c3::t_b1f5c1db71a463 1-24
+bench/handoff/README.md
+  s_05939466d0a8c3::t_6ce029062cbc83 1-34
+bench/io_runtime/main.zig
+  s_05939466d0a8c3::t_383f419e0556d0 1-326
+bench/suite/snapshot.py
+  s_05939466d0a8c3::t_69276dc7581f53 1-49
+bench/v1/results-native.html
+  s_05939466d0a8c3::t_068fb22082c0f0 1
+bench/v1/results-resume.html
+  s_05939466d0a8c3::t_19983f70ca95a0 1-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bf60e3ef2e4215a2ce26dbe62c2bd8dccc1c3438",
+  "prompts": {},
+  "sessions": {
+    "s_05939466d0a8c3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d305fcd8-382b-468d-a110-93b64d6f3b8c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_10c312a5342571": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a18e06-dbb6-7a00-b753-ef9b0f94e448",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_5f96d2c8ed364a": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e6e0d9c39ffe42ur6752EG7gGk",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_67186a039ba057": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a333-ef7f-7e62-8d2d-9a0dbc0b9e2a",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_96d41f93dcfb7d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1b183-c20f-7d23-bde4-81feaa700f7c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_9c40821d8dd3fe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a350-ea9d-7c32-97c1-1613f876fb52",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_dc73c88c2e31e1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a18c3c-f9b4-7912-be13-71319c71847f",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
