@@ -434,10 +434,19 @@ pub const Stream = struct {
                 if (err == error.MessageOversize and
                     try self.connection.reject_path_probe(try self.time())) continue;
                 if (err == error.PathMtuRestoreFailed) self.deinit();
+                if (try self.multiplexed_send_dropped(err, finish_us)) {
+                    try self.connection.sent(try self.time());
+                    return;
+                }
                 return err;
             };
             try self.connection.sent(try self.time());
         }
+    }
+
+    fn multiplexed_send_dropped(self: *Stream, err: anyerror, finish_us: u64) !bool {
+        if (err != error.Timeout or self.multiplexed == null) return false;
+        return try now_us(self.io) < self.bounded_finish(finish_us);
     }
 
     fn send_output(self: *Stream, bytes: []const u8, finish_us: u64) !void {
@@ -1355,6 +1364,43 @@ const PersistentTest = struct {
         return error.TestFinMissing;
     }
 };
+
+test "uTP stream: a stalled shared socket drops one datagram instead of failing the write" {
+    var fixture = try PersistentTest.init(3000);
+    defer fixture.deinit();
+    const io = fixture.runtime.io();
+    fixture.multiplexer.mutex.lockUncancelable(io);
+    fixture.multiplexer.transmitting = true;
+    fixture.multiplexer.mutex.unlock(io);
+    const started_us = try now_us(io);
+    try fixture.stream.write_all_until("stalled", started_us + 2000000);
+    try std.testing.expect(try now_us(io) - started_us >= mux.send_timeout_us_max);
+    try std.testing.expectEqual(@as(u32, 1), fixture.stream.connection.send_count);
+    try std.testing.expectEqual(@as(u32, 7), fixture.stream.connection.in_flight_bytes);
+    fixture.multiplexer.mutex.lockUncancelable(io);
+    fixture.multiplexer.transmitting = false;
+    fixture.multiplexer.idle.broadcast(io);
+    fixture.multiplexer.mutex.unlock(io);
+    var bytes: [1501]u8 = undefined;
+    const finish_us = try now_us(io) + 2500000;
+    for (0..64) |_| {
+        const operation_us = @min(finish_us, try now_us(io) + 100000);
+        _ = fixture.stream.read_some(bytes[0..1], operation_us) catch |err| switch (err) {
+            error.Timeout => {},
+            else => return err,
+        };
+        const received = fixture.peer.receiveTimeout(io, &bytes, deadline(operation_us)) catch |err|
+            switch (err) {
+                error.Timeout => continue,
+                else => return err,
+            };
+        const incoming = try packet.decode(received.data);
+        if (incoming.kind != .data) continue;
+        try std.testing.expectEqualSlices(u8, "stalled", incoming.payload);
+        return;
+    }
+    return error.TestRetransmissionMissing;
+}
 
 test "uTP stream: persistent accepted stream renews bounded default reads and finishes" {
     var fixture = try PersistentTest.init(50);
