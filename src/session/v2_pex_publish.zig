@@ -137,6 +137,14 @@ pub const Destination = struct { registry: *Registry, index: u8, remote_id: u8 }
 pub const Publisher = struct {
     state: publish.State = .{},
 
+    pub fn due_ms(self: *const Publisher, io: Io, remote_id: u8, recheck_ms: u32) ?u64 {
+        if (remote_id == 0) return null;
+        const now_ms: u64 = @intCast(@max(Io.Clock.awake.now(io).toMilliseconds(), 0));
+        const sent_ms: u64 = @intCast(@max(self.state.last_sent_ms orelse 0, 0));
+        const next_ms = if (self.state.last_sent_ms == null) 0 else sent_ms +| publish.interval_ms;
+        return @max(next_ms, now_ms +| recheck_ms);
+    }
+
     pub fn send(
         self: *Publisher,
         io: Io,

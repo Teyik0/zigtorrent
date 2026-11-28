@@ -485,6 +485,15 @@ pub const Shared = struct {
         piece_length_bytes: u32 = 0,
     };
 
+    pub fn next_round_ms(self: *Shared, io: Io) u64 {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        const choker = &self.choker;
+        const unchoke_ms = choker.next_unchoke_ms orelse choker.clock_ms;
+        const optimistic_ms = choker.next_optimistic_ms orelse choker.clock_ms;
+        return @min(unchoke_ms, optimistic_ms);
+    }
+
     pub fn decide(self: *Shared, io: Io, observation: Observation) !bool {
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);

@@ -6,6 +6,7 @@ const live_module = @import("stream.zig");
 const hash_wire = @import("../peer/hash.zig");
 
 pub const poll_ms = 25;
+pub const signal_wait_ms_max = 250;
 pub const haves_per_turn_max = 64;
 pub const Options = struct { deadline: ?Io.Clock.Timestamp = null, timeout_ms: u32 };
 
@@ -17,6 +18,8 @@ pub const Receiver = struct {
     target_bytes: usize = 4,
     ready: bool = false,
     last_receive_ns: i96,
+    wake_ns: ?i96 = null,
+    scheduled: bool = false,
 
     pub fn init(io: Io, layout: wire.Layout, buffer: []u8, options: Options) !Receiver {
         try layout.validate();
@@ -39,7 +42,10 @@ pub const Receiver = struct {
         const operation_finish_ns = try self.finish_ns(channel);
         if (current_ns < self.last_receive_ns) return error.ClockWentBackwards;
         if (current_ns >= operation_finish_ns) return error.Timeout;
-        const poll_finish_ns = @min(operation_finish_ns, current_ns +| poll_ms * 1000000);
+        const poll_ns = current_ns +| poll_ms * std.time.ns_per_ms;
+        const wake_ns = if (self.scheduled) self.wake_ns orelse operation_finish_ns else poll_ns;
+        self.scheduled = false;
+        const poll_finish_ns = @min(operation_finish_ns, @max(wake_ns, current_ns +| 1));
         const timeout: Io.Timeout = .{ .deadline = .{
             .clock = .awake,
             .raw = .fromNanoseconds(poll_finish_ns),
@@ -75,6 +81,11 @@ pub const Receiver = struct {
         return (try wire.decode_with_options(frame, self.layout, .{
             .fast_enabled = channel.fast_enabled,
         })).message;
+    }
+
+    pub fn schedule(self: *Receiver, wake_ns: ?i96) void {
+        self.wake_ns = wake_ns;
+        self.scheduled = true;
     }
 
     pub fn release(self: *Receiver) void {
@@ -132,9 +143,32 @@ pub const Receiver = struct {
     }
 };
 
+pub const Wake = struct {
+    busy: bool,
+    deadlines_ms: [2]?u64 = @splat(null),
+    signaled: bool = false,
+};
+
+pub fn schedule(receiver: *?Receiver, io: Io, wake: Wake) void {
+    const active = if (receiver.*) |*value| value else return;
+    const current_ns = Io.Clock.awake.now(io).nanoseconds;
+    if (wake.busy) return active.schedule(current_ns +| poll_ms * std.time.ns_per_ms);
+    var wake_ns: ?i96 = if (wake.signaled)
+        current_ns +| signal_wait_ms_max * std.time.ns_per_ms
+    else
+        null;
+    for (wake.deadlines_ms) |deadline| {
+        const deadline_ms = deadline orelse continue;
+        const deadline_ns = @as(i96, deadline_ms) * std.time.ns_per_ms;
+        wake_ns = if (wake_ns) |value| @min(value, deadline_ns) else deadline_ns;
+    }
+    active.schedule(wake_ns);
+}
+
 pub const Announcement = struct {
     cursor: usize = 0,
     next_scan_ns: i96 = 0,
+    sent_last: usize = 0,
 
     pub fn publish(
         self: *Announcement,
@@ -152,6 +186,7 @@ pub const Announcement = struct {
         if (current_ns < self.next_scan_ns) return;
         self.next_scan_ns = current_ns +| poll_ms * 1000000;
         var sent: usize = 0;
+        defer self.sent_last = sent;
         for (0..length) |_| {
             const index = self.cursor % length;
             const current = live.verified[index].load(.acquire);

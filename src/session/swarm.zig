@@ -100,6 +100,7 @@ pub const staged_slots_max = 2;
 pub const arena_bytes = 8 * 1024 * 1024;
 pub const peers_max = 128;
 const poll_ms = 25;
+const signal_wait_ms_max = 250;
 pub const haves_per_turn_max = 8;
 pub const local_pex_id = 2;
 pub const local_dont_have_id = 3;
@@ -3203,6 +3204,7 @@ fn compatible_candidate(transport: tcp.Transport, record: candidates.Record) boo
 }
 
 const Worker = struct {
+    poll_wait_ms: u32 = poll_ms,
     uploads: upload_rates.Queue = .{},
     rate_gate: transfer_rates.Gate = .{},
     shared: *Shared,
@@ -4252,6 +4254,13 @@ const Worker = struct {
         self.channel.set_timeout(deadline(self.pending_finish_ms()));
     }
 
+    fn pace_idle(self: *Worker) void {
+        const quiet = free_pending(self.peer.pending) == self.peer.pending.len and
+            self.uploads.count == 0 and !self.uploads.gate.waiting and
+            (self.peer.remote_choking or !self.peer.local_interested);
+        self.poll_wait_ms = if (quiet) signal_wait_ms_max else poll_ms;
+    }
+
     fn receive(self: *Worker) !?wire.Message {
         if (self.receiver.ready) self.receiver.release();
         while (true) {
@@ -4267,14 +4276,18 @@ const Worker = struct {
                 const current_ms = now_ms(self.shared.io);
                 const active_finish = self.pending_finish_ms();
                 if (current_ms >= active_finish) return error.Timeout;
-                const finish_ms = @min(active_finish, current_ms + poll_ms);
+                const finish_ms = @min(active_finish, current_ms + self.poll_wait_ms);
                 self.input_length = self.channel.read_some(
                     &self.workspace.incoming,
                     deadline(finish_ms),
                 ) catch |err| {
-                    if (err == error.Timeout) return null;
+                    if (err == error.Timeout) {
+                        self.pace_idle();
+                        return null;
+                    }
                     return peer_failure.read_error(err, self.receiver.buffered_bytes != 0);
                 };
+                self.poll_wait_ms = poll_ms;
                 self.input_offset = 0;
                 if (self.input_length == 0) {
                     return if (self.receiver.buffered_bytes != 0)

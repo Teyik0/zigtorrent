@@ -1432,6 +1432,14 @@ fn serve_requests(
             source.dynamic_live.?,
             source.workspace.advertised[0..channel.layout.bitfield_bytes_len()],
         );
+        seed_receive.schedule(&receiver, source.io, seed.connection_wake(.{
+            .source = source,
+            .peer = peer,
+            .service = service,
+            .publisher = &publisher,
+            .uploads = &uploads,
+            .announced_last = announced.sent_last,
+        }));
         const active_receiver = if (receiver) |*active| active else null;
         const frame = receive_frame(channel, source, active_receiver) catch |err| {
             if (err == error.EndOfStream) return;

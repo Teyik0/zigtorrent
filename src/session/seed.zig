@@ -1555,6 +1555,14 @@ fn serve_requests(
             source.dynamic_live.?,
             source.workspace.advertised[0..channel.layout.bitfield_bytes_len()],
         );
+        seed_receive.schedule(&receiver, source.io, connection_wake(.{
+            .source = source,
+            .peer = peer,
+            .service = service,
+            .publisher = &publisher,
+            .uploads = &uploads,
+            .announced_last = announcement.sent_last,
+        }));
         const message = (poll_message(&receiver, source.io, channel) catch |err| {
             if (err == error.EndOfStream) return;
             return err;
@@ -1577,6 +1585,27 @@ fn serve_requests(
             } else try send_request(channel, source, event.upload_request, &cache);
         }
     }
+}
+
+pub const pex_recheck_ms = 10_000;
+
+pub fn connection_wake(context: anytype) seed_receive.Wake {
+    const source = context.source;
+    const live_pending = if (source.dynamic_live) |live| !live.verified_complete() else false;
+    const busy = context.uploads.count != 0 or context.uploads.gate.waiting or
+        context.announced_last != 0 or source.super_seed != null or live_pending;
+    const pex_enabled = context.peer.extensions_enabled and !source.torrent.private_torrent and
+        context.service.pex_id != 0 and source.publication != null;
+    const choker_ms: ?u64 = if (source.choker) |choker| choker.next_round_ms(source.io) else null;
+    const pex_ms: ?u64 = if (pex_enabled)
+        context.publisher.due_ms(source.io, context.service.remote.pex_id, pex_recheck_ms)
+    else
+        null;
+    return .{
+        .busy = busy,
+        .signaled = source.relay != null or source.super_seed_mode != null,
+        .deadlines_ms = .{ choker_ms, pex_ms },
+    };
 }
 
 pub fn adopt_uploads(uploads: *upload_rates.Queue, carried: ?*const upload_rates.Queue) void {
