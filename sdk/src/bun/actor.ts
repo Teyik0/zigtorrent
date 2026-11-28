@@ -1,4 +1,4 @@
-import { CString, dlopen, toArrayBuffer } from "bun:ffi";
+import { CString, dlopen, JSCallback, toArrayBuffer } from "bun:ffi";
 import { validate_bytes } from "../codec";
 import type { EngineCommand } from "../engine_codec";
 import { engine_request_bytes_max } from "../engine_codec";
@@ -9,6 +9,8 @@ import { capture_async, native_error } from "../result";
 import type { EngineCapacity } from "../types";
 
 const requests_max = 8;
+const notified_poll_ms = 1000;
+const inline_operations: ReadonlySet<number> = new Set([2, 85, 86, 87, 88, 117]);
 type Pending = {
     prepare(bytes: Uint8Array): () => void;
     reject(cause: unknown): void;
@@ -20,6 +22,7 @@ function load(path: string) {
         zt_async_abort: { args: ["u32"], returns: "u32" },
         zt_async_error_len: { args: ["u32", "u32"], returns: "u32" },
         zt_async_error_ptr: { args: ["u32", "u32"], returns: "ptr" },
+        zt_async_notify: { args: ["u32", "ptr"], returns: "u32" },
         zt_async_open: { args: [], returns: "u32" },
         zt_async_poll: { args: ["u32"], returns: "u32" },
         zt_async_release: { args: ["u32", "u32"], returns: "u32" },
@@ -28,6 +31,11 @@ function load(path: string) {
         zt_async_status: { args: ["u32", "u32"], returns: "u32" },
         zt_async_submit: { args: ["u32", "u32", "buffer", "buffer_length"], returns: "u32" },
         zt_async_token: { args: [], returns: "u32" },
+        zt_engine_begin: { args: ["buffer", "buffer_length"], returns: "u32" },
+        zt_engine_release: { args: ["u32"], returns: "u32" },
+        zt_engine_result_len: { args: ["u32"], returns: "u32" },
+        zt_engine_result_ptr: { args: ["u32"], returns: "ptr" },
+        zt_engine_status: { args: ["u32"], returns: "u32" },
     });
 }
 
@@ -41,6 +49,7 @@ class Actor {
     readonly waiting: Waiter[] = [];
     next_id = 1;
     timer: ReturnType<typeof setTimeout> | undefined;
+    notifier: JSCallback | undefined;
     closed: boolean;
     cleanup:
         | {
@@ -68,7 +77,32 @@ class Actor {
             throw native_error(status, "");
         }
         this.token = this.library.symbols.zt_async_token();
+        this.notifier = this.register_notifier();
         process.once("exit", this.exit);
+    }
+
+    register_notifier(): JSCallback | undefined {
+        const callback = new JSCallback(() => this.notified(), {
+            args: [],
+            returns: "void",
+            threadsafe: true,
+        });
+        if (this.library.symbols.zt_async_notify(this.token, callback.ptr) !== 0) {
+            callback.close();
+            return undefined;
+        }
+        return callback;
+    }
+
+    notified(): void {
+        if (this.closed || this.cleanup !== undefined) {
+            return;
+        }
+        if (this.timer !== undefined) {
+            clearTimeout(this.timer);
+            this.timer = undefined;
+        }
+        this.poll();
     }
 
     dispose(): void {
@@ -82,6 +116,8 @@ class Actor {
         }
         process.removeListener("exit", this.exit);
         this.library.close();
+        this.notifier?.close();
+        this.notifier = undefined;
     }
 
     abort(): Promise<void> {
@@ -137,10 +173,14 @@ class Actor {
             this.timer === undefined &&
             (this.pending.size > 0 || this.cleanup !== undefined)
         ) {
-            this.timer = setTimeout(() => {
-                this.timer = undefined;
-                this.poll();
-            }, 1);
+            const notified = this.notifier !== undefined && this.cleanup === undefined;
+            this.timer = setTimeout(
+                () => {
+                    this.timer = undefined;
+                    this.poll();
+                },
+                notified ? notified_poll_ms : 1
+            );
         }
     }
 
@@ -224,6 +264,42 @@ class Actor {
         return this.enqueue(source, decode, false);
     }
 
+    inline_result<T>(source: Uint8Array, decode: (bytes: Uint8Array) => T): Promise<T> | undefined {
+        const operation =
+            source.byteLength >= 8
+                ? new DataView(source.buffer, source.byteOffset, source.byteLength).getUint32(
+                      4,
+                      true
+                  )
+                : 0;
+        if (!inline_operations.has(operation) || this.pending.size > 0 || this.waiting.length > 0) {
+            return undefined;
+        }
+        const ffi = this.library.symbols;
+        const lease = ffi.zt_engine_begin(source, source);
+        if (lease === 0) {
+            return undefined;
+        }
+        let bytes: Uint8Array | undefined;
+        try {
+            const pointer = ffi.zt_engine_result_ptr(lease);
+            const length = ffi.zt_engine_result_len(lease);
+            if (ffi.zt_engine_status(lease) === 0 && pointer !== null && length !== 0) {
+                bytes = new Uint8Array(toArrayBuffer(pointer, 0, length)).slice();
+            }
+        } finally {
+            ffi.zt_engine_release(lease);
+        }
+        if (bytes === undefined) {
+            return undefined;
+        }
+        try {
+            return Promise.resolve(decode(bytes));
+        } catch (cause) {
+            return Promise.reject(cause);
+        }
+    }
+
     enqueue<T>(source: Uint8Array, decode: (bytes: Uint8Array) => T, resumed: boolean): Promise<T> {
         if (this.fault !== undefined) {
             return Promise.reject(this.fault);
@@ -238,6 +314,10 @@ class Actor {
                 6;
         if (closes && this.pending.size >= requests_max) {
             return Promise.reject(new Error("QueueFull"));
+        }
+        const inline = this.inline_result(source, decode);
+        if (inline !== undefined) {
+            return inline;
         }
         const queued = !(closes || resumed) && this.waiting.length > 0;
         if (!closes && (queued || this.pending.size >= requests_max - 1)) {

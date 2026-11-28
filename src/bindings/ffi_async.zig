@@ -22,8 +22,11 @@ const Slot = struct {
     output: [engine.output_bytes_max]u8 = undefined,
 };
 
+const Notify = *const fn () callconv(.c) void;
+
 const Bridge = struct {
     owner: std.atomic.Value(u32) = .init(0),
+    notify: std.atomic.Value(usize) = .init(0),
     gate: std.atomic.Value(bool) = .init(false),
     stopping: std.atomic.Value(bool) = .init(false),
     stopped: std.atomic.Value(bool) = .init(false),
@@ -63,8 +66,16 @@ const Bridge = struct {
             const closes = slot.closes;
             slot.phase.store(.complete, .release);
             head += 1;
+            self.announce();
             if (closes) return;
         }
+    }
+
+    fn announce(self: *Bridge) void {
+        const address = self.notify.load(.acquire);
+        if (address == 0) return;
+        const callback: Notify = @ptrFromInt(address);
+        callback();
     }
 
     fn valid(self: *const Bridge, token: u32) bool {
@@ -99,6 +110,7 @@ const Bridge = struct {
         if (self.future) |*future| future.await(self.io());
         self.future = null;
         self.threaded.deinit();
+        self.notify.store(0, .release);
         self.owner.store(0, .release);
     }
 };
@@ -118,6 +130,7 @@ fn open() !void {
     bridge.generation += 1;
     in_place.assign_defaults(@TypeOf(bridge.pool), &bridge.pool);
     bridge.tail = 0;
+    bridge.notify.store(0, .release);
     bridge.received.store(0, .release);
     bridge.closing = false;
     bridge.owned_session = 0;
@@ -212,6 +225,12 @@ pub export fn zt_async_submit(
         return code(error.EngineBusy);
     defer bridge.gate.store(false, .release);
     submit(token, id, source, length) catch |err| return code(err);
+    return 0;
+}
+
+pub export fn zt_async_notify(token: u32, callback: usize) callconv(.c) u32 {
+    if (!bridge.valid(token)) return code(error.EngineClosed);
+    bridge.notify.store(callback, .release);
     return 0;
 }
 
@@ -348,6 +367,42 @@ test "FFI actor: stale generations cannot abort or submit into a replacement bri
     try std.testing.expectEqual(@as(u32, 0), zt_async_submit(current, 1, &source, source.len));
     try await_result(current, 1);
     try std.testing.expectEqual(@as(u32, 0), zt_async_release(current, 1));
+}
+
+var notified_count: std.atomic.Value(u32) = .init(0);
+
+fn count_notification() callconv(.c) void {
+    _ = notified_count.fetchAdd(1, .release);
+}
+
+fn await_notified(expected: u32) !void {
+    for (0..1000) |_| {
+        if (notified_count.load(.acquire) == expected) return;
+        try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.Timeout;
+}
+
+test "FFI actor: completion notifies the registered callback instead of requiring polls" {
+    try std.testing.expectEqual(@as(u32, 0), zt_async_open());
+    const token = zt_async_token();
+    defer abort_bridge(token) catch {};
+    try std.testing.expectEqual(code(error.EngineClosed), zt_async_notify(token +% 1, 0));
+    notified_count.store(0, .release);
+    try std.testing.expectEqual(
+        @as(u32, 0),
+        zt_async_notify(token, @intFromPtr(&count_notification)),
+    );
+    var source: [40]u8 = @splat(0);
+    try std.testing.expectEqual(@as(u32, 0), zt_async_submit(token, 1, &source, source.len));
+    try await_result(token, 1);
+    try await_notified(1);
+    try std.testing.expectEqual(@as(u32, 0), zt_async_release(token, 1));
+    try std.testing.expectEqual(@as(u32, 0), zt_async_notify(token, 0));
+    try std.testing.expectEqual(@as(u32, 0), zt_async_submit(token, 2, &source, source.len));
+    try await_result(token, 2);
+    try std.testing.expectEqual(@as(u32, 1), notified_count.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 0), zt_async_release(token, 2));
 }
 
 fn engine_request(operation: u32, session: u32) [40]u8 {
