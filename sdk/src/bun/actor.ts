@@ -1,0 +1,298 @@
+import { CString, dlopen, toArrayBuffer } from "bun:ffi";
+import { validate_bytes } from "../codec";
+import type { EngineCommand } from "../engine_codec";
+import { engine_request_bytes_max } from "../engine_codec";
+import { resolve_native_library } from "../native_path";
+import { create_native_engine_with, type NativeEngine } from "../native_trust";
+import type { Result } from "../result";
+import { capture_async, native_error } from "../result";
+import type { EngineCapacity } from "../types";
+
+const requests_max = 8;
+type Pending = {
+    prepare(bytes: Uint8Array): () => void;
+    reject(cause: unknown): void;
+    closes: boolean;
+};
+
+function load(path: string) {
+    return dlopen(path, {
+        zt_async_abort: { args: ["u32"], returns: "u32" },
+        zt_async_error_len: { args: ["u32", "u32"], returns: "u32" },
+        zt_async_error_ptr: { args: ["u32", "u32"], returns: "ptr" },
+        zt_async_open: { args: [], returns: "u32" },
+        zt_async_poll: { args: ["u32"], returns: "u32" },
+        zt_async_release: { args: ["u32", "u32"], returns: "u32" },
+        zt_async_result_len: { args: ["u32", "u32"], returns: "u32" },
+        zt_async_result_ptr: { args: ["u32", "u32"], returns: "ptr" },
+        zt_async_status: { args: ["u32", "u32"], returns: "u32" },
+        zt_async_submit: { args: ["u32", "u32", "buffer", "buffer_length"], returns: "u32" },
+        zt_async_token: { args: [], returns: "u32" },
+    });
+}
+
+type Library = ReturnType<typeof load>;
+type Waiter = { resume(): void; reject(cause: unknown): void };
+
+class Actor {
+    readonly library: Library;
+    readonly token: number;
+    readonly pending = new Map<number, Pending>();
+    readonly waiting: Waiter[] = [];
+    next_id = 1;
+    timer: ReturnType<typeof setTimeout> | undefined;
+    closed: boolean;
+    cleanup:
+        | {
+              id: number | null;
+              closes: boolean;
+              settle?: () => void;
+              reject?: (cause: unknown) => void;
+          }
+        | undefined;
+    fault: unknown;
+    readonly exit = async () => {
+        try {
+            await this.abort();
+        } catch (cause) {
+            this.fault = cause;
+        }
+    };
+
+    constructor(path: string) {
+        this.closed = false;
+        this.library = load(path);
+        const status = this.library.symbols.zt_async_open();
+        if (status !== 0) {
+            this.library.close();
+            throw native_error(status, "");
+        }
+        this.token = this.library.symbols.zt_async_token();
+        process.once("exit", this.exit);
+    }
+
+    dispose(): void {
+        if (this.closed) {
+            return;
+        }
+        this.closed = true;
+        if (this.timer !== undefined) {
+            clearTimeout(this.timer);
+            this.timer = undefined;
+        }
+        process.removeListener("exit", this.exit);
+        this.library.close();
+    }
+
+    abort(): Promise<void> {
+        if (this.closed) {
+            return Promise.resolve();
+        }
+        const status = this.library.symbols.zt_async_abort(this.token);
+        for (const pending of this.pending.values()) {
+            pending.reject(new Error("EngineClosed"));
+        }
+        this.pending.clear();
+        this.reject_waiting(new Error("EngineClosed"));
+        if (status !== 0 && native_error(status, "").code === "EngineBusy") {
+            return new Promise((resolve) => {
+                this.cleanup = { closes: true, id: null, settle: resolve };
+                this.schedule();
+            });
+        }
+        if (status !== 0) {
+            this.fail(native_error(status, ""));
+            return Promise.resolve();
+        }
+        this.dispose();
+        return Promise.resolve();
+    }
+
+    fail(cause: unknown): void {
+        this.fault = cause;
+        this.cleanup?.reject?.(cause);
+        this.cleanup = undefined;
+        for (const pending of this.pending.values()) {
+            pending.reject(cause);
+        }
+        this.pending.clear();
+        this.reject_waiting(cause);
+    }
+
+    reject_waiting(cause: unknown): void {
+        for (const waiter of this.waiting.splice(0)) {
+            waiter.reject(cause);
+        }
+    }
+
+    wake(): void {
+        if (this.pending.size < requests_max - 1) {
+            this.waiting.shift()?.resume();
+        }
+    }
+
+    schedule(): void {
+        if (
+            this.fault === undefined &&
+            this.timer === undefined &&
+            (this.pending.size > 0 || this.cleanup !== undefined)
+        ) {
+            this.timer = setTimeout(() => {
+                this.timer = undefined;
+                this.poll();
+            }, 1);
+        }
+    }
+
+    poll(): void {
+        if (this.library.symbols.zt_async_token() !== this.token) {
+            this.fail(new Error("EngineClosed"));
+            return;
+        }
+        if (this.cleanup !== undefined) {
+            const { cleanup } = this;
+            const status =
+                cleanup.id === null
+                    ? this.library.symbols.zt_async_abort(this.token)
+                    : this.library.symbols.zt_async_release(this.token, cleanup.id);
+            if (status === 0) {
+                this.cleanup = undefined;
+                if (cleanup.closes) {
+                    this.dispose();
+                }
+                cleanup.settle?.();
+            } else if (native_error(status, "").code !== "EngineBusy") {
+                this.fail(native_error(status, ""));
+            }
+            this.schedule();
+            return;
+        }
+        for (let index = 0; index < requests_max && !this.closed; index += 1) {
+            const id = this.library.symbols.zt_async_poll(this.token);
+            if (id === 0) {
+                break;
+            }
+            const pending = this.pending.get(id);
+            if (!pending) {
+                this.abort();
+                return;
+            }
+            this.pending.delete(id);
+            this.complete(id, pending);
+            this.wake();
+            if (this.cleanup !== undefined) {
+                break;
+            }
+        }
+        this.schedule();
+    }
+
+    complete(id: number, pending: Pending): void {
+        let settle: (() => void) | undefined;
+        const ffi = this.library.symbols;
+        try {
+            const status = ffi.zt_async_status(this.token, id);
+            if (status !== 0) {
+                const pointer = ffi.zt_async_error_ptr(this.token, id);
+                const length = ffi.zt_async_error_len(this.token, id);
+                const message =
+                    pointer === null || length === 0 ? "" : String(new CString(pointer, 0, length));
+                throw native_error(status, message);
+            }
+            const pointer = ffi.zt_async_result_ptr(this.token, id);
+            const length = ffi.zt_async_result_len(this.token, id);
+            if (pointer === null || length === 0) {
+                throw new Error("InvalidNativeResult");
+            }
+            settle = pending.prepare(new Uint8Array(toArrayBuffer(pointer, 0, length)));
+        } catch (cause) {
+            pending.reject(cause);
+        } finally {
+            const released = ffi.zt_async_release(this.token, id);
+            if (released === 0) {
+                if (pending.closes) {
+                    this.dispose();
+                }
+                settle?.();
+            } else {
+                this.cleanup = { closes: pending.closes, id, settle };
+            }
+        }
+    }
+
+    command<T>(source: Uint8Array, decode: (bytes: Uint8Array) => T): Promise<T> {
+        return this.enqueue(source, decode, false);
+    }
+
+    enqueue<T>(source: Uint8Array, decode: (bytes: Uint8Array) => T, resumed: boolean): Promise<T> {
+        if (this.fault !== undefined) {
+            return Promise.reject(this.fault);
+        }
+        if (this.closed || this.cleanup !== undefined) {
+            return Promise.reject(new Error("EngineClosed"));
+        }
+        validate_bytes(source, engine_request_bytes_max);
+        const closes =
+            source.byteLength >= 8 &&
+            new DataView(source.buffer, source.byteOffset, source.byteLength).getUint32(4, true) ===
+                6;
+        if (closes && this.pending.size >= requests_max) {
+            return Promise.reject(new Error("QueueFull"));
+        }
+        const queued = !(closes || resumed) && this.waiting.length > 0;
+        if (!closes && (queued || this.pending.size >= requests_max - 1)) {
+            return new Promise<void>((resume, reject) => {
+                const waiter = { reject, resume };
+                if (resumed) {
+                    this.waiting.unshift(waiter);
+                } else {
+                    this.waiting.push(waiter);
+                }
+            }).then(() => this.enqueue(source, decode, true));
+        }
+        if (!closes && this.next_id >= 0xff_ff_ff_ff) {
+            return Promise.reject(new Error("GenerationExhausted"));
+        }
+        const id = closes ? 0xff_ff_ff_ff : this.next_id;
+        if (!closes) {
+            this.next_id += 1;
+        }
+        const promise = new Promise<T>((resolve, reject) => {
+            this.pending.set(id, {
+                closes,
+                prepare(bytes) {
+                    const value = decode(bytes);
+                    return () => resolve(value);
+                },
+                reject,
+            });
+            const status = this.library.symbols.zt_async_submit(this.token, id, source, source);
+            if (status !== 0) {
+                this.pending.delete(id);
+                reject(native_error(status, ""));
+                this.wake();
+            }
+        });
+        this.schedule();
+        return promise;
+    }
+}
+
+export function create_bun_engine(
+    library_path?: string | URL,
+    capacity?: number | EngineCapacity
+): Promise<Result<NativeEngine>> {
+    return capture_async(async () => {
+        const path = resolve_native_library(library_path);
+        const actor = new Actor(path);
+        const command: EngineCommand = (source, decode) => actor.command(source, decode);
+        try {
+            return await create_native_engine_with(command, capacity);
+        } catch (cause) {
+            await actor.abort();
+            throw cause;
+        }
+    });
+}
+
+export type { NativeEngine, NativeTlsTrust } from "../native_trust";
