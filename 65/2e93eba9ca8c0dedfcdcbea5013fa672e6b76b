@@ -1,0 +1,41 @@
+src/session/ssl_torrents.zig
+  s_83c8e8eccad2bb::t_3eb4548ca8e6bc 207,224,261-262,272-275,281-284,289,292,294,298-299,305,310-311,321,364,383,412-413,418,420-421,424,430,439,523,530,533,538
+src/bindings/engine.zig
+  s_ecfa0ac8022887::t_dd78812ebb3b4b 3,2137-2138,2142,2144,2146,2149-2159
+src/dht/torrents.zig
+  s_ecfa0ac8022887::t_66aca8c6b069b5 73,79,82,87-96,113-114,118,165
+src/lsd/policy.zig
+  s_83c8e8eccad2bb::t_7889db5a88baee 134,152,159,163-166,168-169,180-181,205-211
+src/lsd/service.zig
+  s_83c8e8eccad2bb::t_e66f2748338659 80,107,112-115,129,217-220,222
+src/session/peer_relay.zig
+  s_83c8e8eccad2bb::t_2cfdf42deb8e80 218-231,276,282,287-292,364
+src/session/rtc_swarm.zig
+  s_83c8e8eccad2bb::t_c2f654ef4bbee6 111,114,116,128-143,149,180,194,196,213,223,275
+src/session/super_seed.zig
+  s_83c8e8eccad2bb::t_0662664fe32846 48-49,53-54,60-72,94,102,111,129-131,231,239-241,249-251,258-260,269-271,498
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "652e93eba9ca8c0dedfcdcbea5013fa672e6b76b",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
