@@ -10,3 +10,15 @@ pre-commit:
 
     test:
       run: zig build test
+
+    sdk-types:
+      root: sdk/
+      run: bun check
+
+    sdk-lint:
+      root: sdk/
+      run: bun run fix
+
+    sdk-build:
+      root: sdk/
+      run: bun run build

@@ -1,0 +1,10 @@
+1/9 webseed_test.test_0...OK
+2/9 webseed_test.test.webseed metadata authentication precedes network and staging...OK
+3/9 webseed_test.test.webseed real HTTP crossing files authenticates or disables corrupt source...OK
+4/9 webseed_test.test.webseed real HTTP v2 and hybrid authenticate Merkle and SHA1...OK
+5/9 webseed.root.test_0...OK
+6/9 torrent.webseed.test.url-list string list unsupported schemes and separate httpseeds...OK
+7/9 webseed.mapping.test.BEP19 escapes components and maps crossing and zero-length files...OK
+8/9 webseed.response.test.range decoder rejects status redirects truncation excess and shifted ranges...OK
+9/9 webseed.response.test.webseed headers reject duplicate framing encoding overflow and missing range...OK
+All 9 tests passed.

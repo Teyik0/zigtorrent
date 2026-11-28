@@ -1,0 +1,15 @@
+1/14 webseed_test.test_0...OK
+2/14 webseed_test.test.webseed metadata authentication precedes network and staging...OK
+3/14 webseed_test.test.webseed real HTTP crossing files authenticates or disables corrupt source...OK
+4/14 webseed_test.test.webseed real HTTP v2 and hybrid authenticate Merkle and SHA1...OK
+5/14 webseed_test.test.webseed absolute deadline and TLS trust reject before network...OK
+6/14 webseed_test.test.webseed cancellation propagates before connection without source banning...OK
+7/14 webseed.root.test_0...OK
+8/14 webseed.response.test.range decoder rejects status redirects truncation excess and shifted ranges...OK
+9/14 webseed.response.test.webseed headers reject duplicate framing encoding overflow and missing range...OK
+10/14 torrent.webseed.test.url-list string list unsupported schemes and separate httpseeds...OK
+11/14 torrent.webseed.test.webseed url-list provenance dedup capacity and httpseeds exclusion...OK
+12/14 webseed.mapping.test.BEP19 escapes components and maps crossing and zero-length files...OK
+13/14 webseed.catalog.test.webseed catalog owns bytes preserves provenance and permanent bans...OK
+14/14 webseed.adapter.test.webseed adapter rejects invalid source before metadata or staging access...OK
+All 14 tests passed.

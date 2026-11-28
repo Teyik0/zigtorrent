@@ -11,7 +11,6 @@ These rules apply to the entire repository.
 - `src/root.zig` exposes the `zigtorrent` module API and imports modules for testing.
 - `src/bencode.zig` contains the Bencode codec and its tests.
 - Organize files by feature; introduce subdirectories when they improve navigation.
-- Do not commit `.zig-cache/` or `zig-out/`.
 
 ## Architecture & Data-Oriented Design (DOD / Yuku / TigerStyle)
 
@@ -60,3 +59,8 @@ Keep `test` blocks close to the code. Use `std.testing.allocator` to detect leak
 startup allocation and teardown; it does not exempt production code from the allocation rules.
 For each new module, ensure its tests are reached by `zig build test`.
 Report checks not run and pre-existing failures without hiding them.
+
+For uTP fuzzing, use `python3 bench/utp/fuzz.py TARGET --iterations 20K --output PATH`.
+Require its JSON verdict, complete iteration report, unchanged inputs, and absence of
+worker failures. Zig can return zero and print a success summary after a fuzz worker
+crashes; the build exit code alone is not a passing fuzz gate.

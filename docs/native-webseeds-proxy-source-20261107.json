@@ -1,0 +1,41 @@
+{
+  "date": "2026-11-07",
+  "status": "source-only-uncompiled-unexecuted",
+  "changed_production_sources": [
+    "src/webseed/client.zig",
+    "src/webseed/root.zig"
+  ],
+  "changed_test_sources": [
+    "src/webseed_test.zig"
+  ],
+  "source_sha256": {
+    "src/webseed/client.zig": "f4c8a8244bae7fe61266c21cc8357342981361a617dac7c640d87d6bd9d3a002",
+    "src/webseed/root.zig": "79f567571b866ce3760d9d7cc19ffe3a33f790296546cc347f9ee3212ee7f3f2",
+    "src/webseed_test.zig": "1cbf7b58161cfa0260a8b5acb4a50845a20af3f0508e80b0ce366d16a1eb3e45",
+    "src/net/proxy/client.zig": "b01b3b69e08b3fb1245c72f5a88e965b67f2e598f39db41d797d8331d4ea6294",
+    "src/net/proxy/policy.zig": "7446e9b1581ebf6fa291cf46d539c63e21be4ec1f3bcdb73852c90e14e5fa11d",
+    "src/tls/client.zig": "09abf52a64e77ff83482b5f97786b60b2625bb9aa662b012aca629a971abd38f"
+  },
+  "checks": [
+    "targeted zig fmt: exit 0",
+    "targeted zig fmt --check: exit 0"
+  ],
+  "tunnel_gate": "validate_route(.tunnel) returns ProxyTransportUnavailable before socket",
+  "capabilities_changed": false,
+  "not_run": [
+    "compiler",
+    "test",
+    "fixture",
+    "global gate"
+  ],
+  "policy": [
+    "webseed_http use only",
+    "known privacy",
+    "URL/destination port match",
+    "named destination matches URL hostname",
+    "local DNS destination must already be numeric and match vetted endpoint",
+    "absolute awake deadline identical across fetch and dial",
+    "direct route plus proxy configuration rejected"
+  ],
+  "core_engine_integration": "docs/native-webseed-engine.md source only; SDK option/flags off"
+}

@@ -6,11 +6,32 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- 26 more `settings_pack` keys with real effect (124 of 228 covered): per-phase peer
+  timeouts, peer list and PEX source limits, peer socket buffers and DSCP, tracker client timing and backoff,
+  `announce_port`, peer fingerprint and client version, DHT routing policy and search
+  branching, web seed limits; saved, loaded, exposed in the SDK and round-tripped with
+  libtorrent 2.1.2
+- `download_peers_max` engine capacity (default 32, up to 255): v1, v2 and hybrid download
+  swarms keep per-peer state in a lazily committed startup arena per active workspace
+- Resume and smart-ban peer bans now refuse tracker, PEX, incoming, holepunch and RTC peers;
+  `disable_pex` also applies to v2 and hybrid swarms
+- Native SDK resolved metadata, verified reads during transfer and file-range
+  prioritization with 16 MiB lookahead; working Bun ReadableStream example
+- Pure bounded piece picker, atomic verified-read publication and streaming
+  network tests under actual Bun and Node processes
+- Bounded multi-file v1 storage shared by CLI and native SDK downloads,
+  resume and CLI seeding, including cross-file pieces and path confinement
+- Multi-file network tests under Bun/Node and CLI, plus deterministic opening/
+  flush fault injection and bounded metadata-layout fuzzing
+- Native SDK engine: Bun FFI and Node-API asynchronous v1 magnet downloads,
+  two fixed slots, atomic progress, pause/resume/remove/close and post-flush completion
+- Real Bun and Node SDK transfer tests, including pause, corruption repair,
+  output exclusivity, saturation, stale handles and socket cleanup
 - Bencode codec — iterative parser with fixed-capacity stack, zero allocations
-- BitTorrent handshake encoder and validator (`src/handshake.zig`)
-- Peer wire protocol codec — all 9 v1 message types, fragmented receive, backpressure (`src/peer_message.zig`)
-- Piece assembler — bounded block slots, SHA-1 integrity verification, corruption retry (`src/piece.zig`)
-- Peer state machine — choke/interest, availability bitmap, bounded in-flight requests, expiry (`src/peer_state.zig`)
+- BitTorrent handshake encoder and validator (`src/peer/handshake.zig`)
+- Peer wire protocol codec — all 9 v1 message types, fragmented receive, backpressure (`src/peer/message.zig`)
+- Piece assembler — bounded block slots, SHA-1 integrity verification, corruption retry (`src/torrent/piece.zig`)
+- Peer state machine — choke/interest, availability bitmap, bounded in-flight requests, expiry (`src/peer/state.zig`)
 - TCP download command `fetch` — single peer, piece-by-piece verify and write, exclusive file creation
 - TCP seeding command `seed` — pre-verify full file, single-piece cache, tamper detection mid-session
 - BEP matrix (`docs/bep-matrix.md`) — 57 explicit entries with status, dependencies, and platform notes
@@ -18,3 +39,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Progress tracker (`docs/progress.md`)
 - Fuzz targets for Bencode, handshake, peer message, and peer state
 - `lefthook.yml` — pre-commit format and build check
+
+### Fixed
+
+- Active uTP close repeats the final ACK within operation and global deadlines,
+  recovering finite ACK loss without extending the existing close grace
+
+- Standalone uTP skips final-ACK grace after a confirmed passive FIN exchange;
+  active and simultaneous closes retain their existing grace interval
+- Batched ACK fuzz fixtures include the configured reader workload in their
+  bounded iteration budget, with regressions for both minimum-reader failures

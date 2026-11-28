@@ -1,0 +1,34 @@
+--- a/src/net/tcp.zig
++++ b/src/net/tcp.zig
+@@ -64,6 +64,7 @@
+     handshake_prefix: ?[handshake.prefix_bytes_len]u8 = null,
+     frame: []u8,
+     layout: wire.Layout,
++    fast_enabled: bool = false,
+ 
+     pub fn send(self: Channel, message: wire.Message) !void {
+         try self.write_all(try wire.encode(message, self.layout, self.frame));
+@@ -199,7 +200,9 @@
+     }
+ 
+     pub fn receive(self: Channel) !wire.Message {
+-        return (try wire.decode(try self.receive_frame(), self.layout)).message;
++        return (try wire.decode_with_options(try self.receive_frame(), self.layout, .{
++            .fast_enabled = self.fast_enabled,
++        })).message;
+     }
+ 
+     pub fn exchange_handshake(self: Channel, value: handshake.Handshake) !void {
+--- a/src/session/seed_receive.zig
++++ b/src/session/seed_receive.zig
+@@ -72,7 +72,9 @@
+ 
+     pub fn poll(self: *Receiver, io: Io, channel: tcp.Channel) !?wire.Message {
+         const frame = try self.poll_frame(io, channel) orelse return null;
+-        return (try wire.decode(frame, self.layout)).message;
++        return (try wire.decode_with_options(frame, self.layout, .{
++            .fast_enabled = channel.fast_enabled,
++        })).message;
+     }
+ 
+     pub fn release(self: *Receiver) void {

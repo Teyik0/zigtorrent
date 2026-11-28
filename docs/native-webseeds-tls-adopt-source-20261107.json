@@ -1,0 +1,27 @@
+{
+  "date": "2026-11-07",
+  "status": "source-only-uncompiled-unexecuted",
+  "changed_sources": [
+    "src/webseed/client.zig"
+  ],
+  "source_sha256": {
+    "src/webseed/client.zig": "051a00a249b281ada4bb1d9947294ec1546a69d700fe308c1be2474a0ebf9525",
+    "src/tls/client.zig": "09abf52a64e77ff83482b5f97786b60b2625bb9aa662b012aca629a971abd38f",
+    "src/webseed_probe.zig": "5f7b678511165af771a29491e250b34ab6ee8bd8f1a4ddfd71e2e285f97170e1",
+    "tests/webseed/https.py": "cfb4c366ec5d72e09cdbf1fef52f85945a987375ea48ccf8af615a134d27063f"
+  },
+  "checks": [
+    "zig fmt src/webseed/client.zig: exit 0",
+    "zig fmt --check src/webseed/client.zig: exit 0"
+  ],
+  "not_run": [
+    "compiler",
+    "tests",
+    "network fixtures",
+    "global gates"
+  ],
+  "tunnel_enabled": false,
+  "capabilities_changed": false,
+  "ownership": "tcp.connect success transfers stream directly to TLS.adopt_stream; no caller defer close on that stream; TLS owns all adoption outcomes",
+  "core_seam_report": "docs/verification/tcp-listener-restart/tls-adopt-source-only.json"
+}

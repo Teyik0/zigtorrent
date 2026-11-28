@@ -18,11 +18,40 @@ jobs:
         with:
           version: 0.17.0
 
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Install SDK tooling
+        working-directory: sdk
+        run: bun install --frozen-lockfile
+
+      - name: Check SDK types
+        working-directory: sdk
+        run: bun check
+
+      - name: Lint SDK
+        working-directory: sdk
+        run: bun run lint
+
+      - name: Build TypeScript SDK
+        working-directory: sdk
+        run: bun run build
+
       - name: Check formatting
-        run: zig fmt --check build.zig src
+        run: zig fmt --check build.zig src tests
 
       - name: Build
         run: zig build
 
-      - name: Test
-        run: zig build test --summary all
+      - name: Test unit and native ABI
+        run: zig build test-unit --summary all
+
+      - name: Test integration
+        run: zig build test-integration --summary all
+
+      - name: Test deterministic simulation
+        run: zig build test-simulation --summary all
+
+      - name: Test SDK
+        run: zig build test-sdk
