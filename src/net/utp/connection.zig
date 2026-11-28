@@ -311,6 +311,7 @@ pub const Connection = struct {
                     self.last_probe_us +| zero_window_probe_us,
                 );
             }
+            if (self.outgoing_allowed(entry, flight, now_us)) return now_us;
             const send_us = self.pacing_deadline(cost, now_us);
             return if (self.outgoing_allowed(entry, flight, send_us)) send_us else null;
         }
@@ -507,7 +508,8 @@ pub const Connection = struct {
     ) bool {
         const cost_bytes: u32 = @max(entry.length, 1);
         if (entry.fast_resend_pending) {
-            return @as(u64, cost_bytes) + flight <= self.remote_window and
+            if (@as(u64, cost_bytes) + flight > self.remote_window) return false;
+            return self.window_clocked(cost_bytes, flight) or
                 self.pacing_credit_allows(cost_bytes, now_us);
         }
         return self.send_allowed(cost_bytes, flight, now_us);
@@ -516,9 +518,13 @@ pub const Connection = struct {
     fn send_allowed(self: *const Connection, cost_bytes: u32, flight: u32, now_us: u64) bool {
         const total = @as(u64, cost_bytes) + flight;
         if (total > self.remote_window) return false;
-        const fits = total <= self.congestion.window_bytes or
-            (flight == 0 and cost_bytes > self.congestion.window_bytes);
-        return fits and self.pacing_credit_allows(cost_bytes, now_us);
+        if (self.window_clocked(cost_bytes, flight)) return true;
+        return total <= self.congestion.window_bytes and
+            self.pacing_credit_allows(cost_bytes, now_us);
+    }
+
+    fn window_clocked(self: *const Connection, cost_bytes: u32, flight: u32) bool {
+        return flight == 0 and cost_bytes > self.congestion.window_bytes;
     }
 
     fn pacing_credit_allows(self: *const Connection, cost_bytes: u32, now_us: u64) bool {
@@ -943,26 +949,6 @@ test "uTP connection: rejected local path probe preserves prepared bytes and seq
     try std.testing.expect(!try pair.client.reject_path_probe(pair.now_us));
     try std.testing.expectEqualSlices(u8, saved[0..length], (try pair.client.poll(pair.now_us)).?);
     try pair.client.sent(pair.now_us);
-}
-
-test "uTP connection: large paced packet earns enough credit with a fractional window" {
-    var pair = try TestPair.init();
-    defer pair.deinit();
-    pair.client.path_mtu = .init(.{ .enabled = true, .now_us = pair.now_us });
-    pair.client.path_mtu.floor_payload_bytes = path_mtu_module.payload_bytes_max;
-    pair.client.path_mtu.ceiling_payload_bytes = path_mtu_module.payload_bytes_max;
-    fixed_pacing_rate(&pair.client, pair.now_us, 1000);
-    pair.client.pacing_credit_q32 = 0;
-    const source: [path_mtu_module.payload_bytes_max]u8 = @splat(0x93);
-    _ = try pair.client.write(&source, pair.now_us);
-    try std.testing.expectEqual(@as(?[]const u8, null), try pair.client.poll(pair.now_us));
-    const wake_us = pair.now_us + 140000;
-    try std.testing.expectEqual(wake_us, try pair.client.wait_deadline(pair.now_us, wake_us + 1));
-    try std.testing.expectEqual(@as(?[]const u8, null), try pair.client.poll(wake_us - 1));
-    const bytes = (try pair.client.poll(wake_us)) orelse return error.TestPacingBlocked;
-    try std.testing.expectEqualSlices(u8, &source, (try packet.decode(bytes)).payload);
-    try pair.client.sent(wake_us);
-    try std.testing.expectEqual(@as(u64, 0), pair.client.pacing_credit_q32);
 }
 
 test "uTP connection: selective ACK path probe loss retains the ordinary congestion window" {
@@ -2011,6 +1997,29 @@ test "uTP connection: pacing wake precedes adapter polling without rounding down
     try std.testing.expectEqual(now + 9091, try pair.client.wait_deadline(now + 9091, now + 25000));
 }
 
+test "uTP connection: a collapsed window sends one ACK-clocked packet without pacing stall" {
+    var pair = try TestPair.init();
+    defer pair.deinit();
+    const now = pair.now_us;
+    fixed_pacing_rate(&pair.client, now, congestion.window_bytes_min);
+    pair.client.congestion.smoothed_rtt_us = 1000000;
+    pair.client.pacing_credit_q32 = 0;
+    const source: [2 * payload_bytes_default]u8 = @splat(0x5a);
+    try std.testing.expectEqual(source.len, try pair.client.write(&source, now));
+    try std.testing.expectEqual(now, try pair.client.wait_deadline(now, now + 60000000));
+    const first = (try pair.client.poll(now)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(payload_bytes_default, (try packet.decode(first)).payload.len);
+    try pair.client.sent(now);
+    try std.testing.expectEqual(@as(?[]const u8, null), try pair.client.poll(now + 1000));
+    try pair.server.ingest(first, now + 1000);
+    const ack = (try pair.server.poll(now + 1000)) orelse return error.TestUnexpectedResult;
+    try pair.server.sent(now + 1000);
+    try pair.client.ingest(ack, now + 2000);
+    try std.testing.expectEqual(@as(u32, 0), pair.client.in_flight());
+    const second = (try pair.client.poll(now + 2000)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(packet.Kind.data, (try packet.decode(second)).kind);
+}
+
 test "uTP connection: receive waits stop at RTO and do not spin behind a full window" {
     var pair = try TestPair.init();
     defer pair.deinit();
@@ -2062,75 +2071,27 @@ fn paced_delivery(pair: *TestPair, send_at_us: u64) !void {
     fixed_pacing_rate(&pair.client, pair.now_us, 10);
 }
 
-test "uTP connection: fractional pacing bounds average payload without relying on RTO" {
+test "uTP connection: a sub-packet window sends exactly one packet per round trip" {
     var pair = try TestPair.init();
     defer pair.deinit();
-    const source: [payload_bytes_default]u8 = @splat(0x41);
-    const first_us = pair.now_us;
-    for (0..20) |index| {
-        fixed_pacing_rate(&pair.client, pair.now_us, 10);
-        _ = try pair.client.write(&source, pair.now_us);
-        const send_at = first_us + index * 12000000;
-        if (index != 0) {
-            try std.testing.expectEqual(@as(?[]const u8, null), try pair.client.poll(send_at - 1));
-        }
-        try paced_delivery(&pair, send_at);
-        const elapsed_us = pair.now_us - first_us;
-        const bound = payload_bytes_default + @divFloor(elapsed_us * 10, 100000);
-        try std.testing.expect(pair.client.payload_bytes_sent <= bound);
+    const source: [2 * payload_bytes_default]u8 = @splat(0x41);
+    for (0..20) |round| {
+        fixed_pacing_rate(&pair.client, pair.now_us, congestion.window_bytes_min);
+        pair.client.pacing_credit_q32 = 0;
+        if (pair.client.send_count == 0) _ = try pair.client.write(&source, pair.now_us);
+        const bytes = (try pair.client.poll(pair.now_us)) orelse return error.TestPacingStall;
+        try std.testing.expectEqual(packet.Kind.data, (try packet.decode(bytes)).kind);
+        try pair.client.sent(pair.now_us);
+        try std.testing.expectEqual(@as(?[]const u8, null), try pair.client.poll(pair.now_us));
+        try pair.server.ingest(bytes, pair.now_us + 50000);
+        const ack = (try pair.server.poll(pair.now_us + 50000)).?;
+        try pair.server.sent(pair.now_us + 50000);
+        try pair.client.ingest(ack, pair.now_us + 100000);
+        pair.now_us += 100000;
+        try std.testing.expectEqual(@as(u32, 0), pair.client.in_flight());
+        try std.testing.expectEqual((round + 1) * payload_bytes_default, pair.client.payload_bytes_sent);
         try std.testing.expectEqual(@as(u32, 0), pair.client.congestion.losses);
         try std.testing.expectEqual(@as(u8, 0), pair.client.timeout_rounds);
-    }
-    try std.testing.expectEqual(
-        @as(u64, 20 * payload_bytes_default),
-        pair.client.payload_bytes_sent,
-    );
-}
-
-test "uTP connection: pacing debt survives a tiny DATA packet after an oversized packet" {
-    var pair = try TestPair.init();
-    defer pair.deinit();
-    const source: [payload_bytes_default]u8 = @splat(0x42);
-    const first_us = pair.now_us;
-    fixed_pacing_rate(&pair.client, pair.now_us, 10);
-    _ = try pair.client.write(&source, pair.now_us);
-    try paced_delivery(&pair, first_us);
-    _ = try pair.client.write("x", pair.now_us);
-    try paced_delivery(&pair, pair.now_us);
-    try std.testing.expectEqual(@as(u64, 1201), pair.client.payload_bytes_sent);
-    _ = try pair.client.write(&source, pair.now_us);
-    try std.testing.expectEqual(@as(?[]const u8, null), try pair.client.poll(pair.now_us));
-    try std.testing.expectEqual(@as(?[]const u8, null), try pair.client.poll(first_us + 12000000));
-    try paced_delivery(&pair, first_us + 12010000);
-    try std.testing.expectEqual(@as(u64, 2401), pair.client.payload_bytes_sent);
-    const bound = payload_bytes_default + (pair.now_us - first_us) * 10 / 100000;
-    try std.testing.expect(pair.client.payload_bytes_sent <= bound);
-    try std.testing.expectEqual(@as(u32, 0), pair.client.congestion.losses);
-}
-
-test "uTP connection: mixed payload sizes share one bounded fractional credit bucket" {
-    var pair = try TestPair.init();
-    defer pair.deinit();
-    const source: [payload_bytes_default]u8 = @splat(0x43);
-    const lengths = [_]u16{ 1200, 1, 1200, 17, 900, 3, 1200, 10, 1199, 1, 800, 400 };
-    const first_us = pair.now_us;
-    for (lengths) |length| {
-        fixed_pacing_rate(&pair.client, pair.now_us, 10);
-        _ = try pair.client.write(source[0..length], pair.now_us);
-        var send_at = pair.now_us;
-        var emitted = false;
-        for (0..13000) |_| {
-            if (try pair.client.poll(send_at)) |_| {
-                try paced_delivery(&pair, send_at);
-                const bound = payload_bytes_default + (send_at - first_us) * 10 / 100000;
-                try std.testing.expect(pair.client.payload_bytes_sent <= bound);
-                emitted = true;
-                break;
-            }
-            send_at += 1000;
-        }
-        try std.testing.expect(emitted);
-        try std.testing.expectEqual(@as(u32, 0), pair.client.congestion.losses);
     }
 }
 
@@ -2138,46 +2099,26 @@ test "uTP connection: pacing growth settles the old rate without retroactive cre
     var pair = try TestPair.init();
     defer pair.deinit();
     const initial_us = pair.now_us;
-    fixed_pacing_rate(&pair.client, initial_us, 10);
+    fixed_pacing_rate(&pair.client, initial_us, 300);
     pair.client.pacing_credit_q32 = 0;
     pair.client.pacing_updated_us = initial_us;
-    try std.testing.expect(!pair.client.send_allowed(1200, 0, initial_us + 11999999));
-    try std.testing.expect(pair.client.send_allowed(1200, 0, initial_us + 12000000));
-    pair.client.remote_window = 1199;
-    try std.testing.expect(!pair.client.send_allowed(1200, 0, initial_us + 12000000));
+    try std.testing.expect(!pair.client.send_allowed(300, 0, initial_us + 99999));
+    try std.testing.expect(pair.client.send_allowed(300, 0, initial_us + 100000));
+    pair.client.remote_window = 299;
+    try std.testing.expect(!pair.client.send_allowed(300, 0, initial_us + 100000));
     pair.client.remote_window = receive_bytes_max;
-    try std.testing.expect(!pair.client.send_allowed(1200, 1, initial_us + 12000000));
-    fixed_pacing_rate(&pair.client, initial_us + 3000000, 20);
-    try std.testing.expect(!pair.client.send_allowed(1200, 0, initial_us + 7499999));
-    try std.testing.expect(pair.client.send_allowed(1200, 0, initial_us + 7500000));
-    fixed_pacing_rate(&pair.client, initial_us + 3000000, 1200);
-    try std.testing.expect(pair.client.send_allowed(1200, 0, initial_us + 3000000));
-    fixed_pacing_rate(&pair.client, initial_us + 3000000, 10);
-    try std.testing.expect(!pair.client.send_allowed(1200, 0, initial_us + 3000000));
+    try std.testing.expect(!pair.client.send_allowed(300, 1, initial_us + 100000));
+    fixed_pacing_rate(&pair.client, initial_us + 50000, 600);
+    try std.testing.expect(!pair.client.send_allowed(300, 0, initial_us + 74999));
+    try std.testing.expect(pair.client.send_allowed(300, 0, initial_us + 75000));
+    fixed_pacing_rate(&pair.client, initial_us + 50000, payload_bytes_default);
+    try std.testing.expect(pair.client.send_allowed(300, 0, initial_us + 50000));
+    fixed_pacing_rate(&pair.client, initial_us + 50000, 300);
+    try std.testing.expect(!pair.client.send_allowed(300, 0, initial_us + 50000));
     pair.client.pacing_credit_q32 = 0;
     pair.client.pacing_updated_us = std.math.maxInt(u64) - 100;
-    try std.testing.expect(!pair.client.send_allowed(1200, 0, std.math.maxInt(u64)));
-    try std.testing.expect(!pair.client.send_allowed(1200, 0, 0));
-}
-
-test "uTP connection: long idle never accumulates more than one fractional packet credit" {
-    var pair = try TestPair.init();
-    defer pair.deinit();
-    const source: [2 * payload_bytes_default]u8 = @splat(0x44);
-    fixed_pacing_rate(&pair.client, pair.now_us, 10);
-    _ = try pair.client.write(source[0..payload_bytes_default], pair.now_us);
-    try paced_delivery(&pair, pair.now_us);
-    const after_idle = pair.now_us + 120000000;
-    _ = try pair.client.write(&source, after_idle);
-    try paced_delivery(&pair, after_idle);
-    try std.testing.expectEqual(@as(?[]const u8, null), try pair.client.poll(pair.now_us));
-    const next_us = after_idle + 12000000;
-    try std.testing.expectEqual(@as(?[]const u8, null), try pair.client.poll(next_us - 1));
-    try paced_delivery(&pair, next_us);
-    try std.testing.expectEqual(
-        @as(u64, 3 * payload_bytes_default),
-        pair.client.payload_bytes_sent,
-    );
+    try std.testing.expect(!pair.client.send_allowed(300, 0, std.math.maxInt(u64)));
+    try std.testing.expect(!pair.client.send_allowed(300, 0, 0));
 }
 
 test "uTP connection: pacing charges sends and never throttles STATE acknowledgements" {
