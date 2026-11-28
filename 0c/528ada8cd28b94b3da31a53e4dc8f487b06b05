@@ -1,0 +1,599 @@
+.github/workflows/ci.yaml
+  s_77d699b907196a::t_19d5922d2a5509 21-40,42,47-57
+AGENTS.md
+  s_67186a039ba057::t_60cf005953687d 62-66
+CHANGELOG.md
+  s_05939466d0a8c3::t_ce0537c9a703dd 9-29,31-34,42-51
+README.md
+  s_f06452d2adfad4::t_82a80003c5ae71 3-4,11,14,17,19-27,31-32,41-58,68-70,75-77,86-94,97-116,119-121,137-149,158-203
+docs/alerts-coverage.md
+  s_05939466d0a8c3::t_4679cd90a4e8f7 1-183
+docs/bep-matrix-addendum.md
+  s_05939466d0a8c3::t_12019da0acdc22 1-68
+docs/bep-matrix.md
+  s_05939466d0a8c3::t_78cae90148313d 1-244
+docs/browser-download.md
+  s_dc73c88c2e31e1::t_bd1ece95c2c3a8 1-150
+docs/browser-magnets.md
+  s_dc73c88c2e31e1::t_3d34bf62519ec4 1-127
+docs/browser-resume.md
+  s_9c40821d8dd3fe::t_8aca1ae91e3b22 1-69
+docs/browser-rtc-completion.md
+  s_9c40821d8dd3fe::t_e4cf93ffa163f7 1-295
+docs/browser-seeding.md
+  s_dc73c88c2e31e1::t_d69c98600d1338 1-196
+docs/browser-turn.md
+  s_9c40821d8dd3fe::t_ea97ea07fed218 1-71
+docs/browser-verified-reads.md
+  s_9c40821d8dd3fe::t_2feac7c45e4b6d 1-56
+docs/capacity.md
+  s_3146f7e9eeaeab::t_2d99c9e0b3c0fe 1-131
+docs/certificate-validation.md
+  s_dc73c88c2e31e1::t_fcb692a6eabe4e 1-157
+docs/cli-transports.md
+  s_dc73c88c2e31e1::t_dba6b1f9b9af43 1-74
+docs/concurrent-seeding.md
+  s_dc73c88c2e31e1::t_affb0a2b204d32 1-110
+docs/development-coordination.md
+  s_453006b30d797f::t_a1b92675836037 1-1160
+docs/dht-lookup.md
+  s_dc73c88c2e31e1::t_a3f09514b9dbd1 1-154
+docs/dht-routing-cache.md
+  s_dc73c88c2e31e1::t_4d6ecc7711f745 1-98
+docs/dht-routing.md
+  s_dc73c88c2e31e1::t_5fe1c90d11c6bd 1-132
+docs/dht-security.md
+  s_dc73c88c2e31e1::t_10ba6cec2e3e29 1-46
+docs/dht-seeding.md
+  s_dc73c88c2e31e1::t_bf0862e47e95a0 1-139
+docs/dht-server.md
+  s_dc73c88c2e31e1::t_6ef636d4a196e1 1-126
+docs/dont-have.md
+  s_dc73c88c2e31e1::t_f92db55e925f9b 1-73
+docs/download-trackers.md
+  s_dc73c88c2e31e1::t_75c675472b0be0 1-115
+docs/download-upload.md
+  s_dc73c88c2e31e1::t_a93f65d5991838 1-148
+docs/dynamic-selection-plan.md
+  s_dc73c88c2e31e1::t_9248be7d894bbc 1-114
+docs/endgame.md
+  s_dc73c88c2e31e1::t_ab1f9197b32c0a 1-48
+docs/engine-completion.md
+  s_05939466d0a8c3::t_6c416a01d0292d 1-171
+docs/file-selection.md
+  s_dc73c88c2e31e1::t_9efb03a8a49737 1-140
+docs/hash-service.md
+  s_dc73c88c2e31e1::t_77224c60ea0c27 1-97
+docs/http-trackers.md
+  s_dc73c88c2e31e1::t_8ecc9c3677ab31 1-138
+docs/hybrid-torrents.md
+  s_dc73c88c2e31e1::t_49b7d3cbe7d36c 1-207
+docs/interop-libtorrent.md
+  s_05939466d0a8c3::t_bc6cbafee3e2ab 1-161
+docs/interoperability-v2.md
+  s_dc73c88c2e31e1::t_6606d7001d7e84 1-555
+docs/io-memory-audit.md
+  s_05939466d0a8c3::t_ba31c6ad44f512 1-428
+docs/io-runtime-audit.json
+  s_dc73c88c2e31e1::t_761474b4f2e3ea 1-106
+docs/libtorrent-parity.md
+  s_05939466d0a8c3::t_f17a0ddb473e89 1-434
+docs/magnets.md
+  s_dc73c88c2e31e1::t_14ecf14f2fd7b3 1-153
+docs/multi-file-storage.md
+  s_dc73c88c2e31e1::t_85d1e15913f33f 1-110
+docs/multi-peer-download.md
+  s_05939466d0a8c3::t_f0942f91e2b5fb 1-165
+docs/native-association-close.md
+  s_9c40821d8dd3fe::t_16be5f218b4e2d 1-105
+docs/native-auto-seeding.md
+  s_dc73c88c2e31e1::t_60ce7792b10d55 1-215
+docs/native-browser-dtls.md
+  s_67186a039ba057::t_8bcdee47a2de1e 1-118
+docs/native-browser-server.md
+  s_9c40821d8dd3fe::t_4489cd3eeabbbf 1-125
+docs/native-buffered-control.md
+  s_67186a039ba057::t_cebb5a3369df78 1-74
+docs/native-candidate-deadlines.md
+  s_67186a039ba057::t_ee493f3cdcd11e 1-45
+docs/native-cli-creation.md
+  s_67186a039ba057::t_24bcee5d511bdc 1-77
+docs/native-configured-capacity.md
+  s_67186a039ba057::t_b32b5d7cffaf5a 1-61
+docs/native-creation-sdk.md
+  s_67186a039ba057::t_834ab12aeaf452 1-115
+docs/native-datachannel.md
+  s_9c40821d8dd3fe::t_377b65cc68817e 1-125
+docs/native-default-tls-trust.md
+  s_10c312a5342571::t_fa8db03c3de783 1-109
+docs/native-dht-completion.md
+  s_a50fbabbc8df3d::t_35fc6e117ac22a 1-107
+docs/native-dht-listener.md
+  s_dc73c88c2e31e1::t_5c90c863ebc8fd 1-164
+docs/native-dht-public-sdk.md
+  s_67186a039ba057::t_fdfd580d25519f 1-36
+docs/native-dtls-client.md
+  s_67186a039ba057::t_1e3dd1c16cb1c8 1-157
+docs/native-dtls-server.md
+  s_9c40821d8dd3fe::t_c56ede1920977c 1-133
+docs/native-dtls.md
+  s_67186a039ba057::t_0d7b091c6b6ac2 1-154
+docs/native-dynamic-family-fallback.md
+  s_67186a039ba057::t_7e678fbff15eb7 1-89
+docs/native-dynamic-handshake-fallback.md
+  s_67186a039ba057::t_a94e423f9aaafa 1-84
+docs/native-dynamic-seeding-dht.md
+  s_dc73c88c2e31e1::t_b300b1afd08d1e 1-159
+docs/native-dynamic-seeding.md
+  s_dc73c88c2e31e1::t_10cebc1eedc73a 1-133
+docs/native-dynamic-selection.md
+  s_dc73c88c2e31e1::t_2eecb0f2866925 1-80
+docs/native-family-data-fallback.md
+  s_67186a039ba057::t_f457e9e3b1de3d 1-71
+docs/native-family-fallback.md
+  s_10c312a5342571::t_d927354eea18a3 1-75
+docs/native-fast-channel.patch
+  s_16d2db25775b11::t_a79a3cc5580c7f 1-34
+docs/native-fast-extension.md
+  s_16d2db25775b11::t_432c12cca76787 1-153
+docs/native-file-remap-admission.md
+  s_67186a039ba057::t_aabed85fe32e0c 1-96
+docs/native-file-remap-plan.md
+  s_67186a039ba057::t_529db7625a070c 1-43
+docs/native-file-remap-storage.md
+  s_67186a039ba057::t_9c057cda5a663e 1-29
+docs/native-gather-browser.md
+  s_9c40821d8dd3fe::t_efd4fce2dbde85 1-113
+docs/native-generic-transport-fallback.md
+  s_67186a039ba057::t_c9b1b909f7a3b0 1-65
+docs/native-generic-transport-foundation.md
+  s_67186a039ba057::t_0d608bd9c9c225 1-44
+docs/native-global-availability.md
+  s_dc73c88c2e31e1::t_558f2a38b0fb2e 1-157
+docs/native-hash-reject-transport.md
+  s_67186a039ba057::t_b09f35f03f636e 1-37
+docs/native-holepunch.md
+  s_05939466d0a8c3::t_7cd994ffc8bdbe 1-167
+docs/native-http-minimum-interval.md
+  s_10c312a5342571::t_cb1a4fbc111059 1-59
+docs/native-ice.md
+  s_67186a039ba057::t_aace252ba9e3bb 1-142
+docs/native-idle-seed-cancellation.md
+  s_67186a039ba057::t_9e2978cccf8d7d 1-49
+docs/native-inspector-v2.md
+  s_67186a039ba057::t_5c104f165aeffa 1-62
+docs/native-ip-filter.md
+  s_67186a039ba057::t_928290482250d8 1-358
+docs/native-ipv6-utp.md
+  s_dc73c88c2e31e1::t_67f4d8eb9d45d2 1-98
+docs/native-large-pieces.md
+  s_dc73c88c2e31e1::t_77623a1f538c9d 1-213
+docs/native-live-peers.md
+  s_67186a039ba057::t_24973d34d33c81 1-104
+docs/native-lsd-plan.md
+  s_67186a039ba057::t_cf6d640a9bfcbf 1-394
+docs/native-metadata-persistence.md
+  s_dc73c88c2e31e1::t_2c4996b4874c01 1-224
+docs/native-metadata-transport-fallback.md
+  s_67186a039ba057::t_4f1f109c36c84c 1-71
+docs/native-mse.md
+  s_05939466d0a8c3::t_08691f91ef15a6 1-221
+docs/native-natpmp-plan.md
+  s_67186a039ba057::t_0cbe369ade35f4 1-65
+docs/native-natpmp-sdk.md
+  s_67186a039ba057::t_6a07430de4a587 1-130
+docs/native-natpmp-service.md
+  s_67186a039ba057::t_2fe677a44c7666 1-30
+docs/native-outgoing-seeding.md
+  s_67186a039ba057::t_37b492216ec8e4 1-215
+docs/native-partial-seeding.md
+  s_dc73c88c2e31e1::t_18fb8545e15385 1-181
+docs/native-pcp.md
+  s_453006b30d797f::t_c122b9a1ccbe73 1-187
+docs/native-persistent-discovery.md
+  s_67186a039ba057::t_09e7d411afa51b 1-89
+docs/native-private-tracker-admission.md
+  s_67186a039ba057::t_8e900b275145eb 1-30
+docs/native-proxy.md
+  s_96d41f93dcfb7d::t_ec903fcc066b46 1-140
+docs/native-public-chain-sdk.md
+  s_10c312a5342571::t_01c37f86b8784e 1-129
+docs/native-public-tls-trust.md
+  s_67186a039ba057::t_4bea6d21f7df9a 1-177
+docs/native-readonly-dht-refresh.md
+  s_67186a039ba057::t_8eb68b5f231af5 1-116
+docs/native-rediscovery.md
+  s_67186a039ba057::t_f334846b697be8 1-166
+docs/native-rtc-integration.md
+  s_9c40821d8dd3fe::t_53d786b968634b 1-336
+docs/native-rtc-signaling.md
+  s_9c40821d8dd3fe::t_041d866b02f217 1-160
+docs/native-sctp-codecs.md
+  s_67186a039ba057::t_c8afd1f64f7cb4 1-117
+docs/native-sctp-establishment.md
+  s_10c312a5342571::t_5abd52dfaf6594 1-135
+docs/native-sctp-send.md
+  s_67186a039ba057::t_308a54578811fc 1-148
+docs/native-sdk-engine.md
+  s_05939466d0a8c3::t_4e7702709d9183 1-375
+docs/native-sdk-reconnect.md
+  s_67186a039ba057::t_1eca1ce98f73e0 1-83
+docs/native-sdp.md
+  s_9c40821d8dd3fe::t_84a22b5f51fbd7 1-127
+docs/native-seeding.md
+  s_dc73c88c2e31e1::t_1c4805d4805c38 1-89
+docs/native-shared-listener-plan.md
+  s_67186a039ba057::t_0ea77ebf3f9886 1-207
+docs/native-shared-tcp-sdk.md
+  s_67186a039ba057::t_3c728032c3c5ea 1-109
+docs/native-ssl-torrents.md
+  s_05939466d0a8c3::t_2dd1b4bcace337 1-66
+docs/native-storage-admission.md
+  s_67186a039ba057::t_678dd7a970bfcb 1-117
+docs/native-stream-reset.md
+  s_67186a039ba057::t_2c205c1e753735 1-138
+docs/native-streaming.md
+  s_dc73c88c2e31e1::t_756cd9ce226bea 1-141
+docs/native-stun-codec.md
+  s_67186a039ba057::t_7b70798bb60e7e 1-51
+docs/native-stun-gather.md
+  s_9c40821d8dd3fe::t_dc352cefcbaad2 1-115
+docs/native-super-seed-live.md
+  s_67186a039ba057::t_d06dfe481d0672 1-149
+docs/native-super-seeding.md
+  s_67186a039ba057::t_8f48855db19adc 1-78
+docs/native-tls-anchor-validation-cache.md
+  s_10c312a5342571::t_9843fa86ed8d35 1-64
+docs/native-tls-multiple-anchors.md
+  s_10c312a5342571::t_dfc7b83343bdd3 1-81
+docs/native-tls-store-capacity.md
+  s_67186a039ba057::t_632e15ef730c8e 1-71
+docs/native-tracker-reannounce.md
+  s_67186a039ba057::t_0a162f15ff5839 1-198
+docs/native-transfer-rates.md
+  s_10c312a5342571::t_cb6977431e1392 1-330
+docs/native-transfer-timeouts.md
+  s_dc73c88c2e31e1::t_ec800f38ba5a3c 1-119
+docs/native-trusted-anchor-admission.md
+  s_10c312a5342571::t_729a705bdeba6b 1-49
+docs/native-turn-client.md
+  s_10c312a5342571::t_56c3025edaa1e2 1-117
+docs/native-turn-wire.md
+  s_9c40821d8dd3fe::t_69e15de5ec9ed5 1-124
+docs/native-upnp.md
+  s_453006b30d797f::t_df1e1af7cf49b0 1-192
+docs/native-utp-download.md
+  s_dc73c88c2e31e1::t_cf9fadcd10d2c5 1-167
+docs/native-utp-multiplexer.md
+  s_05939466d0a8c3::t_f0b4acb2a16214 1-143
+docs/native-utp-seed.md
+  s_dc73c88c2e31e1::t_8fec50b47acfc4 1-108
+docs/native-v2-dynamic-selection.md
+  s_dc73c88c2e31e1::t_9045034be22789 1-112
+docs/native-v2-metadata-persistence.md
+  s_dc73c88c2e31e1::t_b064f803ef22cd 1-151
+docs/native-v2-outgoing-pex-plan.md
+  s_67186a039ba057::t_1e3bd3db647de7 1-46
+docs/native-v2-outgoing-pex.md
+  s_67186a039ba057::t_3f9f55e93e6e72 1-143
+docs/native-v2-pex-cross-transport-port.md
+  s_67186a039ba057::t_56e48c8d2e2a61 1-74
+docs/native-v2-pex-listen-port.md
+  s_67186a039ba057::t_ef90d435c50687 1-80
+docs/native-v2-pex-plan.md
+  s_dc73c88c2e31e1::t_20b20e97387e40 1-181
+docs/native-v2-transport-fallback.md
+  s_67186a039ba057::t_1b2d7d40eb4652 1-72
+docs/native-v2-utp.md
+  s_dc73c88c2e31e1::t_fec5dc4329e5e4 1-142
+docs/native-webrtc-plan.md
+  s_dc73c88c2e31e1::t_a7ecf53e30d4c0 1-68
+docs/native-webseed-engine.md
+  s_67186a039ba057::t_c1c616d4cf52c2 1-34
+docs/native-webseeds-proxy-source-20261107.json
+  s_32e6ed6a66b6c7::t_d4c096eaaf1a73 1-41
+docs/native-webseeds-restart-source-20261107.sha256
+  s_32e6ed6a66b6c7::t_df217ab57f2be9 1-16
+docs/native-webseeds-tests-catalog.log
+  s_32e6ed6a66b6c7::t_8ad21fccbd6316 1-15
+docs/native-webseeds-tests-expanded.log
+  s_9405b8d0e870c5::t_089a83536d6247 1-11
+docs/native-webseeds-tests.log
+  s_32e6ed6a66b6c7::t_55b9f00b2ead5f 1-10
+docs/native-webseeds-tls-adopt-source-20261107.json
+  s_32e6ed6a66b6c7::t_aec99d22cade4f 1-27
+docs/native-webseeds.md
+  s_67186a039ba057::t_f40de4ecdd792a 1-352
+docs/native-websocket.md
+  s_9c40821d8dd3fe::t_ef81af507db273 1-157
+docs/peer-exchange.md
+  s_dc73c88c2e31e1::t_6a9c325d251564 1-209
+docs/pem-trust.md
+  s_dc73c88c2e31e1::t_2443cde9961b6a 1-82
+docs/progress.md
+  s_f7216cd81e85b7::t_6b85ec684bf7b0 1-9782
+docs/rarest-first.md
+  s_dc73c88c2e31e1::t_fa933b9893753f 1-128
+docs/request-pipeline.md
+  s_dc73c88c2e31e1::t_bd69c0fbbccf81 1-68
+docs/sdk-session-guide.md
+  s_05939466d0a8c3::t_cd17920d473921 1-263
+docs/sdk-v2-metadata.md
+  s_dc73c88c2e31e1::t_88a9e7a01720e6 1-104
+docs/seed-trackers.md
+  s_dc73c88c2e31e1::t_d5207cfc6f60f4 1-110
+docs/settings-coverage.md
+  s_05939466d0a8c3::t_53d5b19f154067 1-372
+docs/signature-verification.md
+  s_dc73c88c2e31e1::t_8ef7ae08211448 1-93
+docs/source-layout.md
+  s_dc73c88c2e31e1::t_22f285327d48bc 1-196
+docs/test-migration.md
+  s_dc73c88c2e31e1::t_e38946b14cac15 1-404
+docs/tls-client.md
+  s_dc73c88c2e31e1::t_81e62472e39a8d 1-166
+docs/tofu-and-architecture-audit.md
+  s_dc73c88c2e31e1::t_3be6f9b8de8815 1-126
+docs/tofu-completion.md
+  s_67186a039ba057::t_c25be3f924a231 1-106
+docs/tofu-contract-refresh.md
+  s_67186a039ba057::t_31aae534bbcd4a 1-116
+docs/tofu-readiness.md
+  s_67186a039ba057::t_2ff6081b0ec6b8 1-397
+docs/tracker-discovery.md
+  s_dc73c88c2e31e1::t_b0b36bae864113 1-117
+docs/tracker-selection.md
+  s_dc73c88c2e31e1::t_783045beae9662 1-43
+docs/utp-multiplexing.md
+  s_05939466d0a8c3::t_6719817944424a 1-147
+docs/utp-swarm.md
+  s_dc73c88c2e31e1::t_e8e06d455c3f06 1-105
+docs/utp.md
+  s_dc73c88c2e31e1::t_d3f253d9280e38 1-203
+docs/v2-download-upload.md
+  s_dc73c88c2e31e1::t_64a3d996f918e0 1-112
+docs/v2-download.md
+  s_dc73c88c2e31e1::t_912f7729eb41c3 1-157
+docs/v2-file-selection.md
+  s_dc73c88c2e31e1::t_0ab79ef9a2b20e 1-111
+docs/v2-hash-exchange.md
+  s_dc73c88c2e31e1::t_ddd87c570c4a4d 1-108
+docs/v2-integrity.md
+  s_dc73c88c2e31e1::t_a60686bf9e3e67 1-68
+docs/v2-magnets.md
+  s_dc73c88c2e31e1::t_dbf93defa502cc 1-151
+docs/v2-seeding.md
+  s_dc73c88c2e31e1::t_c0f18338b5ffde 1-164
+docs/webtorrent-signaling.md
+  s_dc73c88c2e31e1::t_e6a97e5997c926 1-194
+docs/yuku-architecture-audit.md
+  s_dc73c88c2e31e1::t_294fcc8f28e0e7 1-37
+lefthook.yml
+  s_dc73c88c2e31e1::t_04e96062f48dda 13-24
+release/zigtorrent-sdk-20261118b-ced3ae5-dirty-eb60767.HANDOFF.md
+  s_dc01ccb6e3f294::t_47ea2cf88f90e3 1-115
+release/zigtorrent-sdk-20261125-ced3ae5-dirty-7a98b1b.HANDOFF.md
+  s_76d2d869bc7148::t_31d8ebdc83560f 1-45
+release/zigtorrent-sdk-20261125b-ced3ae5-dirty-58e44ac.HANDOFF.md
+  s_3146f7e9eeaeab::t_7c8f41ab7f6427 1-71
+release/zigtorrent-sdk-20261125c-ced3ae5-dirty-b2d086f.HANDOFF.md
+  s_1c6645e8677a68::t_836653c7e179b7 1-74
+release/zigtorrent-sdk-20261125d-ced3ae5-dirty-ac2b6e2.HANDOFF.md
+  s_3146f7e9eeaeab::t_0e8a3539159319 1-47
+release/zigtorrent-sdk-20261125f-ced3ae5-dirty-6c76ac7.HANDOFF.md
+  s_915eb32bfee6b4::t_00b44e1b5d4700 1-73
+release/zigtorrent-sdk-20261126-ced3ae5-dirty-727fa65.HANDOFF.md
+  s_e78c08b0582e10::t_8276c58437b4a0 1-91
+release/zigtorrent-sdk-20261126c-ced3ae5-dirty-8ae790c.HANDOFF.md
+  s_44ef9b5ea51dc8::t_5ecbeac19b7a73 1-62
+docs/native-creation-envelope.md
+  s_f7216cd81e85b7::t_20156dd3c1d6d5 1-51
+docs/native-natpmp-engine.md
+  s_f7216cd81e85b7::t_a9db64e238af0a 1-80
+docs/native-rtc-test-lane.md
+  s_f7216cd81e85b7::t_09e11a48f3b23f 1-75
+docs/native-sctp-receive.md
+  s_f7216cd81e85b7::t_be81184bd56d4c 1-108
+docs/native-shared-download-tcp.md
+  s_f7216cd81e85b7::t_9da5b99a77f3ac 1-68
+docs/native-stream-reservations.md
+  s_f7216cd81e85b7::t_810456c82f5811 1-155
+docs/native-tracker-session.md
+  s_f7216cd81e85b7::t_2904864c265ae2 1-135
+docs/sdk-native-backends.md
+  s_f7216cd81e85b7::t_d8238c3c73d17e 1-58
+release/zigtorrent-sdk-20261118-ced3ae5-dirty-98ecd58.HANDOFF.md
+  s_f7216cd81e85b7::t_c84609c3767751 1-71
+release/zigtorrent-sdk-20261118c-ced3ae5-dirty-8d52458.HANDOFF.md
+  s_f7216cd81e85b7::t_58ef5ecbe8d3a6 1-85
+release/zigtorrent-sdk-20261119-ced3ae5-dirty-a6861db.HANDOFF.md
+  s_f7216cd81e85b7::t_fabfee1dd8d679 1-150
+release/zigtorrent-sdk-20261119b-ced3ae5-dirty-1e128f9.HANDOFF.md
+  s_f7216cd81e85b7::t_2f8435e984e878 1-94
+release/zigtorrent-sdk-20261119c-ced3ae5-dirty-8d37cfa.HANDOFF.md
+  s_f7216cd81e85b7::t_5dcf8261650192 1-85
+release/zigtorrent-sdk-20261120-ced3ae5-dirty-1f99f07.HANDOFF.md
+  s_f7216cd81e85b7::t_f7ddd4db19e17f 1-87
+release/zigtorrent-sdk-20261120b-ced3ae5-dirty-5a0e08d.HANDOFF.md
+  s_f7216cd81e85b7::t_46ad2685ccd8a8 1-81
+release/zigtorrent-sdk-20261125e-ced3ae5-dirty-66462a3.HANDOFF.md
+  s_f7216cd81e85b7::t_2a5f804107e805 1-45
+release/zigtorrent-sdk-20261126b-ced3ae5-dirty-30ec246.HANDOFF.md
+  s_f7216cd81e85b7::t_3cf34158ca9d73 1-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0c528ada8cd28b94b3da31a53e4dc8f487b06b05",
+  "prompts": {},
+  "sessions": {
+    "s_05939466d0a8c3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d305fcd8-382b-468d-a110-93b64d6f3b8c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_10c312a5342571": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a18e06-dbb6-7a00-b753-ef9b0f94e448",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_16d2db25775b11": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1b173-b567-7cc0-b42f-fcf5167cc8df",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_1c6645e8677a68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c769bc36-e020-406c-830d-d88021b48859",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_3146f7e9eeaeab": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "45fa0f51-259d-45ba-aca9-bf67fbf03330",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_32e6ed6a66b6c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1b173-c73d-7ce0-a244-c157dca6004e",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_44ef9b5ea51dc8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "733cb252-8834-4613-98cf-f6cd2efa2cb7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_453006b30d797f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1b183-c222-7572-9599-48b78abb9158",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_67186a039ba057": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a333-ef7f-7e62-8d2d-9a0dbc0b9e2a",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_76d2d869bc7148": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "350984b6-37ad-4db4-83ac-83a72de5150c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_77d699b907196a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a18cdb-8d62-7de2-b43f-cbd11a3a2054",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_915eb32bfee6b4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4eec1713-22d8-4f3d-9221-3abb5890efb1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_9405b8d0e870c5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1b176-dd80-72f1-8ff3-5facb5f4b90c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_96d41f93dcfb7d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1b183-c20f-7d23-bde4-81feaa700f7c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_9c40821d8dd3fe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a350-ea9d-7c32-97c1-1613f876fb52",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_a50fbabbc8df3d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1b173-ced3-78b1-9b37-09593c246c60",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_dc01ccb6e3f294": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "615c3b5d-f36d-42ca-92a5-fbd9887a6b62",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_dc73c88c2e31e1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a18c3c-f9b4-7912-be13-71319c71847f",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_e78c08b0582e10": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1e9f97f1-e43d-4002-8011-26357466759b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_f06452d2adfad4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a8e4-1f0d-70b0-b743-7fd3941557a8",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_f7216cd81e85b7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2e999415-ba9c-4862-a655-c0ad896fa7d0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
