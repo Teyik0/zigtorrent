@@ -28,6 +28,7 @@ pub fn Network(comptime nodes_len: usize) type {
             try self.runtime.init();
             errdefer self.runtime.deinit();
             errdefer self.close_nodes();
+            var writable_joined: u64 = 0;
             for (&self.nodes, &self.addresses, 0..) |*slot, *address, index| {
                 slot.* = try allocator.create(Node);
                 node_module.create_in_place(slot.*);
@@ -43,7 +44,20 @@ pub fn Network(comptime nodes_len: usize) type {
                     .settings = permissive,
                 });
                 address.* = status.ip4.bound_address orelse return error.MissingListenerAddress;
+                if (index != 0 and read_only_index != index) {
+                    writable_joined += 1;
+                    try self.wait_router_verified(writable_joined);
+                }
             }
+        }
+
+        fn wait_router_verified(self: *Self, verified_min: u64) !void {
+            for (0..600) |_| {
+                const status = try self.nodes[0].snapshot(self.io());
+                if (status.ip4.traffic.routing.verified >= verified_min) return;
+                try self.io().sleep(.fromMilliseconds(poll_ms), .awake);
+            }
+            return error.DhtRoutesNotConverged;
         }
 
         pub fn io(self: *Self) Io {
