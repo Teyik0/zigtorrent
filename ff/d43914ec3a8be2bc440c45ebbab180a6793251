@@ -1,0 +1,21 @@
+src/io/in_place.zig
+  s_83c8e8eccad2bb::t_cbe4935f0d008a 102-120,296-312
+src/torrent/block_picker.zig
+  s_83c8e8eccad2bb::t_64036f8a1ecd87 2,180-181,183-186,1151-1185
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ffd43914ec3a8be2bc440c45ebbab180a6793251",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
