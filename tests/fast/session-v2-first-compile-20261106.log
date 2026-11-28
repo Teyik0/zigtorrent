@@ -1,0 +1,6 @@
+src/session/v2_seed.zig:3815:42: error: 'try' not allowed inside defer expression
+        defer connection.finish_or_abort(try finish_us_for(io, duration_ms(1000))) catch {};
+                                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+src/session/v2_seed.zig:3815:9: note: defer expression here
+        defer connection.finish_or_abort(try finish_us_for(io, duration_ms(1000))) catch {};
+        ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -1,0 +1,20 @@
+{
+  "source": "real browser SCTP INIT after authenticated native ICE/DTLS handshake",
+  "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) T3CodeBeta/0.1.6 Chrome/152.0.7977.169 Electron/44.10.0 Safari/537.36",
+  "log": "docs/verification/native-sctp-codecs/browser-first.log",
+  "family": "ip4",
+  "event": {
+    "event": "sctp-init",
+    "source_port": 5000,
+    "destination_port": 5000,
+    "initiate_tag": 2447288937,
+    "receiver_window_bytes": 5242880,
+    "outbound_streams": 65535,
+    "inbound_streams": 65535,
+    "initial_tsn": 566573070,
+    "parameters": 2,
+    "hex": "1388138800000000d36ba51a0100001e91deaa6900500000ffffffff21c5380ec00000048008000682c00000",
+    "datachannel": false
+  },
+  "sha256": "00ac8b3e5541bd6a49b6de2e5c1c7f790502f5d5e24318028024ba63393cd964"
+}

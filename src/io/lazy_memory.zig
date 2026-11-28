@@ -1,0 +1,105 @@
+const std = @import("std");
+const builtin = @import("builtin");
+const Allocator = std.mem.Allocator;
+const in_place = @import("in_place.zig");
+
+pub fn alloc(allocator: Allocator, comptime T: type, count: usize) Allocator.Error![]T {
+    return alloc_aligned(allocator, T, .of(T), count);
+}
+
+pub fn alloc_aligned(
+    allocator: Allocator,
+    comptime T: type,
+    comptime alignment: std.mem.Alignment,
+    count: usize,
+) Allocator.Error![]align(alignment.toByteUnits()) T {
+    comptime std.debug.assert(@sizeOf(T) != 0);
+    comptime std.debug.assert(alignment.compare(.gte, .of(T)));
+    if (count == 0) return &.{};
+    const bytes = std.math.mul(usize, @sizeOf(T), count) catch return error.OutOfMemory;
+    const pointer = allocator.rawAlloc(bytes, alignment, @returnAddress()) orelse
+        return error.OutOfMemory;
+    const typed: [*]align(alignment.toByteUnits()) T = @ptrCast(@alignCast(pointer));
+    return typed[0..count];
+}
+
+pub fn free(allocator: Allocator, slice: anytype) void {
+    if (slice.len == 0) return;
+    const alignment: std.mem.Alignment = .fromByteUnits(std.meta.alignment(@TypeOf(slice)));
+    allocator.rawFree(@constCast(std.mem.sliceAsBytes(slice)), alignment, @returnAddress());
+}
+
+pub fn zeroed(allocator: Allocator) bool {
+    return allocator.vtable == std.heap.page_allocator.vtable;
+}
+
+pub fn alloc_zeroed(allocator: Allocator, comptime T: type, count: usize) Allocator.Error![]T {
+    const slice = try alloc(allocator, T, count);
+    if (!zeroed(allocator)) @memset(std.mem.sliceAsBytes(slice), 0);
+    return slice;
+}
+
+pub fn assign_defaults(allocator: Allocator, comptime T: type, target: *T) void {
+    if (zeroed(allocator)) return in_place.assign_defaults_zeroed(T, target);
+    in_place.assign_defaults(T, target);
+}
+
+pub fn discard(slice: anytype) void {
+    const bytes = @constCast(std.mem.sliceAsBytes(slice));
+    if (bytes.len == 0) return;
+    const page = std.heap.pageSize();
+    const start = std.mem.alignForward(usize, @intFromPtr(bytes.ptr), page);
+    const end = std.mem.alignBackward(usize, @intFromPtr(bytes.ptr) + bytes.len, page);
+    if (end <= start or !unmap_pages(start, end - start)) {
+        @memset(bytes, 0);
+        return;
+    }
+    @memset(bytes[0 .. start - @intFromPtr(bytes.ptr)], 0);
+    @memset(bytes[end - @intFromPtr(bytes.ptr) ..], 0);
+}
+
+fn unmap_pages(start: usize, length: usize) bool {
+    if (builtin.os.tag == .windows or builtin.os.tag == .wasi or
+        builtin.os.tag == .freestanding) return false;
+    const base: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(start);
+    _ = std.posix.mmap(
+        base,
+        length,
+        .{ .READ = true, .WRITE = true },
+        .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .FIXED = true },
+        -1,
+        0,
+    ) catch return false;
+    return true;
+}
+
+test "lazy memory: discarded regions read as zero and stay writable" {
+    const allocator = std.heap.page_allocator;
+    const values = try alloc(allocator, u64, 64 * 1024);
+    defer free(allocator, values);
+    @memset(values, 9);
+    const inner = values[3 .. values.len - 5];
+    discard(inner);
+    for (inner) |value| try std.testing.expectEqual(@as(u64, 0), value);
+    try std.testing.expectEqual(@as(u64, 9), values[2]);
+    try std.testing.expectEqual(@as(u64, 9), values[values.len - 5]);
+    inner[7] = 1;
+    try std.testing.expectEqual(@as(u64, 1), inner[7]);
+    const none: []u64 = &.{};
+    discard(none);
+}
+
+test "lazy memory: regions are returned untouched and released without leaks" {
+    const allocator = std.testing.allocator;
+    const values = try alloc(allocator, u64, 1000);
+    defer free(allocator, values);
+    try std.testing.expectEqual(@as(usize, 1000), values.len);
+    values[999] = 7;
+    try std.testing.expectEqual(@as(u64, 7), values[999]);
+    const aligned = try alloc_aligned(allocator, u8, .@"64", 100);
+    defer free(allocator, aligned);
+    try std.testing.expectEqual(@as(usize, 0), @intFromPtr(aligned.ptr) % 64);
+    const empty = try alloc(allocator, u32, 0);
+    free(allocator, empty);
+    try std.testing.expectError(error.OutOfMemory, alloc(allocator, u64, std.math.maxInt(usize)));
+}

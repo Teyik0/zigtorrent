@@ -1,0 +1,37 @@
+const std = @import("std");
+const download = @import("download.zig");
+
+pub const retry_ms_min = 1000;
+pub const retry_ms_max = 60_000;
+
+pub fn awaiting(err: anyerror) bool {
+    return switch (err) {
+        error.NoPeers, error.PeerDiscoveryUnsupported => true,
+        error.Timeout, error.Canceled, error.HashMismatch => false,
+        else => download.retryable(err),
+    };
+}
+
+pub fn retry_delay_ms(retries: u8) i64 {
+    const shift: u6 = @intCast(@min(retries, 6));
+    return @min(@as(i64, retry_ms_min) << shift, retry_ms_max);
+}
+
+test "peer wait: missing peers are waiting conditions while deadlines and data stay fatal" {
+    try std.testing.expect(awaiting(error.NoPeers));
+    try std.testing.expect(awaiting(error.PeerDiscoveryUnsupported));
+    try std.testing.expect(awaiting(error.ConnectionRefused));
+    try std.testing.expect(awaiting(error.ConnectionResetByPeer));
+    try std.testing.expect(!awaiting(error.Timeout));
+    try std.testing.expect(!awaiting(error.Canceled));
+    try std.testing.expect(!awaiting(error.HashMismatch));
+    try std.testing.expect(!awaiting(error.FileNotFound));
+    try std.testing.expect(!awaiting(error.NoSpaceLeft));
+}
+
+test "peer wait: retries back off exponentially up to the maximum" {
+    try std.testing.expectEqual(@as(i64, 1000), retry_delay_ms(0));
+    try std.testing.expectEqual(@as(i64, 2000), retry_delay_ms(1));
+    try std.testing.expectEqual(@as(i64, 60_000), retry_delay_ms(6));
+    try std.testing.expectEqual(@as(i64, 60_000), retry_delay_ms(255));
+}

@@ -1,0 +1,729 @@
+{
+  "format": 1,
+  "public_test_keys": true,
+  "not_before": "20261001000000Z",
+  "not_after": "20301001000000Z",
+  "openssl": "OpenSSL 3.6.2 7 Apr 2026 (Library: OpenSSL 3.6.2 7 Apr 2026)",
+  "profiles": [
+    {
+      "name": "p256",
+      "kinds": [
+        "p256",
+        "p256",
+        "p256"
+      ]
+    },
+    {
+      "name": "p384",
+      "kinds": [
+        "p384",
+        "p384",
+        "p384"
+      ]
+    },
+    {
+      "name": "rsa2048",
+      "kinds": [
+        "rsa2048",
+        "rsa2048",
+        "rsa2048"
+      ]
+    },
+    {
+      "name": "rsa3072",
+      "kinds": [
+        "rsa3072",
+        "rsa3072",
+        "rsa3072"
+      ]
+    },
+    {
+      "name": "rsa4096",
+      "kinds": [
+        "rsa4096",
+        "rsa4096",
+        "rsa4096"
+      ]
+    },
+    {
+      "name": "p256_sha384",
+      "kinds": [
+        "p256",
+        "p256",
+        "p256"
+      ],
+      "digest": "sha384"
+    },
+    {
+      "name": "p384_sha256",
+      "kinds": [
+        "p384",
+        "p384",
+        "p384"
+      ],
+      "digest": "sha256"
+    },
+    {
+      "name": "ec_rsa",
+      "kinds": [
+        "p256",
+        "p384",
+        "rsa2048"
+      ]
+    },
+    {
+      "name": "rsa_ec",
+      "kinds": [
+        "rsa3072",
+        "rsa2048",
+        "p256"
+      ]
+    },
+    {
+      "name": "ed_ec",
+      "kinds": [
+        "ed25519",
+        "rsa3072",
+        "p384"
+      ]
+    },
+    {
+      "name": "ed_rsa",
+      "kinds": [
+        "ed25519",
+        "p256",
+        "rsa4096"
+      ]
+    },
+    {
+      "name": "rsa_ec_ed",
+      "kinds": [
+        "rsa4096",
+        "p384",
+        "ed25519"
+      ]
+    }
+  ],
+  "files": {
+    "keys/issuer_p256.pem": {
+      "bytes": 241,
+      "sha256": "15c52525f9fd313b3f14a1298af275a4b9c24590b700cfd5a43ef24a970877e1"
+    },
+    "keys/issuer_p384.pem": {
+      "bytes": 306,
+      "sha256": "2d450eaac5ab9b06cdd0881323a0df2c6c5d2df8f4ca2a668b7d7d68b02c40d0"
+    },
+    "keys/issuer_rsa2048.pem": {
+      "bytes": 1700,
+      "sha256": "1122edfce3490ceac98db6fdba27b24146f9b07e04e6b80f02e8701b62ccaaa5"
+    },
+    "keys/issuer_rsa3072.pem": {
+      "bytes": 2484,
+      "sha256": "570fa4821aa830b7fb43f6549fc71e5eeae72efd9e70229710f455ee26078e93"
+    },
+    "keys/issuer_rsa4096.pem": {
+      "bytes": 3272,
+      "sha256": "1601adc39ec53e3b4d9c2a8413de0d15878d98f1f145910a2d6681f3ab0199a7"
+    },
+    "keys/leaf_ed25519.pem": {
+      "bytes": 119,
+      "sha256": "14cde166a9143d84f61889a930e9a7f2103db7e1c145cd25db83ffe1f83e11cc"
+    },
+    "keys/leaf_p256.pem": {
+      "bytes": 241,
+      "sha256": "2db93bd711e7f4d3d31df3366561beef145e825d752a5c89b96e66a441311ba6"
+    },
+    "keys/leaf_p384.pem": {
+      "bytes": 306,
+      "sha256": "90c07812e3781504e3b98fee6aa0eb9cc3135153b8852a43bdfd8c99582e5d7d"
+    },
+    "keys/leaf_rsa2048.pem": {
+      "bytes": 1704,
+      "sha256": "af35c2e0f29184a97043f2dac6275e790d5cf595e71476d556de740a962049cc"
+    },
+    "keys/leaf_rsa3072.pem": {
+      "bytes": 2484,
+      "sha256": "577dce3ce0d491f33ab38e92a5b70cf7ef8c1f872c2100e549f5c3ca5af38cda"
+    },
+    "keys/leaf_rsa4096.pem": {
+      "bytes": 3272,
+      "sha256": "5a9e9ffa32b3dc082b9cef41f88544041780ac6dd8e5edb3171ac2807aaa73f7"
+    },
+    "keys/root_ed25519.pem": {
+      "bytes": 119,
+      "sha256": "b2f9bf679b9d68518eba304ea9a151f6c06711ea6e283b70e11b403d30765f1e"
+    },
+    "keys/root_p256.pem": {
+      "bytes": 241,
+      "sha256": "1e71fe6c537510d5f0613bbd4d38cbd2ba0b4aca255b7d2be2a59db913ed9196"
+    },
+    "keys/root_p384.pem": {
+      "bytes": 306,
+      "sha256": "c1603c92adf912eb6251e101c559486408aa6338db305a3b88b5e48f666f9c38"
+    },
+    "keys/root_rsa2048.pem": {
+      "bytes": 1704,
+      "sha256": "57cf6b3ecb0790865a35b7ae014496798ba7b9eaa005459339fd8c7554f6f5b0"
+    },
+    "keys/root_rsa3072.pem": {
+      "bytes": 2484,
+      "sha256": "a7a01bde97c6d567e68112967cf0edfd19a20642f2c0b3eeaab2c5311dbf38b8"
+    },
+    "keys/root_rsa4096.pem": {
+      "bytes": 3272,
+      "sha256": "92fd579a18e9aa407a54334234cf8fc69e72ae8d8be247690ba3d9eaca4afd21"
+    },
+    "keys/wrong_ed25519.pem": {
+      "bytes": 119,
+      "sha256": "0a7f45a431958385bcc30e93893a075893c0cd993575509d3e381b8ede4ee41b"
+    },
+    "keys/wrong_p256.pem": {
+      "bytes": 241,
+      "sha256": "e9f8f82222ffe4a1b9f3ad90dd4fed78e73b0b22d06bed9a72d8ee0a6330a599"
+    },
+    "keys/wrong_p384.pem": {
+      "bytes": 306,
+      "sha256": "944295e1ff82dd24a5e36a15c76095af1523bc6abf7fdd644f2c44c7e93f0e78"
+    },
+    "keys/wrong_rsa2048.pem": {
+      "bytes": 1704,
+      "sha256": "a6093897f3af4e9e782a5500f49b5e90b50efb050ea0236ecf959242f3a2f207"
+    },
+    "keys/wrong_rsa3072.pem": {
+      "bytes": 2484,
+      "sha256": "e680d6c990c9f3636505fd2ac3af6daca1be75384994def6c1df73c69a55a2d3"
+    },
+    "keys/wrong_rsa4096.pem": {
+      "bytes": 3272,
+      "sha256": "faa972a0af5f4e2c65b4ae57fc5168c2a3bd3dc5e19b1efd6aa163e76eab4adc"
+    },
+    "p256/issuer.der": {
+      "bytes": 405,
+      "sha256": "2229797e8e41d56c99dd619f0534633a900d8d7ff5ca3a41f418e18d49caf8e6"
+    },
+    "p256/issuer.pem": {
+      "bytes": 603,
+      "sha256": "3316a07c1c922a4c76ebe70ab0f919605d90617c5e7daa37931ddd0c83ca6a4f"
+    },
+    "p256/leaf.der": {
+      "bytes": 442,
+      "sha256": "f1e4a13e83797dbf563edb105868f2e7a8b8b488ea81dc290a91cf1a33f127b2"
+    },
+    "p256/leaf.pem": {
+      "bytes": 656,
+      "sha256": "585fd6c06524a42800da30d559fd1133092ca49f7612edb25b1a4c8b1e4dffea"
+    },
+    "p256/leaf_bad_signature.der": {
+      "bytes": 442,
+      "sha256": "fd0f9c288429d0a31ad407e8ab0117675a99a5581e7cd09df28b373aa89d0b1e"
+    },
+    "p256/leaf_key.pem": {
+      "bytes": 241,
+      "sha256": "2db93bd711e7f4d3d31df3366561beef145e825d752a5c89b96e66a441311ba6"
+    },
+    "p256/leaf_wrong_host.der": {
+      "bytes": 447,
+      "sha256": "b7510b718ab43ee690a3d1316ebf3eaad5de852b0aa46f6ad0121045512a701a"
+    },
+    "p256/leaf_wrong_host.pem": {
+      "bytes": 660,
+      "sha256": "51b6405c06254ff4aa149b6ee516c422671d68151328b87758202a85d366afe1"
+    },
+    "p256/root.der": {
+      "bytes": 369,
+      "sha256": "d382e880401d84618b44ee946b2c7c9e38fb472e7161383a9a977361c0ccc889"
+    },
+    "p256/root.pem": {
+      "bytes": 554,
+      "sha256": "aa68e866366597ceede4ecc14d841beddeedad6f702014c12435aa514ab94e37"
+    },
+    "p256/wrong_key.pem": {
+      "bytes": 241,
+      "sha256": "e9f8f82222ffe4a1b9f3ad90dd4fed78e73b0b22d06bed9a72d8ee0a6330a599"
+    },
+    "p384/issuer.der": {
+      "bytes": 466,
+      "sha256": "bb9f203511ae0eb6d7bb19fafcf4b640a664a292068f974d8792067c6950d93a"
+    },
+    "p384/issuer.pem": {
+      "bytes": 688,
+      "sha256": "ffda6b8cada39d37623bc7ba2ea004f3cbfe4387e8f7e557ec748e25602f39bd"
+    },
+    "p384/leaf.der": {
+      "bytes": 503,
+      "sha256": "e99657c261ba892403e7b54e60b06a54e1c47f2a154290c76417beb5e6d0c198"
+    },
+    "p384/leaf.pem": {
+      "bytes": 737,
+      "sha256": "7b7c9dd133be1469d2a2f4403f201da2f712d56c74e31dafc1bf113c0584a529"
+    },
+    "p384/leaf_bad_signature.der": {
+      "bytes": 503,
+      "sha256": "23e1883cdb2b866dd2a2b12687b5a2d43eeaa38f6a19f52946cb801d535c491c"
+    },
+    "p384/leaf_key.pem": {
+      "bytes": 306,
+      "sha256": "90c07812e3781504e3b98fee6aa0eb9cc3135153b8852a43bdfd8c99582e5d7d"
+    },
+    "p384/leaf_wrong_host.der": {
+      "bytes": 506,
+      "sha256": "946107a59c37e9fe98408505339e64188e2f60bbc92b6c7ad955009a50448baa"
+    },
+    "p384/leaf_wrong_host.pem": {
+      "bytes": 741,
+      "sha256": "1a9c779b79085589764fb2e0fa9c006d856a37858c77806aa840e9062fa6f0b4"
+    },
+    "p384/root.der": {
+      "bytes": 432,
+      "sha256": "9d92d0eb0a47dd9b58ae96ea1816f6a0e462371b985174ad7dfcbd86a1578dc6"
+    },
+    "p384/root.pem": {
+      "bytes": 639,
+      "sha256": "e9fd58f85e60385939c7b24bfe3d3f2e38907941cedc1241b5904db2d64f00d7"
+    },
+    "p384/wrong_key.pem": {
+      "bytes": 306,
+      "sha256": "944295e1ff82dd24a5e36a15c76095af1523bc6abf7fdd644f2c44c7e93f0e78"
+    },
+    "rsa2048/issuer.der": {
+      "bytes": 807,
+      "sha256": "925255ecaae1ef036a2e383e7e8548d8ff6b4d3c44bb6eb2d9584015a79cbd56"
+    },
+    "rsa2048/issuer.pem": {
+      "bytes": 1147,
+      "sha256": "64aa0ac68edb5466cf139ce10242ac0957dc291de2a5ea643e9b190ff08c6f65"
+    },
+    "rsa2048/leaf.der": {
+      "bytes": 841,
+      "sha256": "c5ab70b2b6076658f61bc1262e0fccbf2976a33a7fed67d679acfd2772b11aa1"
+    },
+    "rsa2048/leaf.pem": {
+      "bytes": 1196,
+      "sha256": "6b3bec434fa48956895d008184252e4dba393b1365fd1b79c51b57411e5ffbf7"
+    },
+    "rsa2048/leaf_bad_signature.der": {
+      "bytes": 841,
+      "sha256": "2fa726f61806b6d8edddb6bfada2a556b33566cce1378852d13b183170729faf"
+    },
+    "rsa2048/leaf_key.pem": {
+      "bytes": 1704,
+      "sha256": "af35c2e0f29184a97043f2dac6275e790d5cf595e71476d556de740a962049cc"
+    },
+    "rsa2048/leaf_wrong_host.der": {
+      "bytes": 845,
+      "sha256": "be8e2d04c5379bfacd322dea3b8e574e30b8f021e1e3416278c35fd401c6be1d"
+    },
+    "rsa2048/leaf_wrong_host.pem": {
+      "bytes": 1200,
+      "sha256": "67eefbb249129f8836d1f047dbe6c89a9c19d607f1e3d9afbcaf55243826f831"
+    },
+    "rsa2048/root.der": {
+      "bytes": 772,
+      "sha256": "6edc418e335500a55f7bff9b33e11f27d5968a5c1cd397efe971d48cfcc973d7"
+    },
+    "rsa2048/root.pem": {
+      "bytes": 1103,
+      "sha256": "cd9fa6b0cdc66024906f1dc49df32982d85b682b6e34cb554adc7129568fa539"
+    },
+    "rsa2048/wrong_key.pem": {
+      "bytes": 1704,
+      "sha256": "a6093897f3af4e9e782a5500f49b5e90b50efb050ea0236ecf959242f3a2f207"
+    },
+    "rsa3072/issuer.der": {
+      "bytes": 1063,
+      "sha256": "7710d369b50e94a3ada72d15ba0d9b5c6509e609e20f40c5463aa63d686f8baa"
+    },
+    "rsa3072/issuer.pem": {
+      "bytes": 1497,
+      "sha256": "c7c3a51da1fcd5116bdea867e98d167359618e6e6a124309631cd8eb849a25bf"
+    },
+    "rsa3072/leaf.der": {
+      "bytes": 1097,
+      "sha256": "6fd00ba647a485626c7f14bdea2a8f96b4a2772bdacb568a4bf8088afbe2c16c"
+    },
+    "rsa3072/leaf.pem": {
+      "bytes": 1541,
+      "sha256": "6e405c8f6b73e148b08a68b8b054fb6e911efd32c9cf086b12c932a9c6e6a908"
+    },
+    "rsa3072/leaf_bad_signature.der": {
+      "bytes": 1097,
+      "sha256": "9a7d3f66666e770197dc8a0da77d659669f642f284360a2432002cc09be9911b"
+    },
+    "rsa3072/leaf_key.pem": {
+      "bytes": 2484,
+      "sha256": "577dce3ce0d491f33ab38e92a5b70cf7ef8c1f872c2100e549f5c3ca5af38cda"
+    },
+    "rsa3072/leaf_wrong_host.der": {
+      "bytes": 1101,
+      "sha256": "812a56fe22ca08180942382bdf4a028a7271415c2379d5c5a12edb85869abb17"
+    },
+    "rsa3072/leaf_wrong_host.pem": {
+      "bytes": 1545,
+      "sha256": "6d9b2e30243f101513e92e119c817558a1a82857de05b1fbbf6994c7f3bbc635"
+    },
+    "rsa3072/root.der": {
+      "bytes": 1028,
+      "sha256": "17fa1b92e08577e9b48516dc4a6debe41eee502ccdb91491c7ddb7ad7711989b"
+    },
+    "rsa3072/root.pem": {
+      "bytes": 1448,
+      "sha256": "53324e2afbb5787800a1723cb4eee151b41d527341a2635d0a65e0f4a5d345e1"
+    },
+    "rsa3072/wrong_key.pem": {
+      "bytes": 2484,
+      "sha256": "e680d6c990c9f3636505fd2ac3af6daca1be75384994def6c1df73c69a55a2d3"
+    },
+    "rsa4096/issuer.der": {
+      "bytes": 1319,
+      "sha256": "95dbd29aca636693f8189ca040c4860eea16c001f2f10cefdfa668639b04d7dd"
+    },
+    "rsa4096/issuer.pem": {
+      "bytes": 1842,
+      "sha256": "4fe894ec9325f7373bcd6741a4cf2163475eef74d588527ab0d773e1cd4a4716"
+    },
+    "rsa4096/leaf.der": {
+      "bytes": 1353,
+      "sha256": "b646e0463e553e243ec805ac7785d490ca29f0dcc71d74e32fc8d395de617a32"
+    },
+    "rsa4096/leaf.pem": {
+      "bytes": 1887,
+      "sha256": "e638a985a525f1c347df7aeb977c59ee9f5e8a6fb0ac0383137398cdf593091d"
+    },
+    "rsa4096/leaf_bad_signature.der": {
+      "bytes": 1353,
+      "sha256": "6e2014673c78c371c0c802741de3a613200d9bfebd94dd3fde897c223f1486cf"
+    },
+    "rsa4096/leaf_key.pem": {
+      "bytes": 3272,
+      "sha256": "5a9e9ffa32b3dc082b9cef41f88544041780ac6dd8e5edb3171ac2807aaa73f7"
+    },
+    "rsa4096/leaf_wrong_host.der": {
+      "bytes": 1357,
+      "sha256": "1d67c50107916b99219ccab1486880dd100a00e57263e13f8b6d5d5f5a11cb8b"
+    },
+    "rsa4096/leaf_wrong_host.pem": {
+      "bytes": 1895,
+      "sha256": "6f907314179392df8c12053bce20472370b74c2294e4dea5d19d144103707481"
+    },
+    "rsa4096/root.der": {
+      "bytes": 1284,
+      "sha256": "ee650f119e128bdd8ea9cac3abc2305700b4273e2b5e13ca92fd7b18b02f55a0"
+    },
+    "rsa4096/root.pem": {
+      "bytes": 1793,
+      "sha256": "3571d03fa36235488b9a68aa6b37cc83827c6050beb47879c10610455be794be"
+    },
+    "rsa4096/wrong_key.pem": {
+      "bytes": 3272,
+      "sha256": "faa972a0af5f4e2c65b4ae57fc5168c2a3bd3dc5e19b1efd6aa163e76eab4adc"
+    },
+    "p256_sha384/issuer.der": {
+      "bytes": 419,
+      "sha256": "a6ca8f88c772f248530279ed3bb694c37deb3b67213b7f00d756ee62a46e7d08"
+    },
+    "p256_sha384/issuer.pem": {
+      "bytes": 623,
+      "sha256": "428c3d7a732d57aa3fa6946b2063c3505ad742d5090a575746357b8ffc92b4d6"
+    },
+    "p256_sha384/leaf.der": {
+      "bytes": 449,
+      "sha256": "b266f96aef973bf01d0f089176e1b5372c0b4f7562af4e60050c05d09d34a83a"
+    },
+    "p256_sha384/leaf.pem": {
+      "bytes": 664,
+      "sha256": "36f363690fdf4045565bd59dcbb5a4409cf6b862ffbd68f2eac634dda44ed8ac"
+    },
+    "p256_sha384/leaf_bad_signature.der": {
+      "bytes": 449,
+      "sha256": "0432ade87e7305bd85cd417434e5f6fea98026d38efaa0c79fd86ec8f1f31c6d"
+    },
+    "p256_sha384/leaf_key.pem": {
+      "bytes": 241,
+      "sha256": "2db93bd711e7f4d3d31df3366561beef145e825d752a5c89b96e66a441311ba6"
+    },
+    "p256_sha384/leaf_wrong_host.der": {
+      "bytes": 454,
+      "sha256": "b2df9762bba51c3af86406e0af257c69ab0b42a3ee1bfc405d9622b21d862d28"
+    },
+    "p256_sha384/leaf_wrong_host.pem": {
+      "bytes": 672,
+      "sha256": "53ff2a920d57e8b5ae3a0a4ad4e709ac2778909a761623ad41b5834c62e2e30f"
+    },
+    "p256_sha384/root.der": {
+      "bytes": 384,
+      "sha256": "803a11d9bbed888384e77c7e2a2ce08a2af8ee0cedd11556b298361b187d9ffb"
+    },
+    "p256_sha384/root.pem": {
+      "bytes": 574,
+      "sha256": "8873b428e8144f629beedf350dc9e0d8d502743000d6d9f8c9d6ab0899905973"
+    },
+    "p256_sha384/wrong_key.pem": {
+      "bytes": 241,
+      "sha256": "e9f8f82222ffe4a1b9f3ad90dd4fed78e73b0b22d06bed9a72d8ee0a6330a599"
+    },
+    "p384_sha256/issuer.der": {
+      "bytes": 479,
+      "sha256": "46af357dab128ae1bd497dc0763cc5faab09616f5c7500b4b074be46327d3abb"
+    },
+    "p384_sha256/issuer.pem": {
+      "bytes": 704,
+      "sha256": "5448cbae8c7dca6723bdeec15edde6eb0ca94c56571e6b34300d39b7db35ef6e"
+    },
+    "p384_sha256/leaf.der": {
+      "bytes": 510,
+      "sha256": "66d23676ed4252509913c1f1742c4f27c0b0cb3c9b95b27a644afb73220b2189"
+    },
+    "p384_sha256/leaf.pem": {
+      "bytes": 745,
+      "sha256": "6e64f9799f18dc2ccbc492c4d268759cde1696976da20f67cfb84c175467eaf6"
+    },
+    "p384_sha256/leaf_bad_signature.der": {
+      "bytes": 510,
+      "sha256": "8a0bf1b73882b0ebb954b223dcf97a802dea983e186507e41c6f3594695da4ad"
+    },
+    "p384_sha256/leaf_key.pem": {
+      "bytes": 306,
+      "sha256": "90c07812e3781504e3b98fee6aa0eb9cc3135153b8852a43bdfd8c99582e5d7d"
+    },
+    "p384_sha256/leaf_wrong_host.der": {
+      "bytes": 513,
+      "sha256": "318aae3083b7f5e809cb3de5dbe0b69abe161f469fcdae33ec4d1d2792c0eebe"
+    },
+    "p384_sha256/leaf_wrong_host.pem": {
+      "bytes": 749,
+      "sha256": "2afa1654a8c2f1d4efe994b2c8c0e417eec5f4588fc24a2351143f3cda1c99a5"
+    },
+    "p384_sha256/root.der": {
+      "bytes": 446,
+      "sha256": "cbf2e2427ecd38b5bdcb447ea6800e0179502bc775f99d5acc2a793a8eefd477"
+    },
+    "p384_sha256/root.pem": {
+      "bytes": 660,
+      "sha256": "112bb271370e8687104a7b5928963603168ddbe56bf065bbf35286790014c8e4"
+    },
+    "p384_sha256/wrong_key.pem": {
+      "bytes": 306,
+      "sha256": "944295e1ff82dd24a5e36a15c76095af1523bc6abf7fdd644f2c44c7e93f0e78"
+    },
+    "ec_rsa/issuer.der": {
+      "bytes": 437,
+      "sha256": "db4b74dbeb1bc09fb39f01f5fdc8180aa51c301ef000110cd7627979ac52dc92"
+    },
+    "ec_rsa/issuer.pem": {
+      "bytes": 648,
+      "sha256": "ecbaed9ca05751d58edf23e997caac568e83c43726e45f1bbb8e5cf5c7357fa8"
+    },
+    "ec_rsa/leaf.der": {
+      "bytes": 679,
+      "sha256": "184e96d46abed55904e559b228c4169276612d095757b6de38004f9f467b499b"
+    },
+    "ec_rsa/leaf.pem": {
+      "bytes": 977,
+      "sha256": "8cd77221b39b3e38a8c6a37e68898bd8b43fbbdbd1aaf3defea34cb9558d2e1d"
+    },
+    "ec_rsa/leaf_bad_signature.der": {
+      "bytes": 679,
+      "sha256": "3f1ba57374d7e7531dd57841fb256da32545be369bfbbd0c97fd4655780c4065"
+    },
+    "ec_rsa/leaf_key.pem": {
+      "bytes": 1704,
+      "sha256": "af35c2e0f29184a97043f2dac6275e790d5cf595e71476d556de740a962049cc"
+    },
+    "ec_rsa/leaf_wrong_host.der": {
+      "bytes": 683,
+      "sha256": "3a57eae7180bc43b4644c688a8a9da1a2edf7687ae1a3a289a84987457ec5144"
+    },
+    "ec_rsa/leaf_wrong_host.pem": {
+      "bytes": 981,
+      "sha256": "c58f73750868b086fcee974a34cfa94661378bd9fd87cfcdb6a55c6f498a01cf"
+    },
+    "ec_rsa/root.der": {
+      "bytes": 375,
+      "sha256": "a9943f4be9088b6c269614ab46d2e4a1c5defd930d9285c8a9a75859ade744f8"
+    },
+    "ec_rsa/root.pem": {
+      "bytes": 562,
+      "sha256": "12bc236d26c3c54e81f32774800153bae98df58ee85966107877287c3f9a3287"
+    },
+    "ec_rsa/wrong_key.pem": {
+      "bytes": 1704,
+      "sha256": "a6093897f3af4e9e782a5500f49b5e90b50efb050ea0236ecf959242f3a2f207"
+    },
+    "rsa_ec/issuer.der": {
+      "bytes": 933,
+      "sha256": "adc8b58735ff874b8701b809632a065a9e8dc5517d4b916611a333d7716bdf2d"
+    },
+    "rsa_ec/issuer.pem": {
+      "bytes": 1318,
+      "sha256": "3857b81ca73c8da3139d1cbbe68cca93369bc3e5b3cb6013cc530b6735d84ea9"
+    },
+    "rsa_ec/leaf.der": {
+      "bytes": 637,
+      "sha256": "528dc49759136b65c34b096d5f44a57b6082d81e93bffb7481f9731d0a159bee"
+    },
+    "rsa_ec/leaf.pem": {
+      "bytes": 920,
+      "sha256": "d32a812e47f97d5b1820f12085e779571ef58e5e02afe3aab995a4df49b596ac"
+    },
+    "rsa_ec/leaf_bad_signature.der": {
+      "bytes": 637,
+      "sha256": "6686652542098fc9c522f98496015fdd7ca99c015deadd504a16fc1b2cff45e7"
+    },
+    "rsa_ec/leaf_key.pem": {
+      "bytes": 241,
+      "sha256": "2db93bd711e7f4d3d31df3366561beef145e825d752a5c89b96e66a441311ba6"
+    },
+    "rsa_ec/leaf_wrong_host.der": {
+      "bytes": 641,
+      "sha256": "89e549e016060b034308993fb70eff2288d982d72be25e730eb4d9ff3e3536ec"
+    },
+    "rsa_ec/leaf_wrong_host.pem": {
+      "bytes": 924,
+      "sha256": "56a959a1cd9d651ae95148437484c7dc812722b64acf35993a9f1940d9eed342"
+    },
+    "rsa_ec/root.der": {
+      "bytes": 1026,
+      "sha256": "e24caca61c2bd74d22b756bde62558bd634e40c6119da2cf59bcf4ec48ceb5a8"
+    },
+    "rsa_ec/root.pem": {
+      "bytes": 1444,
+      "sha256": "d33f4f7624a5575b17408ecba1a01e153b7da8edab7495215843e4e219fe1acc"
+    },
+    "rsa_ec/wrong_key.pem": {
+      "bytes": 241,
+      "sha256": "e9f8f82222ffe4a1b9f3ad90dd4fed78e73b0b22d06bed9a72d8ee0a6330a599"
+    },
+    "ed_ec/issuer.der": {
+      "bytes": 721,
+      "sha256": "abeb1ac432c0f5e25371f599fdb90d62b0ffa13075d7259759ac2f2dc093e4fb"
+    },
+    "ed_ec/issuer.pem": {
+      "bytes": 1034,
+      "sha256": "afbe7139c9d8765f60ea31e664d5ef475d3d7e1244ed44d82d2e7647c53ec41b"
+    },
+    "ed_ec/leaf.der": {
+      "bytes": 793,
+      "sha256": "dbe89d9014fe20e04be4d1b00740b7b0ff647926966561150238bb1f71d24f76"
+    },
+    "ed_ec/leaf.pem": {
+      "bytes": 1131,
+      "sha256": "317a3b76e4a85c949e7f9e9725441ee7d4fd144da549546914996010e7030e55"
+    },
+    "ed_ec/leaf_bad_signature.der": {
+      "bytes": 793,
+      "sha256": "ab3ab3b03897841bfc9565180f1ae0917a903cde30506c19b309cf125eef24f9"
+    },
+    "ed_ec/leaf_key.pem": {
+      "bytes": 306,
+      "sha256": "90c07812e3781504e3b98fee6aa0eb9cc3135153b8852a43bdfd8c99582e5d7d"
+    },
+    "ed_ec/leaf_wrong_host.der": {
+      "bytes": 797,
+      "sha256": "54121eefc46134cf67ceb4b2a31724de4f8cae8447d7ecd94eec380356255f56"
+    },
+    "ed_ec/leaf_wrong_host.pem": {
+      "bytes": 1135,
+      "sha256": "595ff73d424047eed0d961a9e5175a3b87e505e553eeb927aa91aa9d89a15f18"
+    },
+    "ed_ec/root.der": {
+      "bytes": 307,
+      "sha256": "44b595536f57aa5a452429e1420c61b94ffa1b54836d0eeaeb41b2d47e3a94a9"
+    },
+    "ed_ec/root.pem": {
+      "bytes": 473,
+      "sha256": "dee23858fc2de31920f5067e2117aa6a232d8dc092bd16cddfd147a4c319690e"
+    },
+    "ed_ec/wrong_key.pem": {
+      "bytes": 306,
+      "sha256": "944295e1ff82dd24a5e36a15c76095af1523bc6abf7fdd644f2c44c7e93f0e78"
+    },
+    "ed_rsa/issuer.der": {
+      "bytes": 392,
+      "sha256": "585179fd3069cbd9f681d89a77013576577c22f59ad3c888af664b3c4fc8d7a4"
+    },
+    "ed_rsa/issuer.pem": {
+      "bytes": 587,
+      "sha256": "fb2031d112da8fc9f10354333fc7090a9a3cd299c6a933ed7146e23d06e0ce4e"
+    },
+    "ed_rsa/leaf.der": {
+      "bytes": 904,
+      "sha256": "2901e1c5354537d5629d9066588ab0ff38fadd6e9906e0e634f3c72bce72610d"
+    },
+    "ed_rsa/leaf.pem": {
+      "bytes": 1281,
+      "sha256": "45bc63d24cda01f049b6a0db816f6fd3cba87f7762410072dc4f5eb4d9f1a7ae"
+    },
+    "ed_rsa/leaf_bad_signature.der": {
+      "bytes": 904,
+      "sha256": "9a822483ca31c98cfa024cec2bb2e10dce097c8526fcf2f483960c265eb0518d"
+    },
+    "ed_rsa/leaf_key.pem": {
+      "bytes": 3272,
+      "sha256": "5a9e9ffa32b3dc082b9cef41f88544041780ac6dd8e5edb3171ac2807aaa73f7"
+    },
+    "ed_rsa/leaf_wrong_host.der": {
+      "bytes": 907,
+      "sha256": "0f1e960070413a3f796fa9ab9382c82fe7e066723640ea90d7143371041b972b"
+    },
+    "ed_rsa/leaf_wrong_host.pem": {
+      "bytes": 1285,
+      "sha256": "8c5784c45f12cbee9c21f1321b79ffca38c9a48742ef1278b5cb1ecc440fd5b2"
+    },
+    "ed_rsa/root.der": {
+      "bytes": 309,
+      "sha256": "d330bdc662fc47de075c4c03f23fd596204c155d93f995c7371ba3232d68b6e0"
+    },
+    "ed_rsa/root.pem": {
+      "bytes": 473,
+      "sha256": "b099a33e6458174868d244731333c0eea6c12e2eb912eb33b0109efdd37380f5"
+    },
+    "ed_rsa/wrong_key.pem": {
+      "bytes": 3272,
+      "sha256": "faa972a0af5f4e2c65b4ae57fc5168c2a3bd3dc5e19b1efd6aa163e76eab4adc"
+    },
+    "rsa_ec_ed/issuer.der": {
+      "bytes": 893,
+      "sha256": "6a0ef6b0fbf47910159821b95b8ec68fc6ff1319f71411974818e22c838c719a"
+    },
+    "rsa_ec_ed/issuer.pem": {
+      "bytes": 1265,
+      "sha256": "eff8964118db33d5842667261dc786e506d5ae8434e0bd17fdec889216d50aff"
+    },
+    "rsa_ec_ed/leaf.der": {
+      "bytes": 433,
+      "sha256": "be387da55d36191bd18083bee6c573b0540bf785d715cb86ad9734f6f90005b4"
+    },
+    "rsa_ec_ed/leaf.pem": {
+      "bytes": 644,
+      "sha256": "8d44734705d975615de31a6326339c44974a8101be4f2f695bd491c031fccbc0"
+    },
+    "rsa_ec_ed/leaf_bad_signature.der": {
+      "bytes": 433,
+      "sha256": "e869d1bae212b288caa38192988bc09eb6c64ae3cb7d553a95a8ec293cfdc47b"
+    },
+    "rsa_ec_ed/leaf_key.pem": {
+      "bytes": 119,
+      "sha256": "14cde166a9143d84f61889a930e9a7f2103db7e1c145cd25db83ffe1f83e11cc"
+    },
+    "rsa_ec_ed/leaf_wrong_host.der": {
+      "bytes": 436,
+      "sha256": "27ba84dfe2e9617a25c39848ec66d99bd5567ec39d4a5322356a70474e521c82"
+    },
+    "rsa_ec_ed/leaf_wrong_host.pem": {
+      "bytes": 648,
+      "sha256": "601798d3be7e28d5647a39417fb5f4468becde995fbb8184137f6d72bc2ca3c4"
+    },
+    "rsa_ec_ed/root.der": {
+      "bytes": 1288,
+      "sha256": "aa7c5a7754527209e33dcd797e48654697454281edb675189d4e5d50f48633c6"
+    },
+    "rsa_ec_ed/root.pem": {
+      "bytes": 1801,
+      "sha256": "fc16ff711b78d070393c4888357e86262df7fc81b66d29b6e542c21758e1b1df"
+    },
+    "rsa_ec_ed/wrong_key.pem": {
+      "bytes": 119,
+      "sha256": "0a7f45a431958385bcc30e93893a075893c0cd993575509d3e381b8ede4ee41b"
+    }
+  }
+}

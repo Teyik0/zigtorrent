@@ -1,0 +1,231 @@
+const std = @import("std");
+const auto_seed = @import("auto_seed.zig");
+const seed_host = @import("seed_host.zig");
+const seed_handoff = @import("seed_handoff.zig");
+const seed_peers = @import("seed_peers.zig");
+const lazy_memory = @import("../io/lazy_memory.zig");
+const download_peers = @import("download_peers.zig");
+
+pub const active_default_max = 16;
+pub const free_owner: u32 = 0;
+pub const kept_max = 2 * seed_handoff.peers_max + 1;
+
+pub const Options = struct {
+    count: u32,
+    seed_peers_max: u8,
+    download_peers_max: u8 = 0,
+
+    fn arena_required(self: Options) bool {
+        return self.seed_peers_max > seed_peers.peers_inline_max;
+    }
+};
+
+pub const Kept = struct {
+    ranges: [kept_max]Range = undefined,
+    count: usize = 0,
+
+    const Range = struct { first: usize, last: usize };
+
+    pub fn add(self: *Kept, bytes: []const u8) void {
+        std.debug.assert(self.count < kept_max);
+        const first = @intFromPtr(bytes.ptr);
+        var index = self.count;
+        while (index > 0 and self.ranges[index - 1].first > first) : (index -= 1)
+            self.ranges[index] = self.ranges[index - 1];
+        self.ranges[index] = .{ .first = first, .last = first + bytes.len };
+        self.count += 1;
+    }
+
+    pub fn discard_outside(self: *const Kept, bytes: []u8) void {
+        const base = @intFromPtr(bytes.ptr);
+        const end = base + bytes.len;
+        var cursor = base;
+        for (self.ranges[0..self.count]) |range| {
+            const first = std.math.clamp(range.first, cursor, end);
+            lazy_memory.discard(bytes[cursor - base .. first - base]);
+            cursor = std.math.clamp(range.last, cursor, end);
+        }
+        lazy_memory.discard(bytes[cursor - base ..]);
+    }
+};
+
+fn discard_around(bytes: []u8, kept: []const u8) void {
+    const first = @intFromPtr(bytes.ptr);
+    const last = first + bytes.len;
+    const kept_first = std.math.clamp(@intFromPtr(kept.ptr), first, last);
+    const kept_last = std.math.clamp(@intFromPtr(kept.ptr) + kept.len, first, last);
+    if (kept.len == 0 or kept_first == kept_last) return lazy_memory.discard(bytes);
+    lazy_memory.discard(bytes[0 .. kept_first - first]);
+    lazy_memory.discard(bytes[kept_last - first ..]);
+}
+
+pub fn Pool(comptime Work: type) type {
+    return struct {
+        const Self = @This();
+
+        pub const Entry = struct {
+            work: Work,
+            auto_seed: auto_seed.Workspace,
+            seed_arena: ?seed_peers.Arena,
+            download_arena: ?download_peers.Arena,
+            owner: u32,
+            idle_ticks: u8 = 0,
+            host: seed_host.Host = .{},
+
+            pub fn discard_download(self: *Entry, kept: *const Kept) void {
+                kept.discard_outside(std.mem.asBytes(&self.work));
+                if (self.download_arena) |arena| kept.discard_outside(arena.bytes);
+            }
+
+            pub fn discard_except(self: *Entry, kept: []const u8) void {
+                discard_around(std.mem.asBytes(&self.work), kept);
+                discard_around(std.mem.asBytes(&self.auto_seed), kept);
+                if (self.seed_arena) |arena| lazy_memory.discard(arena.bytes);
+                if (self.download_arena) |arena| lazy_memory.discard(arena.bytes);
+            }
+        };
+
+        entries: []Entry = &.{},
+        used: u32 = 0,
+        used_max: u32 = 0,
+
+        pub fn init(allocator: std.mem.Allocator, options: Options) !Self {
+            if (options.count == 0) return error.InvalidEngineRequest;
+            const entries = try lazy_memory.alloc(allocator, Entry, options.count);
+            for (entries) |*entry| {
+                entry.seed_arena = null;
+                entry.download_arena = null;
+                entry.owner = free_owner;
+                entry.idle_ticks = 0;
+                entry.host.reset(null);
+            }
+            var result: Self = .{ .entries = entries };
+            errdefer result.deinit(allocator);
+            if (options.download_peers_max != 0) for (entries) |*entry| {
+                entry.download_arena = try download_peers.Arena.init(
+                    allocator,
+                    options.download_peers_max,
+                );
+            };
+            if (!options.arena_required()) return result;
+            for (entries) |*entry|
+                entry.seed_arena = try seed_peers.Arena.init(allocator, options.seed_peers_max);
+            return result;
+        }
+
+        pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
+            for (self.entries) |*entry| {
+                if (entry.seed_arena) |*arena| arena.deinit(allocator);
+                if (entry.download_arena) |*arena| arena.deinit(allocator);
+            }
+            lazy_memory.free(allocator, self.entries);
+            self.* = .{};
+        }
+
+        pub fn acquire(self: *Self, owner: u32) ?*Entry {
+            std.debug.assert(owner != free_owner);
+            for (self.entries) |*entry| {
+                if (entry.owner != free_owner) continue;
+                entry.owner = owner;
+                entry.idle_ticks = 0;
+                self.used += 1;
+                self.used_max = @max(self.used_max, self.used);
+                return entry;
+            }
+            return null;
+        }
+
+        pub fn release(self: *Self, entry: *Entry) void {
+            std.debug.assert(entry.owner != free_owner);
+            std.debug.assert(self.used > 0);
+            entry.owner = free_owner;
+            self.used -= 1;
+            entry.discard_except(&.{});
+        }
+
+        pub fn available(self: *const Self) u32 {
+            return @as(u32, @intCast(self.entries.len)) - self.used;
+        }
+
+        pub fn bytes_required(options: Options) usize {
+            const arena = if (options.arena_required())
+                seed_peers.Arena.bytes_required(options.seed_peers_max)
+            else
+                0;
+            const download = if (options.download_peers_max != 0)
+                download_peers.Arena.bytes_required(options.download_peers_max)
+            else
+                0;
+            return @as(usize, options.count) * (@sizeOf(Entry) + arena + download);
+        }
+    };
+}
+
+test "active pool: entries are lent once and returned without leaks" {
+    const allocator = std.testing.allocator;
+    const Small = Pool(struct { value: u8 });
+    var pool = try Small.init(allocator, .{ .count = 2, .seed_peers_max = 8 });
+    defer pool.deinit(allocator);
+    const first = pool.acquire(1).?;
+    const second = pool.acquire(2).?;
+    try std.testing.expect(first != second);
+    try std.testing.expect(pool.acquire(3) == null);
+    try std.testing.expectEqual(@as(u8, 8), first.seed_arena.?.peers_count);
+    pool.release(first);
+    try std.testing.expectEqual(@as(u32, 1), pool.available());
+    try std.testing.expect(pool.acquire(4) == first);
+    try std.testing.expectEqual(@as(u32, 2), pool.used_max);
+    try std.testing.expectError(error.InvalidEngineRequest, Small.init(allocator, .{
+        .count = 0,
+        .seed_peers_max = 2,
+    }));
+}
+
+test "active pool: discarding a download keeps only the ranges still in use" {
+    const allocator = std.testing.allocator;
+    const Large = Pool(struct { bytes: [1 << 20]u8 });
+    var pool = try Large.init(allocator, .{
+        .count = 1,
+        .seed_peers_max = 2,
+        .download_peers_max = 4,
+    });
+    defer pool.deinit(allocator);
+    const entry = pool.acquire(1).?;
+    const arena = entry.download_arena.?.bytes;
+    @memset(&entry.work.bytes, 7);
+    @memset(arena, 7);
+    var kept: Kept = .{};
+    kept.add(arena[300_000..300_100]);
+    kept.add(entry.work.bytes[70_000..90_000]);
+    kept.add(arena[0..10]);
+    entry.discard_download(&kept);
+    for (entry.work.bytes, 0..) |byte, index| {
+        const expected: u8 = if (index >= 70_000 and index < 90_000) 7 else 0;
+        if (byte != expected) return error.TestUnexpectedResult;
+    }
+    for (arena, 0..) |byte, index| {
+        const used = index < 10 or (index >= 300_000 and index < 300_100);
+        if (byte != @as(u8, if (used) 7 else 0)) return error.TestUnexpectedResult;
+    }
+}
+
+test "active pool: every entry owns a download peer arena sized at startup" {
+    const allocator = std.testing.allocator;
+    const Small = Pool(struct { value: u8 });
+    var pool = try Small.init(allocator, .{
+        .count = 2,
+        .seed_peers_max = 2,
+        .download_peers_max = 40,
+    });
+    defer pool.deinit(allocator);
+    const first = pool.acquire(1).?;
+    const second = pool.acquire(2).?;
+    try std.testing.expectEqual(@as(u8, 40), first.download_arena.?.peers_count);
+    try std.testing.expect(first.download_arena.?.bytes.ptr != second.download_arena.?.bytes.ptr);
+    const required = Small.bytes_required(.{
+        .count = 2,
+        .seed_peers_max = 2,
+        .download_peers_max = 40,
+    });
+    try std.testing.expect(required >= 2 * download_peers.Arena.bytes_required(40));
+}

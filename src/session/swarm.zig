@@ -1,0 +1,7014 @@
+const std = @import("std");
+const in_place = @import("../io/in_place.zig");
+const transport_attempt = @import("../net/transport_attempt.zig");
+const transfer_rates = @import("transfer_rates.zig");
+const upload_rates = @import("upload_rates.zig");
+const utp_address = @import("../net/utp/address.zig");
+const Io = std.Io;
+const incoming_seed = @import("incoming_seed.zig");
+const incoming_tcp = @import("incoming_tcp.zig");
+const incoming_peers = @import("incoming_peers.zig");
+const tcp = @import("../net/tcp.zig");
+const tcp_deadline = @import("../net/tcp_deadline.zig");
+const tcp_peer = @import("../net/tcp_peer.zig");
+const mse = @import("../net/mse/root.zig");
+const proxy = @import("../net/proxy/root.zig");
+const ssl_torrents = @import("ssl_torrents.zig");
+const ip_filter_module = @import("../net/ip_filter_controller.zig");
+const utp = @import("../net/utp/stream.zig");
+const wire = @import("../peer/message.zig");
+const request_window = @import("../peer/request_window.zig");
+const peer_module = @import("../peer/state.zig");
+const piece_module = @import("../torrent/piece.zig");
+const torrent_module = @import("../torrent/metainfo.zig");
+const selection = @import("../torrent/selection.zig");
+const file_policy = @import("file_policy.zig");
+const swarm_policy = @import("swarm_policy.zig");
+const stream_plan_module = @import("stream_plan.zig");
+const scheduler_module = @import("../torrent/scheduler.zig");
+const resume_module = @import("../storage/resume.zig");
+const files_module = @import("../storage/files.zig");
+const progress_module = @import("progress.zig");
+const stream_module = @import("stream.zig");
+const piece_controls = @import("piece_controls.zig");
+const bencode = @import("../bencode.zig");
+const extension = @import("../peer/extension.zig");
+const handshake = @import("../peer/handshake.zig");
+const pex = @import("../peer/pex.zig");
+const pex_publish = @import("../peer/pex_publish.zig");
+const fast = @import("../peer/fast.zig");
+const smart_ban = @import("../peer/smart_ban.zig");
+const tracker_exchange = @import("../peer/tracker_exchange.zig");
+const candidates = @import("peer_candidates.zig");
+const dial_control = @import("dial_control.zig");
+const availability = @import("availability.zig");
+const upload = @import("upload.zig");
+const network_monitor = @import("seed_monitor.zig");
+const peer_failure = @import("../net/peer_failure.zig");
+const stage_module = @import("../storage/piece_stage.zig");
+const staged_download = @import("staged_download.zig");
+const webseed = @import("../webseed/root.zig");
+const transfer_deadline = @import("transfer_deadline.zig");
+const choker_module = @import("choker.zig");
+const swarm_settings = @import("swarm_settings.zig");
+const socket_options = @import("../net/socket_options.zig");
+const rate_meter = @import("../peer/rate_meter.zig");
+const share_mode = @import("share_mode.zig");
+const block_picker = @import("../torrent/block_picker.zig");
+const class_rates = @import("class_rates.zig");
+const peer_classes = @import("peer_classes.zig");
+const utp_mux = @import("../net/utp/multiplexer.zig");
+const holepunch_module = @import("../peer/holepunch/root.zig");
+const holepunch_driver = holepunch_module.driver;
+const peer_hooks = @import("peer_hooks.zig");
+const alerts = @import("alerts.zig");
+const peer_stats = @import("peer_stats.zig");
+const seed_handoff = @import("seed_handoff.zig");
+const active_pool = @import("active_pool.zig");
+const lazy_memory = @import("../io/lazy_memory.zig");
+const download_peers = @import("download_peers.zig");
+const resume_controls = @import("resume_controls.zig");
+
+pub const peers_capacity = scheduler_module.swarm_peers_max;
+pub const peers_default = 8;
+pub const peers_inline_max = download_peers.peers_inline_max;
+pub const workers_max = peers_capacity;
+pub const utp_transports_max = 8;
+pub const piece_slots_max = scheduler_module.swarm_slots_max;
+
+comptime {
+    std.debug.assert(piece_controls.restore_pieces_max <= piece_slots_max);
+}
+
+pub const UnfinishedPiece = struct {
+    piece_index: u32,
+    blocks_count: u16,
+    mask: [piece_controls.queue_blocks_max / 8]u8,
+
+    pub fn finished(self: *const UnfinishedPiece, block_index: usize) bool {
+        const bit = @as(u8, 0x80) >> @intCast(block_index % 8);
+        return self.mask[block_index / 8] & bit != 0;
+    }
+
+    pub fn restorable(self: *const UnfinishedPiece, blocks_count: u32) bool {
+        var count: u32 = 0;
+        for (0..blocks_count) |index| count += @intFromBool(self.finished(index));
+        return count != 0 and count != blocks_count;
+    }
+};
+pub const staged_slots_max = 2;
+pub const arena_bytes = 8 * 1024 * 1024;
+pub const peers_max = 128;
+const poll_ms = 25;
+pub const haves_per_turn_max = 8;
+pub const local_pex_id = 2;
+pub const local_dont_have_id = 3;
+pub const local_holepunch_id = 4;
+pub const local_tex_id = 5;
+pub const tex_urls_per_send_max = 8;
+pub const extension_nodes_max = 2048;
+pub const holepunch_actions_max = holepunch_driver.actions_max;
+const pex_interval_ms = 60000;
+const pex_publish_bytes_max = 2048;
+const slot_blocks_max = stage_module.blocks_max;
+const ban_blocks_max = tcp.piece_bytes_max / wire.block_bytes_max;
+const Picker = block_picker.Picker(.{
+    .downloading_max = piece_slots_max,
+    .blocks_max = slot_blocks_max,
+});
+const Scheduler = scheduler_module.SwarmScheduler;
+const Availability = availability.SwarmWorkspace;
+const Publication = pex_publish.SwarmPublication;
+
+comptime {
+    std.debug.assert(workers_max == pex_publish.swarm_contacts_max);
+    std.debug.assert(workers_max == availability.swarm_workers_max);
+    std.debug.assert(workers_max <= block_picker.peers_max);
+    std.debug.assert(workers_max <= holepunch_driver.peers_max);
+    std.debug.assert(tcp.pieces_max == availability.pieces_max);
+    std.debug.assert(arena_bytes >= tcp.piece_bytes_max);
+}
+
+pub const PeerWorkspace = struct {
+    available: [tcp.pieces_max / 8]u8,
+    advertised: [tcp.pieces_max / 8]u8,
+    claimable: [tcp.pieces_max / 8]u8,
+    needed: [tcp.pieces_max / 8]u8,
+    suppressed: [tcp.pieces_max / 8]u8,
+    pending: [request_window.queue_depth_max]?peer_module.Pending,
+    incoming: [4096]u8,
+    extension_nodes: [extension_nodes_max]bencode.Node,
+    frame: [wire.block_bytes_max + 13]u8,
+    outgoing: [wire.block_bytes_max + 13]u8,
+    upload_block: [wire.block_bytes_max]u8,
+    encryption: mse.duplex.Duplex,
+};
+
+pub const PeerSlot = struct {
+    space: PeerWorkspace,
+    share_mask: [tcp.pieces_max / 8]u8,
+};
+const PeerLayout = download_peers.Layout(PeerSlot);
+
+pub const Workspace = struct {
+    candidates: candidates.Pool,
+    live_deadlines: [block_picker.deadlines_max]block_picker.Deadline,
+    upload: upload.Workspace,
+    availability: Availability,
+    peers: [peers_inline_max]PeerWorkspace,
+    transports: [utp_transports_max]utp.Workspace,
+    arena: [arena_bytes]u8,
+    stages: [staged_slots_max]stage_module.Workspace,
+    picker: Picker,
+    contributors: [piece_slots_max][ban_blocks_max]?smart_ban.PeerKey,
+    excluded: [tcp.pieces_max / 8]u8,
+    suggested: [tcp.pieces_max / 8]u8,
+    verified: [tcp.pieces_max / 8]u8,
+    wanted: [tcp.pieces_max / 8]u8,
+    required: [tcp.pieces_max / 8]u8,
+    urgent: [tcp.pieces_max / 8]u8,
+    priorities: [tcp.pieces_max]u8,
+    storage: files_module.Workspace,
+    trackers: TrackerExchange,
+    smart_ban: smart_ban.SmartBan,
+    share_allowed: [tcp.pieces_max / 8]u8,
+    share_masks: [peers_inline_max][tcp.pieces_max / 8]u8,
+    holepunch: holepunch_driver.Driver,
+    live_priorities: [tcp.pieces_max]u8,
+    live_wanted: [tcp.pieces_max / 8]u8,
+    live_queue: [piece_slots_max]piece_controls.QueueEntry,
+    unfinished: [piece_slots_max]UnfinishedPiece,
+
+    pub fn scratch_piece(self: *Workspace) []u8 {
+        return self.arena[0..tcp.piece_bytes_max];
+    }
+
+    pub fn exchanged_trackers(self: *Workspace) *TrackerExchange {
+        return &self.trackers;
+    }
+};
+
+pub const TrackerExchange = struct {
+    mutex: Io.Mutex = .init,
+    list: tracker_exchange.List = .{},
+
+    pub fn reset(self: *TrackerExchange) void {
+        self.* = .{};
+    }
+
+    pub fn record_contacted(self: *TrackerExchange, io: Io, url: []const u8) !void {
+        try self.mutex.lock(io);
+        defer self.mutex.unlock(io);
+        const index = try self.list.add_local(url);
+        self.list.contacted.set(index);
+    }
+
+    pub fn snapshot(self: *TrackerExchange, io: Io, output: *tracker_exchange.List) !void {
+        try self.mutex.lock(io);
+        defer self.mutex.unlock(io);
+        output.* = self.list;
+    }
+
+    pub fn merge(
+        self: *TrackerExchange,
+        io: Io,
+        urls: []const []const u8,
+    ) !tracker_exchange.MergeResult {
+        try self.mutex.lock(io);
+        defer self.mutex.unlock(io);
+        return self.list.merge(.{ .private_torrent = false }, urls);
+    }
+
+    fn collect(
+        self: *TrackerExchange,
+        io: Io,
+        sent: *tracker_exchange.SentSet,
+        output: [][]const u8,
+        payload: []u8,
+    ) ![]const u8 {
+        try self.mutex.lock(io);
+        defer self.mutex.unlock(io);
+        const urls = self.list.collect_sendable(sent, output);
+        if (urls.len == 0) return payload[0..0];
+        return tracker_exchange.encode(urls, payload);
+    }
+};
+
+pub const Webseeds = struct {
+    catalog: *webseed.catalog.Catalog,
+    workspace: *webseed.Workspace,
+    stage: *stage_module.Stage,
+    addresses: []const Io.net.IpAddress,
+    route: webseed.client.Route,
+    metadata_authenticated: bool,
+    tls_root_der: []const u8 = &.{},
+    timeout_ms: u32 = 3000,
+    connections_max: u32 = 1,
+    owner: ?*@import("webseed_sources.zig").Sources = null,
+
+    pub fn refresh(self: Webseeds, io: Io) bool {
+        const owner = self.owner orelse return false;
+        if (!owner.pending()) return false;
+        const report = owner.sync(io) catch return false;
+        return report.added != 0;
+    }
+};
+
+pub const Options = struct {
+    peer_filter: ?*ip_filter_module.Controller = null,
+    encryption: mse.policy.Settings = .{},
+    proxy: ?proxy.Config = null,
+    priority_address: ?Io.net.IpAddress = null,
+    tracker_exchange: ?*TrackerExchange = null,
+    webseeds: ?Webseeds = null,
+    incoming_seed: ?*incoming_seed.Manager = null,
+    inbound: ?incoming_tcp.Inbound = null,
+    transport: tcp.Transport = .tcp,
+    transport_fallback: bool = false,
+    policy: ?*file_policy.Controller = null,
+    policy_timeout_ms: u32 = 30000,
+    selected_files: ?u64 = null,
+    selected_set: ?[]const u64 = null,
+    storage: files_module.Storage,
+    peers: []const Io.net.IpAddress,
+    peer_id: [20]u8,
+    deadline_ms: i64,
+    peer_timeout_ms: u32,
+    start_index: usize = 0,
+    progress: ?*progress_module.Progress = null,
+    live: ?*stream_module.Live = null,
+    network: ?*network_monitor.Monitor = null,
+    choking: choker_module.Config = .{},
+    request_queue_time_ms: u32 = request_window.request_queue_time_ms_default,
+    max_out_request_queue: u32 = request_window.queue_depth_max,
+    send_redundant_have: bool = true,
+    settings_live: ?swarm_settings.Subscription = null,
+    timeouts: swarm_settings.PeerTimeouts = .{},
+    peer_list_max: u8 = candidates.peers_max,
+    pex_source_max: u8 = candidates.source_peers_max,
+    client_version: extension.ClientVersion = .{},
+    socket: socket_options.Options = .{},
+    share_mode: ?ShareMode = null,
+    peers_max: u8 = peers_default,
+    class_limiter: ?*class_rates.Limiter = null,
+    verified_pieces: ?[]const u8 = null,
+    holepunch: ?Holepunch = null,
+    pex: bool = true,
+    piece_deadlines: []const block_picker.Deadline = &.{},
+    sequential: bool = false,
+    alert_sink: ?*const alerts.Sink = null,
+    peer_stats: ?*peer_stats.Table = null,
+    upload_mode: ?*const std.atomic.Value(bool) = null,
+    allow_multiple_connections_per_ip: bool = true,
+    handoff: ?*seed_handoff.Stash = null,
+    return_when_whole: bool = false,
+    ssl_route: ?ssl_torrents.PeerRoute = null,
+    utp_relay: ?*utp_mux.Multiplexer = null,
+    utp_tuning: ?*utp_mux.TuningSource = null,
+    upload_requests_max: u32 = upload_rates.requests_max,
+    peer_memory: ?download_peers.Arena = null,
+    bans: ?*resume_controls.Bans = null,
+    dialing: ?Dialing = null,
+};
+
+pub const Dialing = struct {
+    control: *dial_control.Control,
+    peer_list: ?*candidates.Pool = null,
+    connect_boost: u32 = 0,
+};
+
+pub fn require_utp_dial(proxy_config: ?proxy.Config, relay: ?*utp_mux.Multiplexer) !void {
+    if (relay != null and proxy.exposure(proxy_config).relayed_utp) return;
+    try tcp_peer.require_utp_route(proxy_config);
+}
+
+pub const Holepunch = struct {
+    multiplexer: ?*utp_mux.Multiplexer = null,
+    self_endpoints: []const Io.net.IpAddress = &.{},
+    accept_unsolicited_connect: bool = true,
+};
+
+pub const ShareMode = struct { ratio_target: u32 = share_mode.ratio_target_default };
+
+const Result = struct { worker: u8, failure: ?anyerror };
+const Advertisement = union(enum) { have: u32, lost: u32 };
+const Completion = union(enum) {
+    worker: Result,
+    pex: void,
+    policy: void,
+    expiry: void,
+    peers: void,
+    dial: void,
+    inbound: void,
+    tick: void,
+};
+const Parked = struct { accepted: incoming_tcp.Accepted, expires_ms: i64 };
+const Identified = enum { keep, drop };
+const Identity = struct { peer_id: [20]u8, address: Io.net.IpAddress };
+const Epoch = enum { completed, policy };
+const Select = Io.Select(Completion);
+const Dial = struct { address: Io.net.IpAddress, deadline_ms: u64 };
+const Writing = struct { slot: u8, block: block_picker.Block, piece_length_bytes: u32 };
+const PickRequest = struct {
+    offered: []const u8,
+    suggested: ?u32 = null,
+    output: []block_picker.Block,
+};
+const Picked = struct { blocks: []const block_picker.Block, busy: bool };
+const HolepunchAction = holepunch_driver.Action;
+
+const Shared = struct {
+    io: Io,
+    torrent: torrent_module.Torrent,
+    options: Options,
+    workspace: *Workspace,
+    scheduler: Scheduler,
+    mutex: Io.Mutex = .init,
+    upload_mutex: Io.Mutex = .init,
+    commit_mutex: Io.Mutex = .init,
+    failure: ?anyerror = null,
+    assigned: [workers_max]?u8 = @splat(null),
+    boost: dial_control.Boost = .{},
+    candidates_loaded: bool = false,
+    completion_queue: ?*Io.Queue(Completion) = null,
+    peer_revision: u64 = 0,
+    webseed_cursor: u32 = 0,
+    active_webseed: u32 = 0,
+    pex_notice_pending: bool = false,
+    dial_notice_pending: bool = false,
+    published: Publication.View = .{},
+    published_ready: [workers_max]bool = @splat(true),
+    published_listening: [workers_max]bool = @splat(true),
+    policy_state: swarm_policy.State = .{},
+    streams: ?stream_plan_module.Plan = null,
+    policy_interrupt: std.atomic.Value(bool) = .init(false),
+    connected_addresses: [workers_max]?Io.net.IpAddress = @splat(null),
+    evict: [workers_max]std.atomic.Value(bool) = @splat(.init(false)),
+    budget_held: [workers_max]bool = @splat(false),
+    cancel_hint: [workers_max]std.atomic.Value(bool) = @splat(.init(false)),
+    external_learned: bool = false,
+    choker: choker_module.Choker = choker_module.Choker.default,
+    uploaded_bytes: u64 = 0,
+    remote_seed: [workers_max]bool = @splat(false),
+    unchoke_bypass: [workers_max]bool = @splat(false),
+    share_random: u64 = 0x5eed,
+    pe_support: tcp_peer.PeSupport = .{},
+    slots_active: u8 = 1,
+    staged: bool = false,
+    unfinished_len: u8 = 0,
+    stages: [staged_slots_max]?stage_module.Stage = @splat(null),
+    stage_mutex: [staged_slots_max]Io.Mutex = @splat(.init),
+    slot_sole: [piece_slots_max]?smart_ban.PeerKey = @splat(null),
+    slot_mixed: [piece_slots_max]bool = @splat(false),
+    slot_cancel: [piece_slots_max]block_picker.PeerMask = @splat(0),
+    utp_used: [peers_capacity]bool = @splat(false),
+    worker_transport: [workers_max]?u8 = @splat(null),
+    holepunch_enabled: bool = false,
+    holepunch_queue: [holepunch_actions_max]HolepunchAction = undefined,
+    holepunch_len: usize = 0,
+    dials: [holepunch_driver.attempts_max]?Dial = @splat(null),
+    dial_target: [workers_max]?Dial = @splat(null),
+    rarity_published_ms: i64 = 0,
+    inbound: ?incoming_tcp.Inbound = null,
+    listen_port: ?u16 = null,
+    inbound_pending: [workers_max]?incoming_tcp.Accepted = @splat(null),
+    parked: ?Parked = null,
+    incoming_worker: [workers_max]bool = @splat(false),
+    remote_ids: [workers_max]?[20]u8 = @splat(null),
+    connecting_since_ms: [workers_max]?i64 = @splat(null),
+    inbound_admitted: u64 = 0,
+    inbound_refused: u64 = 0,
+    duplicates_closed: u64 = 0,
+    live_sync: piece_controls.Sync = .{},
+    base_wanted: ?[]const u8 = null,
+
+    const ChokeInput = struct {
+        interested: bool,
+        uploaded_bytes: u64,
+        downloaded_bytes: u64,
+        remote_seed: bool = false,
+    };
+
+    fn peer_space(self: *Shared, index: u8) *PeerWorkspace {
+        const arena = self.options.peer_memory orelse return &self.workspace.peers[index];
+        return &PeerLayout.peers(arena)[index].space;
+    }
+
+    fn share_bits(self: *Shared, index: u8) *[tcp.pieces_max / 8]u8 {
+        const arena = self.options.peer_memory orelse return &self.workspace.share_masks[index];
+        return &PeerLayout.peers(arena)[index].share_mask;
+    }
+
+    fn peer_bitmaps(self: *Shared) []availability.Bitmap {
+        const arena = self.options.peer_memory orelse
+            return &self.workspace.availability.inline_peers;
+        return PeerLayout.bitmaps(arena);
+    }
+
+    fn reset_availability(self: *Shared) !void {
+        try self.workspace.availability.reset_with(self.scheduler.piece_count, self.peer_bitmaps());
+    }
+
+    fn hooks(self: *const Shared) peer_hooks.Hooks {
+        return .{
+            .alert_sink = self.options.alert_sink,
+            .peer_stats = self.options.peer_stats,
+            .bans = self.options.bans,
+        };
+    }
+
+    fn publish_rarity(self: *Shared) !void {
+        if (self.options.peer_stats == null) return;
+        const time_ms = now_ms(self.io);
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        if (time_ms - self.rarity_published_ms < peer_hooks.update_interval_ms) return;
+        self.rarity_published_ms = time_ms;
+        const length = self.torrent.piece_count() / 8 +
+            @intFromBool(self.torrent.piece_count() % 8 != 0);
+        self.hooks().publish_rarity(
+            self.io,
+            self.workspace.availability.rarity(),
+            self.workspace.verified[0..length],
+        );
+    }
+
+    fn rtc_bridge(self: *Shared, address: Io.net.IpAddress) bool {
+        const table = self.options.peer_stats orelse return false;
+        return table.relay_expected(self.io, address);
+    }
+
+    fn peer_encryption(self: *Shared, state: *mse.duplex.Duplex) ?tcp_peer.Encryption {
+        return tcp_peer.encryption_for(
+            self.options.encryption,
+            self.torrent.info_hash,
+            state,
+            &self.pe_support,
+        );
+    }
+
+    fn choke_decision(self: *Shared, worker: u8, input: ChokeInput) !bool {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        self.uploaded_bytes +|= input.uploaded_bytes;
+        self.remote_seed[worker] = input.remote_seed;
+        try self.apply_live();
+        if (self.unchoke_bypass[worker]) return input.interested;
+        const round: choker_module.Round = .{
+            .now_ms = @intCast(@max(now_ms(self.io), 0)),
+            .seeding = false,
+        };
+        const choker = &self.choker;
+        if (!choker.connected(worker)) try choker.connect(worker, round.now_ms);
+        try choker.record_upload(worker, input.uploaded_bytes);
+        try choker.record_download(worker, input.downloaded_bytes);
+        try choker.set_interested(worker, input.interested, round);
+        _ = try choker.tick(round);
+        return choker.unchoked(worker);
+    }
+
+    fn peers_allowed(self: *const Shared) u8 {
+        const live = self.options.live orelse return self.options.peers_max;
+        return live.limits.connections_allowed(self.options.peers_max);
+    }
+
+    fn apply_live(self: *Shared) !void {
+        if (self.options.live) |live| self.choker.set_uploads_cap(live.limits.uploads_cap());
+        const subscription = if (self.options.settings_live) |*live| live else return;
+        const values = subscription.poll(self.io) orelse return;
+        const fields = subscription.fields;
+        const options = &self.options;
+        if (fields.choking) try self.choker.reconfigure(values.choking);
+        if (fields.request_queue_time) {
+            const time_ms = values.request_queue_time_ms;
+            @atomicStore(u32, &options.request_queue_time_ms, time_ms, .release);
+        }
+        if (fields.max_out_request_queue) {
+            const depth = values.max_out_request_queue;
+            @atomicStore(u32, &options.max_out_request_queue, depth, .release);
+        }
+        if (fields.send_redundant_have) {
+            const redundant = values.send_redundant_have;
+            @atomicStore(bool, &options.send_redundant_have, redundant, .release);
+        }
+        if (fields.timeouts) self.store_timeouts(values.timeouts);
+    }
+
+    fn store_timeouts(self: *Shared, timeouts: swarm_settings.PeerTimeouts) void {
+        const stored = &self.options.timeouts;
+        inline for (@typeInfo(swarm_settings.PeerTimeouts).@"struct".field_names) |name|
+            @atomicStore(u32, &@field(stored, name), @field(timeouts, name), .release);
+    }
+
+    fn handshake_finish_ms(self: *const Shared, attempt_finish_ms: i64) i64 {
+        const handshake_ms = @atomicLoad(u32, &self.options.timeouts.handshake_ms, .acquire);
+        if (handshake_ms == 0) return attempt_finish_ms;
+        const candidate = @as(i96, now_ms(self.io)) + handshake_ms;
+        return @intCast(@min(self.options.deadline_ms, candidate));
+    }
+
+    fn timeout_ms(self: *const Shared, comptime name: []const u8) u32 {
+        const selected = @atomicLoad(u32, &@field(self.options.timeouts, name), .acquire);
+        if (comptime std.mem.eql(u8, name, "inactivity_ms")) return selected;
+        return swarm_settings.PeerTimeouts.fallback(selected, self.options.peer_timeout_ms);
+    }
+
+    fn request_queue_time_ms(self: *const Shared) u32 {
+        return @atomicLoad(u32, &self.options.request_queue_time_ms, .acquire);
+    }
+
+    fn out_request_queue(self: *const Shared) u32 {
+        return @atomicLoad(u32, &self.options.max_out_request_queue, .acquire);
+    }
+
+    fn redundant_have(self: *const Shared) bool {
+        return @atomicLoad(bool, &self.options.send_redundant_have, .acquire);
+    }
+
+    fn choke_disconnect(self: *Shared, worker: u8) void {
+        if (!self.choker.connected(worker)) return;
+        self.choker.disconnect(worker, .{
+            .now_ms = @max(self.choker.clock_ms, @as(u64, @intCast(@max(now_ms(self.io), 0)))),
+            .seeding = false,
+        }) catch |err| {
+            if (self.failure == null) self.failure = err;
+        };
+    }
+
+    fn notify_peers(context: *anyopaque, io: Io) void {
+        const self: *Shared = @ptrCast(@alignCast(context));
+        if (self.completion_queue) |queue| queue.putOneUncancelable(io, .{ .peers = {} }) catch {};
+    }
+
+    fn take_peers(self: *Shared) !void {
+        const live = self.options.live orelse return;
+        var addresses: [@import("peer_inbox.zig").peers_max]Io.net.IpAddress = undefined;
+        const changed = try live.peers.copy_since(self.io, &self.peer_revision, &addresses);
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        var updated = self.workspace.candidates;
+        for (changed) |address| try updated.retry_direct(address);
+        self.workspace.candidates = updated;
+    }
+
+    fn take_candidate(self: *Shared, worker: usize) !?candidates.Entry {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        const clock_ms = now_ms(self.io);
+        if (self.options.dialing) |dialing| {
+            self.workspace.candidates.dial_policy = dialing.control.read(self.io);
+            self.workspace.candidates.clock_ms = clock_ms;
+        }
+        for (0..peers_max) |_| {
+            const entry = self.workspace.candidates.next() orelse return null;
+            if (self.options.dialing) |dialing| {
+                if (!self.boost.grant(dialing.control, self.io, clock_ms)) {
+                    self.workspace.candidates.records[entry.index].status = .queued;
+                    return error.ConnectionCapacityExceeded;
+                }
+            }
+            const record = self.workspace.candidates.records[entry.index];
+            if (!self.options.transport_fallback and
+                !compatible_candidate(self.options.transport, record))
+            {
+                self.workspace.candidates.finish(entry.index);
+                continue;
+            }
+            self.assigned[worker] = entry.index;
+            return entry;
+        }
+        return null;
+    }
+
+    fn finish_candidate(self: *Shared, worker: u8, failure: ?anyerror) !void {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        const index = self.assigned[worker] orelse return error.InvalidPeerIndex;
+        self.workspace.candidates.finish(index);
+        self.assigned[worker] = null;
+        if (self.options.dialing == null) return;
+        if (self.options.proxy != null or self.options.utp_relay != null) return;
+        const err = failure orelse return;
+        if (!dial_control.counts_as_failure(err)) return;
+        self.workspace.candidates.record_failure(index, now_ms(self.io));
+    }
+
+    fn load_candidates(self: *Shared) !void {
+        const pool = &self.workspace.candidates;
+        const kept = if (self.options.dialing) |dialing| dialing.peer_list else null;
+        if (kept) |list| {
+            pool.* = list.*;
+            try pool.refill(self.options.peers, self.options.start_index);
+        } else pool.* = try candidates.Pool.init(self.options.peers, self.options.start_index);
+        if (self.options.dialing) |dialing| self.boost.remaining = dialing.connect_boost;
+        if (self.options.priority_address) |local| pool.prioritize(local);
+        pool.bans = self.options.bans;
+        pool.records_limit = self.options.peer_list_max;
+        pool.source_limit = self.options.pex_source_max;
+        self.candidates_loaded = true;
+    }
+
+    fn store_candidates(self: *Shared) void {
+        if (!self.candidates_loaded) return;
+        const dialing = self.options.dialing orelse return;
+        const list = dialing.peer_list orelse return;
+        var retained = self.workspace.candidates;
+        retained.reset_epoch();
+        retained.bans = null;
+        retained.priority_local = null;
+        list.* = retained;
+    }
+
+    fn admit_pex(self: *Shared, worker: u8, message: pex.Message) !void {
+        const notify = notice: {
+            try self.mutex.lock(self.io);
+            defer self.mutex.unlock(self.io);
+            self.holepunch_pex(worker, message);
+            const source = self.assigned[worker] orelse break :notice false;
+            const changed = try self.workspace.candidates.apply(source, message);
+            if (!changed or self.pex_notice_pending) break :notice false;
+            self.pex_notice_pending = true;
+            break :notice true;
+        };
+        if (notify) {
+            const queue = self.completion_queue orelse return error.InvalidPeerIndex;
+            queue.putOneUncancelable(self.io, .{ .pex = {} }) catch {};
+        }
+    }
+
+    fn holepunch_pex(self: *Shared, worker: u8, message: pex.Message) void {
+        if (!self.holepunch_enabled) return;
+        const driver = &self.workspace.holepunch;
+        for (message.added) |contacts| for (0..contacts.count()) |index| {
+            const peer = contacts.get(index) catch continue;
+            driver.on_pex_peer(worker, peer.address, peer.flags) catch {};
+        };
+        for (message.dropped) |contacts| for (0..contacts.count()) |index| {
+            const peer = contacts.get(index) catch continue;
+            driver.on_pex_dropped(worker, peer.address);
+        };
+    }
+
+    fn consume_notice(self: *Shared) !void {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        self.pex_notice_pending = false;
+    }
+
+    fn connected(
+        self: *Shared,
+        worker: u8,
+        address: Io.net.IpAddress,
+        transport: tcp.Transport,
+    ) !void {
+        return self.connected_link(worker, address, .{ .utp = transport == .utp }, false);
+    }
+
+    fn connected_link(
+        self: *Shared,
+        worker: u8,
+        address: Io.net.IpAddress,
+        link: pex_publish.Link,
+        awaiting_extensions: bool,
+    ) !void {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        self.published_ready[worker] = !awaiting_extensions;
+        self.published_listening[worker] = !self.incoming_worker[worker];
+        self.connected_addresses[worker] = address;
+        if (self.holepunch_enabled) {
+            const driver = &self.workspace.holepunch;
+            driver.on_peer_connected(worker, address) catch {};
+        }
+        if (self.torrent.private_torrent) return;
+        self.published.entries[worker] = if (publication_address(address)) |canonical|
+            .{ .address = canonical, .flags = pex_publish.link_flags(link) }
+        else
+            null;
+    }
+
+    fn publication(self: *Shared, recipient: u8) !Publication.View {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        var snapshot: Publication.View = .{};
+        const destination = self.published.entries[recipient] orelse return snapshot;
+        for (self.published.entries, 0..) |entry, worker| {
+            if (worker == recipient or !self.published_ready[worker]) continue;
+            if (!self.published_listening[worker]) continue;
+            const contact = entry orelse continue;
+            if (contact.address.eql(&destination.address)) continue;
+            if (candidates.local_address(contact.address) and
+                !candidates.local_address(destination.address)) continue;
+            if (published_before(snapshot.entries[0..worker], contact.address)) continue;
+            snapshot.entries[worker] = contact;
+        }
+        return snapshot;
+    }
+
+    fn published_before(entries: []const ?pex_publish.Contact, address: Io.net.IpAddress) bool {
+        for (entries) |entry| {
+            const contact = entry orelse continue;
+            if (contact.address.eql(&address)) return true;
+        }
+        return false;
+    }
+
+    fn next_advertisement(self: *Shared, advertised: []const u8) !?Advertisement {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        const count = (try tcp.layout_for(self.torrent)).bitfield_bytes_len();
+        if (advertised.len < count) return error.BufferTooSmall;
+        for (self.workspace.verified[0..count], advertised[0..count], 0..) |bits, sent, index| {
+            const lost = sent & ~bits;
+            if (lost != 0) return .{ .lost = @intCast(index * 8 + @clz(lost)) };
+            const missing = bits & ~sent;
+            if (missing != 0) return .{ .have = @intCast(index * 8 + @clz(missing)) };
+        }
+        return null;
+    }
+
+    fn copy_needed(self: *Shared, output: []u8) ![]const u8 {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        const length = (try tcp.layout_for(self.torrent)).bitfield_bytes_len();
+        if (output.len < length or self.scheduler.verified.len < length)
+            return error.BufferTooSmall;
+        const needed = output[0..length];
+        for (needed, self.scheduler.verified[0..length], 0..) |*bits, verified, index| {
+            const wanted: u8 = if (self.scheduler.wanted) |mask| mask[index] else 0xff;
+            bits.* = wanted & ~verified;
+        }
+        return needed;
+    }
+
+    fn piece_needed(self: *Shared, index: u32) !bool {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        if (index >= self.scheduler.piece_count) return error.InvalidPieceIndex;
+        if (resume_module.has_piece(self.scheduler.verified, index)) return false;
+        const wanted = self.scheduler.wanted orelse return true;
+        return resume_module.has_piece(wanted, index);
+    }
+
+    fn tracker_book(self: *Shared) *TrackerExchange {
+        return self.options.tracker_exchange orelse &self.workspace.trackers;
+    }
+
+    fn learn_external(self: *Shared, address: Io.net.IpAddress) !void {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.external_learned) return;
+        self.external_learned = true;
+        self.workspace.candidates.prioritize(address);
+    }
+
+    fn consider_eviction(self: *Shared) !void {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        const local = self.workspace.candidates.priority_local orelse return;
+        const candidate = self.workspace.candidates.peek() orelse return;
+        const record = self.workspace.candidates.records[candidate.index];
+        if (!self.options.transport_fallback and
+            !compatible_candidate(self.options.transport, record)) return;
+        const limit = self.options.peers_max;
+        const worker = candidates.eviction_target(
+            local,
+            self.connected_addresses[0..limit],
+            candidate.address,
+        ) orelse return;
+        self.evict[worker].store(true, .release);
+    }
+
+    fn hash_passed(self: *Shared, index: u32, bytes: []const u8) !void {
+        var banned: [smart_ban.blocks_max]Io.net.IpAddress = undefined;
+        var count: usize = 0;
+        {
+            try self.mutex.lock(self.io);
+            defer self.mutex.unlock(self.io);
+            var keys: [smart_ban.blocks_max]smart_ban.PeerKey = undefined;
+            const culprits = try self.workspace.smart_ban.hash_passed(index, bytes, &keys);
+            for (culprits) |key| {
+                if (key >= self.workspace.candidates.len) continue;
+                banned[count] = try self.workspace.candidates.ban(@intCast(key));
+                self.evict_key(key, null);
+                count += 1;
+            }
+        }
+        for (banned[0..count]) |address| try self.ban_address(address);
+    }
+
+    fn evict_key(self: *Shared, key: smart_ban.PeerKey, keep: ?u8) void {
+        for (self.assigned, 0..) |assigned, worker| {
+            const candidate = assigned orelse continue;
+            if (candidate != key) continue;
+            if (keep) |kept| if (worker == kept) continue;
+            self.evict[worker].store(true, .release);
+        }
+    }
+
+    fn ban_address(self: *Shared, address: Io.net.IpAddress) !void {
+        const filter = self.options.peer_filter orelse return;
+        _ = filter.ban_peer(self.io, address) catch |err| {
+            if (err == error.Canceled) return err;
+        };
+    }
+
+    fn upload_block(
+        self: *Shared,
+        request: wire.Request,
+        output: []u8,
+        finish_ms: i64,
+    ) ![]const u8 {
+        const verified = check: {
+            try self.mutex.lock(self.io);
+            defer self.mutex.unlock(self.io);
+            if (request.piece_index >= self.torrent.piece_count()) return error.InvalidPieceIndex;
+            break :check resume_module.has_piece(&self.workspace.verified, request.piece_index);
+        };
+        try self.upload_mutex.lock(self.io);
+        defer self.upload_mutex.unlock(self.io);
+        return upload.read_block(self.io, self.options.storage, self.torrent, .{
+            .request = request,
+            .verified_piece = verified,
+            .deadline_ms = finish_ms,
+        }, output, &self.workspace.upload);
+    }
+
+    fn count_received(self: *Shared, message: wire.Message) !void {
+        if (message != .piece) return;
+        if (self.options.network) |monitor| {
+            try monitor.received(self.io, message.piece.block.len);
+        }
+    }
+
+    fn failed(self: *Shared, cause: anyerror) anyerror {
+        var failure = cause;
+        if (cause != error.Canceled and peer_failure.retryable(cause)) {
+            if (self.options.network) |monitor| {
+                monitor.peer_failed(self.io) catch |err| {
+                    failure = err;
+                };
+            }
+        }
+        if (failure != error.Canceled and !worker_retryable(failure)) {
+            self.mutex.lockUncancelable(self.io);
+            if (self.failure == null) self.failure = failure;
+            self.mutex.unlock(self.io);
+        }
+        return failure;
+    }
+
+    fn pick(self: *Shared, worker: u8, request: PickRequest) !Picked {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.failure) |failure| return failure;
+        const empty = request.output[0..0];
+        if (self.policy_interrupt.load(.acquire)) return .{ .blocks = empty, .busy = true };
+        if (self.upload_mode()) return .{ .blocks = empty, .busy = true };
+        try self.sync_live(false);
+        const available = try self.share_filter(worker, request.offered);
+        var picked = try self.pick_urgent(worker, available, request.output);
+        if (request.suggested) |index| {
+            if (try self.start_suggested(available, index)) {
+                const length = (self.scheduler.piece_count + 7) / 8;
+                const single = self.workspace.suggested[0..length];
+                single[index / 8] = piece_bit(index);
+                defer single[index / 8] = 0;
+                picked += try self.pick_partial(worker, single, request.output[picked..]);
+            }
+        }
+        picked += try self.pick_partial(worker, available, request.output[picked..]);
+        while (picked < request.output.len) {
+            if (!try self.start_piece(worker, available)) break;
+            const more = try self.pick_partial(worker, available, request.output[picked..]);
+            if (more == 0) break;
+            picked += more;
+        }
+        const busy = self.downloading_offered(available) or self.free_slot() == null;
+        return .{ .blocks = request.output[0..picked], .busy = picked == 0 and busy };
+    }
+
+    fn pick_partial(
+        self: *Shared,
+        worker: u8,
+        available: []const u8,
+        output: []block_picker.Block,
+    ) !usize {
+        const length = (self.scheduler.piece_count + 7) / 8;
+        const picked = try self.workspace.picker.pick(.{
+            .peer = worker,
+            .available = available,
+            .have = self.workspace.excluded[0..length],
+            .fresh = false,
+            .endgame = true,
+            .sequential = self.sequential(),
+            .output = output,
+        });
+        return picked.len;
+    }
+
+    fn pick_urgent(
+        self: *Shared,
+        worker: u8,
+        available: []const u8,
+        output: []block_picker.Block,
+    ) !usize {
+        var picked: usize = 0;
+        const deadlines = self.deadline_entries();
+        var order: block_picker.DeadlineOrder = .init(deadlines);
+        while (order.next()) |position| {
+            if (picked == output.len) return picked;
+            const index = deadlines[position].piece_index;
+            picked += try self.pick_single(worker, available, index, output[picked..]);
+        }
+        const masks = [_]?[]const u8{ self.scheduler.required, self.scheduler.urgent };
+        for (masks) |optional| {
+            const mask = optional orelse continue;
+            var scanned: u32 = 0;
+            var cursor: u32 = 0;
+            while (picked < output.len and scanned < urgent_scan_max) : (scanned += 1) {
+                const index = next_piece_in(mask, self.scheduler.piece_count, cursor) orelse
+                    break;
+                cursor = index + 1;
+                picked += try self.pick_single(worker, available, index, output[picked..]);
+            }
+        }
+        return picked;
+    }
+
+    fn pick_single(
+        self: *Shared,
+        worker: u8,
+        available: []const u8,
+        index: u32,
+        output: []block_picker.Block,
+    ) !usize {
+        if (output.len == 0 or index >= self.scheduler.piece_count) return 0;
+        if (resume_module.has_piece(&self.workspace.excluded, index)) return 0;
+        if (!resume_module.has_piece(available, index)) return 0;
+        if (self.workspace.picker.slot_index(index) == null and
+            !try self.start_suggested(available, index)) return 0;
+        const length = (self.scheduler.piece_count + 7) / 8;
+        const single = self.workspace.suggested[0..length];
+        single[index / 8] = piece_bit(index);
+        defer single[index / 8] = 0;
+        return self.pick_partial(worker, single, output);
+    }
+
+    fn downloading_offered(self: *const Shared, available: []const u8) bool {
+        for (self.scheduler.leases) |lease| {
+            const index = lease orelse continue;
+            if (resume_module.has_piece(available, index)) return true;
+        }
+        return false;
+    }
+
+    fn free_slot(self: *const Shared) ?u8 {
+        for (0..self.slots_active) |slot| {
+            if (self.scheduler.leases[slot] != null) continue;
+            if (self.workspace.picker.slot_piece(slot) != null) continue;
+            return @intCast(slot);
+        }
+        return null;
+    }
+
+    fn observed(self: *Shared, worker: u8) !scheduler_module.Observed {
+        return .{
+            .counts = self.workspace.availability.rarity(),
+            .generation = self.workspace.availability.generation,
+            .uniform = try self.workspace.availability.uniform(worker),
+        };
+    }
+
+    fn stream_window(self: *const Shared) u64 {
+        const window = if (self.options.live) |live| live.window.load(.acquire) else 0;
+        if (window != 0 or !self.sequential()) return window;
+        return self.scheduler.piece_count;
+    }
+
+    fn upload_mode(self: *const Shared) bool {
+        const flag = self.options.upload_mode orelse return false;
+        return flag.load(.acquire);
+    }
+
+    fn sequential(self: *const Shared) bool {
+        const live = self.options.live orelse return self.options.sequential;
+        return live.pieces.sequential_download();
+    }
+
+    fn deadline_entries(self: *const Shared) []const block_picker.Deadline {
+        if (self.options.live == null) return self.options.piece_deadlines;
+        return self.live_sync.deadline_entries();
+    }
+
+    fn sync_live(self: *Shared, force_publish: bool) !void {
+        const live = self.options.live orelse return;
+        const was_explicit = self.live_sync.explicit;
+        const changed = try self.live_sync.load(
+            self.io,
+            &live.pieces,
+            self.scheduler.piece_count,
+            &self.workspace.live_priorities,
+        );
+        if (changed and (was_explicit or self.live_sync.explicit)) try self.retarget_live();
+        if (self.live_sync.explicit) self.reap_unwanted();
+        if (!self.live_sync.publish_due(now_ms(self.io), force_publish)) return;
+        const queue = piece_controls.collect_queue(
+            &self.workspace.picker,
+            piece_slots_max,
+            &self.workspace.live_queue,
+        );
+        try piece_controls.publish_progress(
+            self.io,
+            &live.pieces,
+            self.workspace.availability.rarity(),
+            queue,
+        );
+    }
+
+    fn retarget_live(self: *Shared) !void {
+        if (self.options.policy != null) {
+            var context = self.policy_context();
+            context.retain_leases = true;
+            try context.reselect();
+        } else try self.retarget_plain();
+        const length = (self.scheduler.piece_count + 7) / 8;
+        const wanted = self.scheduler.wanted;
+        for (self.workspace.excluded[0..length], self.scheduler.verified[0..length], 0..) |
+            *excluded,
+            verified,
+            index,
+        | {
+            excluded.* = verified | ~(if (wanted) |mask| mask[index] else 0xff);
+        }
+    }
+
+    fn retarget_plain(self: *Shared) !void {
+        const count = self.scheduler.piece_count;
+        const length = (count + 7) / 8;
+        const wanted = self.workspace.live_wanted[0..length];
+        if (self.base_wanted) |bits| @memcpy(wanted, bits[0..length]) else {
+            @memset(wanted, 0xff);
+            const tail: u3 = @intCast(count % 8);
+            if (tail != 0) wanted[length - 1] = @as(u8, 0xff) << @intCast(8 - @as(u4, tail));
+        }
+        if (!self.live_sync.explicit) return self.scheduler.retarget(wanted);
+        const priorities = self.workspace.live_priorities[0..count];
+        for (priorities, 0..) |*priority, index| {
+            const piece: u32 = @intCast(index);
+            if (!resume_module.has_piece(wanted, piece)) priority.* = 0;
+            if (priority.* == 0) wanted[index / 8] &= ~piece_bit(piece);
+        }
+        return self.scheduler.retarget_priorities(wanted, priorities);
+    }
+
+    fn reap_unwanted(self: *Shared) void {
+        for (0..self.slots_active) |slot| {
+            const index = self.workspace.picker.slot_piece(slot) orelse continue;
+            if (!resume_module.has_piece(&self.workspace.excluded, index)) continue;
+            if (resume_module.has_piece(self.scheduler.verified, index)) continue;
+            if (!self.workspace.picker.idle(index)) continue;
+            self.workspace.picker.drop(index);
+            if (self.scheduler.leases[slot] != index) continue;
+            self.scheduler.release(@intCast(slot)) catch |err| {
+                if (self.failure == null) self.failure = err;
+            };
+        }
+    }
+
+    fn load_live(self: *Shared) !void {
+        const live = self.options.live orelse return;
+        _ = try self.live_sync.load(
+            self.io,
+            &live.pieces,
+            self.scheduler.piece_count,
+            &self.workspace.live_priorities,
+        );
+    }
+
+    fn sync_live_locked(self: *Shared, force_publish: bool) !void {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        try self.sync_live(force_publish);
+    }
+
+    fn live_table(self: *const Shared) ?[]const u8 {
+        if (self.options.live == null or !self.live_sync.explicit) return null;
+        return self.workspace.live_priorities[0..self.scheduler.piece_count];
+    }
+
+    fn start_piece(self: *Shared, worker: u8, available: []const u8) !bool {
+        const slot = self.free_slot() orelse return false;
+        const index = try self.scheduler.claim_observed(
+            slot,
+            available,
+            self.stream_window(),
+            try self.observed(worker),
+        ) orelse return false;
+        try self.open_slot(slot, index);
+        return true;
+    }
+
+    fn start_suggested(self: *Shared, available: []const u8, index: u32) !bool {
+        if (index >= self.scheduler.piece_count) return false;
+        if (!resume_module.has_piece(available, index)) return false;
+        return self.claim_piece(index);
+    }
+
+    fn claim_piece(self: *Shared, index: u32) !bool {
+        if (self.workspace.picker.slot_index(index) != null) return false;
+        const slot = self.free_slot() orelse return false;
+        const length = (self.scheduler.piece_count + 7) / 8;
+        const mask = self.workspace.suggested[0..length];
+        mask[index / 8] = piece_bit(index);
+        defer mask[index / 8] = 0;
+        const claimed = try self.scheduler.claim(slot, mask, self.stream_window()) orelse
+            return false;
+        try self.open_slot(slot, claimed);
+        return true;
+    }
+
+    fn capture_unfinished(self: *Shared) !void {
+        self.unfinished_len = 0;
+        const live = self.options.live orelse return;
+        const queue = live.pieces.copy_queue(self.io, &self.workspace.live_queue) catch |err| {
+            if (err == error.BufferTooSmall) return;
+            return err;
+        } orelse return;
+        for (queue) |*entry| {
+            const target = &self.workspace.unfinished[self.unfinished_len];
+            const mask = piece_controls.unfinished_bitmask(entry, &target.mask) catch continue;
+            if (mask.len == 0) continue;
+            target.piece_index = entry.piece_index;
+            target.blocks_count = entry.blocks_count;
+            self.unfinished_len += 1;
+        }
+    }
+
+    fn restore_unfinished(self: *Shared) !void {
+        defer self.unfinished_len = 0;
+        for (self.workspace.unfinished[0..self.unfinished_len]) |*entry| {
+            if (self.free_slot() == null) return;
+            try self.restore_entry(entry);
+        }
+    }
+
+    fn restore_entry(self: *Shared, entry: *const UnfinishedPiece) !void {
+        const index = entry.piece_index;
+        if (index >= self.scheduler.piece_count) return;
+        if (resume_module.has_piece(self.scheduler.verified, index)) return;
+        if (resume_module.has_piece(&self.workspace.excluded, index)) return;
+        const blocks_count = self.workspace.picker.blocks_of(index);
+        if ((blocks_count + 7) / 8 * 8 != entry.blocks_count) return;
+        if (!entry.restorable(blocks_count)) return;
+        if (!try self.claim_piece(index)) return;
+        const slot: u8 = @intCast(self.workspace.picker.slot_index(index) orelse return);
+        const info = try piece_module.info(self.torrent, index);
+        for (0..blocks_count) |block_index| {
+            if (!entry.finished(block_index)) continue;
+            const begin_bytes: u32 = @intCast(block_index * wire.block_bytes_max);
+            const length = @min(info.length_bytes - begin_bytes, wire.block_bytes_max);
+            if (!try self.load_block(slot, info, begin_bytes, length)) continue;
+            try self.workspace.picker.restore_finished(.{
+                .piece_index = index,
+                .block_index = @intCast(block_index),
+            });
+            self.record_contributor(slot, @intCast(block_index), null);
+        }
+    }
+
+    fn load_block(
+        self: *Shared,
+        slot: u8,
+        info: piece_module.Info,
+        begin_bytes: u32,
+        length: u32,
+    ) !bool {
+        const offset = @as(u64, info.index) * self.torrent.piece_length_bytes + begin_bytes;
+        const output = if (self.staged)
+            self.workspace.scratch_piece()[0..length]
+        else
+            self.slot_bytes(slot, info.length_bytes)[begin_bytes..][0..length];
+        const read = self.options.storage.read(self.io, output, offset) catch return false;
+        if (read != length) return false;
+        if (!self.staged) return true;
+        const stage = try self.slot_stage(slot);
+        stage.write_block(.{
+            .piece_index = info.index,
+            .begin_bytes = begin_bytes,
+            .length_bytes = length,
+        }, output, self.options.deadline_ms) catch return false;
+        return true;
+    }
+
+    fn open_slot(self: *Shared, slot: u8, index: u32) !void {
+        errdefer self.scheduler.release(slot) catch {};
+        if (self.staged) {
+            const stage = try self.slot_stage(slot);
+            const info = try piece_module.info(self.torrent, index);
+            try stage.begin(.{
+                .piece_index = index,
+                .data_length_bytes = info.length_bytes,
+                .sha1 = info.hash,
+            });
+        }
+        try self.workspace.picker.begin_piece(slot, index);
+        self.workspace.contributors[slot] = @splat(null);
+        self.slot_sole[slot] = null;
+        self.slot_mixed[slot] = false;
+        self.slot_cancel[slot] = 0;
+    }
+
+    fn abort_blocks(self: *Shared, worker: u8, blocks: []const block_picker.Block) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        for (blocks) |block| self.workspace.picker.abort(worker, block) catch {};
+    }
+
+    fn abort_request(self: *Shared, worker: u8, request: wire.Request) void {
+        self.abort_blocks(worker, &.{block_of(request)});
+    }
+
+    fn abort_peer(self: *Shared, worker: u8) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.workspace.picker.abort_peer(worker) catch {};
+    }
+
+    fn requested_by(self: *Shared, worker: u8, request: wire.Request) !bool {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        const bit = @as(u64, 1) << @intCast(worker);
+        return self.workspace.picker.requesters(block_of(request)) & bit != 0;
+    }
+
+    fn begin_block(self: *Shared, worker: u8, block: wire.Piece) !?Writing {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.failure) |failure| return failure;
+        const slot = self.workspace.picker.slot_index(block.piece_index) orelse return null;
+        if (block.begin_bytes % wire.block_bytes_max != 0) return error.InvalidBlock;
+        const target: block_picker.Block = .{
+            .piece_index = block.piece_index,
+            .block_index = block.begin_bytes / wire.block_bytes_max,
+        };
+        const received = self.workspace.picker.mark_writing(worker, target) catch |err| {
+            if (err == error.UnrequestedBlock) self.post_unwanted(worker, target);
+            if (err == error.UnrequestedBlock or err == error.InvalidBlockIndex) return null;
+            return err;
+        };
+        if (received.duplicate) return null;
+        self.slot_cancel[slot] |= received.cancel_peers;
+        self.record_contributor(@intCast(slot), target.block_index, self.assigned[worker]);
+        const info = try piece_module.info(self.torrent, block.piece_index);
+        return .{
+            .slot = @intCast(slot),
+            .block = target,
+            .piece_length_bytes = info.length_bytes,
+        };
+    }
+
+    fn record_contributor(self: *Shared, slot: u8, block_index: u32, key: ?u8) void {
+        const contributor: ?smart_ban.PeerKey = if (key) |value| value else null;
+        if (block_index < ban_blocks_max)
+            self.workspace.contributors[slot][block_index] = contributor;
+        if (self.slot_mixed[slot]) return;
+        const previous = self.slot_sole[slot] orelse {
+            self.slot_sole[slot] = contributor;
+            if (contributor == null) self.slot_mixed[slot] = true;
+            return;
+        };
+        if (contributor == null or contributor.? != previous) self.slot_mixed[slot] = true;
+    }
+
+    fn write_block(self: *Shared, writing: Writing, block: wire.Piece) !void {
+        errdefer {
+            self.mutex.lockUncancelable(self.io);
+            self.workspace.picker.write_failed(writing.block) catch {};
+            self.mutex.unlock(self.io);
+        }
+        if (self.staged) {
+            const stage = try self.slot_stage(writing.slot);
+            try self.stage_mutex[writing.slot].lock(self.io);
+            defer self.stage_mutex[writing.slot].unlock(self.io);
+            return stage.write_block(.{
+                .piece_index = block.piece_index,
+                .begin_bytes = block.begin_bytes,
+                .length_bytes = @intCast(block.block.len),
+            }, block.block, self.options.deadline_ms);
+        }
+        const expected = writing.piece_length_bytes - block.begin_bytes;
+        if (block.block.len != @min(expected, wire.block_bytes_max)) return error.InvalidBlock;
+        const piece = self.slot_bytes(writing.slot, writing.piece_length_bytes);
+        @memcpy(piece[block.begin_bytes..][0..block.block.len], block.block);
+    }
+
+    fn slot_stage(self: *Shared, slot: u8) !*stage_module.Stage {
+        if (slot >= staged_slots_max) return error.StageClosed;
+        if (self.stages[slot]) |*stage| return stage;
+        return error.StageClosed;
+    }
+
+    fn piece_memory(self: *Shared) []u8 {
+        const arena = self.options.peer_memory orelse return &self.workspace.arena;
+        const region = PeerLayout.pieces(arena);
+        return if (region.len > self.workspace.arena.len) region else &self.workspace.arena;
+    }
+
+    fn slot_bytes(self: *Shared, slot: u8, length_bytes: u32) []u8 {
+        const offset = @as(usize, slot) * self.torrent.piece_length_bytes;
+        return self.piece_memory()[offset..][0..length_bytes];
+    }
+
+    fn post_unwanted(self: *Shared, worker: u8, target: block_picker.Block) void {
+        const sink = self.options.alert_sink orelse return;
+        const records = &self.workspace.candidates.records;
+        const endpoint = if (self.assigned[worker]) |value| records[value].address else null;
+        sink.post(self.io, .unwanted_block, .{ .block = .{
+            .endpoint = endpoint,
+            .piece = target.piece_index,
+            .block = target.block_index,
+        } });
+    }
+
+    fn finish_block(self: *Shared, writing: Writing) !bool {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        return self.workspace.picker.mark_finished(writing.block);
+    }
+
+    fn obsolete_requests(
+        self: *Shared,
+        pending: []const ?peer_module.Pending,
+        output: []wire.Request,
+    ) ![]const wire.Request {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        var count: usize = 0;
+        for (pending) |slot| {
+            const entry = slot orelse continue;
+            if (!self.obsolete(entry.request)) continue;
+            if (count == output.len) break;
+            output[count] = entry.request;
+            count += 1;
+        }
+        return output[0..count];
+    }
+
+    fn obsolete(self: *const Shared, request: wire.Request) bool {
+        const picker = &self.workspace.picker;
+        if (picker.slot_index(request.piece_index) == null) return true;
+        const state = picker.block_state(block_of(request));
+        return state == .writing or state == .finished;
+    }
+
+    fn hint_cancels(self: *Shared, slot: u8) void {
+        const mask = self.slot_cancel[slot];
+        self.slot_cancel[slot] = 0;
+        for (0..workers_max) |other| {
+            if (mask & (@as(block_picker.PeerMask, 1) << @intCast(other)) == 0) continue;
+            self.cancel_hint[other].store(true, .release);
+        }
+    }
+
+    fn finish_piece(self: *Shared, worker: u8, writing: Writing) !bool {
+        const index = writing.block.piece_index;
+        const info = try piece_module.info(self.torrent, index);
+        if (self.staged) {
+            const stage = try self.slot_stage(writing.slot);
+            stage.verify(self.options.deadline_ms) catch |err| {
+                if (err != error.HashMismatch) return err;
+                return self.piece_failed(worker, writing.slot, index, null);
+            };
+            return self.commit_staged(writing.slot, info, stage);
+        }
+        const bytes = self.slot_bytes(writing.slot, info.length_bytes);
+        piece_module.verify(info, bytes) catch |err| {
+            if (err != error.HashMismatch) return err;
+            return self.piece_failed(worker, writing.slot, index, bytes);
+        };
+        try self.hash_passed(index, bytes);
+        return self.commit(writing.slot, info, bytes);
+    }
+
+    fn piece_failed(self: *Shared, worker: u8, slot: u8, index: u32, bytes: ?[]const u8) !bool {
+        const own = self.assigned[worker];
+        const banned = ban: {
+            try self.mutex.lock(self.io);
+            defer self.mutex.unlock(self.io);
+            const culprit = try self.slot_culprit(slot, index, bytes);
+            try self.workspace.picker.piece_failed(index);
+            self.workspace.contributors[slot] = @splat(null);
+            self.slot_sole[slot] = null;
+            self.slot_mixed[slot] = false;
+            self.slot_cancel[slot] = 0;
+            const key = culprit orelse break :ban null;
+            if (key >= self.workspace.candidates.len) break :ban null;
+            self.evict_key(key, worker);
+            const address = try self.workspace.candidates.ban(@intCast(key));
+            break :ban BanResult{ .address = address, .own = own != null and own.? == key };
+        };
+        self.hooks().hash_failed(self.io, index);
+        const result = banned orelse return false;
+        self.hooks().banned(self.io, result.address);
+        try self.ban_address(result.address);
+        if (result.own) return error.HashMismatch;
+        return false;
+    }
+
+    const BanResult = struct { address: Io.net.IpAddress, own: bool };
+
+    fn slot_culprit(self: *Shared, slot: u8, index: u32, bytes: ?[]const u8) !?smart_ban.PeerKey {
+        const piece = bytes orelse return if (self.slot_mixed[slot]) null else self.slot_sole[slot];
+        const count = (piece.len + smart_ban.block_bytes_len - 1) / smart_ban.block_bytes_len;
+        if (count > ban_blocks_max) return null;
+        return self.workspace.smart_ban.hash_failed(
+            index,
+            piece,
+            self.workspace.contributors[slot][0..count],
+        );
+    }
+
+    fn hold_budget(self: *Shared, worker: u8) !void {
+        if (self.budget_held[worker]) return;
+        const monitor = self.options.network orelse return;
+        try monitor.reserve_session();
+        self.budget_held[worker] = true;
+    }
+
+    fn drop_budget(self: *Shared, worker: u8) void {
+        if (!self.budget_held[worker]) return;
+        self.budget_held[worker] = false;
+        self.options.network.?.release_session();
+    }
+
+    fn release(self: *Shared, worker: u8) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.workspace.picker.abort_peer(worker) catch |err| {
+            if (self.failure == null) self.failure = err;
+        };
+        self.workspace.availability.remove(worker) catch |err| {
+            if (self.failure == null) self.failure = err;
+        };
+        self.reap_orphans();
+        self.published.entries[worker] = null;
+        self.published_ready[worker] = true;
+        self.published_listening[worker] = true;
+        self.connected_addresses[worker] = null;
+        self.choke_disconnect(worker);
+        self.unchoke_bypass[worker] = false;
+        self.cancel_hint[worker].store(false, .release);
+        if (self.worker_transport[worker]) |transport| self.utp_used[transport] = false;
+        self.worker_transport[worker] = null;
+        self.incoming_worker[worker] = false;
+        self.remote_ids[worker] = null;
+        self.connecting_since_ms[worker] = null;
+        if (self.holepunch_enabled) self.workspace.holepunch.on_peer_disconnected(worker);
+        self.drop_holepunch_sends(worker);
+    }
+
+    fn reap_orphans(self: *Shared) void {
+        const counts = self.workspace.availability.rarity();
+        for (0..self.slots_active) |slot| {
+            const index = self.workspace.picker.slot_piece(slot) orelse continue;
+            if (index >= counts.len or counts[index] != 0) continue;
+            if (!self.workspace.picker.idle(index)) continue;
+            self.workspace.picker.drop(index);
+            self.scheduler.release(@intCast(slot)) catch |err| {
+                if (self.failure == null) self.failure = err;
+            };
+        }
+    }
+
+    fn transports(self: *Shared) []utp.Workspace {
+        const arena = self.options.peer_memory orelse return &self.workspace.transports;
+        return PeerLayout.transports(arena);
+    }
+
+    fn acquire_transport(self: *Shared, worker: u8) !*utp.Workspace {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        const pool = self.transports();
+        if (self.worker_transport[worker]) |index| return &pool[index];
+        for (self.utp_used[0..pool.len], 0..) |*used, index| {
+            if (used.*) continue;
+            used.* = true;
+            self.worker_transport[worker] = @intCast(index);
+            return &pool[index];
+        }
+        return error.UtpTransportCapacity;
+    }
+
+    fn release_transport(self: *Shared, worker: u8) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.worker_transport[worker]) |transport| self.utp_used[transport] = false;
+        self.worker_transport[worker] = null;
+    }
+
+    fn claim_webseed(self: *Shared, worker: u8, available: []const u8) !?WebseedClaim {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.failure) |failure| return failure;
+        if (self.policy_interrupt.load(.acquire)) return .{ .slot = null, .index = null };
+        if (self.upload_mode()) return .{ .slot = null, .index = null };
+        try self.sync_live(false);
+        const slot = self.free_slot() orelse return .{ .slot = null, .index = null };
+        const index = try self.scheduler.claim_observed(
+            slot,
+            available,
+            self.stream_window(),
+            try self.observed(worker),
+        );
+        if (index == null) {
+            if (!self.downloading_offered(available)) return null;
+            return .{ .slot = null, .index = null };
+        }
+        return .{ .slot = slot, .index = index };
+    }
+
+    const WebseedClaim = struct { slot: ?u8, index: ?u32 };
+
+    fn release_slot(self: *Shared, slot: u8) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.workspace.picker.slot_piece(slot) != null) return;
+        self.scheduler.release(slot) catch |err| {
+            if (self.failure == null) self.failure = err;
+        };
+    }
+
+    fn complete(self: *Shared) !bool {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.failure) |failure| return failure;
+        return self.scheduler.complete();
+    }
+
+    fn whole(self: *Shared) bool {
+        for (0..self.scheduler.piece_count) |index| {
+            if (!resume_module.has_piece(self.scheduler.verified, @intCast(index))) return false;
+        }
+        return true;
+    }
+
+    fn discard_idle_memory(self: *Shared) void {
+        lazy_memory.discard(&self.workspace.arena);
+        const arena = self.options.peer_memory orelse return;
+        var kept: active_pool.Kept = .{};
+        if (self.handoff_stash()) |stash| stash.keep_memory(self.io, &kept);
+        kept.discard_outside(arena.bytes);
+    }
+
+    fn handoff_stash(self: *const Shared) ?*seed_handoff.Stash {
+        if (self.options.incoming_seed) |manager| return manager.handoff_stash();
+        if (self.options.policy != null) return null;
+        return self.options.handoff;
+    }
+
+    fn evict_connecting(self: *Shared) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        for (self.connecting_since_ms, 0..) |entry, worker| {
+            if (entry != null) self.evict[worker].store(true, .release);
+        }
+    }
+
+    fn commit(self: *Shared, slot: u8, info: piece_module.Info, bytes: []const u8) !bool {
+        try self.commit_mutex.lock(self.io);
+        defer self.commit_mutex.unlock(self.io);
+        if (bytes.len != info.length_bytes) return error.InvalidBlock;
+        if (!try self.commit_required(slot, info.index)) return self.complete();
+        try self.options.storage.write(
+            self.io,
+            bytes,
+            @as(u64, info.index) * self.torrent.piece_length_bytes,
+        );
+        return self.publish_commit(slot, info);
+    }
+
+    fn commit_staged(
+        self: *Shared,
+        slot: u8,
+        info: piece_module.Info,
+        stage: *stage_module.Stage,
+    ) !bool {
+        if (!stage.ready()) return error.StageNotVerified;
+        try self.commit_mutex.lock(self.io);
+        defer self.commit_mutex.unlock(self.io);
+        if (!try self.commit_required(slot, info.index)) return self.complete();
+        try stage.commit(
+            self.options.storage,
+            @as(u64, info.index) * self.torrent.piece_length_bytes,
+            self.options.deadline_ms,
+        );
+        return self.publish_commit(slot, info);
+    }
+
+    fn publish_commit(self: *Shared, slot: u8, info: piece_module.Info) !bool {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.failure) |failure| return failure;
+        const completed = try self.scheduler.commit_retargeted(slot, info.index);
+        if (self.workspace.picker.slot_piece(slot) == info.index) {
+            try self.workspace.picker.piece_passed(info.index);
+            self.hint_cancels(slot);
+        }
+        self.workspace.excluded[info.index / 8] |= piece_bit(info.index);
+        if (self.options.live) |live| try live.mark_downloaded(self.io, info.index);
+        if (self.options.progress) |progress| progress.written(info.length_bytes);
+        if (self.options.policy != null) try self.policy_context().count_piece(info.index);
+        return completed;
+    }
+
+    fn commit_required(self: *Shared, slot: u8, index: u32) !bool {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.failure) |failure| return failure;
+        try self.io.checkCancel();
+        if (slot >= piece_slots_max) return error.InvalidWorkerIndex;
+        if (index >= self.scheduler.piece_count) return error.InvalidPieceIndex;
+        if (self.policy_interrupt.load(.acquire)) return false;
+        const wanted = if (self.scheduler.wanted) |mask|
+            resume_module.has_piece(mask, index)
+        else
+            true;
+        if (!wanted or resume_module.has_piece(self.scheduler.verified, index)) {
+            if (self.workspace.picker.slot_piece(slot) == index) {
+                self.workspace.picker.drop(index);
+                self.hint_cancels(slot);
+            }
+            if (self.scheduler.leases[slot] == index) try self.scheduler.release(slot);
+            return false;
+        }
+        if (self.scheduler.leases[slot] != index) return error.InvalidPieceLease;
+        return true;
+    }
+
+    fn piece_verified(self: *Shared, index: u32) !bool {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.failure) |failure| return failure;
+        if (index >= self.scheduler.piece_count) return error.InvalidPieceIndex;
+        return resume_module.has_piece(self.scheduler.verified, index);
+    }
+
+    fn observe(self: *Shared, worker: u8, message: wire.Message, available: []const u8) !void {
+        switch (message) {
+            .bitfield, .have, .have_all, .have_none => {},
+            else => return,
+        }
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        switch (message) {
+            .bitfield => |bits| try self.workspace.availability.bitfield(worker, bits),
+            .have => |index| try self.workspace.availability.have(worker, index),
+            .have_all, .have_none => try self.workspace.availability.bitfield(worker, available),
+            else => {},
+        }
+    }
+
+    fn dont_have(self: *Shared, worker: u8, index: u32) !void {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        try self.workspace.availability.dont_have(worker, index);
+        const active = self.workspace.picker.entry(index) orelse return;
+        const block_count = active.block_count;
+        for (0..block_count) |block| {
+            try self.workspace.picker.abort(worker, .{
+                .piece_index = index,
+                .block_index = @intCast(block),
+            });
+        }
+    }
+
+    fn share_filter(self: *Shared, worker: u8, available: []const u8) ![]const u8 {
+        const mode = self.options.share_mode orelse return available;
+        const length = (self.scheduler.piece_count + 7) / 8;
+        if (available.len < length) return error.BufferTooSmall;
+        const mask = self.share_bits(worker)[0..length];
+        if (self.share_mask(available, mask)) return mask;
+        try self.admit_share_piece(mode, mask);
+        _ = self.share_mask(available, mask);
+        return mask;
+    }
+
+    fn share_mask(self: *Shared, available: []const u8, mask: []u8) bool {
+        var any = false;
+        const allowed = self.workspace.share_allowed[0..mask.len];
+        for (mask, available[0..mask.len], allowed, self.scheduler.verified) |*out, a, b, v| {
+            out.* = a & b & ~v;
+            any = any or out.* != 0;
+        }
+        return any;
+    }
+
+    fn admit_share_piece(self: *Shared, mode: ShareMode, scratch: []u8) !void {
+        const count = self.scheduler.piece_count;
+        for (scratch, self.scheduler.verified, 0..) |*out, verified, index| {
+            const wanted: u8 = if (self.scheduler.wanted) |bits| bits[index] else 0xff;
+            out.* = verified | ~wanted;
+        }
+        var peers: u32 = 0;
+        var seeds: u32 = 0;
+        var downloaders: u32 = 0;
+        for (0..workers_max) |worker| {
+            if (!self.choker.connected(worker)) continue;
+            peers += 1;
+            seeds += @intFromBool(self.remote_seed[worker]);
+            downloaders += @intFromBool(self.choker.is_interested(worker));
+        }
+        self.share_random +%= 0x9e3779b97f4a7c15;
+        const decision = try share_mode.decide(.{
+            .piece_count = count,
+            .piece_length_bytes = self.torrent.piece_length_bytes,
+            .have = scratch,
+            .allowed = self.workspace.share_allowed[0..scratch.len],
+            .counts = self.workspace.availability.rarity()[0..count],
+            .peers = peers,
+            .seeds = seeds,
+            .downloaders = downloaders,
+            .uploaded_bytes = self.uploaded_bytes,
+            .ratio_target = mode.ratio_target,
+            .random = self.share_random,
+        });
+        const index = decision.piece orelse return;
+        self.workspace.share_allowed[index / 8] |= piece_bit(index);
+    }
+
+    fn policy_context(self: *Shared) swarm_policy.Context {
+        return .{
+            .io = self.io,
+            .torrent = self.torrent,
+            .controller = self.options.policy.?,
+            .storage = self.options.storage,
+            .live = self.options.live,
+            .progress = self.options.progress,
+            .verified = self.workspace.verified[0 .. (self.torrent.piece_count() + 7) / 8],
+            .wanted = &self.workspace.wanted,
+            .priorities = &self.workspace.priorities,
+            .piece = self.workspace.scratch_piece(),
+            .stage_workspace = &self.workspace.stages[0],
+            .scheduler = &self.scheduler,
+            .state = &self.policy_state,
+            .deadline_ms = self.options.deadline_ms,
+            .streams = if (self.streams) |*plan| plan else null,
+            .live_priorities = self.live_table(),
+        };
+    }
+
+    fn notify_policy(context: *anyopaque, io: Io) void {
+        const self: *Shared = @ptrCast(@alignCast(context));
+        self.policy_interrupt.store(true, .release);
+        if (self.completion_queue) |queue|
+            queue.putOneUncancelable(io, .{ .policy = {} }) catch {};
+    }
+
+    fn reset_epoch(self: *Shared) void {
+        self.assigned = @splat(null);
+        self.pex_notice_pending = false;
+        self.dial_notice_pending = false;
+        self.policy_interrupt.store(false, .release);
+        self.workspace.candidates.reset_epoch();
+    }
+
+    fn configure(self: *Shared) !void {
+        self.live_sync.attach(&self.workspace.live_deadlines);
+        const piece_length = self.torrent.piece_length_bytes;
+        self.staged = piece_length > tcp.piece_bytes_max;
+        if (self.staged) {
+            self.slots_active = staged_slots_max;
+        } else {
+            const fitting = self.piece_memory().len / @max(piece_length, 1);
+            const target = download_peers.piece_slots_target(self.options.peer_memory);
+            self.slots_active = @intCast(@max(@min(fitting, target, piece_slots_max), 1));
+        }
+        try self.workspace.picker.limit_slots(self.slots_active);
+        try self.scheduler.limit_slots(self.slots_active);
+        self.holepunch_enabled = self.holepunch_allowed();
+        if (!self.holepunch_enabled) return;
+        const settings = self.options.holepunch.?;
+        self.workspace.holepunch.init(.{
+            .self_endpoints = settings.self_endpoints,
+            .accept_unsolicited_connect = settings.accept_unsolicited_connect and
+                settings.multiplexer != null,
+        });
+    }
+
+    fn holepunch_allowed(self: *const Shared) bool {
+        if (self.options.holepunch == null or self.options.ssl_route != null) return false;
+        if (self.torrent.private_torrent or self.options.proxy != null) return false;
+        return self.options.transport == .utp or self.options.transport_fallback;
+    }
+
+    fn open_stages(self: *Shared) !void {
+        if (!self.staged) return;
+        errdefer self.close_stages();
+        for (&self.stages, &self.workspace.stages) |*stage, *workspace| {
+            stage.* = try stage_module.Stage.open(self.io, workspace);
+        }
+    }
+
+    fn close_stages(self: *Shared) void {
+        for (&self.stages) |*stage| {
+            if (stage.*) |*active| active.close();
+            stage.* = null;
+        }
+    }
+
+    fn untake_candidate(self: *Shared, worker: u8) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const index = self.assigned[worker] orelse return;
+        self.workspace.candidates.records[index].status = .queued;
+        self.assigned[worker] = null;
+    }
+
+    fn set_inbound(self: *Shared, inbound: ?incoming_tcp.Inbound) void {
+        self.inbound = inbound;
+        const route = inbound orelse {
+            self.listen_port = null;
+            return;
+        };
+        self.listen_port = if (route.listen_port == 0) null else route.listen_port;
+    }
+
+    fn notify_inbound(context: *anyopaque, io: Io) void {
+        const self: *Shared = @ptrCast(@alignCast(context));
+        if (self.completion_queue) |queue|
+            queue.putOneUncancelable(io, .{ .inbound = {} }) catch {};
+    }
+
+    fn mark_connecting(self: *Shared, worker: u8) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.connecting_since_ms[worker] = now_ms(self.io);
+    }
+
+    fn admit_incoming(self: *Shared, worker: u8, accepted: incoming_tcp.Accepted) !void {
+        if (!proxy.exposure(self.options.proxy).incoming_peers) return error.ProxyExposureDenied;
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.connected_addresses[worker] != null) return error.InvalidPeerIndex;
+        const origin = if (accepted.remote_override) |value| value.address else null;
+        if (origin) |real| if (self.workspace.candidates.refused(real))
+            return error.IpAddressBanned;
+        const admission = try self.workspace.candidates.admit_incoming(
+            accepted.stream.socket.address,
+        );
+        if (admission.recycled) self.forget_contributor(admission.index);
+        self.assigned[worker] = admission.index;
+        self.incoming_worker[worker] = true;
+        self.inbound_pending[worker] = accepted;
+        self.inbound_admitted +|= 1;
+        self.evict[worker].store(false, .release);
+    }
+
+    fn untake_incoming(self: *Shared, worker: u8) ?incoming_tcp.Accepted {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const accepted = self.inbound_pending[worker];
+        self.inbound_pending[worker] = null;
+        self.incoming_worker[worker] = false;
+        if (self.assigned[worker]) |index| self.workspace.candidates.finish(index);
+        self.assigned[worker] = null;
+        return accepted;
+    }
+
+    fn take_incoming(self: *Shared, worker: u8) ?incoming_tcp.Accepted {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const accepted = self.inbound_pending[worker];
+        self.inbound_pending[worker] = null;
+        return accepted;
+    }
+
+    fn forget_contributor(self: *Shared, key: u8) void {
+        self.workspace.smart_ban.forget_peer(key);
+        for (&self.workspace.contributors, 0..) |*blocks, slot| {
+            for (blocks) |*contributor| {
+                if (contributor.* != @as(smart_ban.PeerKey, key)) continue;
+                contributor.* = null;
+                self.slot_mixed[slot] = true;
+            }
+            if (self.slot_sole[slot] == @as(smart_ban.PeerKey, key)) self.slot_mixed[slot] = true;
+        }
+    }
+
+    fn refuse_inbound(self: *Shared, accepted: incoming_tcp.Accepted) void {
+        accepted.close(self.io);
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.inbound_refused +|= 1;
+    }
+
+    fn request_room(self: *Shared) bool {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const limit = self.options.peers_max;
+        const victim = incoming_peers.replacement(.{
+            .connecting_since_ms = self.connecting_since_ms[0..limit],
+            .peers_max = limit,
+        }) orelse return false;
+        self.evict[victim].store(true, .release);
+        return true;
+    }
+
+    fn identified(self: *Shared, worker: u8, peer: Identity) Identified {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.connecting_since_ms[worker] = null;
+        if (self.evict[worker].load(.acquire)) return .drop;
+        const remote_id = peer.peer_id;
+        const candidate = direction(self.incoming_worker[worker]);
+        for (self.remote_ids, 0..) |entry, other| {
+            const known = entry orelse continue;
+            if (other == worker or !std.mem.eql(u8, &known, &remote_id)) continue;
+            if (self.incoming_worker[other] == self.incoming_worker[worker]) continue;
+            const address = self.connected_addresses[other] orelse continue;
+            if (!candidates.same_ip(address, peer.address)) continue;
+            const keep = incoming_peers.keep_candidate(.{
+                .local_id = self.options.peer_id,
+                .remote_id = remote_id,
+                .candidate = candidate,
+                .existing = direction(self.incoming_worker[other]),
+            });
+            self.duplicates_closed +|= 1;
+            if (!keep) return .drop;
+            self.evict[other].store(true, .release);
+            self.remote_ids[other] = null;
+        }
+        if (!self.options.allow_multiple_connections_per_ip and
+            !candidates.loopback(peer.address) and self.ip_connected(worker, peer.address))
+        {
+            self.duplicates_closed +|= 1;
+            return .drop;
+        }
+        self.remote_ids[worker] = remote_id;
+        return .keep;
+    }
+
+    fn ip_connected(self: *const Shared, worker: u8, address: Io.net.IpAddress) bool {
+        for (self.connected_addresses, 0..) |entry, other| {
+            if (other == worker) continue;
+            const connected_address = entry orelse continue;
+            if (self.evict[other].load(.acquire)) continue;
+            if (candidates.same_ip(connected_address, address)) return true;
+        }
+        return false;
+    }
+
+    fn learn_listen_port(self: *Shared, worker: u8, port: ?u16) !void {
+        const listen_port = port orelse return;
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        if (!self.incoming_worker[worker]) return;
+        const index = self.assigned[worker] orelse return;
+        const address = try self.workspace.candidates.learn_listen_port(index, listen_port) orelse
+            return;
+        if (self.torrent.private_torrent) return;
+        const canonical = publication_address(address) orelse return;
+        if (self.published.entries[worker]) |*published| published.address = canonical;
+        self.published_listening[worker] = self.published.entries[worker] != null;
+    }
+
+    fn set_class(self: *Shared, worker: u8, bypass: bool) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.unchoke_bypass[worker] = bypass;
+    }
+
+    fn drop_pieces(self: *Shared) void {
+        self.workspace.picker.reset();
+        for (0..piece_slots_max) |slot| self.scheduler.release(@intCast(slot)) catch {};
+    }
+
+    fn prepare_pieces(self: *Shared) void {
+        self.drop_pieces();
+        const length = (self.scheduler.piece_count + 7) / 8;
+        for (self.workspace.excluded[0..length], self.scheduler.verified[0..length], 0..) |
+            *excluded,
+            verified,
+            index,
+        | {
+            const wanted: u8 = if (self.scheduler.wanted) |mask| mask[index] else 0xff;
+            excluded.* = verified | ~wanted;
+        }
+        self.workspace.contributors = @splat(@splat(null));
+        @memset(&self.workspace.suggested, 0);
+        self.slot_sole = @splat(null);
+        self.slot_mixed = @splat(false);
+        self.slot_cancel = @splat(0);
+        self.utp_used = @splat(false);
+        self.worker_transport = @splat(null);
+        self.unchoke_bypass = @splat(false);
+        self.holepunch_len = 0;
+        self.dials = @splat(null);
+        self.dial_target = @splat(null);
+    }
+
+    fn copy_verified(self: *Shared, output: []u8) ![]const u8 {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        const layout = try tcp.layout_for(self.torrent);
+        const length = layout.bitfield_bytes_len();
+        if (output.len < length) return error.BufferTooSmall;
+        @memcpy(output[0..length], self.workspace.verified[0..length]);
+        return output[0..length];
+    }
+
+    fn holepunch_handshake(self: *Shared, worker: u8, extension_id: ?u8) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        if (extension_id) |value| pex_publish.set_flag(
+            &self.published.entries[worker],
+            pex_publish.flag_holepunch,
+            value != 0,
+        );
+        self.published_ready[worker] = true;
+        if (!self.holepunch_enabled) return;
+        self.workspace.holepunch.on_extension_handshake(worker, extension_id) catch {};
+    }
+
+    fn holepunch_message(self: *Shared, worker: u8, payload: []const u8) void {
+        if (!self.holepunch_enabled) return;
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const time_ms: u64 = @intCast(@max(now_ms(self.io), 0));
+        self.workspace.holepunch.on_extension_message(worker, payload, time_ms) catch {};
+    }
+
+    fn holepunch_connect_failed(self: *Shared, address: Io.net.IpAddress) void {
+        if (!self.holepunch_enabled or self.holepunch_multiplexer() == null) return;
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const time_ms: u64 = @intCast(@max(now_ms(self.io), 0));
+        _ = self.workspace.holepunch.on_connect_failed(address, time_ms) catch {};
+    }
+
+    fn holepunch_dial_finished(self: *Shared, address: Io.net.IpAddress) void {
+        if (!self.holepunch_enabled) return;
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.workspace.holepunch.on_dial_finished(address);
+    }
+
+    fn holepunch_multiplexer(self: *const Shared) ?*utp_mux.Multiplexer {
+        const settings = self.options.holepunch orelse return null;
+        return settings.multiplexer;
+    }
+
+    fn holepunch_outbox(self: *Shared, worker: u8, output: []HolepunchAction) ![]HolepunchAction {
+        if (!self.holepunch_enabled) return output[0..0];
+        const sends = notice: {
+            try self.mutex.lock(self.io);
+            defer self.mutex.unlock(self.io);
+            const driver = &self.workspace.holepunch;
+            driver.tick(@intCast(@max(now_ms(self.io), 0)));
+            const free = self.holepunch_queue[self.holepunch_len..];
+            self.holepunch_len += driver.poll(free).len;
+            const dialed = self.route_dials();
+            const count = self.take_sends(worker, output);
+            if (!dialed or self.dial_notice_pending) break :notice output[0..count];
+            self.dial_notice_pending = true;
+            if (self.completion_queue) |queue|
+                queue.putOneUncancelable(self.io, .{ .dial = {} }) catch {};
+            break :notice output[0..count];
+        };
+        return sends;
+    }
+
+    fn route_dials(self: *Shared) bool {
+        var dialed = false;
+        var kept: usize = 0;
+        for (self.holepunch_queue[0..self.holepunch_len]) |action| {
+            switch (action) {
+                .send => {
+                    self.holepunch_queue[kept] = action;
+                    kept += 1;
+                },
+                .dial => |dial| dialed = self.queue_dial(dial) or dialed,
+                .failed => {},
+            }
+        }
+        self.holepunch_len = kept;
+        return dialed;
+    }
+
+    fn queue_dial(self: *Shared, dial: HolepunchAction.Dial) bool {
+        if (!self.dial_permitted(dial.endpoint)) {
+            self.workspace.holepunch.on_dial_finished(dial.endpoint);
+            return false;
+        }
+        for (&self.dials) |*slot| {
+            if (slot.* != null) continue;
+            slot.* = .{ .address = dial.endpoint, .deadline_ms = dial.deadline_ms };
+            return true;
+        }
+        self.workspace.holepunch.on_dial_finished(dial.endpoint);
+        return false;
+    }
+
+    fn dial_permitted(self: *Shared, address: Io.net.IpAddress) bool {
+        if (self.holepunch_multiplexer() == null) return false;
+        if (self.torrent.private_torrent or self.options.proxy != null) return false;
+        if (self.options.peer_filter) |filter| {
+            if (!filter.allows(self.io, address)) return false;
+        }
+        const pool = &self.workspace.candidates;
+        if (pool.refused(address)) return false;
+        for (pool.records[0..pool.len]) |record| {
+            if (record.status == .banned and record.address.eql(&address)) return false;
+        }
+        for (self.connected_addresses) |connected_address| {
+            const value = connected_address orelse continue;
+            if (value.eql(&address)) return false;
+        }
+        return true;
+    }
+
+    fn take_sends(self: *Shared, worker: u8, output: []HolepunchAction) usize {
+        var count: usize = 0;
+        var kept: usize = 0;
+        for (self.holepunch_queue[0..self.holepunch_len]) |action| {
+            const mine = action == .send and action.send.peer_id == worker;
+            if (mine and count < output.len) {
+                output[count] = action;
+                count += 1;
+                continue;
+            }
+            self.holepunch_queue[kept] = action;
+            kept += 1;
+        }
+        self.holepunch_len = kept;
+        return count;
+    }
+
+    fn drop_holepunch_sends(self: *Shared, worker: u8) void {
+        var kept: usize = 0;
+        for (self.holepunch_queue[0..self.holepunch_len]) |action| {
+            if (action == .send and action.send.peer_id == worker) continue;
+            self.holepunch_queue[kept] = action;
+            kept += 1;
+        }
+        self.holepunch_len = kept;
+    }
+
+    fn take_dial(self: *Shared) ?Dial {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        self.dial_notice_pending = false;
+        for (&self.dials) |*slot| {
+            const dial = slot.* orelse continue;
+            slot.* = null;
+            return dial;
+        }
+        return null;
+    }
+};
+
+const urgent_scan_max = 16;
+const evict_poll_ms = 5;
+
+fn next_piece_in(mask: []const u8, piece_count: u32, first: u32) ?u32 {
+    var index = first;
+    while (index < piece_count) {
+        const byte = mask[index / 8] & (@as(u8, 0xff) >> @intCast(index % 8));
+        if (byte != 0) {
+            const found = (index / 8) * 8 + @clz(byte);
+            return if (found < piece_count) found else null;
+        }
+        index = (index / 8 + 1) * 8;
+    }
+    return null;
+}
+
+fn block_of(request: wire.Request) block_picker.Block {
+    return .{
+        .piece_index = request.piece_index,
+        .block_index = request.begin_bytes / wire.block_bytes_max,
+    };
+}
+
+fn block_request(torrent: torrent_module.Torrent, block: block_picker.Block) !wire.Request {
+    const info = try piece_module.info(torrent, block.piece_index);
+    const begin = block.block_index * wire.block_bytes_max;
+    if (begin >= info.length_bytes) return error.InvalidBlock;
+    return .{
+        .piece_index = block.piece_index,
+        .begin_bytes = begin,
+        .length_bytes = @min(wire.block_bytes_max, info.length_bytes - begin),
+    };
+}
+
+pub fn transfer(
+    io: Io,
+    torrent: torrent_module.Torrent,
+    options: Options,
+    workspace: *Workspace,
+) !void {
+    const layout = try tcp.layout_for(torrent);
+    if (options.webseeds) |sources| {
+        if (!sources.metadata_authenticated) return error.MetadataNotAuthenticated;
+        if (sources.catalog.count > webseed.catalog.capacity or
+            sources.addresses.len < sources.catalog.count) return error.InvalidWebseedCatalog;
+        if (sources.timeout_ms == 0 or sources.timeout_ms > 60000) return error.InvalidTimeout;
+        try webseed.client.validate_route(sources.route);
+    }
+    try validate_scheduling(options);
+    if (options.start_index != 0 and options.start_index >= options.peers.len) {
+        return error.InvalidPeerIndex;
+    }
+    if (options.verified_pieces) |bits| _ = try trusted_bitfield(torrent.piece_count(), bits);
+    try validate_deadlines(options.piece_deadlines, torrent.piece_count());
+    try prepare_stream_controller(io, torrent, options);
+    if (options.progress) |progress| {
+        progress.metadata(torrent.length_bytes, torrent.piece_count());
+        progress.verifying();
+    }
+    const wanted = try initial_wanted(torrent, options, workspace);
+    if (options.handoff) |stash| stash.reset();
+    errdefer if (options.handoff) |stash| stash.close_stored(io);
+    workspace.upload.reset();
+    defer workspace.upload.deinit();
+    workspace.trackers.reset();
+    in_place.assign_defaults(@TypeOf(workspace.smart_ban), &workspace.smart_ban);
+    @memset(&workspace.share_allowed, 0);
+    try load_verified(io, torrent, options, workspace, wanted);
+    if (options.live) |live| {
+        try live.publish_verified(workspace.verified[0..layout.bitfield_bytes_len()]);
+    }
+    if (options.progress) |progress| progress.verified(torrent, &workspace.verified);
+    try workspace.picker.init_in_place(.{
+        .piece_count = torrent.piece_count(),
+        .piece_length_bytes = @intCast(torrent.piece_length_bytes),
+        .last_piece_length_bytes = if (torrent.piece_count() == 0)
+            0
+        else
+            (try piece_module.info(torrent, torrent.piece_count() - 1)).length_bytes,
+    });
+    var shared = Shared{
+        .io = io,
+        .torrent = torrent,
+        .options = options,
+        .workspace = workspace,
+        .scheduler = try Scheduler.init(torrent.piece_count(), &workspace.verified),
+        .choker = try choker_module.Choker.init(options.choking, random_seed(io)),
+    };
+    try shared.configure();
+    shared.set_inbound(options.inbound);
+    return run_transfer(&shared, wanted);
+}
+
+fn run_transfer(shared: *Shared, wanted: ?[]const u8) !void {
+    defer shared.store_candidates();
+    const io = shared.io;
+    const options = shared.options;
+    if (options.policy != null) return run_controlled(shared);
+    if (wanted) |bits| try shared.scheduler.select(bits);
+    shared.base_wanted = wanted;
+    try shared.reset_availability();
+    try shared.capture_unfinished();
+    try shared.sync_live_locked(true);
+    if (shared.scheduler.complete()) {
+        return tcp.finish_storage(io, options.storage, options.progress);
+    }
+    if (options.progress) |progress| progress.transferring();
+    try run_workers(shared);
+    try tcp.finish_storage(io, options.storage, options.progress);
+}
+
+fn load_verified(
+    io: Io,
+    torrent: torrent_module.Torrent,
+    options: Options,
+    workspace: *Workspace,
+    wanted: ?[]const u8,
+) !void {
+    if (options.verified_pieces) |bits| {
+        const trusted = try trusted_bitfield(torrent.piece_count(), bits);
+        @memset(&workspace.verified, 0);
+        @memcpy(workspace.verified[0..trusted.len], trusted);
+        return;
+    }
+    _ = try resume_module.scan_storage(io, options.storage, torrent, .{
+        .piece = workspace.scratch_piece(),
+        .deadline_ms = options.deadline_ms,
+        .verified = &workspace.verified,
+        .wanted = wanted,
+    });
+}
+
+pub fn trusted_bitfield(piece_count: u32, bits: []const u8) ![]const u8 {
+    if (piece_count > tcp.pieces_max) return error.InvalidResumeBitfield;
+    const length_bytes = piece_count / 8 + @intFromBool(piece_count % 8 != 0);
+    if (bits.len != length_bytes) return error.InvalidResumeBitfield;
+    const spare_bits: u3 = @intCast((8 - piece_count % 8) % 8);
+    if (spare_bits != 0) {
+        const spare_mask = (@as(u8, 1) << spare_bits) - 1;
+        if (bits[length_bytes - 1] & spare_mask != 0) return error.InvalidResumeBitfield;
+    }
+    return bits;
+}
+
+pub fn validate_deadlines(deadlines: []const block_picker.Deadline, piece_count: u32) !void {
+    if (deadlines.len > block_picker.deadlines_max) return error.TooManyDeadlines;
+    for (deadlines) |entry| {
+        if (entry.piece_index >= piece_count) return error.InvalidPieceIndex;
+    }
+}
+
+fn initial_wanted(
+    torrent: torrent_module.Torrent,
+    options: Options,
+    workspace: *Workspace,
+) !?[]const u8 {
+    if (options.policy != null) return null;
+    if (options.selected_set) |words| {
+        return try selection.piece_mask_words(torrent, words, &workspace.wanted);
+    }
+    const bits = options.selected_files orelse return null;
+    const files: selection.Files = .{ .bits = bits, .explicit = true };
+    return try selection.piece_mask(torrent, files, &workspace.wanted);
+}
+
+fn validate_selection(torrent: torrent_module.Torrent, options: Options) !void {
+    const words = options.selected_set orelse return;
+    if (options.selected_files != null) return error.InvalidFileSelection;
+    try selection.validate_words(torrent.files.len, words);
+}
+
+fn validate_scheduling(options: Options) !void {
+    if (options.peers.len > peers_max) return error.TooManyPeers;
+    try download_peers.validate_limit(.{
+        .peers_max = options.peers_max,
+        .arena = options.peer_memory,
+    });
+    if (options.peer_timeout_ms == 0 or options.peer_timeout_ms > 60000)
+        return error.InvalidTimeout;
+    _ = try request_window.queue_depth(.{
+        .download_rate_bytes_s = null,
+        .request_queue_time_ms = options.request_queue_time_ms,
+        .depth_max = options.max_out_request_queue,
+    });
+    try options.choking.validate();
+    if (options.share_mode) |mode| {
+        if (mode.ratio_target == 0) return error.InvalidShareTarget;
+    }
+}
+
+fn prepare_stream_controller(io: Io, torrent: torrent_module.Torrent, options: Options) !void {
+    try validate_selection(torrent, options);
+    const policy = options.policy orelse return;
+    if (options.selected_set) |words| {
+        try policy.configure_set(io, torrent.files.len, words);
+        return policy.enable_streams(io, torrent.piece_count());
+    }
+    const mask = options.selected_files orelse
+        @import("../torrent/file_policy.zig").file_mask(torrent.files.len);
+    try policy.configure(io, torrent.files.len, mask);
+    try policy.enable_streams(io, torrent.piece_count());
+}
+
+fn worker_retryable(err: anyerror) bool {
+    return err == error.ConnectionCapacityExceeded or peer_failure.retryable(err);
+}
+
+fn run_controlled(shared: *Shared) !void {
+    const result = run_controlled_loop(shared);
+    const incoming_result: anyerror!void = if (shared.options.incoming_seed) |incoming|
+        if (result) incoming.hold_epoch(shared.io) else |_| incoming.stop_epoch(shared.io)
+    else {};
+    result catch |err| {
+        if (err == error.Canceled) try incoming_result;
+        return err;
+    };
+    try incoming_result;
+}
+
+fn run_controlled_loop(shared: *Shared) !void {
+    const policy = shared.options.policy.?;
+    if (shared.options.policy_timeout_ms == 0) return error.InvalidTimeout;
+    const length = (shared.torrent.piece_count() + 7) / 8;
+    shared.streams = try stream_plan_module.Plan.init(.{
+        .piece_count = shared.torrent.piece_count(),
+        .buffers = .{
+            .wanted = shared.workspace.wanted[0..length],
+            .required = shared.workspace.required[0..length],
+            .urgent = shared.workspace.urgent[0..length],
+            .verified = shared.workspace.verified[0..length],
+        },
+    });
+    try shared.load_live();
+    try shared.policy_context().initialize(shared.options.selected_files orelse
+        @import("../torrent/file_policy.zig").file_mask(shared.torrent.files.len));
+    try shared.load_candidates();
+    while (true) {
+        try shared.io.checkCancel();
+        try stop_incoming(shared);
+        if (policy.external_error(shared.io)) |failure| return failure;
+        try apply_stream_work(shared);
+        if (shared.options.incoming_seed) |incoming| try incoming.prepare_v1(
+            shared.io,
+            shared.torrent,
+            shared.options.storage,
+            shared.options.peer_id,
+        );
+        const state = policy.stream_state(shared.io);
+        const finished = state.needs_flush or try shared.complete();
+        if (!finished) try start_incoming(shared, false);
+        if (finished) {
+            if (try shared.complete())
+                if (shared.options.incoming_seed) |incoming| incoming.publish_bound();
+            try shared.policy_context().finish();
+            const settled = policy.stream_state(shared.io);
+            if (settled.requested_revision != settled.processed_revision) continue;
+            if (try shared.complete()) {
+                if (shared.options.return_when_whole and shared.whole()) return;
+                try start_incoming(shared, true);
+                shared.discard_idle_memory();
+                try policy.wait_stream_change(shared.io, settled.requested_revision);
+                continue;
+            }
+            try start_incoming(shared, false);
+        }
+        if (shared.options.progress) |progress| progress.transferring();
+        _ = run_epoch_with(shared, Worker.run) catch |err| {
+            shared.reset_epoch();
+            _ = try shared.complete();
+            const pending = policy.stream_state(shared.io);
+            if (err != error.Canceled and worker_retryable(err) and
+                (pending.requested_revision != pending.processed_revision or pending.needs_flush))
+                continue;
+            return err;
+        };
+        shared.reset_epoch();
+        _ = try shared.complete();
+    }
+}
+
+fn start_incoming(shared: *Shared, seeding: bool) !void {
+    const incoming = shared.options.incoming_seed orelse return;
+    if (seeding) return incoming.start_seeding_epoch(shared.io);
+    const routed = try incoming.start_swarm_epoch(shared.io) orelse return;
+    shared.set_inbound(routed);
+}
+
+fn stop_incoming(shared: *Shared) !void {
+    shared.set_inbound(shared.options.inbound);
+    const incoming = shared.options.incoming_seed orelse return;
+    try incoming.stop_epoch(shared.io);
+}
+
+fn apply_stream_work(shared: *Shared) !void {
+    const policy = shared.options.policy.?;
+    const work = try policy.take_stream_work(shared.io, now_ms(shared.io)) orelse return;
+    if (work.policy) |update| {
+        apply_update(shared, update) catch |err| {
+            shared.policy_context().fail_update(update.generation, err);
+            try fail_stream_work(shared, work.stream.revision, err);
+            return err;
+        };
+        if (policy.snapshot(shared.io).failure) |failure| {
+            return fail_stream_work(shared, work.stream.revision, failure);
+        }
+    } else {
+        activate_stream_budget(shared, false) catch |err| {
+            try fail_stream_work(shared, work.stream.revision, err);
+            return err;
+        };
+    }
+    shared.policy_context().rebuild_streams(
+        &work.stream.reservations,
+        work.stream.revision,
+    ) catch |err| {
+        try fail_stream_work(shared, work.stream.revision, err);
+        return err;
+    };
+    try policy.stream_applied(shared.io, work.stream.revision);
+    try shared.policy_context().publish_stream_progress();
+}
+
+fn fail_stream_work(shared: *Shared, revision: u64, failure: anyerror) !void {
+    const policy = shared.options.policy.?;
+    try policy.stream_failed(shared.io, revision, failure);
+    const active = try policy.stream_view(shared.io);
+    try shared.policy_context().rebuild_streams(&active, revision);
+    try shared.policy_context().publish_stream_progress();
+}
+
+fn activate_stream_budget(shared: *Shared, force: bool) !void {
+    const policy = shared.options.policy.?;
+    if (force or policy.deadline_ms.load(.acquire) == 0) {
+        shared.options.deadline_ms = try transfer_deadline.finish_ms(.{
+            .now_ms = now_ms(shared.io),
+            .timeout_ms = shared.options.policy_timeout_ms,
+        });
+        policy.deadline_ms.store(shared.options.deadline_ms, .release);
+    }
+    if (now_ms(shared.io) >= shared.options.deadline_ms) return error.Timeout;
+}
+
+fn apply_update(shared: *Shared, update: file_policy.Update) !void {
+    try activate_stream_budget(shared, true);
+    shared.workspace.upload.deinit();
+    shared.workspace.upload.reset();
+    try shared.policy_context().apply(update);
+}
+
+fn run_workers(shared: *Shared) !void {
+    return run_workers_with(shared, Worker.run);
+}
+
+fn run_workers_with(shared: *Shared, comptime operation: anytype) !void {
+    try shared.load_candidates();
+    _ = try run_epoch_with(shared, operation);
+}
+
+fn run_epoch_with(shared: *Shared, comptime operation: anytype) !Epoch {
+    try shared.reset_availability();
+    shared.prepare_pieces();
+    try shared.open_stages();
+    defer shared.close_stages();
+    try shared.restore_unfinished();
+    shared.webseed_cursor = 0;
+    var completions: [workers_max + 8]Completion = undefined;
+    var select = Select.init(shared.io, &completions);
+    shared.completion_queue = &select.queue;
+    defer {
+        if (shared.options.policy) |policy| policy.detach(shared.io, shared);
+        if (shared.options.live) |live| live.peers.detach(shared.io, shared);
+        detach_inbound(shared);
+        select.cancelDiscard();
+        shared.completion_queue = null;
+        close_inbound(shared);
+        shared.drop_pieces();
+        shared.sync_live_locked(true) catch {};
+    }
+    try attach_signals(shared, &select);
+    var state: EpochState = .{};
+    const limit = shared.options.peers_max;
+    while (true) {
+        try shared.take_peers();
+        if (shared.policy_interrupt.load(.acquire)) return .policy;
+        if (try shared.complete()) {
+            if (shared.handoff_stash() != null) try settle_workers(&select, shared, &state);
+            select.cancelDiscard();
+            _ = try shared.complete();
+            return .completed;
+        }
+        const allowed = shared.peers_allowed();
+        try admit_inbound(&select, shared, state.active[0..allowed]);
+        const starved = try start_idle(&select, shared, state.active[0..allowed], operation);
+        const idle = std.mem.allEqual(bool, state.active[0..limit], false);
+        if (idle) {
+            if (!starved and shared.inbound == null) return state.last_error;
+            if (now_ms(shared.io) >= shared.options.deadline_ms) return error.Timeout;
+            if (starved) {
+                try shared.io.sleep(.fromMilliseconds(1), .awake);
+                continue;
+            }
+        }
+        if (idle or starved or shared.parked != null) try state.start_tick(&select, shared);
+        if (std.mem.allEqual(bool, state.active[0..allowed], true))
+            try shared.consider_eviction();
+        if (try state.handle(shared, try select.await())) |epoch| return epoch;
+    }
+}
+
+const EpochState = struct {
+    active: [workers_max]bool = @splat(false),
+    last_error: anyerror = error.NoPeers,
+    ticking: bool = false,
+
+    fn start_tick(self: *EpochState, select: *Select, shared: *Shared) !void {
+        if (self.ticking) return;
+        select.concurrent(.tick, wait_tick, .{shared.io}) catch |err| {
+            if (err != error.ConcurrencyUnavailable) return err;
+            return shared.io.sleep(.fromMilliseconds(1), .awake);
+        };
+        self.ticking = true;
+    }
+
+    fn handle(self: *EpochState, shared: *Shared, completion: Completion) !?Epoch {
+        switch (completion) {
+            .pex => try shared.consume_notice(),
+            .dial => {},
+            .tick => self.ticking = false,
+            .inbound => if (shared.inbound) |inbound| inbound.queue.acknowledge(shared.io),
+            .peers => if (shared.options.live) |live|
+                live.peers.acknowledge(shared.io, shared.peer_revision),
+            .policy, .expiry => return .policy,
+            .worker => |result| {
+                self.active[result.worker] = false;
+                if (shared.assigned[result.worker] != null)
+                    try shared.finish_candidate(result.worker, result.failure);
+                if (result.failure) |failure| {
+                    if (failure != error.WebseedUnavailable and
+                        !worker_retryable(failure)) return failure;
+                    self.last_error = failure;
+                }
+            },
+        }
+        return null;
+    }
+};
+
+fn settle_workers(select: *Select, shared: *Shared, state: *EpochState) !void {
+    const limit = shared.options.peers_max;
+    shared.evict_connecting();
+    const settle_ms = @min(shared.options.peer_timeout_ms, seed_handoff.settle_ms_max);
+    const finish_ms = now_ms(shared.io) + settle_ms + poll_ms;
+    while (!std.mem.allEqual(bool, state.active[0..limit], false)) {
+        if (now_ms(shared.io) >= finish_ms) return;
+        try state.start_tick(select, shared);
+        switch (try select.await()) {
+            .worker => |result| {
+                state.active[result.worker] = false;
+                if (shared.assigned[result.worker] != null)
+                    try shared.finish_candidate(result.worker, result.failure);
+            },
+            .tick => state.ticking = false,
+            .inbound => if (shared.inbound) |inbound| inbound.queue.acknowledge(shared.io),
+            .peers => if (shared.options.live) |live|
+                live.peers.acknowledge(shared.io, shared.peer_revision),
+            .pex => try shared.consume_notice(),
+            .dial, .policy, .expiry => {},
+        }
+    }
+}
+
+fn wait_tick(io: Io) void {
+    io.sleep(.fromMilliseconds(poll_ms), .awake) catch {};
+}
+
+fn detach_inbound(shared: *Shared) void {
+    const inbound = shared.inbound orelse return;
+    inbound.queue.detach(shared.io, shared);
+}
+
+fn drop_inbound(shared: *Shared) void {
+    detach_inbound(shared);
+    shared.inbound = null;
+}
+
+fn close_inbound(shared: *Shared) void {
+    if (shared.parked) |parked| shared.refuse_inbound(parked.accepted);
+    shared.parked = null;
+    for (0..workers_max) |worker| {
+        const pending = shared.untake_incoming(@intCast(worker)) orelse continue;
+        pending.close(shared.io);
+    }
+}
+
+fn admit_inbound(select: *Select, shared: *Shared, active: []bool) !void {
+    if (!try admit_parked(select, shared, active)) return;
+    while (shared.inbound) |inbound| {
+        const accepted = inbound.queue.take(shared.io, inbound.ticket) catch |err| {
+            if (err == error.Canceled) return err;
+            drop_inbound(shared);
+            return;
+        } orelse return;
+        if (!try place_inbound(select, shared, active, accepted)) return;
+    }
+}
+
+fn admit_parked(select: *Select, shared: *Shared, active: []bool) !bool {
+    const parked = shared.parked orelse return true;
+    if (free_worker(active) != null) {
+        shared.parked = null;
+        return place_inbound(select, shared, active, parked.accepted);
+    }
+    if (now_ms(shared.io) < parked.expires_ms) return false;
+    shared.parked = null;
+    shared.refuse_inbound(parked.accepted);
+    return true;
+}
+
+fn place_inbound(
+    select: *Select,
+    shared: *Shared,
+    active: []bool,
+    accepted: incoming_tcp.Accepted,
+) !bool {
+    const worker = free_worker(active) orelse {
+        if (!shared.request_room()) {
+            shared.refuse_inbound(accepted);
+            return true;
+        }
+        shared.parked = .{
+            .accepted = accepted,
+            .expires_ms = now_ms(shared.io) + shared.options.peer_timeout_ms,
+        };
+        return false;
+    };
+    shared.admit_incoming(worker, accepted) catch |err| {
+        shared.refuse_inbound(accepted);
+        if (err == error.Canceled) return err;
+        return true;
+    };
+    const address = accepted.stream.socket.address;
+    start_worker(select, shared, worker, address, Worker.run_incoming) catch |err| {
+        if (shared.untake_incoming(worker)) |pending| shared.refuse_inbound(pending);
+        if (err == error.ConcurrencyUnavailable) return false;
+        return err;
+    };
+    active[worker] = true;
+    return true;
+}
+
+fn free_worker(active: []const bool) ?u8 {
+    for (active, 0..) |running, worker| if (!running) return @intCast(worker);
+    return null;
+}
+
+fn start_idle(
+    select: *Select,
+    shared: *Shared,
+    active: []bool,
+    comptime operation: anytype,
+) !bool {
+    for (active, 0..) |*running, worker| {
+        if (running.*) continue;
+        running.* = start_available(select, shared, @intCast(worker), operation) catch |err| {
+            if (err == error.ConnectionCapacityExceeded) return true;
+            if (err != error.ConcurrencyUnavailable) return err;
+            return true;
+        };
+    }
+    return false;
+}
+
+fn start_available(
+    select: *Select,
+    shared: *Shared,
+    worker: u8,
+    comptime operation: anytype,
+) !bool {
+    if (worker == 0) if (shared.options.webseeds) |sources| if (sources.connections_max != 0) {
+        if (sources.refresh(shared.io)) shared.webseed_cursor = 0;
+        while (shared.webseed_cursor < sources.catalog.count) {
+            const index = shared.webseed_cursor;
+            shared.webseed_cursor += 1;
+            if (sources.catalog.disabled[index]) continue;
+            shared.active_webseed = index;
+            const address = sources.addresses[index];
+            start_worker(select, shared, worker, address, WebseedWorker.run) catch |err|
+                {
+                    shared.webseed_cursor -= 1;
+                    return err;
+                };
+            return true;
+        }
+    };
+    try shared.hold_budget(worker);
+    const started = start_peer(select, shared, worker, operation) catch |err| {
+        shared.drop_budget(worker);
+        return err;
+    };
+    if (!started) shared.drop_budget(worker);
+    return started;
+}
+
+fn start_peer(select: *Select, shared: *Shared, worker: u8, comptime operation: anytype) !bool {
+    if (shared.holepunch_multiplexer() != null) if (shared.take_dial()) |dial| {
+        shared.dial_target[worker] = dial;
+        start_worker(select, shared, worker, dial.address, Worker.run_dial) catch |err| {
+            shared.dial_target[worker] = null;
+            shared.holepunch_dial_finished(dial.address);
+            return err;
+        };
+        return true;
+    };
+    const entry = try shared.take_candidate(worker) orelse return false;
+    shared.evict[worker].store(false, .release);
+    start_worker(select, shared, worker, entry.address, operation) catch |err| {
+        shared.untake_candidate(worker);
+        return err;
+    };
+    return true;
+}
+
+const WebseedWorker = struct {
+    const Fetched = enum { completed, committed, abandoned };
+
+    fn run(shared: *Shared, worker: u8, address: Io.net.IpAddress) Result {
+        defer shared.release(worker);
+        download(shared, worker, address) catch |err| {
+            const failure = if (webseed.adapter.source_failure(err))
+                error.WebseedUnavailable
+            else
+                shared.failed(err);
+            return .{ .worker = worker, .failure = failure };
+        };
+        return .{ .worker = worker, .failure = null };
+    }
+
+    fn download(shared: *Shared, worker: u8, address: Io.net.IpAddress) !void {
+        const layout = try tcp.layout_for(shared.torrent);
+        const available = shared.peer_space(worker).available[0..layout.bitfield_bytes_len()];
+        @memset(available, 0xff);
+        const tail: u3 = @intCast(shared.scheduler.piece_count % 8);
+        if (tail != 0) available[available.len - 1] = @as(u8, 0xff) << @intCast(8 - @as(u4, tail));
+        try shared.observe(worker, .{ .bitfield = available }, available);
+        while (!try shared.complete()) {
+            try shared.io.checkCancel();
+            if (now_ms(shared.io) >= shared.options.deadline_ms) return error.Timeout;
+            const claim = try shared.claim_webseed(worker, available) orelse return;
+            const slot = claim.slot orelse {
+                if (shared.policy_interrupt.load(.acquire)) return;
+                try shared.io.sleep(.fromMilliseconds(poll_ms), .awake);
+                continue;
+            };
+            const fetched = fetch(shared, address, slot, claim.index.?) catch |err| {
+                post_url_seed(shared, err);
+                shared.release_slot(slot);
+                return err;
+            };
+            switch (fetched) {
+                .completed => return,
+                .committed => {},
+                .abandoned => {
+                    shared.release_slot(slot);
+                    return;
+                },
+            }
+        }
+    }
+
+    fn fetch(shared: *Shared, address: Io.net.IpAddress, slot: u8, index: u32) !Fetched {
+        const sources = shared.options.webseeds orelse return error.InvalidWebseedCatalog;
+        const finish_ms = try transfer_deadline.operation_finish_ms(.{
+            .now_ms = now_ms(shared.io),
+            .finish_ms = shared.options.deadline_ms,
+            .timeout_ms = sources.timeout_ms,
+        });
+        try webseed.adapter.download_v1(
+            shared.io,
+            shared.torrent,
+            sources.catalog,
+            sources.stage,
+            .{
+                .source_index = shared.active_webseed,
+                .piece_index = index,
+                .options = .{
+                    .address = address,
+                    .route = sources.route,
+                    .proxy = if (sources.route == .direct) shared.options.proxy else null,
+                    .metadata_authenticated = sources.metadata_authenticated,
+                    .tls_root_der = sources.tls_root_der,
+                    .deadline = deadline(finish_ms).deadline,
+                },
+            },
+            sources.workspace,
+        );
+        if (!sources.stage.ready()) return error.StageNotVerified;
+        try shared.io.checkCancel();
+        if (shared.policy_interrupt.load(.acquire)) return .abandoned;
+        const info = try piece_module.info(shared.torrent, index);
+        if (try shared.commit_staged(slot, info, sources.stage)) return .completed;
+        return .committed;
+    }
+};
+
+fn post_url_seed(shared: *Shared, failure: anyerror) void {
+    if (failure == error.Canceled) return;
+    const sink = shared.options.alert_sink orelse return;
+    sink.post_error(shared.io, .url_seed, failure, .{ .file = shared.active_webseed });
+}
+
+fn attach_signals(shared: *Shared, select: *Select) !void {
+    if (shared.options.policy) |policy| try policy.attach(shared.io, .{
+        .context = shared,
+        .notify = Shared.notify_policy,
+    });
+    if (shared.options.live) |live| try live.peers.attach(shared.io, .{
+        .context = shared,
+        .notify = Shared.notify_peers,
+    });
+    if (shared.inbound) |inbound| inbound.queue.attach(shared.io, inbound.ticket, .{
+        .context = shared,
+        .notify = Shared.notify_inbound,
+    }) catch |err| {
+        if (err == error.Canceled) return err;
+        shared.inbound = null;
+    };
+    if (shared.streams != null) {
+        const state = shared.options.policy.?.stream_state(shared.io);
+        if (state.next_expiry_ms) |expires_ms| try select.concurrent(
+            .expiry,
+            wait_stream_expiry,
+            .{ shared.io, @min(expires_ms, shared.options.deadline_ms) },
+        );
+    }
+}
+
+fn wait_stream_expiry(io: Io, expires_ms: i64) void {
+    deadline(expires_ms).sleep(io) catch {};
+}
+
+fn start_worker(
+    select: *Select,
+    shared: *Shared,
+    index: u8,
+    address: Io.net.IpAddress,
+    comptime operation: anytype,
+) !void {
+    if (now_ms(shared.io) >= shared.options.deadline_ms) return error.Timeout;
+    try select.concurrent(.worker, operation, .{ shared, index, address });
+}
+
+const Connect = struct {
+    peer_filter: ?*ip_filter_module.Controller = null,
+    encryption: ?tcp_peer.Encryption = null,
+    proxy: ?proxy.Config = null,
+    transport: tcp.Transport,
+    address: Io.net.IpAddress,
+    timeout_ms: u32,
+    finish_ms: i64,
+    global_finish_ms: i64,
+    workspace: *utp.Workspace,
+    multiplexer: ?*utp_mux.Multiplexer = null,
+    utp_relay: ?*utp_mux.Multiplexer = null,
+    utp_tuning: ?*utp_mux.TuningSource = null,
+    ssl_route: ?ssl_torrents.PeerRoute = null,
+    socket: socket_options.Options = .{},
+};
+const ChannelOptions = struct { frame: []u8, layout: wire.Layout, timeout: Io.Timeout };
+const UtpPeer = struct {
+    stream: utp.Stream,
+    encryption: ?*mse.duplex.Duplex = null,
+    settings: ?tcp_peer.Encryption = null,
+
+    fn open(io: Io, options: Connect) !UtpPeer {
+        if (options.peer_filter) |filter| try filter.require_peer(io, options.address);
+        try require_utp_dial(options.proxy, options.utp_relay);
+        var result: UtpPeer = .{
+            .stream = try connect_utp(io, options),
+            .settings = options.encryption,
+        };
+        const outcome = tcp_peer.secure_utp(io, &result.stream, .{
+            .encryption = options.encryption,
+            .address = options.address,
+            .timeout = deadline(options.finish_ms),
+        }) catch |err| {
+            result.stream.abandon();
+            return err;
+        };
+        switch (outcome) {
+            .plaintext => {},
+            .encrypted => |state| result.encryption = state,
+            .retry_plaintext => {
+                result.stream.abandon();
+                result.stream = try connect_utp(io, options);
+            },
+        }
+        return result;
+    }
+
+    fn secure_dialed(
+        self: *UtpPeer,
+        io: Io,
+        encryption: ?tcp_peer.Encryption,
+        finish_ms: i64,
+    ) !void {
+        self.settings = encryption;
+        const outcome = try tcp_peer.secure_utp(io, &self.stream, .{
+            .encryption = encryption,
+            .address = self.stream.address,
+            .timeout = deadline(finish_ms),
+        });
+        switch (outcome) {
+            .plaintext => {},
+            .encrypted => |state| self.encryption = state,
+            .retry_plaintext => return error.InvalidHandshake,
+        }
+    }
+
+    fn connect_utp(io: Io, options: Connect) !utp.Stream {
+        if (options.utp_relay) |relay_mux| return connect_shared(io, relay_mux, options);
+        if (options.multiplexer) |shared_mux| {
+            if (connect_shared(io, shared_mux, options)) |stream| return stream else |err| {
+                if (err != error.UtpMuxFull and err != error.UtpAddressFamilyMismatch)
+                    return err;
+            }
+        }
+        return utp.Stream.connect(io, .{
+            .address = options.address,
+            .timeout_ms = options.timeout_ms,
+            .finish_us = try microseconds(options.finish_ms),
+            .connection_finish_us = try microseconds(options.global_finish_ms),
+            .tuning_source = options.utp_tuning,
+        }, options.workspace);
+    }
+
+    fn connect_shared(io: Io, shared_mux: *utp_mux.Multiplexer, options: Connect) !utp.Stream {
+        const lifetime_us = try microseconds(options.global_finish_ms);
+        const remaining_ms = std.math.sub(i64, options.finish_ms, now_ms(io)) catch
+            return error.TimerOverflow;
+        if (remaining_ms <= 0) return error.Timeout;
+        const connect_ms: u32 = @intCast(@min(remaining_ms, options.timeout_ms));
+        const handle = try holepunch_module.transport.reserve(io, shared_mux, .{
+            .endpoint = options.address,
+            .finish_us = lifetime_us,
+            .timeout_ms = connect_ms,
+        });
+        return utp.Stream.connect_multiplexer(io, handle, .{
+            .timeout_ms = connect_ms,
+            .finish_us = lifetime_us,
+        }, options.workspace);
+    }
+
+    fn deinit(self: *UtpPeer) void {
+        if (self.encryption) |state| state.clear();
+        self.stream.deinit();
+    }
+
+    fn handshake_failed(self: *const UtpPeer, io: Io) void {
+        const attempt: mse.policy.Attempt = if (self.encryption != null)
+            .encrypted_handshake
+        else
+            .plaintext_handshake;
+        tcp_peer.utp_handshake_failed(io, self.settings, self.stream.address, attempt);
+    }
+};
+
+const PeerConnection = union(enum) {
+    tcp: tcp_peer.Connection,
+    utp: UtpPeer,
+    incoming: incoming_tcp.Accepted,
+    handed_off: void,
+
+    fn open(io: Io, options: Connect) !PeerConnection {
+        if (options.ssl_route) |route| return .{ .tcp = try route.connect(io, .{
+            .address = options.address,
+            .timeout = deadline(options.finish_ms),
+            .peer_filter = options.peer_filter,
+        }) };
+        return switch (options.transport) {
+            .tcp => .{ .tcp = try tcp_peer.Connection.open(io, .{
+                .address = options.address,
+                .timeout = deadline(options.finish_ms),
+                .peer_filter = options.peer_filter,
+                .encryption = options.encryption,
+                .proxy = options.proxy,
+                .socket = options.socket,
+            }) },
+            .utp => .{ .utp = try UtpPeer.open(io, options) },
+        };
+    }
+
+    fn deinit(self: *PeerConnection, io: Io) void {
+        switch (self.*) {
+            .tcp => |*connection| connection.close(io),
+            .utp => |*peer| peer.deinit(),
+            .incoming => |accepted| accepted.close(io),
+            .handed_off => {},
+        }
+    }
+
+    fn take_link(self: *PeerConnection) ?seed_handoff.Link {
+        const link: seed_handoff.Link = switch (self.*) {
+            .tcp => |connection| .{ .tcp = connection },
+            .incoming => |accepted| .{ .routed = accepted },
+            .utp => |peer| .{ .utp = .{ .stream = peer.stream, .encryption = peer.encryption } },
+            .handed_off => return null,
+        };
+        self.* = .handed_off;
+        return link;
+    }
+
+    fn channel(self: *PeerConnection, io: Io, options: ChannelOptions) tcp.Channel {
+        var result: tcp.Channel = .{ .frame = options.frame, .layout = options.layout };
+        switch (self.*) {
+            .tcp => |connection| {
+                result.network = .{
+                    .io = io,
+                    .stream = connection.stream,
+                    .timeout = options.timeout,
+                };
+                result.ip_filter_lease = connection.filter_lease;
+                result.encryption = connection.channel_encryption();
+            },
+            .utp => |*peer| {
+                result.utp = &peer.stream;
+                result.encryption = peer.encryption;
+            },
+            .incoming => |*accepted| {
+                result.network = .{
+                    .io = io,
+                    .stream = accepted.stream,
+                    .timeout = options.timeout,
+                };
+                result.ip_filter_lease = accepted.filter_lease;
+                result.encryption = accepted.channel_encryption();
+                result.handshake_prefix = accepted.prefix;
+            },
+            .handed_off => {},
+        }
+        result.set_timeout(options.timeout);
+        return result;
+    }
+
+    fn handshake_failed(self: *const PeerConnection, io: Io) void {
+        switch (self.*) {
+            .tcp => |*connection| connection.handshake_failed(io),
+            .utp => |*peer| peer.handshake_failed(io),
+            .incoming, .handed_off => {},
+        }
+    }
+
+    fn encrypted(self: *const PeerConnection) bool {
+        return switch (self.*) {
+            .tcp => |*connection| connection.channel_encryption() != null,
+            .utp => |*peer| peer.encryption != null,
+            .incoming => |*accepted| accepted.encryption != null,
+            .handed_off => false,
+        };
+    }
+
+    fn rc4(self: *const PeerConnection) bool {
+        const state = switch (self.*) {
+            .tcp => |*connection| connection.channel_encryption(),
+            .utp => |*peer| peer.encryption,
+            .incoming => |*accepted| accepted.channel_encryption(),
+            .handed_off => null,
+        } orelse return false;
+        return state.mode == .rc4;
+    }
+};
+
+fn restore_link(link: seed_handoff.Link) PeerConnection {
+    return switch (link) {
+        .tcp => |connection| .{ .tcp = connection },
+        .routed => |accepted| .{ .incoming = accepted },
+        .utp => |peer| .{ .utp = .{ .stream = peer.stream, .encryption = peer.encryption } },
+    };
+}
+
+fn direction(incoming: bool) incoming_peers.Direction {
+    return if (incoming) .incoming else .outgoing;
+}
+
+fn microseconds(milliseconds: i64) !u64 {
+    if (milliseconds < 0) return error.TimerOverflow;
+    return std.math.mul(u64, @intCast(milliseconds), 1000) catch return error.TimerOverflow;
+}
+
+fn compatible_candidate(transport: tcp.Transport, record: candidates.Record) bool {
+    if (transport == .tcp) return true;
+    if (!utp_address.source_valid(record.address)) return false;
+    return record.source == null or record.flags & 0x04 != 0;
+}
+
+const Worker = struct {
+    uploads: upload_rates.Queue = .{},
+    rate_gate: transfer_rates.Gate = .{},
+    shared: *Shared,
+    index: u8,
+    workspace: *PeerWorkspace,
+    channel: tcp.Channel,
+    peer: peer_module.Peer,
+    receiver: wire.Receiver,
+    input_offset: usize = 0,
+    input_length: usize = 0,
+    transport_timeout_ms: u32 = transfer_deadline.operation_timeout_ms_max,
+    waiting_lease: bool = false,
+    upload_only: bool = false,
+    deadline_ms: i64,
+    remote_extensions: extension.State = .{},
+    last_pex_ms: ?i64 = null,
+    publisher: Publication.Publisher = .{},
+    suggested: ?u32 = null,
+    rejected_piece: ?u32 = null,
+    tex_sent: tracker_exchange.SentSet = .empty,
+    last_tex_ms: ?u64 = null,
+    download_meter: rate_meter.Meter = .{},
+    choke_uploaded_bytes: u64 = 0,
+    choke_downloaded_bytes: u64 = 0,
+    stats: peer_hooks.Peer = .{},
+    remote_peer_id: [20]u8 = @splat(0),
+    uploaded_total_bytes: u64 = 0,
+    downloaded_total_bytes: u64 = 0,
+    incoming: bool = false,
+    connection: ?*PeerConnection = null,
+    remote_address: ?Io.net.IpAddress = null,
+    handed_off: bool = false,
+    payload_ms: i64 = 0,
+
+    fn run(shared: *Shared, index: u8, address: Io.net.IpAddress) Result {
+        defer shared.drop_budget(index);
+        defer shared.release(index);
+        download(shared, index, address) catch |err| {
+            return .{ .worker = index, .failure = shared.failed(err) };
+        };
+        return .{ .worker = index, .failure = null };
+    }
+
+    fn run_dial(shared: *Shared, index: u8, address: Io.net.IpAddress) Result {
+        defer shared.drop_budget(index);
+        defer shared.release(index);
+        const dial = shared.dial_target[index] orelse
+            return .{ .worker = index, .failure = error.InvalidPeerIndex };
+        shared.dial_target[index] = null;
+        download_dial(shared, index, dial) catch |err| {
+            shared.holepunch_dial_finished(address);
+            return .{ .worker = index, .failure = shared.failed(err) };
+        };
+        return .{ .worker = index, .failure = null };
+    }
+
+    fn run_incoming(shared: *Shared, index: u8, address: Io.net.IpAddress) Result {
+        defer shared.release(index);
+        const accepted = shared.take_incoming(index) orelse
+            return .{ .worker = index, .failure = null };
+        download_incoming(shared, index, address, accepted) catch |err| {
+            return .{ .worker = index, .failure = shared.failed(err) };
+        };
+        return .{ .worker = index, .failure = null };
+    }
+
+    fn download_incoming(
+        shared: *Shared,
+        index: u8,
+        address: Io.net.IpAddress,
+        accepted: incoming_tcp.Accepted,
+    ) !void {
+        var connection: PeerConnection = .{ .incoming = accepted };
+        defer connection.deinit(shared.io);
+        const finish_ms = try transfer_deadline.operation_finish_ms(.{
+            .now_ms = now_ms(shared.io),
+            .finish_ms = shared.options.deadline_ms,
+            .timeout_ms = shared.options.peer_timeout_ms,
+        });
+        const relayed_utp = if (accepted.remote_override) |origin|
+            origin.transport == .utp
+        else
+            false;
+        return session(shared, .{
+            .index = index,
+            .address = address,
+            .transport = if (relayed_utp) .utp else .tcp,
+            .finish_ms = finish_ms,
+            .incoming = true,
+        }, &connection);
+    }
+
+    fn download(shared: *Shared, index: u8, address: Io.net.IpAddress) !void {
+        if (shared.options.ssl_route != null)
+            return download_transport(shared, index, address, .tcp);
+        download_transport(shared, index, address, shared.options.transport) catch |err| {
+            if (!shared.options.transport_fallback or !peer_failure.transport_retryable(err))
+                return err;
+            const failure = shared.failed(err);
+            if (failure != err) return failure;
+            shared.release(index);
+            if (try shared.complete()) return;
+            const transport: tcp.Transport = if (shared.options.transport == .tcp) .utp else .tcp;
+            return download_transport(shared, index, address, transport);
+        };
+    }
+
+    fn attempt_finish_ms(shared: *Shared, transport: tcp.Transport) !i64 {
+        const finish_ms = try transfer_deadline.operation_finish_ms(.{
+            .now_ms = now_ms(shared.io),
+            .finish_ms = shared.options.deadline_ms,
+            .timeout_ms = shared.options.peer_timeout_ms,
+        });
+        if (!shared.options.transport_fallback) return finish_ms;
+        const phase: transport_attempt.Phase = if (transport == shared.options.transport)
+            .initial
+        else
+            .alternate;
+        const bounded = try transport_attempt.timeout(shared.io, deadline(finish_ms), phase);
+        return std.math.cast(i64, bounded.deadline.raw.toMilliseconds()) orelse error.TimerOverflow;
+    }
+
+    fn attempt_timeout_ms(shared: *Shared, finish_ms: i64) !u32 {
+        if (!shared.options.transport_fallback) return transfer_deadline.operation_timeout_ms_max;
+        return transfer_deadline.remaining_ms(.{
+            .now_ms = now_ms(shared.io),
+            .finish_ms = finish_ms,
+        });
+    }
+
+    fn download_transport(
+        shared: *Shared,
+        index: u8,
+        address: Io.net.IpAddress,
+        transport: tcp.Transport,
+    ) !void {
+        const io = shared.io;
+        const workspace = shared.peer_space(index);
+        if (now_ms(io) >= shared.options.deadline_ms) return error.Timeout;
+        shared.mark_connecting(index);
+        const transport_workspace = if (transport == .utp)
+            try shared.acquire_transport(index)
+        else
+            &shared.workspace.transports[0];
+        defer if (transport == .utp) shared.release_transport(index);
+        const finish_ms = try attempt_finish_ms(shared, transport);
+        const opened = open_evictable(shared, index, .{
+            .peer_filter = shared.options.peer_filter,
+            .encryption = if (shared.options.ssl_route == null and
+                !shared.rtc_bridge(address))
+                shared.peer_encryption(&workspace.encryption)
+            else
+                null,
+            .proxy = shared.options.proxy,
+            .ssl_route = shared.options.ssl_route,
+            .transport = transport,
+            .address = address,
+            .timeout_ms = shared.options.peer_timeout_ms,
+            .finish_ms = finish_ms,
+            .global_finish_ms = shared.options.deadline_ms,
+            .workspace = transport_workspace,
+            .multiplexer = if (shared.holepunch_enabled) shared.holepunch_multiplexer() else null,
+            .utp_relay = shared.options.utp_relay,
+            .utp_tuning = shared.options.utp_tuning,
+            .socket = shared.options.socket,
+        }) catch |err| {
+            shared.hooks().filtered(io, address, err);
+            if (transport == .utp and peer_failure.retryable(err))
+                shared.holepunch_connect_failed(address);
+            return err;
+        };
+        var connection = opened orelse return;
+        defer connection.deinit(io);
+        return session(shared, .{
+            .index = index,
+            .address = address,
+            .transport = transport,
+            .finish_ms = finish_ms,
+        }, &connection);
+    }
+
+    const Opening = union(enum) { opened: anyerror!PeerConnection, evicted: void };
+    const OpeningSelect = Io.Select(Opening);
+
+    fn open_evictable(shared: *Shared, index: u8, connect: Connect) !?PeerConnection {
+        const io = shared.io;
+        var results: [2]Opening = undefined;
+        var select = OpeningSelect.init(io, &results);
+        select.concurrent(.opened, open_connection, .{ io, connect }) catch |err| {
+            if (err != error.ConcurrencyUnavailable) return err;
+            return try PeerConnection.open(io, connect);
+        };
+        defer drain_opening(io, &select);
+        select.concurrent(.evicted, wait_evicted, .{ shared, index }) catch |err| {
+            if (err != error.ConcurrencyUnavailable) return err;
+        };
+        while (true) switch (try select.await()) {
+            .opened => |result| return try result,
+            .evicted => if (shared.evict[index].load(.acquire)) return null,
+        };
+    }
+
+    fn open_connection(io: Io, connect: Connect) anyerror!PeerConnection {
+        return PeerConnection.open(io, connect);
+    }
+
+    fn wait_evicted(shared: *Shared, index: u8) void {
+        while (!shared.evict[index].load(.acquire)) {
+            shared.io.sleep(.fromMilliseconds(evict_poll_ms), .awake) catch return;
+        }
+    }
+
+    fn drain_opening(io: Io, select: *OpeningSelect) void {
+        while (select.cancel()) |remaining| switch (remaining) {
+            .opened => |result| {
+                var connection = result catch continue;
+                connection.deinit(io);
+            },
+            .evicted => {},
+        };
+    }
+
+    fn download_dial(shared: *Shared, index: u8, dial: Dial) !void {
+        const io = shared.io;
+        const multiplexer = shared.holepunch_multiplexer() orelse return error.HolepunchUnavailable;
+        shared.mark_connecting(index);
+        const transport_workspace = try shared.acquire_transport(index);
+        defer shared.release_transport(index);
+        const plan = try holepunch_module.transport.plan(.{
+            .endpoint = dial.address,
+            .relay_id = 0,
+            .deadline_ms = dial.deadline_ms,
+            .role = .initiator,
+        }, try holepunch_module.transport.awake_now_us(io));
+        const dialed = try holepunch_module.transport.dial(
+            io,
+            multiplexer,
+            plan,
+            transport_workspace,
+        );
+        var connection: PeerConnection = .{ .utp = .{ .stream = dialed } };
+        defer connection.deinit(io);
+        const finish_ms = try attempt_finish_ms(shared, .utp);
+        const workspace = shared.peer_space(index);
+        try connection.utp.secure_dialed(
+            io,
+            shared.peer_encryption(&workspace.encryption),
+            finish_ms,
+        );
+        return session(shared, .{
+            .index = index,
+            .address = dial.address,
+            .transport = .utp,
+            .finish_ms = finish_ms,
+            .holepunched = true,
+        }, &connection);
+    }
+
+    const Session = struct {
+        index: u8,
+        address: Io.net.IpAddress,
+        transport: tcp.Transport,
+        finish_ms: i64,
+        holepunched: bool = false,
+        incoming: bool = false,
+    };
+
+    fn session(shared: *Shared, options: Session, connection: *PeerConnection) !void {
+        const io = shared.io;
+        const workspace = shared.peer_space(options.index);
+        const layout = try tcp.layout_for(shared.torrent);
+        const finish_ms = shared.handshake_finish_ms(options.finish_ms);
+        var worker = Worker{
+            .uploads = upload_rates.Queue.bounded(
+                io,
+                rate_scope(shared),
+                shared.options.upload_requests_max,
+            ),
+            .rate_gate = .{ .io = io, .scope = rate_scope(shared) },
+            .shared = shared,
+            .index = options.index,
+            .workspace = workspace,
+            .channel = connection.channel(io, .{
+                .frame = &workspace.outgoing,
+                .layout = layout,
+                .timeout = deadline(finish_ms),
+            }),
+            .peer = try peer_module.Peer.init(layout, &workspace.available, &workspace.pending),
+            .receiver = try wire.Receiver.init(&workspace.frame, layout),
+            .deadline_ms = finish_ms,
+            .transport_timeout_ms = try attempt_timeout_ms(shared, finish_ms),
+            .incoming = options.incoming,
+            .connection = connection,
+            .remote_address = options.address,
+        };
+        worker.apply_class(options.address, options.transport);
+        defer worker.cancel_pending_best_effort();
+        worker.exchange_extensions() catch |err| {
+            connection.handshake_failed(io);
+            return err;
+        };
+        const identity: Identity = .{
+            .peer_id = worker.remote_peer_id,
+            .address = options.address,
+        };
+        if (shared.identified(options.index, identity) == .drop) return;
+        worker.stats.connect(io, shared.hooks(), .{
+            .endpoint = options.address,
+            .utp = options.transport == .utp,
+            .outgoing = !options.incoming,
+            .encrypted = connection.encrypted(),
+            .rc4 = connection.rc4(),
+            .holepunched = options.holepunched,
+        });
+        worker.stats.identify(io, &worker.remote_peer_id, "");
+        worker.connected(options, connection.encrypted()) catch |err| {
+            worker.stats.disconnect(io, err);
+            return err;
+        };
+        worker.stats.disconnect(io, null);
+    }
+
+    fn connected(self: *Worker, options: Session, encrypted: bool) !void {
+        const shared = self.shared;
+        const reserved = shared.budget_held[self.index];
+        if (shared.options.network) |monitor| {
+            if (reserved) try monitor.connected_reserved() else try monitor.connected();
+        }
+        defer if (shared.options.network) |monitor| {
+            if (reserved) monitor.disconnected_reserved() else monitor.disconnected();
+        };
+        try shared.connected_link(options.index, options.address, .{
+            .utp = options.transport == .utp,
+            .encrypted = encrypted,
+        }, self.peer.extensions_enabled);
+        @memset(&self.workspace.suppressed, 0);
+        self.payload_ms = now_ms(shared.io);
+        try self.send_availability(try shared.copy_verified(&self.workspace.advertised));
+        try self.loop();
+    }
+
+    fn rate_scope(shared: *Shared) ?transfer_rates.Scope {
+        const live = shared.options.live orelse return null;
+        return live.rate_scope;
+    }
+
+    fn apply_class(self: *Worker, address: Io.net.IpAddress, transport: tcp.Transport) void {
+        const limiter = self.shared.options.class_limiter orelse return;
+        const class_transport: peer_classes.Transport = if (transport == .tcp) .tcp else .utp;
+        const effective = limiter.resolve(self.shared.io, address, class_transport);
+        const scope: class_rates.Scope = .{ .limiter = limiter, .mask = effective.mask };
+        self.rate_gate.class = scope;
+        self.rate_gate.io = self.shared.io;
+        self.uploads.gate.class = scope;
+        self.uploads.gate.io = self.shared.io;
+        self.shared.set_class(self.index, effective.ignore_unchoke_slots);
+    }
+
+    fn send_availability(self: *Worker, bits: []const u8) !void {
+        const empty = std.mem.indexOfNone(u8, bits, &.{0}) == null;
+        if (!self.peer.fast_enabled) {
+            if (!empty) try self.channel.send(.{ .bitfield = bits });
+            return;
+        }
+        if (empty) return self.channel.send(.have_none);
+        if (complete_bitfield(bits, self.peer.layout.piece_count))
+            return self.channel.send(.have_all);
+        try self.channel.send(.{ .bitfield = bits });
+    }
+
+    fn exchange_extensions(self: *Worker) !void {
+        const private_torrent = self.shared.torrent.private_torrent;
+        const reserved = local_reserved(private_torrent);
+        const local: handshake.Handshake = .{
+            .reserved = reserved,
+            .info_hash = self.shared.torrent.info_hash,
+            .peer_id = self.shared.options.peer_id,
+        };
+        const remote = if (self.incoming)
+            try self.channel.accept_handshake(local, null)
+        else
+            try self.channel.exchange_handshake_features(local);
+        self.remote_peer_id = remote.peer_id;
+        try self.peer.negotiate_fast(.{ .local = reserved, .remote = remote.reserved });
+        self.channel.fast_enabled = self.peer.fast_enabled;
+        self.receiver.fast_enabled = self.peer.fast_enabled;
+        self.peer.extensions_enabled = !private_torrent and
+            handshake.supports_extensions(remote.reserved);
+        if (!self.peer.extensions_enabled) return;
+        var output: [256]u8 = undefined;
+        const hello = try self.extension_hello(&output);
+        try self.channel.send(.{ .extended = .{ .id = 0, .payload = hello } });
+    }
+
+    fn extension_hello(self: *const Worker, output: []u8) ![]const u8 {
+        return extension.encode_handshake(.{
+            .request_queue_max = self.request_queue_max(),
+            .metadata_id = 0,
+            .pex_id = if (self.shared.options.pex) local_pex_id else 0,
+            .dont_have_id = local_dont_have_id,
+            .tex_id = local_tex_id,
+            .holepunch_id = if (self.shared.holepunch_enabled) local_holepunch_id else 0,
+            .listen_port = self.shared.listen_port,
+            .upload_only = self.shared.upload_mode(),
+            .client_version = self.shared.options.client_version.text(),
+        }, output);
+    }
+
+    fn request_queue_max(self: *const Worker) ?u16 {
+        const limited: ?u16 = if (self.rate_gate.limited()) upload_rates.requests_max else null;
+        if (!self.peer.fast_enabled) return limited;
+        return @min(limited orelse fast.uploads_max, fast.uploads_max);
+    }
+
+    fn publish_tex(self: *Worker) !void {
+        if (!self.peer.extensions_enabled or self.remote_extensions.tex_id == 0) return;
+        const time_ms: u64 = @intCast(@max(now_ms(self.shared.io), 0));
+        if (!tracker_exchange.send_due(.{ .now_ms = time_ms, .last_sent_ms = self.last_tex_ms }))
+            return;
+        var urls: [tex_urls_per_send_max][]const u8 = undefined;
+        var payload: [tex_urls_per_send_max * (tracker_exchange.url_bytes_max + 8) + 16]u8 =
+            undefined;
+        const encoded = try self.shared.tracker_book().collect(
+            self.shared.io,
+            &self.tex_sent,
+            &urls,
+            &payload,
+        );
+        if (encoded.len == 0) return;
+        try self.channel.send(.{ .extended = .{
+            .id = self.remote_extensions.tex_id,
+            .payload = encoded,
+        } });
+        self.last_tex_ms = time_ms;
+    }
+
+    fn receive_tex(self: *Worker, payload: []const u8) !void {
+        var urls: [tracker_exchange.urls_per_message_max][]const u8 = undefined;
+        const added = tracker_exchange.decode(payload, &self.workspace.extension_nodes, &urls) catch
+            return error.TrackerExchangeInvalidMessage;
+        _ = try self.shared.tracker_book().merge(self.shared.io, added);
+    }
+
+    fn receive_extension_handshake(self: *Worker, payload: []const u8) !void {
+        self.remote_extensions.apply(payload, &self.workspace.extension_nodes) catch {
+            return error.PexInvalidHandshake;
+        };
+        self.peer.remote_upload_only = self.remote_extensions.upload_only;
+        try self.shared.learn_listen_port(self.index, self.remote_extensions.listen_port);
+        const version = self.remote_extensions.client_version();
+        if (version.len != 0) self.stats.identify(self.shared.io, &self.remote_peer_id, version);
+        if (external_address(payload, &self.workspace.extension_nodes)) |address|
+            try self.shared.learn_external(address);
+        self.shared.holepunch_handshake(self.index, self.remote_extensions.holepunch_id);
+        try self.refresh_interest();
+    }
+
+    fn set_interest(self: *Worker, interested: bool) !void {
+        if (self.peer.local_interested == interested) return;
+        try self.channel.send(if (interested) .interested else .not_interested);
+        self.peer.local_interested = interested;
+    }
+
+    fn refresh_interest(self: *Worker) !void {
+        const needed = try self.shared.copy_needed(&self.workspace.needed);
+        const decision = try self.peer.interest(.{
+            .local_upload_only = self.shared.upload_mode(),
+            .wanted = needed,
+        });
+        try self.set_interest(decision == .interested);
+    }
+
+    fn sync_upload_mode(self: *Worker) !void {
+        const upload_only = self.shared.upload_mode();
+        if (upload_only == self.upload_only) return;
+        self.upload_only = upload_only;
+        try self.refresh_interest();
+    }
+
+    fn track(self: *Worker, message: wire.Message) !void {
+        switch (message) {
+            .bitfield, .have_all, .have_none => try self.refresh_interest(),
+            .have => |index| if (!self.peer.local_interested and !self.shared.upload_mode() and
+                try self.shared.piece_needed(index)) try self.set_interest(true),
+            .suggest_piece => |index| self.suggested = index,
+            .unchoke => self.rejected_piece = null,
+            else => {},
+        }
+    }
+
+    fn rejected(self: *Worker, request: wire.Request) !void {
+        self.shared.abort_request(self.index, request);
+        self.rejected_piece = request.piece_index;
+        self.refresh_deadline();
+    }
+
+    fn send_dont_have(self: *Worker, index: u32) !void {
+        if (!self.peer.extensions_enabled or self.remote_extensions.dont_have_id == 0) return;
+        var payload: [4]u8 = undefined;
+        std.mem.writeInt(u32, &payload, index, .big);
+        try self.channel.send(.{ .extended = .{
+            .id = self.remote_extensions.dont_have_id,
+            .payload = &payload,
+        } });
+    }
+
+    fn publish_pex(self: *Worker) !void {
+        if (!self.peer.extensions_enabled or self.remote_extensions.pex_id == 0) return;
+        if (!self.shared.options.pex) return;
+        var output: [pex_publish_bytes_max]u8 = undefined;
+        const prepared = try self.publisher.prepare(
+            try self.shared.publication(self.index),
+            now_ms(self.shared.io),
+            &output,
+        ) orelse return;
+        try self.channel.send(.{ .extended = .{
+            .id = self.remote_extensions.pex_id,
+            .payload = prepared.payload,
+        } });
+        self.publisher = try prepared.sent(now_ms(self.shared.io));
+    }
+
+    fn flush_holepunch(self: *Worker) !void {
+        if (!self.shared.holepunch_enabled or !self.peer.extensions_enabled) return;
+        var actions: [4]HolepunchAction = undefined;
+        for (try self.shared.holepunch_outbox(self.index, &actions)) |action| {
+            if (action.send.extension_id == 0) continue;
+            var payload: [32]u8 = undefined;
+            const encoded = try holepunch_module.message.encode(action.send.message, &payload);
+            try self.channel.send(.{ .extended = .{
+                .id = action.send.extension_id,
+                .payload = encoded,
+            } });
+        }
+    }
+
+    fn receive_extension(self: *Worker, message: wire.Extended) !void {
+        if (message.id == 0) return self.receive_extension_handshake(message.payload);
+        if (message.id == local_dont_have_id) {
+            if (message.payload.len != 4) return error.InvalidMessageLength;
+            const index = std.mem.readInt(u32, message.payload[0..4], .big);
+            try self.shared.dont_have(self.index, index);
+            try self.peer.dont_have(index);
+            self.reveal_suppressed(index);
+            return self.refresh_interest();
+        }
+        if (message.id == local_tex_id) return self.receive_tex(message.payload);
+        if (message.id == local_holepunch_id) {
+            return self.shared.holepunch_message(self.index, message.payload);
+        }
+        if (message.id != local_pex_id or !self.shared.options.pex) return;
+        if (self.remote_extensions.pex_id == 0) return error.PexNotNegotiated;
+        const time_ms = now_ms(self.shared.io);
+        if (self.last_pex_ms) |last| {
+            if (time_ms - last < pex_interval_ms) return error.PexRateLimited;
+        }
+        const message_pex = pex.decode(message.payload, &self.workspace.extension_nodes, .{
+            .initial = self.last_pex_ms == null,
+        }) catch return error.PexInvalidMessage;
+        try self.shared.admit_pex(self.index, message_pex);
+        self.last_pex_ms = time_ms;
+    }
+
+    fn advertise_verified(self: *Worker) !void {
+        _ = try self.advertise_turn();
+    }
+
+    fn advertise_turn(self: *Worker) !bool {
+        for (0..haves_per_turn_max) |_| {
+            const change = try self.shared.next_advertisement(&self.workspace.advertised) orelse
+                return false;
+            switch (change) {
+                .have => |index| {
+                    if (!self.shared.redundant_have() and self.peer.has_piece(index)) {
+                        self.workspace.suppressed[index / 8] |= piece_bit(index);
+                    } else try self.channel.send(.{ .have = index });
+                    self.workspace.advertised[index / 8] |= piece_bit(index);
+                },
+                .lost => |index| {
+                    if (self.workspace.suppressed[index / 8] & piece_bit(index) == 0)
+                        try self.send_dont_have(index);
+                    self.workspace.suppressed[index / 8] &= ~piece_bit(index);
+                    self.workspace.advertised[index / 8] &= ~piece_bit(index);
+                },
+            }
+        }
+        return true;
+    }
+
+    fn reveal_suppressed(self: *Worker, index: u32) void {
+        const bit = piece_bit(index);
+        if (self.workspace.suppressed[index / 8] & bit == 0) return;
+        self.workspace.suppressed[index / 8] &= ~bit;
+        self.workspace.advertised[index / 8] &= ~bit;
+    }
+
+    fn update_choke(self: *Worker) !void {
+        const unchoked = try self.shared.choke_decision(self.index, .{
+            .interested = self.peer.remote_interested,
+            .uploaded_bytes = self.choke_uploaded_bytes,
+            .downloaded_bytes = self.choke_downloaded_bytes,
+            .remote_seed = self.peer.is_seed(),
+        });
+        self.choke_uploaded_bytes = 0;
+        self.choke_downloaded_bytes = 0;
+        const choking = !unchoked;
+        if (choking == self.peer.local_choking) return;
+        try self.channel.send(if (choking) .choke else .unchoke);
+        if (!choking) {
+            self.peer.local_choking = false;
+            return;
+        }
+        self.peer.upload_choke();
+        try self.peer.send_upload_rejects(self.channel);
+    }
+
+    fn serve_block(self: *Worker, request: wire.Request) !void {
+        const block = self.shared.upload_block(
+            request,
+            &self.workspace.upload_block,
+            self.pending_finish_ms(),
+        ) catch |err| {
+            if (err != error.UploadPieceUnavailable or !self.peer.fast_enabled) return err;
+            var ledger = self.peer.upload_ledger();
+            ledger.cancel(request);
+            return self.peer.send_upload_rejects(self.channel);
+        };
+        try self.peer.send_upload_response(self.channel, .{ .piece = .{
+            .piece_index = request.piece_index,
+            .begin_bytes = request.begin_bytes,
+            .block = block,
+        } });
+        self.choke_uploaded_bytes +|= request.length_bytes;
+        self.uploaded_total_bytes +|= request.length_bytes;
+        self.payload_ms = now_ms(self.shared.io);
+        if (self.shared.options.network) |monitor| {
+            try monitor.sent(self.shared.io, request.length_bytes);
+        }
+    }
+
+    fn loop(self: *Worker) !void {
+        while (true) {
+            if (self.shared.evict[self.index].load(.acquire)) return;
+            if (self.index >= self.shared.peers_allowed()) return;
+            try self.check_inactivity();
+            try self.cancel_obsolete();
+            if (try self.shared.complete()) return self.complete_handoff();
+            if (now_ms(self.shared.io) >= self.pending_finish_ms()) return error.Timeout;
+            if (self.idle_relay()) self.update_network_timeout();
+            try self.publish_pex();
+            try self.publish_tex();
+            try self.flush_holepunch();
+            try self.advertise_verified();
+            try self.update_choke();
+            try self.report_stats();
+            try self.prepare_request();
+            try self.flush_uploads();
+            const message = try self.receive() orelse continue;
+            try self.shared.count_received(message);
+            if (!try self.handle(message)) continue;
+            if (try self.shared.complete()) return self.complete_handoff();
+            return;
+        }
+    }
+
+    fn complete_handoff(self: *Worker) !void {
+        const stash = self.shared.handoff_stash() orelse return;
+        try self.advertise_all();
+        if (self.peer.is_seed() or self.peer.remote_upload_only) return;
+        try self.set_interest(false);
+        if (!try self.settle_handoff()) return;
+        const connection = self.connection orelse return;
+        const address = self.remote_address orelse return;
+        const link = connection.take_link() orelse return;
+        if (link == .utp and self.shared.options.incoming_seed != null) {
+            connection.* = restore_link(link);
+            return;
+        }
+        var peer = self.peer;
+        peer.pending = self.workspace.pending[0..0];
+        stash.put(self.shared.io, .{
+            .link = link,
+            .address = address,
+            .outgoing = !self.incoming,
+            .remote_info_hash = self.shared.torrent.info_hash,
+            .remote_peer_id = self.remote_peer_id,
+            .remote = self.remote_extensions,
+            .peer = peer,
+            .uploads = self.uploads,
+            .stats = self.stats,
+            .uploaded_total_bytes = self.uploaded_total_bytes,
+            .downloaded_total_bytes = self.downloaded_total_bytes,
+        }) catch |err| {
+            connection.* = restore_link(link);
+            if (err == error.HandoffFull or err == error.HandoffUnavailable) return;
+            return err;
+        };
+        self.stats = .{};
+        self.handed_off = true;
+    }
+
+    fn advertise_all(self: *Worker) !void {
+        const rounds = self.peer.layout.piece_count / haves_per_turn_max + 2;
+        for (0..rounds) |_| {
+            if (!try self.advertise_turn()) return;
+        }
+    }
+
+    fn settle_handoff(self: *Worker) !bool {
+        for (self.peer.pending) |*slot| {
+            const pending = slot.* orelse continue;
+            if (!self.peer.fast_enabled) slot.* = null;
+            try self.channel.send(.{ .cancel = pending.request });
+        }
+        const settle_ms = @min(self.shared.options.peer_timeout_ms, seed_handoff.settle_ms_max);
+        const finish_ms = now_ms(self.shared.io) + settle_ms;
+        while (!self.settled()) {
+            if (now_ms(self.shared.io) >= finish_ms) return false;
+            const message = try self.receive() orelse continue;
+            try self.shared.count_received(message);
+            try self.settle_message(message);
+        }
+        return true;
+    }
+
+    fn settled(self: *Worker) bool {
+        if (free_pending(self.peer.pending) != self.peer.pending.len) return false;
+        const unread = self.input_length - @min(self.input_offset, self.input_length);
+        return seed_handoff.settled_receiver(&self.receiver, unread);
+    }
+
+    fn settle_message(self: *Worker, message: wire.Message) !void {
+        const event = try self.peer.receive(message);
+        switch (event) {
+            .block => |block| try self.count_download(block.block.len),
+            .extended => |extended| try self.receive_extension(extended),
+            .upload_request => |request| try self.uploads.push(self.channel.layout, request),
+            .upload_cancel => |request| _ = self.uploads.cancel(request),
+            else => {},
+        }
+        try self.peer.send_upload_rejects(self.channel);
+    }
+
+    fn handle(self: *Worker, message: wire.Message) !bool {
+        const rate_idle = self.rate_gate.idle(self.peer.pending);
+        const event = try self.peer.receive(message);
+        try self.shared.observe(self.index, message, self.peer.available);
+        try self.update_choke();
+        try self.track(message);
+        switch (event) {
+            .choked => {
+                self.rate_gate.waiting = false;
+                if (!self.peer.fast_enabled) self.shared.abort_peer(self.index);
+                if (rate_idle) self.refresh_deadline();
+            },
+            .block => |block| {
+                try self.count_download(block.block.len);
+                return self.accept(block);
+            },
+            .extended => |message_extension| try self.receive_extension(message_extension),
+            .upload_request => |request| {
+                if (self.uploads.gate.limited()) {
+                    try self.uploads.push(self.channel.layout, request);
+                } else try self.serve_block(request);
+            },
+            .upload_cancel => |request| {
+                _ = self.uploads.cancel(request);
+                try self.peer.send_upload_rejects(self.channel);
+            },
+            .upload_reject => try self.peer.send_upload_rejects(self.channel),
+            .request_rejected => |request| try self.rejected(request),
+            else => {},
+        }
+        return false;
+    }
+
+    fn prepare_request(self: *Worker) !void {
+        try self.sync_upload_mode();
+        if (self.input_offset < self.input_length) return;
+        if (!self.receiver.ready and self.receiver.buffered_bytes != 0) return;
+        if (self.rate_gate.idle(self.peer.pending)) self.refresh_deadline();
+        const current_ms = now_ms(self.shared.io);
+        self.post_timeouts(current_ms);
+        if (try self.peer.expire(@intCast(@max(current_ms, 0))) != 0) return error.Timeout;
+        if (!self.can_request_now()) {
+            if (self.waiting_lease) self.refresh_deadline();
+            self.waiting_lease = false;
+            return;
+        }
+        try self.resize_queue(current_ms);
+        const free = free_pending(self.peer.pending);
+        if (free == 0) {
+            if (self.peer.pending.len >= self.shared.out_request_queue())
+                self.stats.request_limit(self.shared.io, self.shared.hooks());
+            return;
+        }
+        var blocks: [request_window.queue_depth_max]block_picker.Block = undefined;
+        const picked = try self.shared.pick(self.index, .{
+            .offered = self.claim_mask(),
+            .suggested = self.take_suggested(),
+            .output = blocks[0..free],
+        });
+        if (picked.blocks.len == 0) return self.wait_for_blocks(picked.busy);
+        if (self.waiting_lease or self.peer.pending.len == free) self.refresh_request_deadline();
+        self.waiting_lease = false;
+        self.set_interest(true) catch |err| {
+            self.shared.abort_blocks(self.index, picked.blocks);
+            return err;
+        };
+        try self.send_blocks(picked.blocks, current_ms);
+    }
+
+    fn wait_for_blocks(self: *Worker, busy: bool) !void {
+        if (free_pending(self.peer.pending) != self.peer.pending.len) return;
+        if (busy) {
+            self.deadline_ms = self.shared.options.deadline_ms;
+        } else if (self.waiting_lease) self.refresh_deadline();
+        self.waiting_lease = busy;
+        self.update_network_timeout();
+        if (!busy) try self.refresh_interest();
+    }
+
+    fn take_suggested(self: *Worker) ?u32 {
+        const index = self.suggested orelse return null;
+        self.suggested = null;
+        if (!self.peer.can_request_piece(index) or self.rejected_piece == index) return null;
+        return index;
+    }
+
+    fn send_blocks(self: *Worker, blocks: []const block_picker.Block, current_ms: i64) !void {
+        var requests: [request_window.requests_max]wire.Request = undefined;
+        var count: usize = 0;
+        var next: usize = 0;
+        errdefer self.shared.abort_blocks(self.index, blocks[next..]);
+        const timing: peer_module.Timing = .{
+            .now_ms = @intCast(@max(current_ms, 0)),
+            .timeout_ms = self.request_timeout_ms(),
+        };
+        while (next < blocks.len) {
+            const request = try block_request(self.shared.torrent, blocks[next]);
+            if (pending_contains(self.peer.pending, request)) {
+                next += 1;
+                continue;
+            }
+            const gate = &self.rate_gate;
+            if (!try request_window.start_limited(&self.peer, request, timing, gate)) break;
+            requests[count] = request;
+            self.post_block(.block_downloading, request.piece_index, request.begin_bytes);
+            count += 1;
+            next += 1;
+            if (count == requests.len) {
+                self.update_network_timeout();
+                try self.channel.send_requests(requests[0..count]);
+                count = 0;
+            }
+        }
+        if (next < blocks.len) self.shared.abort_blocks(self.index, blocks[next..]);
+        next = blocks.len;
+        self.update_network_timeout();
+        if (count != 0) try self.channel.send_requests(requests[0..count]);
+    }
+
+    fn cancel_obsolete(self: *Worker) !void {
+        if (!self.shared.cancel_hint[self.index].swap(false, .acq_rel)) return;
+        var requests: [request_window.queue_depth_max]wire.Request = undefined;
+        const obsolete = try self.shared.obsolete_requests(self.peer.pending, &requests);
+        for (obsolete) |request| {
+            _ = self.peer.cancel_request(request);
+            try self.channel.send(.{ .cancel = request });
+        }
+        if (obsolete.len != 0) self.refresh_deadline();
+    }
+
+    fn resize_queue(self: *Worker, current_ms: i64) !void {
+        const time_ms: u64 = @intCast(@max(current_ms, 0));
+        var depth = try request_window.queue_depth(.{
+            .download_rate_bytes_s = try self.download_meter.rate_bytes_s(time_ms),
+            .request_queue_time_ms = self.shared.request_queue_time_ms(),
+            .depth_max = self.shared.out_request_queue(),
+        });
+        if (self.remote_extensions.request_queue_max) |limit| depth = @min(depth, limit);
+        self.peer.pending = try request_window.resize_pending(
+            &self.workspace.pending,
+            self.peer.pending.len,
+            depth,
+        );
+    }
+
+    fn count_download(self: *Worker, bytes_len: usize) !void {
+        const time_ms: u64 = @intCast(@max(now_ms(self.shared.io), 0));
+        try self.download_meter.record(time_ms, bytes_len);
+        self.choke_downloaded_bytes +|= bytes_len;
+        self.downloaded_total_bytes +|= bytes_len;
+        self.payload_ms = @intCast(time_ms);
+    }
+
+    fn check_inactivity(self: *const Worker) !void {
+        const limit_ms = self.shared.timeout_ms("inactivity_ms");
+        if (limit_ms == 0) return;
+        if (self.peer.local_interested or self.peer.remote_interested) return;
+        if (now_ms(self.shared.io) - self.payload_ms >= limit_ms) return error.Timeout;
+    }
+
+    fn report_stats(self: *Worker) !void {
+        self.stats.update(self.shared.io, &self.peer, .{
+            .uploaded_bytes = self.uploaded_total_bytes,
+            .downloaded_bytes = self.downloaded_total_bytes,
+        });
+        try self.shared.publish_rarity();
+    }
+
+    fn can_request_now(self: *const Worker) bool {
+        if (!self.peer.remote_choking) return true;
+        return self.peer.fast_enabled and self.peer.fast_allowed.count != 0;
+    }
+
+    fn claim_mask(self: *Worker) []const u8 {
+        if (!self.peer.remote_choking and self.rejected_piece == null) return self.peer.available;
+        const mask = self.workspace.claimable[0..self.peer.available.len];
+        if (self.peer.remote_choking) {
+            @memset(mask, 0);
+            const allowed = &self.peer.fast_allowed;
+            for (allowed.pieces[0..allowed.count]) |index| {
+                if (self.peer.has_piece(index)) mask[index / 8] |= piece_bit(index);
+            }
+        } else @memcpy(mask, self.peer.available);
+        if (self.rejected_piece) |index| mask[index / 8] &= ~piece_bit(index);
+        return mask;
+    }
+
+    fn flush_uploads(self: *Worker) !void {
+        if (self.input_offset < self.input_length) return;
+        if (!self.receiver.ready and self.receiver.buffered_bytes != 0) return;
+        if (!self.peer.remote_interested or self.peer.local_choking) self.uploads.clear();
+        for (0..upload_rates.requests_max) |_| {
+            const request = try self.uploads.take() orelse return;
+            try self.serve_block(request);
+        }
+    }
+
+    fn post_block(self: *Worker, kind: alerts.Kind, piece: u32, begin_bytes: u32) void {
+        const sink = self.shared.options.alert_sink orelse return;
+        if (!sink.wants(kind)) return;
+        sink.post(self.shared.io, kind, .{ .block = .{
+            .endpoint = self.remote_address,
+            .piece = piece,
+            .block = begin_bytes / wire.block_bytes_max,
+        } });
+    }
+
+    fn post_timeouts(self: *Worker, current_ms: i64) void {
+        const sink = self.shared.options.alert_sink orelse return;
+        if (!sink.wants(.block_timeout)) return;
+        const clock_ms: u64 = @intCast(@max(current_ms, 0));
+        for (self.peer.pending) |slot| {
+            const entry = slot orelse continue;
+            if (clock_ms < entry.deadline_ms) continue;
+            self.post_block(.block_timeout, entry.request.piece_index, entry.request.begin_bytes);
+        }
+    }
+
+    fn accept(self: *Worker, block: wire.Piece) !bool {
+        const writing = try self.shared.begin_block(self.index, block) orelse return false;
+        try self.shared.write_block(writing, block);
+        self.post_block(.block_finished, block.piece_index, block.begin_bytes);
+        self.refresh_deadline();
+        if (!try self.shared.finish_block(writing)) return false;
+        return self.shared.finish_piece(self.index, writing);
+    }
+
+    fn cancel_pending(self: *Worker) !void {
+        for (self.peer.pending) |*slot| {
+            const pending = slot.* orelse continue;
+            if (!self.peer.fast_enabled) slot.* = null;
+            try self.channel.send(.{ .cancel = pending.request });
+        }
+    }
+
+    fn cancel_pending_best_effort(self: *Worker) void {
+        if (self.handed_off) return;
+        const io = self.shared.io;
+        const previous = io.swapCancelProtection(.blocked);
+        defer _ = io.swapCancelProtection(previous);
+        const finish_ms = @min(self.shared.options.deadline_ms, now_ms(io) + poll_ms);
+        const timeout = deadline(finish_ms);
+        self.channel.set_timeout(if (self.channel.utp != null)
+            deadline(@max(now_ms(io), finish_ms - 5))
+        else
+            timeout);
+        self.cancel_pending() catch {};
+        self.channel.finish_or_abort(timeout) catch {};
+    }
+
+    fn block_timeout_ms(self: *const Worker) u32 {
+        const waiting = free_pending(self.peer.pending) != self.peer.pending.len;
+        return self.silence_timeout_ms(waiting);
+    }
+
+    fn silence_timeout_ms(self: *const Worker, waiting: bool) u32 {
+        const configured = if (waiting)
+            self.shared.timeout_ms("piece_ms")
+        else
+            self.shared.timeout_ms("peer_ms");
+        const selected = if (self.shared.staged) @max(configured, 3000) else configured;
+        return @min(selected, self.transport_timeout_ms);
+    }
+
+    fn refresh_deadline(self: *Worker) void {
+        self.refresh_deadline_after(self.block_timeout_ms());
+    }
+
+    fn refresh_request_deadline(self: *Worker) void {
+        self.refresh_deadline_after(self.silence_timeout_ms(true));
+    }
+
+    fn refresh_deadline_after(self: *Worker, timeout_ms: u32) void {
+        const candidate = @as(i96, now_ms(self.shared.io)) + timeout_ms;
+        self.deadline_ms = @intCast(@min(self.shared.options.deadline_ms, candidate));
+        self.update_network_timeout();
+    }
+
+    fn request_timeout_ms(self: *const Worker) u32 {
+        const selected = self.shared.timeout_ms("request_ms");
+        const staged = if (self.shared.staged) @max(selected, 3000) else selected;
+        return @min(staged, self.transport_timeout_ms);
+    }
+
+    fn pending_finish_ms(self: *const Worker) i64 {
+        if (self.rate_gate.idle(self.peer.pending)) return self.shared.options.deadline_ms;
+        if (self.idle_relay()) return self.shared.options.deadline_ms;
+        var finish: i96 = self.deadline_ms;
+        if (self.shared.staged) for (self.peer.pending) |entry| {
+            if (entry) |pending| finish = @min(finish, pending.deadline_ms);
+        };
+        return @intCast(finish);
+    }
+
+    fn idle_relay(self: *const Worker) bool {
+        if (!self.shared.holepunch_enabled or self.remote_extensions.holepunch_id == 0)
+            return false;
+        if (self.peer.local_interested) return false;
+        for (self.peer.pending) |slot| if (slot != null) return false;
+        return true;
+    }
+
+    fn update_network_timeout(self: *Worker) void {
+        self.channel.set_timeout(deadline(self.pending_finish_ms()));
+    }
+
+    fn receive(self: *Worker) !?wire.Message {
+        if (self.receiver.ready) self.receiver.release();
+        while (true) {
+            if (self.input_offset < self.input_length) {
+                const fed = self.receiver.feed(
+                    self.workspace.incoming[self.input_offset..self.input_length],
+                ) catch |err| {
+                    return if (err == error.BufferTooSmall) error.MessageTooLarge else err;
+                };
+                self.input_offset += fed.consumed_bytes;
+                if (fed.message) |message| return message;
+            } else {
+                const current_ms = now_ms(self.shared.io);
+                const active_finish = self.pending_finish_ms();
+                if (current_ms >= active_finish) return error.Timeout;
+                const finish_ms = @min(active_finish, current_ms + poll_ms);
+                self.input_length = self.channel.read_some(
+                    &self.workspace.incoming,
+                    deadline(finish_ms),
+                ) catch |err| {
+                    if (err == error.Timeout) return null;
+                    return peer_failure.read_error(err, self.receiver.buffered_bytes != 0);
+                };
+                self.input_offset = 0;
+                if (self.input_length == 0) {
+                    return if (self.receiver.buffered_bytes != 0)
+                        error.TruncatedFrame
+                    else
+                        error.EndOfStream;
+                }
+            }
+        }
+    }
+};
+
+fn pending_contains(pending: []const ?peer_module.Pending, request: wire.Request) bool {
+    for (pending) |slot| {
+        const entry = slot orelse continue;
+        if (std.meta.eql(entry.request, request)) return true;
+    }
+    return false;
+}
+
+fn free_pending(pending: []const ?peer_module.Pending) usize {
+    var count: usize = 0;
+    for (pending) |slot| count += @intFromBool(slot == null);
+    return count;
+}
+
+fn local_reserved(private_torrent: bool) [8]u8 {
+    var reserved: [8]u8 = @splat(0);
+    if (!private_torrent) reserved[5] = 0x10;
+    reserved[7] |= 0x04;
+    return reserved;
+}
+
+fn piece_bit(index: u32) u8 {
+    return @as(u8, 0x80) >> @intCast(index % 8);
+}
+
+fn complete_bitfield(bits: []const u8, piece_count: u32) bool {
+    const full_bytes_len = piece_count / 8;
+    if (bits.len < (piece_count + 7) / 8) return false;
+    for (bits[0..full_bytes_len]) |byte| if (byte != 0xff) return false;
+    const remainder: u3 = @intCast(piece_count % 8);
+    if (remainder == 0) return true;
+    const mask = ~(@as(u8, 0xff) >> remainder);
+    return bits[full_bytes_len] & mask == mask;
+}
+
+fn external_address(payload: []const u8, nodes: []bencode.Node) ?Io.net.IpAddress {
+    const tree = bencode.parse_with_buffer(payload, nodes, .{}) catch return null;
+    const index = tree.get(tree.root_index, "yourip") orelse return null;
+    const node = tree.get_node(index) orelse return null;
+    if (node.data != .string) return null;
+    const bytes = tree.bytes(node.data.string) orelse return null;
+    if (bytes.len == 4) return .{ .ip4 = .{ .bytes = bytes[0..4].*, .port = 0 } };
+    if (bytes.len == 16) return .{ .ip6 = .{ .bytes = bytes[0..16].*, .port = 0 } };
+    return null;
+}
+
+fn publication_address(address: Io.net.IpAddress) ?Io.net.IpAddress {
+    var canonical = address;
+    if (address == .ip6) {
+        const value = address.ip6;
+        if (std.mem.allEqual(u8, value.bytes[0..10], 0) and
+            value.bytes[10] == 255 and value.bytes[11] == 255)
+        {
+            canonical = .{ .ip4 = .{ .bytes = value.bytes[12..16].*, .port = value.port } };
+        }
+    }
+    pex.validate_address(canonical) catch return null;
+    return canonical;
+}
+
+fn random_seed(io: Io) u64 {
+    var bytes: [8]u8 = undefined;
+    io.random(&bytes);
+    return std.mem.readInt(u64, &bytes, .little);
+}
+
+fn now_ms(io: Io) i64 {
+    return Io.Clock.awake.now(io).toMilliseconds();
+}
+
+fn deadline(milliseconds: i64) Io.Timeout {
+    return .{ .deadline = .{
+        .clock = .awake,
+        .raw = .fromNanoseconds(@as(i96, milliseconds) * std.time.ns_per_ms),
+    } };
+}
+
+const TestJoinFailure = struct {
+    var ready: Io.Event = .unset;
+    var blocked: Io.Event = .unset;
+
+    fn run(shared: *Shared, index: u8, _: Io.net.IpAddress) Result {
+        if (index == 0) {
+            ready.set(shared.io);
+            blocked.wait(shared.io) catch {};
+            shared.mutex.lockUncancelable(shared.io);
+            shared.failure = error.NoSpaceLeft;
+            shared.mutex.unlock(shared.io);
+            return .{ .worker = index, .failure = error.NoSpaceLeft };
+        }
+        ready.wait(shared.io) catch |err| return .{ .worker = index, .failure = err };
+        shared.mutex.lockUncancelable(shared.io);
+        defer shared.mutex.unlock(shared.io);
+        const piece = shared.scheduler.claim(index, &.{0x80}, 0) catch |err|
+            return .{ .worker = index, .failure = err };
+        _ = shared.scheduler.commit(index, piece orelse
+            return .{ .worker = index, .failure = error.InvalidPieceLease }) catch |err|
+            return .{ .worker = index, .failure = err };
+        return .{ .worker = index, .failure = null };
+    }
+};
+
+test "swarm: late disk failure during final join prevents successful completion" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    @memset(&workspace.verified, 0);
+    var shared = Shared{
+        .io = std.testing.io,
+        .torrent = undefined,
+        .workspace = workspace,
+        .options = .{
+            .storage = .{ .single = .stdin() },
+            .peers = &.{ .{ .ip4 = .loopback(1) }, .{ .ip4 = .loopback(2) } },
+            .peer_id = @splat(0),
+            .deadline_ms = now_ms(std.testing.io) + 1000,
+            .peer_timeout_ms = 1000,
+        },
+        .scheduler = try Scheduler.init(1, &workspace.verified),
+    };
+    TestJoinFailure.ready = .unset;
+    TestJoinFailure.blocked = .unset;
+    try std.testing.expectError(error.NoSpaceLeft, run_workers_with(&shared, TestJoinFailure.run));
+    try std.testing.expect(shared.scheduler.complete());
+}
+
+test "swarm: coalesced PEX wakeup leaves room for every worker completion" {
+    const io = std.testing.io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    @memset(&workspace.verified, 0);
+    const peers = [_]Io.net.IpAddress{ .{ .ip4 = .loopback(1) }, .{ .ip4 = .loopback(2) } };
+    workspace.candidates = try candidates.Pool.init(&peers, 0);
+    var events: [5]Completion = undefined;
+    var queue = Io.Queue(Completion).init(&events);
+    var shared = Shared{
+        .io = io,
+        .torrent = undefined,
+        .workspace = workspace,
+        .options = .{
+            .storage = .{ .single = .stdin() },
+            .peers = &peers,
+            .peer_id = @splat(0),
+            .deadline_ms = now_ms(io) + 1000,
+            .peer_timeout_ms = 1000,
+        },
+        .scheduler = try Scheduler.init(1, &workspace.verified),
+        .completion_queue = &queue,
+    };
+    _ = try shared.take_candidate(0);
+    _ = try shared.take_candidate(1);
+    const additions = [_][6]u8{ .{ 127, 0, 0, 2, 0, 1 }, .{ 127, 0, 0, 3, 0, 1 } };
+    for (additions, 0..) |address, worker| {
+        try shared.admit_pex(@intCast(worker), .{
+            .added = .{ .{ .bytes = &address }, .{ .ipv6 = true } },
+        });
+    }
+    Shared.notify_policy(&shared, io);
+    try queue.putOneUncancelable(io, .{ .expiry = {} });
+    try queue.putOneUncancelable(io, .{ .worker = .{ .worker = 0, .failure = error.Canceled } });
+    try queue.putOneUncancelable(io, .{ .worker = .{ .worker = 1, .failure = error.Canceled } });
+    var received: [5]Completion = undefined;
+    try std.testing.expectEqual(received.len, try queue.get(io, &received, 0));
+    try std.testing.expect(received[0] == .pex);
+    try std.testing.expect(received[1] == .policy);
+    try std.testing.expect(received[2] == .expiry);
+    try std.testing.expect(received[3] == .worker and received[4] == .worker);
+    try std.testing.expect(shared.policy_interrupt.load(.acquire));
+    try shared.consume_notice();
+    try std.testing.expect(!shared.pex_notice_pending);
+    try std.testing.expectEqual(@as(usize, 0), try queue.get(io, &received, 0));
+}
+
+test "swarm: PEX publication exposes only other connected peers in permitted scope" {
+    const io = std.testing.io;
+    var nodes: [32]bencode.Node = undefined;
+    var files: [1]torrent_module.File = undefined;
+    var paths: [1]bencode.Span = undefined;
+    const torrent = try torrent_module.parse_info(
+        "d6:lengthi0e4:name1:x12:piece lengthi1e6:pieces0:e",
+        .{ .nodes = &nodes, .files = &files, .path_components = &paths },
+    );
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    @memset(&workspace.verified, 0);
+    var shared = Shared{
+        .io = io,
+        .torrent = torrent,
+        .workspace = workspace,
+        .options = .{
+            .storage = .{ .single = .stdin() },
+            .peers = &.{},
+            .peer_id = @splat(0),
+            .deadline_ms = now_ms(io) + 1000,
+            .peer_timeout_ms = 1000,
+        },
+        .scheduler = try Scheduler.init(1, &workspace.verified),
+    };
+    try workspace.availability.reset(1);
+    const public = try Io.net.IpAddress.parseLiteral("1.1.1.1:6881");
+    const other = try Io.net.IpAddress.parseLiteral("[2606:4700::1111]:6881");
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(6881) };
+    try std.testing.expect(!(try shared.publication(0)).contains(public));
+    try shared.connected(0, public, shared.options.transport);
+    try shared.connected(1, local, shared.options.transport);
+    const public_view = try shared.publication(0);
+    try std.testing.expect(!public_view.contains(local));
+    try std.testing.expect(!public_view.contains(public));
+    try std.testing.expect((try shared.publication(1)).contains(public));
+    try shared.connected(1, other, shared.options.transport);
+    try std.testing.expect((try shared.publication(0)).contains(other));
+    shared.release(1);
+    try std.testing.expect(!(try shared.publication(0)).contains(other));
+    const mapped_local = try Io.net.IpAddress.parseLiteral("[::ffff:127.0.0.1]:6881");
+    try shared.connected(1, mapped_local, shared.options.transport);
+    try std.testing.expect(shared.published.entries[1].?.address.eql(&local));
+    try std.testing.expect(!(try shared.publication(0)).contains(local));
+    const mapped_public = try Io.net.IpAddress.parseLiteral("[::ffff:1.1.1.1]:6881");
+    try shared.connected(1, mapped_public, shared.options.transport);
+    try std.testing.expect((try shared.publication(0)).entries[1] == null);
+    const invalid = try Io.net.IpAddress.parseLiteral("0.0.0.0:6881");
+    try shared.connected(1, invalid, shared.options.transport);
+    try std.testing.expect(shared.published.entries[1] == null);
+    shared.published = .{};
+    shared.torrent.private_torrent = true;
+    try shared.connected(0, public, shared.options.transport);
+    try shared.connected(1, local, shared.options.transport);
+    for (shared.published.entries) |entry| try std.testing.expect(entry == null);
+}
+
+test "swarm: endgame winner writes and counts once while a completed duplicate is discarded" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "endgame", .{ .read = true });
+    defer file.close(io);
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    @memset(&workspace.verified, 0);
+    var progress: progress_module.Progress = .{};
+    progress.metadata(3, 1);
+    var shared = Shared{
+        .io = io,
+        .torrent = undefined,
+        .workspace = workspace,
+        .options = .{
+            .storage = .{ .single = file },
+            .peers = &.{},
+            .peer_id = @splat(0),
+            .deadline_ms = now_ms(io) + 1000,
+            .peer_timeout_ms = 1000,
+            .progress = &progress,
+        },
+        .scheduler = try Scheduler.init(1, &workspace.verified),
+    };
+    shared.torrent.piece_length_bytes = 3;
+    const info: piece_module.Info = .{ .index = 0, .length_bytes = 3, .hash = @splat(0) };
+    try std.testing.expectError(error.InvalidPieceLease, shared.commit(0, info, "bad"));
+    _ = try shared.scheduler.claim(0, &.{0x80}, 0);
+    _ = try shared.scheduler.claim_endgame(1, &.{0x80}, 0);
+    try std.testing.expect(try shared.commit(0, info, "abc"));
+    try std.testing.expect(try shared.commit(1, info, "bad"));
+    var output: [3]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 3), try file.readPositionalAll(io, &output, 0));
+    try std.testing.expectEqualStrings("abc", &output);
+    try std.testing.expectEqual(@as(u64, 3), progress.snapshot().written_bytes);
+    try std.testing.expectEqual(@as(u64, 3), progress.snapshot().verified_bytes);
+}
+
+test "swarm: completed endgame duplicate releases its lease before another piece claim" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    @memset(&workspace.verified, 0);
+    var shared = Shared{
+        .io = std.testing.io,
+        .torrent = undefined,
+        .workspace = workspace,
+        .options = .{
+            .storage = .{ .single = .stdin() },
+            .peers = &.{},
+            .peer_id = @splat(0),
+            .deadline_ms = 0,
+            .peer_timeout_ms = 1000,
+        },
+        .scheduler = try Scheduler.init(2, &workspace.verified),
+    };
+    _ = try shared.scheduler.claim(0, &.{0x80}, 0);
+    _ = try shared.scheduler.claim_endgame(1, &.{0x80}, 0);
+    try std.testing.expect(!try shared.scheduler.commit(0, 0));
+    try std.testing.expect(!try shared.commit_required(1, 0));
+    try std.testing.expect(shared.scheduler.leases[1] == null);
+    try std.testing.expectEqual(@as(?u32, 1), try shared.scheduler.claim(1, &.{0x40}, 0));
+}
+
+test "swarm: decoded payload accounting includes losing data and excludes control messages" {
+    var monitor: network_monitor.Monitor = .{};
+    var shared: Shared = .{
+        .io = std.testing.io,
+        .torrent = undefined,
+        .workspace = undefined,
+        .scheduler = undefined,
+        .options = .{
+            .network = &monitor,
+            .storage = .{ .single = .stdin() },
+            .peers = &.{},
+            .peer_id = @splat(0),
+            .deadline_ms = 0,
+            .peer_timeout_ms = 1000,
+        },
+    };
+    try shared.count_received(.keepalive);
+    try shared.count_received(.{ .piece = .{
+        .piece_index = 0,
+        .begin_bytes = 0,
+        .block = "abc",
+    } });
+    try shared.count_received(.{ .piece = .{
+        .piece_index = 0,
+        .begin_bytes = 0,
+        .block = "bad",
+    } });
+    try std.testing.expectEqual(@as(u64, 6), monitor.received_bytes.load(.acquire));
+}
+
+test "swarm uTP: candidates preserve provenance flags across unscoped address families" {
+    var record: candidates.Record = .{ .address = .{ .ip4 = .loopback(1) } };
+    try std.testing.expect(compatible_candidate(.tcp, record));
+    try std.testing.expect(compatible_candidate(.utp, record));
+    record.source = 0;
+    try std.testing.expect(compatible_candidate(.tcp, record));
+    try std.testing.expect(!compatible_candidate(.utp, record));
+    record.flags = 0x04;
+    try std.testing.expect(compatible_candidate(.utp, record));
+    record.address = .{ .ip6 = .loopback(1) };
+    try std.testing.expect(compatible_candidate(.utp, record));
+    try std.testing.expect(compatible_candidate(.tcp, record));
+    record.source = null;
+    try std.testing.expect(compatible_candidate(.utp, record));
+    record.address = try Io.net.IpAddress.parseLiteral("[fe80::1]:1");
+    try std.testing.expect(!compatible_candidate(.utp, record));
+}
+
+test "swarm uTP: skipped candidates advance without assignment or peer failure" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    workspace.candidates = .{};
+    workspace.candidates.len = 4;
+    workspace.candidates.records[0] = .{
+        .address = try Io.net.IpAddress.parseLiteral("[fe80::1]:1"),
+    };
+    workspace.candidates.records[1] = .{
+        .address = .{ .ip4 = .loopback(2) },
+        .source = 0,
+    };
+    workspace.candidates.records[2] = .{ .address = .{ .ip4 = .loopback(3) } };
+    workspace.candidates.records[3] = .{
+        .address = .{ .ip4 = .loopback(4) },
+        .source = 0,
+        .flags = 0x04,
+    };
+    var monitor: network_monitor.Monitor = .{};
+    var shared: Shared = .{
+        .io = std.testing.io,
+        .torrent = undefined,
+        .workspace = workspace,
+        .scheduler = undefined,
+        .options = .{
+            .transport = .utp,
+            .storage = .{ .single = .stdin() },
+            .peers = &.{},
+            .peer_id = @splat(0),
+            .deadline_ms = 0,
+            .peer_timeout_ms = 1000,
+            .network = &monitor,
+        },
+    };
+    const first = (try shared.take_candidate(0)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u8, 2), first.index);
+    try std.testing.expectEqual(candidates.Status.done, workspace.candidates.records[0].status);
+    try std.testing.expectEqual(candidates.Status.done, workspace.candidates.records[1].status);
+    try shared.finish_candidate(0, null);
+    const next = (try shared.take_candidate(1)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u8, 3), next.index);
+    try shared.finish_candidate(1, null);
+    try std.testing.expect((try shared.take_candidate(0)) == null);
+    try std.testing.expectEqual(@as(u32, 0), monitor.snapshot().peer_errors);
+    try std.testing.expect(shared.failure == null);
+}
+
+test "swarm uTP: outgoing PEX flags describe the actual connected transport" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    var shared: Shared = .{
+        .io = std.testing.io,
+        .torrent = undefined,
+        .workspace = workspace,
+        .scheduler = undefined,
+        .options = .{
+            .storage = .{ .single = .stdin() },
+            .peers = &.{},
+            .peer_id = @splat(0),
+            .deadline_ms = 0,
+            .peer_timeout_ms = 1000,
+        },
+    };
+    shared.torrent.private_torrent = false;
+    const first = try Io.net.IpAddress.parseLiteral("1.1.1.1:6881");
+    const second = try Io.net.IpAddress.parseLiteral("8.8.8.8:6882");
+    for ([_]tcp.Transport{ .tcp, .utp }) |transport| {
+        shared.options.transport = if (transport == .tcp) .utp else .tcp;
+        try shared.connected(0, first, transport);
+        try shared.connected(1, second, transport);
+        const snapshot = try shared.publication(0);
+        var publisher: Publication.Publisher = .{};
+        var output: [256]u8 = undefined;
+        const prepared = (try publisher.prepare(snapshot, 0, &output)) orelse
+            return error.TestUnexpectedResult;
+        var nodes: [32]bencode.Node = undefined;
+        const message = try pex.decode(prepared.payload, &nodes, .{});
+        const peer = try message.added[0].get(0);
+        try std.testing.expect(peer.address.eql(&second));
+        const expected: u8 = if (transport == .utp) 0x14 else 0x10;
+        try std.testing.expectEqual(expected, peer.flags);
+    }
+}
+
+test "swarm BEP 55: PEX publishes holepunch encryption and uTP flags like libtorrent ut_pex" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    fixture.shared.options.transport = .utp;
+    try fixture.shared.configure();
+    try std.testing.expect(!fixture.shared.holepunch_enabled);
+    var first = try fixture.worker(0, false);
+    var second = try fixture.worker(1, false);
+    const first_address = try Io.net.IpAddress.parseLiteral("1.1.1.1:6881");
+    const second_address = try Io.net.IpAddress.parseLiteral("8.8.8.8:6882");
+    try fixture.shared.connected_link(0, first_address, .{ .utp = true }, true);
+    try fixture.shared.connected_link(1, second_address, .{
+        .utp = true,
+        .encrypted = true,
+    }, true);
+    try std.testing.expect((try fixture.shared.publication(0)).entries[1] == null);
+    _ = try first.handle(.{ .extended = .{ .id = 0, .payload = "d1:md6:ut_pexi1eee" } });
+    _ = try second.handle(.{ .extended = .{ .id = 0, .payload = "d1:md12:ut_holepunchi9eee" } });
+    const to_first = try fixture.shared.publication(0);
+    try std.testing.expectEqual(@as(u8, 0x1d), to_first.entries[1].?.flags);
+    const to_second = try fixture.shared.publication(1);
+    try std.testing.expectEqual(@as(u8, 0x14), to_second.entries[0].?.flags);
+    _ = try second.handle(.{ .extended = .{ .id = 0, .payload = "d1:md12:ut_holepunchi0eee" } });
+    const withdrawn = try fixture.shared.publication(0);
+    try std.testing.expectEqual(@as(u8, 0x15), withdrawn.entries[1].?.flags);
+}
+
+test "swarm uTP: lifetime conversion rejects overflow before UDP access" {
+    const workspace = try std.testing.allocator.create(utp.Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    try std.testing.expectError(error.TimerOverflow, PeerConnection.open(std.testing.io, .{
+        .transport = .utp,
+        .address = .{ .ip4 = .loopback(1) },
+        .timeout_ms = 1000,
+        .finish_ms = 1000,
+        .global_finish_ms = std.math.maxInt(i64),
+        .workspace = workspace,
+    }));
+    try std.testing.expectError(error.TimerOverflow, microseconds(-1));
+}
+
+fn test_prepare_picker(shared: *Shared, piece_count: u32) !void {
+    try shared.workspace.picker.init_in_place(.{
+        .piece_count = piece_count,
+        .piece_length_bytes = 3,
+        .last_piece_length_bytes = 3,
+    });
+    try shared.configure();
+    shared.prepare_pieces();
+}
+
+test "swarm: buffered choke transitions precede new block requests" {
+    const io = std.testing.io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    @memset(&workspace.verified, 0);
+    try workspace.availability.reset(1);
+    try workspace.availability.bitfield(0, &.{0x80});
+    const hash: [20]u8 = @splat(0);
+    var shared: Shared = .{
+        .io = io,
+        .torrent = .{
+            .source = &hash,
+            .files = &.{},
+            .path_components = &.{},
+            .announce = .{},
+            .info = .{},
+            .name = .{},
+            .pieces = .{ .start = 0, .end = 20 },
+            .length_bytes = 3,
+            .piece_length_bytes = 3,
+            .info_hash = @splat(0),
+        },
+        .workspace = workspace,
+        .scheduler = try Scheduler.init(1, &workspace.verified),
+        .options = .{
+            .storage = .{ .single = .stdin() },
+            .peers = &.{},
+            .peer_id = @splat(0),
+            .deadline_ms = now_ms(io) + 1000,
+            .peer_timeout_ms = 1000,
+        },
+    };
+    try test_prepare_picker(&shared, 1);
+    const layout: wire.Layout = .{
+        .piece_count = 1,
+        .piece_length_bytes = 3,
+        .last_piece_length_bytes = 3,
+    };
+    var output: [64]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    const peer = &workspace.peers[0];
+    const control = "\x00\x00\x00\x01\x01\x00\x00\x00\x01\x00" ++
+        "\x00\x00\x00\x01\x01";
+    @memcpy(peer.incoming[0..control.len], control);
+    var worker: Worker = .{
+        .shared = &shared,
+        .index = 0,
+        .workspace = peer,
+        .channel = .{ .writer = &writer, .frame = &peer.outgoing, .layout = layout },
+        .peer = try peer_module.Peer.init(layout, &peer.available, &peer.pending),
+        .receiver = try wire.Receiver.init(&peer.frame, layout),
+        .input_length = control.len,
+        .deadline_ms = shared.options.deadline_ms,
+    };
+    _ = try worker.peer.receive(.{ .bitfield = "\x80" });
+    worker.peer.local_interested = true;
+    _ = try worker.peer.receive(.unchoke);
+    _ = try worker.receiver.feed(control[0..3]);
+    worker.input_offset = 3;
+    worker.input_length = 3;
+    try worker.prepare_request();
+    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
+    worker.input_length = control.len;
+    for (0..3) |_| {
+        try worker.prepare_request();
+        _ = try worker.peer.receive((try worker.receive()).?);
+    }
+    try worker.prepare_request();
+    try std.testing.expectEqual(@as(usize, 17), writer.buffered().len);
+    try std.testing.expectEqual(@as(u8, 6), writer.buffered()[4]);
+}
+
+test "swarm: waiting for another lease renews the configured transport deadline" {
+    const io = std.testing.io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    @memset(&workspace.verified, 0);
+    try workspace.availability.reset(3);
+    try workspace.availability.bitfield(0, &.{0x80});
+    try workspace.availability.bitfield(1, &.{0x80});
+    const finish_ms = now_ms(io) + 10000;
+    var shared: Shared = .{
+        .io = io,
+        .torrent = undefined,
+        .workspace = workspace,
+        .scheduler = try Scheduler.init(3, &workspace.verified),
+        .options = .{
+            .storage = .{ .single = .stdin() },
+            .peers = &.{},
+            .peer_id = @splat(0),
+            .deadline_ms = finish_ms,
+            .peer_timeout_ms = 1000,
+        },
+    };
+    shared.torrent.piece_length_bytes = 3;
+    shared.torrent.private_torrent = false;
+    try test_prepare_picker(&shared, 3);
+    _ = try shared.scheduler.claim(0, &.{0x80}, 0);
+    const layout: wire.Layout = .{
+        .piece_count = 3,
+        .piece_length_bytes = 3,
+        .last_piece_length_bytes = 3,
+    };
+    var worker: Worker = .{
+        .shared = &shared,
+        .index = 1,
+        .workspace = &workspace.peers[1],
+        .channel = .{
+            .network = .{ .io = io, .stream = undefined, .timeout = deadline(finish_ms - 9000) },
+            .frame = &workspace.peers[1].outgoing,
+            .layout = layout,
+        },
+        .peer = try peer_module.Peer.init(
+            layout,
+            &workspace.peers[1].available,
+            &workspace.peers[1].pending,
+        ),
+        .receiver = try wire.Receiver.init(&workspace.peers[1].frame, layout),
+        .deadline_ms = finish_ms - 9000,
+    };
+    _ = try worker.peer.receive(.{ .bitfield = "\x80" });
+    _ = try worker.peer.receive(.unchoke);
+    try worker.prepare_request();
+    try std.testing.expect(worker.waiting_lease);
+    try std.testing.expectEqual(finish_ms, worker.deadline_ms);
+    const timeout = worker.channel.network.?.timeout.toTimestamp(io) orelse
+        return error.TestUnexpectedResult;
+    try std.testing.expectEqual(finish_ms, timeout.raw.toMilliseconds());
+}
+
+fn wait_policy_idle(policy: *file_policy.Controller, generation: u64) !void {
+    const io = std.testing.io;
+    for (0..1000) |_| {
+        policy.mutex.lockUncancelable(io);
+        const waiting = policy.waiting;
+        policy.mutex.unlock(io);
+        const snapshot = policy.snapshot(io);
+        if (waiting and snapshot.completed_generation == generation) return;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.TestPolicyNotIdle;
+}
+
+test "swarm policy: idle survives its work deadline and reopens an empty file before cancellation" {
+    const io = std.testing.io;
+    var nodes: [32]bencode.Node = undefined;
+    var files: [1]torrent_module.File = undefined;
+    var paths: [1]bencode.Span = undefined;
+    const torrent = try torrent_module.parse_info(
+        "d6:lengthi0e4:name1:x12:piece lengthi1e6:pieces0:e",
+        .{ .nodes = &nodes, .files = &files, .path_components = &paths },
+    );
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    var parent: [4096]u8 = undefined;
+    var path: [4096]u8 = undefined;
+    const length = try temporary.dir.realPath(io, &parent);
+    const storage = try files_module.open(io, torrent, .{
+        .path = try std.fmt.bufPrint(&path, "{s}/x", .{parent[0..length]}),
+        .dynamic_selection = true,
+        .selected_files = 0,
+    }, &workspace.storage);
+    defer storage.close(io);
+    var policy: file_policy.Controller = .{};
+    const options: Options = .{
+        .policy = &policy,
+        .policy_timeout_ms = 100,
+        .selected_files = 0,
+        .storage = storage,
+        .peers = &.{},
+        .peer_id = @splat(0),
+        .deadline_ms = now_ms(io) + 100,
+        .peer_timeout_ms = 50,
+    };
+    var future = try io.concurrent(transfer, .{ io, torrent, options, workspace });
+    defer future.cancel(io) catch {};
+    try wait_policy_idle(&policy, 1);
+    try std.testing.expectEqual(@as(i64, 0), policy.deadline_ms.load(.acquire));
+    try io.sleep(.fromMilliseconds(120), .awake);
+    const generation = try policy.request(io, &.{7}, true);
+    try wait_policy_idle(&policy, generation);
+    try std.testing.expect(file_policy.is_complete(policy.snapshot(io)));
+    try std.testing.expectEqual(@as(u64, 1), policy.snapshot(io).created_files);
+    const file = try temporary.dir.openFile(io, "x", .{});
+    defer file.close(io);
+    try std.testing.expectEqual(@as(u64, 0), (try file.stat(io)).size);
+    try std.testing.expectError(error.Canceled, future.cancel(io));
+    try std.testing.expect(!policy.waiting);
+}
+
+const TestPolicyBarrier = struct {
+    var ready: [workers_max]Io.Event = @splat(.unset);
+
+    fn run(shared: *Shared, index: u8, _: Io.net.IpAddress) Result {
+        defer shared.release(index);
+        shared.mutex.lockUncancelable(shared.io);
+        _ = shared.scheduler.claim(index, &.{0xc0}, 0) catch |err| {
+            shared.mutex.unlock(shared.io);
+            return .{ .worker = index, .failure = err };
+        };
+        shared.mutex.unlock(shared.io);
+        ready[index].set(shared.io);
+        if (index == 0) {
+            ready[1].wait(shared.io) catch |err|
+                return .{ .worker = index, .failure = err };
+            _ = shared.options.policy.?.request(shared.io, &.{0}, false) catch |err|
+                return .{ .worker = index, .failure = err };
+        }
+        shared.io.sleep(.fromSeconds(5), .awake) catch |err|
+            return .{ .worker = index, .failure = err };
+        return .{ .worker = index, .failure = error.TestCancellationMissing };
+    }
+};
+
+test "swarm policy: a requested update joins both leased workers before scheduler mutation" {
+    const io = std.testing.io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    @memset(&workspace.verified, 0);
+    var policy: file_policy.Controller = .{};
+    try policy.configure(io, 1, 1);
+    const peers = [_]Io.net.IpAddress{ .{ .ip4 = .loopback(1) }, .{ .ip4 = .loopback(2) } };
+    workspace.candidates = try candidates.Pool.init(&peers, 0);
+    var shared: Shared = .{
+        .io = io,
+        .torrent = undefined,
+        .workspace = workspace,
+        .options = .{
+            .policy = &policy,
+            .storage = .{ .single = .stdin() },
+            .peers = &peers,
+            .peer_id = @splat(0),
+            .deadline_ms = now_ms(io) + 1000,
+            .peer_timeout_ms = 1000,
+        },
+        .scheduler = try Scheduler.init(2, &workspace.verified),
+    };
+    TestPolicyBarrier.ready = @splat(.unset);
+    try std.testing.expectEqual(Epoch.policy, try run_epoch_with(&shared, TestPolicyBarrier.run));
+    for (shared.scheduler.leases) |lease| try std.testing.expect(lease == null);
+    try std.testing.expect(shared.completion_queue == null);
+    try std.testing.expect(policy.signal == null);
+    try std.testing.expect(policy.snapshot(io).pending);
+    shared.reset_epoch();
+    for (shared.assigned) |assigned| try std.testing.expect(assigned == null);
+    try shared.scheduler.select(&.{0});
+    try std.testing.expect(shared.scheduler.complete());
+}
+
+const TestExpiryWorker = struct {
+    var started: std.atomic.Value(bool) = .init(false);
+    var canceled: std.atomic.Value(bool) = .init(false);
+
+    fn initialize_plan(shared: *Shared, work: file_policy.WorkUpdate) !void {
+        const plan = if (shared.streams) |*value| value else return error.TestMissingStreamPlan;
+        try plan.rebuild(&work.stream.reservations, work.stream.revision);
+        shared.workspace.priorities[0] = 0;
+        try shared.scheduler.select_streams(.{
+            .wanted = plan.buffers.wanted,
+            .required = plan.buffers.required,
+            .urgent = plan.buffers.urgent,
+            .priorities = shared.workspace.priorities[0..1],
+        });
+    }
+
+    fn run(shared: *Shared, index: u8, _: Io.net.IpAddress) Result {
+        defer shared.release(index);
+        shared.mutex.lockUncancelable(shared.io);
+        _ = shared.scheduler.claim(index, &.{0x80}, 0) catch |err| {
+            shared.mutex.unlock(shared.io);
+            return .{ .worker = index, .failure = err };
+        };
+        shared.mutex.unlock(shared.io);
+        started.store(true, .release);
+        shared.io.sleep(.fromSeconds(5), .awake) catch |err| {
+            canceled.store(err == error.Canceled, .release);
+            return .{ .worker = index, .failure = err };
+        };
+        return .{ .worker = index, .failure = error.TestExpectedCancellation };
+    }
+};
+
+test "swarm streams: one expiry timer cancels and joins a blocked leased worker" {
+    const io = std.testing.io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    @memset(&workspace.verified, 0);
+    @memset(&workspace.wanted, 0);
+    var policy: file_policy.Controller = .{};
+    try policy.configure(io, 1, 0);
+    try policy.enable_streams(io, 1);
+    const owner = try policy.reserve_range(io, .{
+        .geometry = .{
+            .file_index = 0,
+            .piece_count = 1,
+            .offset_bytes = 0,
+            .length_bytes = 1,
+            .required_first_piece = 0,
+            .required_end_piece = 1,
+            .urgent_first_piece = 0,
+            .urgent_end_piece = 1,
+        },
+        .now_ms = now_ms(io),
+        .ttl_ms = 200,
+    });
+    const work = (try policy.take_stream_work(io, now_ms(io))).?;
+    try policy.stream_applied(io, work.stream.revision);
+    const peers = [_]Io.net.IpAddress{.{ .ip4 = .loopback(1) }};
+    workspace.candidates = try candidates.Pool.init(&peers, 0);
+    var shared: Shared = .{
+        .io = io,
+        .torrent = undefined,
+        .workspace = workspace,
+        .options = .{
+            .policy = &policy,
+            .storage = .{ .single = .stdin() },
+            .peers = &peers,
+            .peer_id = @splat(0),
+            .deadline_ms = now_ms(io) + 2000,
+            .peer_timeout_ms = 1000,
+        },
+        .scheduler = try Scheduler.init(1, &workspace.verified),
+        .streams = try stream_plan_module.Plan.init(.{
+            .piece_count = 1,
+            .buffers = .{
+                .wanted = workspace.wanted[0..1],
+                .required = workspace.required[0..1],
+                .urgent = workspace.urgent[0..1],
+                .verified = workspace.verified[0..1],
+            },
+        }),
+    };
+    try TestExpiryWorker.initialize_plan(&shared, work);
+    TestExpiryWorker.started.store(false, .release);
+    TestExpiryWorker.canceled.store(false, .release);
+    try std.testing.expectEqual(Epoch.policy, try run_epoch_with(&shared, TestExpiryWorker.run));
+    try std.testing.expect(TestExpiryWorker.started.load(.acquire));
+    try std.testing.expect(TestExpiryWorker.canceled.load(.acquire));
+    try std.testing.expect(shared.scheduler.leases[0] == null);
+    try std.testing.expect(shared.completion_queue == null);
+    const expired = try policy.reservation_snapshot(io, owner.token, now_ms(io));
+    try std.testing.expectEqual(@import("stream_reservations.zig").Status.expired, expired.status);
+}
+
+const TestStreamCatalogue = struct {
+    source: [42]u8 = undefined,
+    files: [2]torrent_module.File = .{
+        .{ .length_bytes = 2, .path_components_start = 0, .path_components_count = 1 },
+        .{ .length_bytes = 3, .path_components_start = 1, .path_components_count = 1 },
+    },
+    paths: [2]bencode.Span = .{
+        .{ .start = 40, .end = 41 }, .{ .start = 41, .end = 42 },
+    },
+
+    fn catalogue(self: *TestStreamCatalogue) torrent_module.Torrent {
+        std.crypto.hash.Sha1.hash("abc", self.source[0..20], .{});
+        std.crypto.hash.Sha1.hash("de", self.source[20..40], .{});
+        @memcpy(self.source[40..], "ac");
+        return .{
+            .source = &self.source,
+            .files = &self.files,
+            .path_components = &self.paths,
+            .announce = .{},
+            .info = .{},
+            .name = .{},
+            .pieces = .{ .start = 0, .end = 40 },
+            .length_bytes = 5,
+            .piece_length_bytes = 3,
+            .info_hash = @splat(0),
+            .multi_file = true,
+        };
+    }
+};
+
+fn test_reserve_piece(policy: *file_policy.Controller, index: u8) !u64 {
+    const io = std.testing.io;
+    const admitted = try policy.reserve_range(io, .{
+        .geometry = .{
+            .file_index = index,
+            .piece_count = 2,
+            .offset_bytes = 0,
+            .length_bytes = 1,
+            .required_first_piece = index,
+            .required_end_piece = index + 1,
+            .urgent_first_piece = index,
+            .urgent_end_piece = index + 1,
+        },
+        .now_ms = now_ms(io),
+    });
+    return admitted.token;
+}
+
+test "swarm streams: failed work settles pending owners and preserves older active ranges" {
+    const io = std.testing.io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    @memset(&workspace.verified, 0);
+    @memset(&workspace.wanted, 0);
+    var policy: file_policy.Controller = .{};
+    try policy.configure(io, 2, 0);
+    try policy.enable_streams(io, 2);
+    const old_owner = try test_reserve_piece(&policy, 0);
+    const first = (try policy.take_stream_work(io, now_ms(io))).?;
+    try policy.stream_applied(io, first.stream.revision);
+    const new_owner = try test_reserve_piece(&policy, 1);
+    const pending = (try policy.take_stream_work(io, now_ms(io))).?;
+    var catalogue: TestStreamCatalogue = .{};
+    var shared: Shared = .{
+        .io = io,
+        .torrent = catalogue.catalogue(),
+        .workspace = workspace,
+        .options = .{
+            .policy = &policy,
+            .storage = .{ .single = .stdin() },
+            .peers = &.{},
+            .peer_id = @splat(0),
+            .deadline_ms = now_ms(io) + 1000,
+            .peer_timeout_ms = 1000,
+        },
+        .policy_state = .{ .generation = 1 },
+        .scheduler = try Scheduler.init(2, &workspace.verified),
+        .streams = try stream_plan_module.Plan.init(.{
+            .piece_count = 2,
+            .buffers = .{
+                .wanted = workspace.wanted[0..1],
+                .required = workspace.required[0..1],
+                .urgent = workspace.urgent[0..1],
+                .verified = workspace.verified[0..1],
+            },
+        }),
+    };
+    try fail_stream_work(&shared, pending.stream.revision, error.AccessDenied);
+    const reservations = @import("stream_reservations.zig");
+    const active = try policy.reservation_snapshot(io, old_owner, now_ms(io));
+    const failed = try policy.reservation_snapshot(io, new_owner, now_ms(io));
+    try std.testing.expectEqual(reservations.Status.active, active.status);
+    try std.testing.expectEqual(reservations.Status.failed, failed.status);
+    try std.testing.expectEqual(error.AccessDenied, failed.failure.?);
+    const settled = policy.stream_state(io);
+    try std.testing.expectEqual(settled.requested_revision, settled.processed_revision);
+    try std.testing.expectEqual(@as(u32, 1), settled.remaining_pieces);
+    try std.testing.expectEqual(@as(u8, 0x80), workspace.wanted[0]);
+    try std.testing.expectEqual(@as(u64, 0), policy.snapshot(io).selected_files);
+}
+
+test "webseed scheduler commit gate rejects policy interruption before storage" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    @memset(&workspace.verified, 0);
+    var shared: Shared = .{
+        .io = std.testing.io,
+        .torrent = undefined,
+        .workspace = workspace,
+        .options = .{
+            .storage = undefined,
+            .peers = &.{},
+            .peer_id = @splat(0),
+            .deadline_ms = now_ms(std.testing.io) + 1000,
+            .peer_timeout_ms = 1000,
+        },
+        .scheduler = try Scheduler.init(1, &workspace.verified),
+    };
+    _ = try shared.scheduler.claim(0, &.{0x80}, 0);
+    shared.policy_interrupt.store(true, .release);
+    try std.testing.expect(!try shared.commit_required(0, 0));
+    shared.policy_interrupt.store(false, .release);
+    try std.testing.expect(try shared.commit_required(0, 0));
+    try std.testing.expectError(error.InvalidPieceIndex, shared.commit_required(0, 1));
+    try std.testing.expect(!webseed.adapter.source_failure(error.NoSpaceLeft));
+    try std.testing.expect(!webseed.adapter.source_failure(error.Canceled));
+    try std.testing.expect(webseed.adapter.source_failure(error.RedirectRejected));
+}
+
+const test_piece_bytes_len = 3;
+const test_pieces_max = 4;
+
+const TestSwarm = struct {
+    workspace: *Workspace,
+    nodes: [32]bencode.Node = undefined,
+    files: [1]torrent_module.File = undefined,
+    paths: [1]bencode.Span = undefined,
+    info: [256]u8 = undefined,
+    shared: Shared = undefined,
+    output: [4096]u8 = undefined,
+    writer: Io.Writer = undefined,
+    sent_offset: usize = 0,
+    temporary: ?std.testing.TmpDir = null,
+    file: ?Io.File = null,
+    progress: progress_module.Progress = .{},
+
+    fn init(self: *TestSwarm, pieces: []const []const u8, peers: []const Io.net.IpAddress) !void {
+        return self.init_sized(pieces, peers, test_piece_bytes_len);
+    }
+
+    fn init_sized(
+        self: *TestSwarm,
+        pieces: []const []const u8,
+        peers: []const Io.net.IpAddress,
+        piece_bytes_len: usize,
+    ) !void {
+        std.debug.assert(pieces.len <= test_pieces_max);
+        self.workspace = try std.testing.allocator.create(Workspace);
+        self.workspace.picker.reset();
+        @memset(&self.workspace.verified, 0);
+        @memset(&self.workspace.share_allowed, 0);
+        in_place.assign_defaults(@TypeOf(self.workspace.smart_ban), &self.workspace.smart_ban);
+        self.workspace.trackers.reset();
+        var hashes: [test_pieces_max * 20]u8 = undefined;
+        for (pieces, 0..) |piece, index| {
+            std.crypto.hash.Sha1.hash(piece, hashes[index * 20 ..][0..20], .{});
+        }
+        const info = try std.fmt.bufPrint(
+            &self.info,
+            "d6:lengthi{d}e4:name1:x12:piece lengthi{d}e6:pieces{d}:{s}e",
+            .{
+                pieces.len * piece_bytes_len,
+                piece_bytes_len,
+                pieces.len * 20,
+                hashes[0 .. pieces.len * 20],
+            },
+        );
+        const torrent = try torrent_module.parse_info(info, .{
+            .nodes = &self.nodes,
+            .files = &self.files,
+            .path_components = &self.paths,
+        });
+        self.shared = .{
+            .io = std.testing.io,
+            .torrent = torrent,
+            .workspace = self.workspace,
+            .options = .{
+                .storage = .{ .single = .stdin() },
+                .peers = peers,
+                .peer_id = @splat(0),
+                .deadline_ms = now_ms(std.testing.io) + 5000,
+                .peer_timeout_ms = 1000,
+            },
+            .scheduler = try Scheduler.init(
+                @intCast(pieces.len),
+                &self.workspace.verified,
+            ),
+        };
+        self.workspace.upload.reset();
+        try self.workspace.availability.reset(@intCast(pieces.len));
+        self.workspace.candidates = try candidates.Pool.init(peers, 0);
+        self.writer = .fixed(&self.output);
+        try self.workspace.picker.init_in_place(.{
+            .piece_count = @intCast(pieces.len),
+            .piece_length_bytes = @intCast(piece_bytes_len),
+            .last_piece_length_bytes = @intCast(piece_bytes_len),
+        });
+        try self.shared.configure();
+        self.shared.prepare_pieces();
+    }
+
+    fn with_storage(self: *TestSwarm) !void {
+        self.temporary = std.testing.tmpDir(.{});
+        const file = try self.temporary.?.dir.createFile(std.testing.io, "data", .{ .read = true });
+        self.file = file;
+        self.shared.options.storage = .{ .single = file };
+        self.progress.metadata(self.shared.torrent.length_bytes, self.shared.torrent.piece_count());
+        self.shared.options.progress = &self.progress;
+    }
+
+    fn deinit(self: *TestSwarm) void {
+        if (self.file) |file| file.close(std.testing.io);
+        if (self.temporary) |*temporary| temporary.cleanup();
+        std.testing.allocator.destroy(self.workspace);
+    }
+
+    fn worker(self: *TestSwarm, index: u8, fast_enabled: bool) !Worker {
+        const layout = try tcp.layout_for(self.shared.torrent);
+        const peer = &self.workspace.peers[index];
+        var result: Worker = .{
+            .shared = &self.shared,
+            .index = index,
+            .workspace = peer,
+            .channel = .{ .writer = &self.writer, .frame = &peer.outgoing, .layout = layout },
+            .peer = try peer_module.Peer.init(layout, &peer.available, &peer.pending),
+            .receiver = try wire.Receiver.init(&peer.frame, layout),
+            .deadline_ms = self.shared.options.deadline_ms,
+        };
+        @memset(&peer.suppressed, 0);
+        const reserved = local_reserved(false);
+        var remote = reserved;
+        if (!fast_enabled) remote[7] = 0;
+        try result.peer.negotiate_fast(.{ .local = reserved, .remote = remote });
+        result.receiver.fast_enabled = result.peer.fast_enabled;
+        result.peer.extensions_enabled = true;
+        return result;
+    }
+
+    fn sent(self: *TestSwarm, output: []wire.Message) ![]wire.Message {
+        const bytes = self.writer.buffered();
+        const layout = try tcp.layout_for(self.shared.torrent);
+        var count: usize = 0;
+        while (self.sent_offset < bytes.len) : (count += 1) {
+            if (count == output.len) return error.TestUnexpectedResult;
+            const decoded = try wire.decode_with_options(bytes[self.sent_offset..], layout, .{
+                .fast_enabled = true,
+            });
+            output[count] = decoded.message;
+            self.sent_offset += decoded.consumed_bytes;
+        }
+        return output[0..count];
+    }
+};
+
+const test_pieces = [_][]const u8{ "abc", "def", "ghi", "jkl" };
+
+test "swarm fast: have_all and allowed_fast let a choked worker request only allowed pieces" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var worker = try fixture.worker(0, true);
+    var messages: [8]wire.Message = undefined;
+    try std.testing.expect(!try worker.handle(.have_all));
+    try std.testing.expect(worker.peer.is_seed());
+    try std.testing.expectEqual(@as(u16, 1), fixture.workspace.availability.rarity()[3]);
+    const first = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), first.len);
+    try std.testing.expect(first[0] == .interested);
+    try worker.prepare_request();
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    _ = try worker.handle(.{ .allowed_fast = 2 });
+    try worker.prepare_request();
+    const requests = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), requests.len);
+    try std.testing.expectEqual(@as(u32, 2), requests[0].request.piece_index);
+    try std.testing.expectEqual(@as(?u32, 2), fixture.shared.scheduler.leases[0]);
+}
+
+test "swarm fast: reject_request reopens the block and suggest_piece steers the next claim" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var worker = try fixture.worker(0, true);
+    var messages: [8]wire.Message = undefined;
+    _ = try worker.handle(.have_all);
+    _ = try worker.handle(.{ .allowed_fast = 1 });
+    try worker.prepare_request();
+    const request = (try fixture.sent(&messages))[1].request;
+    try std.testing.expectEqual(@as(u32, 1), request.piece_index);
+    _ = try worker.handle(.{ .reject_request = request });
+    const block = block_of(request);
+    const state = fixture.workspace.picker.block_state(block);
+    try std.testing.expectEqual(block_picker.BlockState.none, state);
+    try std.testing.expectEqual(@as(?u32, 1), worker.rejected_piece);
+    try worker.prepare_request();
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    _ = try worker.handle(.{ .suggest_piece = 3 });
+    _ = try worker.handle(.unchoke);
+    try std.testing.expect(worker.rejected_piece == null);
+    try worker.prepare_request();
+    const suggested = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 4), suggested.len);
+    try std.testing.expectEqual(@as(u32, 3), suggested[0].request.piece_index);
+    try std.testing.expectEqual(@as(usize, 1), count_piece_requests(suggested, 1));
+    const unknown: wire.Request = .{ .piece_index = 1, .begin_bytes = 0, .length_bytes = 2 };
+    try std.testing.expectError(
+        error.UnexpectedReject,
+        worker.handle(.{ .reject_request = unknown }),
+    );
+}
+
+fn count_piece_requests(messages: []const wire.Message, piece_index: u32) usize {
+    var count: usize = 0;
+    for (messages) |message| {
+        if (message != .request) continue;
+        count += @intFromBool(message.request.piece_index == piece_index);
+    }
+    return count;
+}
+
+test "swarm fast: uploads while choking or for missing pieces are rejected explicitly" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var worker = try fixture.worker(0, true);
+    var messages: [8]wire.Message = undefined;
+    _ = try worker.handle(.have_none);
+    const request: wire.Request = .{ .piece_index = 0, .begin_bytes = 0, .length_bytes = 3 };
+    _ = try worker.handle(.{ .request = request });
+    const choked = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), choked.len);
+    try std.testing.expectEqualDeep(request, choked[0].reject_request);
+    _ = try worker.handle(.interested);
+    _ = try worker.handle(.{ .request = request });
+    const missing = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 2), missing.len);
+    try std.testing.expect(missing[0] == .unchoke);
+    try std.testing.expectEqualDeep(request, missing[1].reject_request);
+    _ = try worker.handle(.{ .request = request });
+    _ = try worker.handle(.not_interested);
+    const rejected = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 2), rejected.len);
+    try std.testing.expect(rejected[0] == .reject_request and rejected[1] == .choke);
+    for (worker.peer.upload_pending) |slot| try std.testing.expect(slot == null);
+}
+
+test "swarm fast: availability opens with have_none or have_all and plain bitfield otherwise" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var messages: [8]wire.Message = undefined;
+    var fast_worker = try fixture.worker(0, true);
+    try fast_worker.send_availability(&.{0x00});
+    try fast_worker.send_availability(&.{0xf0});
+    try fast_worker.send_availability(&.{0x80});
+    var plain_worker = try fixture.worker(1, false);
+    try plain_worker.send_availability(&.{0x00});
+    try plain_worker.send_availability(&.{0x80});
+    const sent = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 4), sent.len);
+    try std.testing.expect(sent[0] == .have_none);
+    try std.testing.expect(sent[1] == .have_all);
+    try std.testing.expectEqualSlices(u8, &.{0x80}, sent[2].bitfield);
+    try std.testing.expectEqualSlices(u8, &.{0x80}, sent[3].bitfield);
+    const reserved = local_reserved(false);
+    try std.testing.expectEqual(@as(u8, 0x04), reserved[7]);
+    try std.testing.expectEqual(@as(u8, 0x10), reserved[5]);
+    try std.testing.expectEqual(@as(u8, 0), local_reserved(true)[5]);
+    try std.testing.expect(!plain_worker.peer.fast_enabled);
+}
+
+test "swarm BEP 21: interest follows needed pieces and records remote upload_only" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var worker = try fixture.worker(0, false);
+    var messages: [8]wire.Message = undefined;
+    _ = try worker.handle(.{ .extended = .{ .id = 0, .payload = "d11:upload_onlyi1ee" } });
+    try std.testing.expect(worker.peer.remote_upload_only);
+    _ = try worker.handle(.{ .bitfield = &.{0x00} });
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    try std.testing.expect(!worker.peer.local_interested);
+    _ = try worker.handle(.{ .have = 1 });
+    const interested = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), interested.len);
+    try std.testing.expect(interested[0] == .interested);
+    fixture.workspace.verified[0] = 0x40;
+    try worker.refresh_interest();
+    const lost = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), lost.len);
+    try std.testing.expect(lost[0] == .not_interested);
+    _ = try worker.handle(.{ .have = 1 });
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+}
+
+test "swarm upload mode: requests stop, interest drops and returns when toggled off" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var upload_mode: std.atomic.Value(bool) = .init(false);
+    fixture.shared.options.upload_mode = &upload_mode;
+    var worker = try fixture.worker(0, false);
+    var messages: [8]wire.Message = undefined;
+    _ = try worker.handle(.{ .bitfield = &.{0xf0} });
+    try std.testing.expect((try fixture.sent(&messages))[0] == .interested);
+    upload_mode.store(true, .release);
+    try worker.sync_upload_mode();
+    const dropped = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), dropped.len);
+    try std.testing.expect(dropped[0] == .not_interested);
+    var output: [4]block_picker.Block = undefined;
+    const idle = try fixture.shared.pick(0, .{ .offered = &.{0xf0}, .output = &output });
+    try std.testing.expectEqual(@as(usize, 0), idle.blocks.len);
+    try std.testing.expect(idle.busy);
+    _ = try worker.handle(.{ .have = 1 });
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    var hello: [256]u8 = undefined;
+    const encoded = try worker.extension_hello(&hello);
+    try std.testing.expect(std.mem.indexOf(u8, encoded, "11:upload_onlyi1e") != null);
+    upload_mode.store(false, .release);
+    try worker.sync_upload_mode();
+    try std.testing.expect((try fixture.sent(&messages))[0] == .interested);
+    try std.testing.expectEqual(@as(usize, 2), (try fixture.shared.pick(0, .{
+        .offered = &.{0xf0},
+        .output = output[0..2],
+    })).blocks.len);
+}
+
+test "swarm connections per IP: a second peer from one IP is refused unless allowed" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    const shared = &fixture.shared;
+    const host: [4]u8 = .{ 198, 51, 100, 4 };
+    shared.connected_addresses[1] = .{ .ip4 = .{ .bytes = host, .port = 6881 } };
+    const identity: Identity = .{
+        .peer_id = @splat(5),
+        .address = .{ .ip4 = .{ .bytes = host, .port = 6882 } },
+    };
+    try std.testing.expectEqual(Identified.keep, shared.identified(0, identity));
+    shared.remote_ids[0] = null;
+    shared.options.allow_multiple_connections_per_ip = false;
+    try std.testing.expectEqual(Identified.drop, shared.identified(0, identity));
+    const other: Identity = .{
+        .peer_id = @splat(6),
+        .address = .{ .ip4 = .{ .bytes = .{ 198, 51, 100, 5 }, .port = 6881 } },
+    };
+    try std.testing.expectEqual(Identified.keep, shared.identified(0, other));
+    shared.evict[1].store(true, .release);
+    shared.remote_ids[0] = null;
+    try std.testing.expectEqual(Identified.keep, shared.identified(0, identity));
+}
+
+test "swarm PEX: two connections to one listening peer publish one contact" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    const shared = &fixture.shared;
+    const recipient: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 198, 51, 100, 8 }, .port = 1 } };
+    const twice: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 198, 51, 100, 9 }, .port = 2 } };
+    for ([_]Io.net.IpAddress{ recipient, twice, twice }, 0..) |address, worker| {
+        shared.published.entries[worker] = .{ .address = address };
+        shared.published_ready[worker] = true;
+        shared.published_listening[worker] = true;
+    }
+    const view = try shared.publication(0);
+    var count: usize = 0;
+    for (view.entries) |entry| count += @intFromBool(entry != null);
+    try std.testing.expectEqual(@as(usize, 1), count);
+}
+
+test "swarm connections per IP: loopback peers are distinct local clients" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    const shared = &fixture.shared;
+    shared.options.allow_multiple_connections_per_ip = false;
+    const remote: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 198, 51, 100, 7 }, .port = 6881 } };
+    shared.connected_addresses[1] = .{ .ip4 = .loopback(6881) };
+    shared.connected_addresses[2] = remote;
+    const local: Identity = .{ .peer_id = @splat(5), .address = .{ .ip4 = .loopback(6882) } };
+    try std.testing.expectEqual(Identified.keep, shared.identified(0, local));
+    shared.remote_ids[0] = null;
+    var public_peer = remote;
+    public_peer.setPort(6882);
+    const public: Identity = .{ .peer_id = @splat(6), .address = public_peer };
+    try std.testing.expectEqual(Identified.drop, shared.identified(0, public));
+}
+
+test "swarm BEP 28: lt_tex merges received trackers and shares contacted ones" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var worker = try fixture.worker(0, false);
+    var messages: [8]wire.Message = undefined;
+    try worker.publish_tex();
+    _ = try worker.handle(.{ .extended = .{ .id = 0, .payload = "d1:md6:lt_texi9eee" } });
+    try std.testing.expectEqual(@as(u8, 9), worker.remote_extensions.tex_id);
+    _ = try worker.handle(.{ .extended = .{
+        .id = local_tex_id,
+        .payload = "d5:addedl22:udp://t.example.com:69ee",
+    } });
+    const book = fixture.workspace.exchanged_trackers();
+    try std.testing.expectEqual(@as(u32, 1), book.list.len);
+    try std.testing.expectEqual(tracker_exchange.Source.exchanged, book.list.sources[0]);
+    try worker.publish_tex();
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    try book.record_contacted(std.testing.io, "http://a.example/announce");
+    try worker.publish_tex();
+    const shared_trackers = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), shared_trackers.len);
+    try std.testing.expectEqual(@as(u8, 9), shared_trackers[0].extended.id);
+    try std.testing.expectEqualStrings(
+        "d5:addedl25:http://a.example/announceee",
+        shared_trackers[0].extended.payload,
+    );
+    try book.record_contacted(std.testing.io, "udp://t.example.com:69");
+    try worker.publish_tex();
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    try std.testing.expectError(error.TrackerExchangeInvalidMessage, worker.handle(.{
+        .extended = .{ .id = local_tex_id, .payload = "d5:addedi1ee" },
+    }));
+    var copy: tracker_exchange.List = .{};
+    try book.snapshot(std.testing.io, &copy);
+    try std.testing.expectEqual(@as(u32, 2), copy.len);
+}
+
+test "swarm BEP 54: an advertised piece that is no longer verified sends lt_donthave" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var worker = try fixture.worker(0, false);
+    var messages: [8]wire.Message = undefined;
+    fixture.workspace.verified[0] = 0x40;
+    @memset(&worker.workspace.advertised, 0);
+    try worker.advertise_verified();
+    _ = try worker.handle(.{ .extended = .{ .id = 0, .payload = "d1:md11:lt_donthavei7eee" } });
+    fixture.workspace.verified[0] = 0x00;
+    try worker.advertise_verified();
+    try std.testing.expectEqual(@as(u8, 0), worker.workspace.advertised[0]);
+    const sent = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 2), sent.len);
+    try std.testing.expectEqual(@as(u32, 1), sent[0].have);
+    try std.testing.expectEqual(@as(u8, 7), sent[1].extended.id);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 1 }, sent[1].extended.payload);
+}
+
+test "swarm smart ban: corrupt sole contributor and mismatched block owners are banned" {
+    const peers = [_]Io.net.IpAddress{
+        try Io.net.IpAddress.parseLiteral("10.0.0.1:6881"),
+        try Io.net.IpAddress.parseLiteral("10.0.0.2:6881"),
+    };
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &peers);
+    defer fixture.deinit();
+    const filter = try std.testing.allocator.create(ip_filter_module.Controller);
+    defer std.testing.allocator.destroy(filter);
+    in_place.assign_defaults(@TypeOf(filter.*), filter);
+    fixture.shared.options.peer_filter = filter;
+    _ = try fixture.shared.take_candidate(0);
+    var worker = try fixture.worker(0, false);
+    _ = try worker.handle(.{ .bitfield = &.{0xf0} });
+    _ = try worker.handle(.unchoke);
+    try worker.prepare_request();
+    var messages: [8]wire.Message = undefined;
+    const sent = try fixture.sent(&messages);
+    const index = sent[sent.len - 1].request.piece_index;
+    try std.testing.expectError(error.HashMismatch, worker.handle(.{ .piece = .{
+        .piece_index = index,
+        .begin_bytes = 0,
+        .block = "zzz",
+    } }));
+    const records = &fixture.workspace.candidates.records;
+    try std.testing.expectEqual(candidates.Status.banned, records[0].status);
+    try std.testing.expect(!filter.allows(std.testing.io, peers[0]));
+    try std.testing.expect(filter.allows(std.testing.io, peers[1]));
+    var bad: [smart_ban.block_bytes_len + 3]u8 = @splat('a');
+    var good = bad;
+    bad[smart_ban.block_bytes_len] = 'b';
+    _ = try fixture.workspace.smart_ban.hash_failed(9, &bad, &.{ 0, 1 });
+    try fixture.shared.hash_passed(9, &good);
+    try std.testing.expectEqual(candidates.Status.banned, records[1].status);
+    try std.testing.expect(!filter.allows(std.testing.io, peers[1]));
+}
+
+test "swarm BEP 40: yourip enables candidate priority and evicts a lower-priority peer" {
+    const local = try Io.net.IpAddress.parseLiteral("123.213.32.10:0");
+    const near = try Io.net.IpAddress.parseLiteral("123.213.32.234:2");
+    const far = try Io.net.IpAddress.parseLiteral("98.76.54.32:1");
+    const high = if (try @import("../peer/peer_priority.zig").priority(local, near) >
+        try @import("../peer/peer_priority.zig").priority(local, far)) near else far;
+    const low = if (high.eql(&near)) far else near;
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{ low, high });
+    defer fixture.deinit();
+    var worker = try fixture.worker(0, false);
+    _ = try worker.handle(.{ .extended = .{ .id = 0, .payload = "d6:youripi0ee" } });
+    try std.testing.expect(fixture.workspace.candidates.priority_local == null);
+    _ = try worker.handle(.{ .extended = .{
+        .id = 0,
+        .payload = "d6:yourip4:\x7b\xd5\x20\x0ae",
+    } });
+    try std.testing.expect(fixture.workspace.candidates.priority_local.?.eql(&local));
+    const entry = (try fixture.shared.take_candidate(1)).?;
+    try std.testing.expect(entry.address.eql(&high));
+    fixture.workspace.candidates.records[entry.index].status = .queued;
+    fixture.shared.assigned[1] = null;
+    try fixture.shared.connected(1, low, .tcp);
+    try fixture.shared.consider_eviction();
+    try std.testing.expect(fixture.shared.evict[1].load(.acquire));
+    try std.testing.expect(!fixture.shared.evict[0].load(.acquire));
+    fixture.shared.evict[1].store(false, .release);
+    try fixture.shared.connected(1, high, .tcp);
+    fixture.workspace.candidates.records[entry.index].status = .done;
+    try fixture.shared.consider_eviction();
+    try std.testing.expect(!fixture.shared.evict[1].load(.acquire));
+}
+
+const FastSeedPeer = struct {
+    server: *Io.net.Server,
+    info_hash: [20]u8,
+    saw_fast: bool = false,
+    saw_tex: bool = false,
+    saw_have_none: bool = false,
+
+    fn run(self: *FastSeedPeer, io: Io) !void {
+        const socket = try self.server.accept(io);
+        defer socket.close(io);
+        var frame: [512]u8 = undefined;
+        var channel: tcp.Channel = .{
+            .network = .{ .io = io, .stream = socket, .timeout = .{ .duration = .{
+                .clock = .awake,
+                .raw = .fromSeconds(3),
+            } } },
+            .frame = &frame,
+            .layout = .{ .piece_count = 1, .piece_length_bytes = 3, .last_piece_length_bytes = 3 },
+        };
+        const remote = try channel.exchange_handshake_features(.{
+            .reserved = local_reserved(false),
+            .info_hash = self.info_hash,
+            .peer_id = @splat(9),
+        });
+        self.saw_fast = remote.reserved[7] & 0x04 != 0;
+        channel.fast_enabled = true;
+        const hello = try channel.receive();
+        if (hello != .extended) return error.TestUnexpectedResult;
+        self.saw_tex = std.mem.indexOf(u8, hello.extended.payload, "6:lt_tex") != null;
+        self.saw_have_none = (try channel.receive()) == .have_none;
+        try channel.send(.have_all);
+        if ((try channel.receive()) != .interested) return error.TestUnexpectedResult;
+        try channel.send(.unchoke);
+        const request = try channel.receive();
+        if (request != .request) return error.TestUnexpectedResult;
+        try channel.send(.{ .piece = .{ .piece_index = 0, .begin_bytes = 0, .block = "abc" } });
+        while (true) _ = channel.receive() catch return;
+    }
+};
+
+test "swarm fast loopback: negotiates Fast, opens with have_none and downloads from have_all" {
+    const io = std.testing.io;
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&.{"abc"}, &.{});
+    defer fixture.deinit();
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer server.deinit(io);
+    var remote: FastSeedPeer = .{
+        .server = &server,
+        .info_hash = fixture.shared.torrent.info_hash,
+    };
+    var task = try io.concurrent(FastSeedPeer.run, .{ &remote, io });
+    defer _ = task.cancel(io) catch {};
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "data", .{ .read = true });
+    defer file.close(io);
+    try file.writeStreamingAll(io, "zzz");
+    try transfer(io, fixture.shared.torrent, .{
+        .storage = .{ .single = file },
+        .peers = &.{server.socket.address},
+        .peer_id = @splat(1),
+        .deadline_ms = now_ms(io) + 5000,
+        .peer_timeout_ms = 3000,
+    }, fixture.workspace);
+    try task.await(io);
+    try std.testing.expect(remote.saw_fast);
+    try std.testing.expect(remote.saw_tex);
+    try std.testing.expect(remote.saw_have_none);
+    var actual: [3]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 3), try file.readPositionalAll(io, &actual, 0));
+    try std.testing.expectEqualStrings("abc", &actual);
+}
+
+test "swarm HAVE: pieces the peer already has are suppressed until it withdraws them" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    fixture.shared.options.send_redundant_have = false;
+    var worker = try fixture.worker(0, false);
+    var messages: [8]wire.Message = undefined;
+    _ = try worker.handle(.{ .extended = .{ .id = 0, .payload = "d1:md11:lt_donthavei7eee" } });
+    _ = try worker.handle(.{ .bitfield = &.{0x60} });
+    _ = try fixture.sent(&messages);
+    @memset(&worker.workspace.advertised, 0);
+    fixture.workspace.verified[0] = 0xe0;
+    try worker.advertise_verified();
+    const first = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), first.len);
+    try std.testing.expectEqual(@as(u32, 0), first[0].have);
+    try std.testing.expectEqual(@as(u8, 0xe0), worker.workspace.advertised[0]);
+    const withdrawal: wire.Message = .{ .extended = .{
+        .id = local_dont_have_id,
+        .payload = "\x00\x00\x00\x01",
+    } };
+    _ = try worker.handle(withdrawal);
+    const interest = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), interest.len);
+    try std.testing.expect(interest[0] == .not_interested);
+    try worker.advertise_verified();
+    const revealed = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), revealed.len);
+    try std.testing.expectEqual(@as(u32, 1), revealed[0].have);
+    fixture.workspace.verified[0] = 0x00;
+    try worker.advertise_verified();
+    const lost = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 2), lost.len);
+    for (lost) |message| try std.testing.expectEqual(@as(u8, 7), message.extended.id);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, lost[0].extended.payload);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 1 }, lost[1].extended.payload);
+    try std.testing.expectEqual(@as(u8, 0), worker.workspace.advertised[0]);
+}
+
+test "swarm HAVE: redundant announcements are sent by default" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var worker = try fixture.worker(0, false);
+    var messages: [8]wire.Message = undefined;
+    _ = try worker.handle(.{ .bitfield = &.{0x40} });
+    _ = try fixture.sent(&messages);
+    @memset(&worker.workspace.advertised, 0);
+    fixture.workspace.verified[0] = 0x40;
+    try worker.advertise_verified();
+    const sent = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), sent.len);
+    try std.testing.expectEqual(@as(u32, 1), sent[0].have);
+}
+
+test "swarm request queue: depth starts at eight then follows the measured rate" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var worker = try fixture.worker(0, false);
+    const current_ms = now_ms(std.testing.io);
+    try worker.resize_queue(current_ms);
+    try std.testing.expectEqual(@as(usize, request_window.requests_max), worker.peer.pending.len);
+    fixture.shared.options.max_out_request_queue = 12;
+    const start_ms: u64 = @intCast(current_ms - 1500);
+    worker.download_meter = .{};
+    try worker.download_meter.record(start_ms, 1 << 30);
+    try worker.resize_queue(current_ms);
+    try std.testing.expectEqual(@as(usize, 12), worker.peer.pending.len);
+    fixture.shared.options.max_out_request_queue = request_window.queue_depth_max;
+    worker.download_meter = .{};
+    try worker.download_meter.record(start_ms, 1);
+    try worker.resize_queue(current_ms);
+    const depth_min: usize = request_window.queue_depth_min;
+    try std.testing.expectEqual(depth_min, worker.peer.pending.len);
+}
+
+test "swarm choker: configured slot limits keep an interested peer choked" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    fixture.shared.choker = try choker_module.Choker.init(.{ .unchoke_slots_limit = 0 }, 1);
+    var worker = try fixture.worker(0, false);
+    var messages: [8]wire.Message = undefined;
+    _ = try worker.handle(.{ .bitfield = &.{0x00} });
+    _ = try worker.handle(.interested);
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    try std.testing.expect(worker.peer.local_choking);
+    fixture.shared.choker = try choker_module.Choker.init(.{}, 1);
+    try worker.update_choke();
+    const unchoked = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), unchoked.len);
+    try std.testing.expect(unchoked[0] == .unchoke);
+    fixture.shared.release(0);
+    try std.testing.expect(!fixture.shared.choker.connected(0));
+}
+
+test "swarm settings live: session changes reach the running choker and request queue" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var live: swarm_settings.Live = .{};
+    fixture.shared.choker = try choker_module.Choker.init(.{ .unchoke_slots_limit = 0 }, 1);
+    fixture.shared.options.settings_live = live.subscribe(.{
+        .choking = true,
+        .max_out_request_queue = true,
+        .send_redundant_have = true,
+    });
+    var worker = try fixture.worker(0, false);
+    var messages: [8]wire.Message = undefined;
+    _ = try worker.handle(.{ .bitfield = &.{0x00} });
+    _ = try worker.handle(.interested);
+    try std.testing.expect(worker.peer.local_choking);
+    const session: swarm_settings.Swarm = .{
+        .max_out_request_queue = 12,
+        .send_redundant_have = false,
+    };
+    live.publish(std.testing.io, session.live_values());
+    try worker.update_choke();
+    const unchoked = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), unchoked.len);
+    try std.testing.expect(unchoked[0] == .unchoke);
+    try std.testing.expectEqual(@as(u32, 12), fixture.shared.out_request_queue());
+    try std.testing.expect(!fixture.shared.redundant_have());
+    try std.testing.expectEqual(
+        request_window.request_queue_time_ms_default,
+        fixture.shared.request_queue_time_ms(),
+    );
+    fixture.shared.release(0);
+}
+
+test "swarm settings live: per-phase peer timeouts replace the single budget" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var live: swarm_settings.Live = .{};
+    fixture.shared.options.settings_live = live.subscribe(.{ .timeouts = true });
+    var worker = try fixture.worker(0, false);
+    const budget_ms = fixture.shared.options.peer_timeout_ms;
+    try std.testing.expectEqual(budget_ms, worker.silence_timeout_ms(true));
+    try std.testing.expectEqual(@as(u32, 0), fixture.shared.timeout_ms("inactivity_ms"));
+    live.publish(std.testing.io, .{ .timeouts = .{
+        .handshake_ms = 900,
+        .request_ms = 700,
+        .piece_ms = 500,
+        .peer_ms = 400,
+        .inactivity_ms = 1,
+    } });
+    try fixture.shared.apply_live();
+    try std.testing.expectEqual(@as(u32, 500), worker.silence_timeout_ms(true));
+    try std.testing.expectEqual(@as(u32, 400), worker.silence_timeout_ms(false));
+    try std.testing.expectEqual(@as(u32, 700), worker.request_timeout_ms());
+    const handshake_finish = fixture.shared.handshake_finish_ms(0);
+    try std.testing.expect(handshake_finish >= now_ms(std.testing.io) + 800);
+    worker.payload_ms = now_ms(std.testing.io) - 5;
+    try std.testing.expectError(error.Timeout, worker.check_inactivity());
+    worker.peer.remote_interested = true;
+    try worker.check_inactivity();
+    fixture.shared.release(0);
+}
+
+test "swarm share mode: only rare profitable pieces are admitted as uploads repay them" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    const shared = &fixture.shared;
+    shared.options.share_mode = .{ .ratio_target = 1 };
+    _ = try shared.choke_decision(0, .{
+        .interested = false,
+        .uploaded_bytes = 0,
+        .downloaded_bytes = 0,
+        .remote_seed = true,
+    });
+    _ = try shared.choke_decision(1, .{
+        .interested = true,
+        .uploaded_bytes = 0,
+        .downloaded_bytes = 0,
+    });
+    try fixture.workspace.availability.bitfield(0, &.{0xf0});
+    var blocks: [8]block_picker.Block = undefined;
+    const initial = try shared.pick(0, .{ .offered = &.{0xf0}, .output = &blocks });
+    try std.testing.expectEqual(@as(usize, 1), initial.blocks.len);
+    const first = initial.blocks[0].piece_index;
+    var admitted: u32 = 0;
+    for (fixture.workspace.share_allowed[0..1]) |byte| admitted += @popCount(byte);
+    try std.testing.expectEqual(@as(u32, 1), admitted);
+    const slot = fixture.workspace.picker.slot_index(first).?;
+    _ = try shared.scheduler.commit(@intCast(slot), first);
+    fixture.workspace.picker.drop(first);
+    const idle = try shared.pick(0, .{ .offered = &.{0xf0}, .output = &blocks });
+    try std.testing.expectEqual(@as(usize, 0), idle.blocks.len);
+    _ = try shared.choke_decision(1, .{
+        .interested = true,
+        .uploaded_bytes = test_piece_bytes_len,
+        .downloaded_bytes = 0,
+    });
+    const next = try shared.pick(0, .{ .offered = &.{0xf0}, .output = &blocks });
+    try std.testing.expectEqual(@as(usize, 1), next.blocks.len);
+    const second = next.blocks[0].piece_index;
+    try std.testing.expect(second != first);
+    const available = try shared.share_filter(0, &.{0xf0});
+    try std.testing.expect(!try shared.start_suggested(available, (second + 1) % 4));
+}
+
+const shared_piece_blocks = 16;
+const shared_piece_bytes_len = shared_piece_blocks * wire.block_bytes_max;
+
+fn count_requests(messages: []const wire.Message, first_block: u32, end_block: u32) usize {
+    var count: usize = 0;
+    for (messages) |message| {
+        if (message != .request) continue;
+        const block = message.request.begin_bytes / wire.block_bytes_max;
+        count += @intFromBool(block >= first_block and block < end_block);
+    }
+    return count;
+}
+
+fn shared_block(source: []const u8, block: u32) wire.Piece {
+    return .{
+        .piece_index = 0,
+        .begin_bytes = block * wire.block_bytes_max,
+        .block = source[block * wire.block_bytes_max ..][0..wire.block_bytes_max],
+    };
+}
+
+const SharedPieces = struct {
+    data: []u8,
+    pieces: [4][]const u8 = undefined,
+
+    fn init() !SharedPieces {
+        const data = try std.testing.allocator.alloc(u8, shared_piece_bytes_len * 4);
+        for (data, 0..) |*byte, index| byte.* = @truncate(index *% 31);
+        var result: SharedPieces = .{ .data = data };
+        for (&result.pieces, 0..) |*piece, index| {
+            piece.* = data[index * shared_piece_bytes_len ..][0..shared_piece_bytes_len];
+        }
+        return result;
+    }
+
+    fn deinit(self: *SharedPieces) void {
+        std.testing.allocator.free(self.data);
+    }
+};
+
+fn request_owner_and_helper(
+    fixture: *TestSwarm,
+    owner: *Worker,
+    helper: *Worker,
+    messages: []wire.Message,
+) !void {
+    try owner.prepare_request();
+    const owned = try fixture.sent(messages);
+    try std.testing.expectEqual(@as(usize, 8), count_requests(owned, 0, 8));
+    try std.testing.expectEqual(@as(usize, 8), count_piece_requests(owned, 0));
+    if (!helper.peer.received_message) {
+        _ = try helper.handle(.{ .bitfield = &.{0x80} });
+        _ = try helper.handle(.unchoke);
+        _ = try fixture.sent(messages);
+    }
+    try helper.prepare_request();
+    const helped = try fixture.sent(messages);
+    try std.testing.expectEqual(@as(usize, 8), count_requests(helped, 8, 16));
+    try std.testing.expectEqual(@as(usize, 8), count_piece_requests(helped, 0));
+}
+
+test "swarm block picker: two peers fill distinct blocks of one piece and write exact bytes" {
+    var source = try SharedPieces.init();
+    defer source.deinit();
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init_sized(&source.pieces, &.{}, shared_piece_bytes_len);
+    defer fixture.deinit();
+    try fixture.with_storage();
+    var messages: [64]wire.Message = undefined;
+    var owner = try fixture.worker(0, false);
+    var helper = try fixture.worker(1, false);
+    _ = try owner.handle(.{ .bitfield = &.{0xf0} });
+    _ = try owner.handle(.unchoke);
+    _ = try fixture.sent(&messages);
+    try request_owner_and_helper(&fixture, &owner, &helper, &messages);
+    for (0..16) |block| {
+        const worker = if (block < 8) &owner else &helper;
+        try std.testing.expect(!try worker.handle(.{
+            .piece = shared_block(source.pieces[0], @intCast(block)),
+        }));
+    }
+    try std.testing.expectEqual(@as(u8, 0x80), fixture.workspace.verified[0]);
+    try std.testing.expect(fixture.workspace.picker.slot_index(0) == null);
+    const written = try std.testing.allocator.alloc(u8, shared_piece_bytes_len);
+    defer std.testing.allocator.free(written);
+    const file = fixture.file.?;
+    const read_len = try file.readPositionalAll(std.testing.io, written, 0);
+    try std.testing.expectEqual(written.len, read_len);
+    try std.testing.expectEqualSlices(u8, source.pieces[0], written);
+    const written_bytes = fixture.progress.snapshot().written_bytes;
+    try std.testing.expectEqual(@as(u64, shared_piece_bytes_len), written_bytes);
+}
+
+test "swarm smart ban: two contributors to one piece ban only the corrupt block owner" {
+    var source = try SharedPieces.init();
+    defer source.deinit();
+    const peers = [_]Io.net.IpAddress{
+        try Io.net.IpAddress.parseLiteral("10.0.0.1:6881"),
+        try Io.net.IpAddress.parseLiteral("10.0.0.2:6881"),
+    };
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init_sized(&source.pieces, &peers, shared_piece_bytes_len);
+    defer fixture.deinit();
+    try fixture.with_storage();
+    const filter = try std.testing.allocator.create(ip_filter_module.Controller);
+    defer std.testing.allocator.destroy(filter);
+    in_place.assign_defaults(@TypeOf(filter.*), filter);
+    fixture.shared.options.peer_filter = filter;
+    _ = try fixture.shared.take_candidate(0);
+    _ = try fixture.shared.take_candidate(1);
+    fixture.shared.options.max_out_request_queue = request_window.requests_max;
+    var messages: [64]wire.Message = undefined;
+    var owner = try fixture.worker(0, false);
+    var helper = try fixture.worker(1, false);
+    _ = try owner.handle(.{ .bitfield = &.{0xf0} });
+    _ = try owner.handle(.unchoke);
+    _ = try fixture.sent(&messages);
+    var corrupt: [wire.block_bytes_max]u8 = undefined;
+    @memcpy(&corrupt, shared_block(source.pieces[0], 9).block);
+    corrupt[7] ^= 0xff;
+    for (0..2) |round| {
+        try request_owner_and_helper(&fixture, &owner, &helper, &messages);
+        for (0..16) |block| {
+            const worker = if (block < 8) &owner else &helper;
+            var delivered = shared_block(source.pieces[0], @intCast(block));
+            if (round == 0 and block == 9) delivered.block = &corrupt;
+            try std.testing.expect(!try worker.handle(.{ .piece = delivered }));
+        }
+        const verified = fixture.workspace.verified[0] & 0x80 != 0;
+        try std.testing.expectEqual(round == 1, verified);
+        try std.testing.expect(!fixture.shared.evict[0].load(.acquire));
+        try std.testing.expectEqual(round == 1, fixture.shared.evict[1].load(.acquire));
+    }
+    const records = &fixture.workspace.candidates.records;
+    try std.testing.expectEqual(candidates.Status.active, records[0].status);
+    try std.testing.expectEqual(candidates.Status.banned, records[1].status);
+    try std.testing.expect(filter.allows(std.testing.io, peers[0]));
+    try std.testing.expect(!filter.allows(std.testing.io, peers[1]));
+}
+
+test "swarm endgame: duplicate requests are canceled once another peer delivers the block" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    try fixture.with_storage();
+    var messages: [16]wire.Message = undefined;
+    var first = try fixture.worker(0, false);
+    var second = try fixture.worker(1, false);
+    for ([_]*Worker{ &first, &second }) |worker| {
+        _ = try worker.handle(.{ .bitfield = &.{0xf0} });
+        _ = try worker.handle(.unchoke);
+    }
+    _ = try fixture.sent(&messages);
+    try first.prepare_request();
+    try std.testing.expectEqual(@as(usize, 4), count_requests(try fixture.sent(&messages), 0, 1));
+    try second.prepare_request();
+    const duplicates = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 4), count_requests(duplicates, 0, 1));
+    const delivered: wire.Piece = .{ .piece_index = 2, .begin_bytes = 0, .block = "ghi" };
+    try std.testing.expect(!try first.handle(.{ .piece = delivered }));
+    try std.testing.expect(fixture.shared.cancel_hint[1].load(.acquire));
+    try second.cancel_obsolete();
+    const canceled = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), canceled.len);
+    try std.testing.expectEqual(@as(u32, 2), canceled[0].cancel.piece_index);
+    try std.testing.expect(!try second.handle(.{ .piece = delivered }));
+    try second.cancel_obsolete();
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    try std.testing.expectEqual(@as(u64, 3), fixture.progress.snapshot().written_bytes);
+    try std.testing.expectEqual(@as(u8, 0x20), fixture.workspace.verified[0]);
+    try std.testing.expectEqual(
+        @as(u32, 3),
+        fixture.workspace.picker.downloading_count(),
+    );
+}
+
+test "swarm reqq: the remote request queue limit caps outstanding requests" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var messages: [16]wire.Message = undefined;
+    var worker = try fixture.worker(0, false);
+    _ = try worker.handle(.{ .extended = .{ .id = 0, .payload = "d4:reqqi1ee" } });
+    try std.testing.expectEqual(@as(?u16, 1), worker.remote_extensions.request_queue_max);
+    _ = try worker.handle(.{ .bitfield = &.{0xf0} });
+    _ = try worker.handle(.unchoke);
+    try worker.prepare_request();
+    try std.testing.expectEqual(@as(usize, 1), count_requests(try fixture.sent(&messages), 0, 1));
+    try std.testing.expectEqual(@as(usize, 1), worker.peer.pending.len);
+    try worker.prepare_request();
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    try std.testing.expectError(
+        error.PexInvalidHandshake,
+        worker.handle(.{ .extended = .{ .id = 0, .payload = "d4:reqqi0ee" } }),
+    );
+}
+
+fn holepunch_payload(
+    kind: holepunch_module.message.Kind,
+    endpoint: Io.net.IpAddress,
+    output: []u8,
+) ![]const u8 {
+    return holepunch_module.message.encode(.{ .kind = kind, .endpoint = endpoint }, output);
+}
+
+test "swarm BEP 55: ut_holepunch is advertised and relays rendezvous between peers" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    fixture.shared.options.transport = .utp;
+    fixture.shared.options.holepunch = .{};
+    try fixture.shared.configure();
+    try std.testing.expect(fixture.shared.holepunch_enabled);
+    var messages: [8]wire.Message = undefined;
+    var first = try fixture.worker(0, false);
+    var second = try fixture.worker(1, false);
+    var hello_bytes: [256]u8 = undefined;
+    const hello = try first.extension_hello(&hello_bytes);
+    try std.testing.expect(std.mem.indexOf(u8, hello, "12:ut_holepunchi4e") != null);
+    try std.testing.expect(std.mem.indexOf(u8, hello, "6:lt_texi5e") != null);
+    const first_address = try Io.net.IpAddress.parseLiteral("1.1.1.1:6881");
+    const second_address = try Io.net.IpAddress.parseLiteral("8.8.8.8:6882");
+    try fixture.shared.connected(0, first_address, .utp);
+    try fixture.shared.connected(1, second_address, .utp);
+    _ = try first.handle(.{ .extended = .{ .id = 0, .payload = "d1:md12:ut_holepunchi7eee" } });
+    _ = try second.handle(.{ .extended = .{ .id = 0, .payload = "d1:md12:ut_holepunchi9eee" } });
+    _ = try fixture.sent(&messages);
+    var payload: [32]u8 = undefined;
+    _ = try first.handle(.{ .extended = .{
+        .id = local_holepunch_id,
+        .payload = try holepunch_payload(.rendezvous, second_address, &payload),
+    } });
+    try first.flush_holepunch();
+    try second.flush_holepunch();
+    const sent = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 2), sent.len);
+    try std.testing.expectEqual(@as(u8, 7), sent[0].extended.id);
+    try std.testing.expectEqual(@as(u8, 9), sent[1].extended.id);
+    const to_first = try holepunch_module.message.decode(sent[0].extended.payload);
+    const to_second = try holepunch_module.message.decode(sent[1].extended.payload);
+    try std.testing.expectEqual(holepunch_module.message.Kind.connect, to_first.kind);
+    try std.testing.expect(to_first.endpoint.eql(&second_address));
+    try std.testing.expect(to_second.endpoint.eql(&first_address));
+    _ = try first.handle(.{ .extended = .{ .id = local_holepunch_id, .payload = "\xff" } });
+    fixture.shared.torrent.private_torrent = true;
+    try fixture.shared.configure();
+    try std.testing.expect(!fixture.shared.holepunch_enabled);
+}
+
+test "swarm peer classes: a zero tcp class holds requests and local peers bypass unchoke slots" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var registry: peer_classes.Registry = .{};
+    _ = try registry.set(std.testing.io, .tcp, .{ .download_limit_bytes_s = 0 });
+    var limiter = class_rates.Limiter.init(&registry);
+    fixture.shared.options.class_limiter = &limiter;
+    fixture.shared.choker = try choker_module.Choker.init(.{ .unchoke_slots_limit = 0 }, 1);
+    var messages: [8]wire.Message = undefined;
+    var remote = try fixture.worker(0, false);
+    remote.apply_class(try Io.net.IpAddress.parseLiteral("1.1.1.1:6881"), .tcp);
+    _ = try remote.handle(.{ .bitfield = &.{0xf0} });
+    _ = try remote.handle(.unchoke);
+    try remote.prepare_request();
+    const held = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), held.len);
+    try std.testing.expect(held[0] == .interested);
+    try std.testing.expect(remote.rate_gate.waiting);
+    for (0..4) |piece| {
+        const block: block_picker.Block = .{ .piece_index = @intCast(piece), .block_index = 0 };
+        try std.testing.expect(fixture.workspace.picker.requesters(block) == 0);
+    }
+    _ = try remote.handle(.interested);
+    try std.testing.expect(remote.peer.local_choking);
+    var local = try fixture.worker(1, false);
+    local.apply_class(.{ .ip4 = .loopback(6881) }, .tcp);
+    _ = try local.handle(.{ .bitfield = &.{0x00} });
+    _ = try local.handle(.interested);
+    const unchoked = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), unchoked.len);
+    try std.testing.expect(unchoked[0] == .unchoke);
+    try std.testing.expect(!fixture.shared.choker.connected(1));
+}
+
+const MultiSeed = struct {
+    server: Io.net.Server,
+    index: u8,
+    info_hash: [20]u8,
+    data: []const u8,
+    ready: *std.atomic.Value(u32),
+    served_blocks: u32 = 0,
+
+    const seeds_len = 8;
+    const piece_count = 32;
+
+    fn run(self: *MultiSeed, io: Io) anyerror!void {
+        const socket = try self.server.accept(io);
+        defer socket.close(io);
+        var frame: [wire.block_bytes_max + 13]u8 = undefined;
+        var channel: tcp.Channel = .{
+            .network = .{ .io = io, .stream = socket, .timeout = .{ .duration = .{
+                .clock = .awake,
+                .raw = .fromSeconds(10),
+            } } },
+            .frame = &frame,
+            .layout = .{
+                .piece_count = piece_count,
+                .piece_length_bytes = wire.block_bytes_max,
+                .last_piece_length_bytes = wire.block_bytes_max,
+            },
+        };
+        _ = try channel.exchange_handshake_features(.{
+            .reserved = @splat(0),
+            .info_hash = self.info_hash,
+            .peer_id = @splat(self.index + 1),
+        });
+        _ = self.ready.fetchAdd(1, .acq_rel);
+        for (0..5000) |_| {
+            if (self.ready.load(.acquire) == seeds_len) break;
+            try io.sleep(.fromMilliseconds(1), .awake);
+        } else return error.TestSeedsNotConcurrent;
+        var bits: [piece_count / 8]u8 = @splat(0);
+        for (0..piece_count) |piece| {
+            if (piece % seeds_len == self.index) bits[piece / 8] |= piece_bit(@intCast(piece));
+        }
+        try channel.send(.{ .bitfield = &bits });
+        try self.serve(&channel);
+    }
+
+    fn serve(self: *MultiSeed, channel: *tcp.Channel) !void {
+        while (true) {
+            const message = channel.receive() catch return;
+            switch (message) {
+                .interested => try channel.send(.unchoke),
+                .request => |request| {
+                    if (request.piece_index % seeds_len != self.index)
+                        return error.TestUnexpectedResult;
+                    const offset = request.piece_index * wire.block_bytes_max + request.begin_bytes;
+                    try channel.send(.{ .piece = .{
+                        .piece_index = request.piece_index,
+                        .begin_bytes = request.begin_bytes,
+                        .block = self.data[offset..][0..request.length_bytes],
+                    } });
+                    self.served_blocks += 1;
+                },
+                else => {},
+            }
+        }
+    }
+};
+
+const MultiTorrent = struct {
+    nodes: [32]bencode.Node = undefined,
+    files: [1]torrent_module.File = undefined,
+    paths: [1]bencode.Span = undefined,
+    info: [MultiSeed.piece_count * 20 + 128]u8 = undefined,
+
+    fn parse(self: *MultiTorrent, data: []const u8) !torrent_module.Torrent {
+        var hashes: [MultiSeed.piece_count * 20]u8 = undefined;
+        for (0..MultiSeed.piece_count) |piece| {
+            const bytes = data[piece * wire.block_bytes_max ..][0..wire.block_bytes_max];
+            std.crypto.hash.Sha1.hash(bytes, hashes[piece * 20 ..][0..20], .{});
+        }
+        const info = try std.fmt.bufPrint(
+            &self.info,
+            "d6:lengthi{d}e4:name1:x12:piece lengthi{d}e6:pieces{d}:{s}e",
+            .{ data.len, wire.block_bytes_max, hashes.len, &hashes },
+        );
+        return torrent_module.parse_info(info, .{
+            .nodes = &self.nodes,
+            .files = &self.files,
+            .path_components = &self.paths,
+        });
+    }
+};
+
+test "swarm N peers: eight concurrent seeds each serve their share of exact bytes" {
+    const io = std.testing.io;
+    const data = try std.testing.allocator.alloc(u8, MultiSeed.piece_count * wire.block_bytes_max);
+    defer std.testing.allocator.free(data);
+    for (data, 0..) |*byte, index| byte.* = @truncate((index *% 131) ^ (index >> 9));
+    var metadata: MultiTorrent = .{};
+    const torrent = try metadata.parse(data);
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var ready: std.atomic.Value(u32) = .init(0);
+    var seeds: [MultiSeed.seeds_len]MultiSeed = undefined;
+    var addresses: [MultiSeed.seeds_len]Io.net.IpAddress = undefined;
+    for (&seeds, &addresses, 0..) |*seed, *address, index| {
+        seed.* = .{
+            .server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{}),
+            .index = @intCast(index),
+            .info_hash = torrent.info_hash,
+            .data = data,
+            .ready = &ready,
+        };
+        address.* = seed.server.socket.address;
+    }
+    defer for (&seeds) |*seed| seed.server.deinit(io);
+    var tasks: [MultiSeed.seeds_len]Io.Future(anyerror!void) = undefined;
+    var started: usize = 0;
+    defer for (tasks[0..started]) |*task| task.cancel(io) catch {};
+    for (&tasks, &seeds) |*task, *seed| {
+        task.* = try io.concurrent(MultiSeed.run, .{ seed, io });
+        started += 1;
+    }
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "data", .{ .read = true });
+    defer file.close(io);
+    try transfer(io, torrent, .{
+        .storage = .{ .single = file },
+        .peers = &addresses,
+        .peers_max = MultiSeed.seeds_len,
+        .peer_id = @splat(1),
+        .deadline_ms = now_ms(io) + 20000,
+        .peer_timeout_ms = 10000,
+    }, workspace);
+    const written = try std.testing.allocator.alloc(u8, data.len);
+    defer std.testing.allocator.free(written);
+    try std.testing.expectEqual(data.len, try file.readPositionalAll(io, written, 0));
+    try std.testing.expectEqualSlices(u8, data, written);
+    for (tasks[0..started]) |*task| task.cancel(io) catch {};
+    started = 0;
+    for (seeds) |seed| try std.testing.expect(seed.served_blocks >= 4);
+}
+
+const EvictionAttempt = struct {
+    fn run(shared: *Shared, address: Io.net.IpAddress) anyerror!void {
+        return Worker.download_transport(shared, 0, address, .utp);
+    }
+};
+
+test "swarm inbound room: an evicted half-open outbound attempt is cancelled immediately" {
+    const io = std.testing.io;
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&.{"abc"}, &.{});
+    defer fixture.deinit();
+    const silent_address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const silent = try silent_address.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer silent.close(io);
+    fixture.shared.options.peer_timeout_ms = 20000;
+    fixture.shared.options.deadline_ms = now_ms(io) + 30000;
+    const started_ms = now_ms(io);
+    var attempt = try io.concurrent(EvictionAttempt.run, .{ &fixture.shared, silent.address });
+    defer attempt.cancel(io) catch {};
+    for (0..2000) |_| {
+        if (fixture.shared.connecting_since_ms[0] != null) break;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try io.sleep(.fromMilliseconds(50), .awake);
+    fixture.shared.connecting_since_ms[1] = now_ms(io);
+    try std.testing.expect(fixture.shared.request_room());
+    try std.testing.expect(fixture.shared.evict[0].load(.acquire));
+    try attempt.await(io);
+    try std.testing.expect(now_ms(io) - started_ms < 5000);
+    try std.testing.expect(!fixture.shared.utp_used[0]);
+}
+
+const LiveSeed = struct {
+    server: Io.net.Server,
+    info_hash: [20]u8,
+    data: []const u8,
+    requested: [MultiSeed.piece_count]bool = @splat(false),
+
+    fn run(self: *LiveSeed, io: Io) anyerror!void {
+        const socket = try self.server.accept(io);
+        defer socket.close(io);
+        var frame: [wire.block_bytes_max + 13]u8 = undefined;
+        var channel: tcp.Channel = .{
+            .network = .{ .io = io, .stream = socket, .timeout = .{ .duration = .{
+                .clock = .awake,
+                .raw = .fromSeconds(10),
+            } } },
+            .frame = &frame,
+            .layout = .{
+                .piece_count = MultiSeed.piece_count,
+                .piece_length_bytes = wire.block_bytes_max,
+                .last_piece_length_bytes = wire.block_bytes_max,
+            },
+        };
+        _ = try channel.exchange_handshake_features(.{
+            .reserved = @splat(0),
+            .info_hash = self.info_hash,
+            .peer_id = @splat(9),
+        });
+        const bits: [MultiSeed.piece_count / 8]u8 = @splat(0xff);
+        try channel.send(.{ .bitfield = &bits });
+        while (true) {
+            const message = channel.receive() catch return;
+            switch (message) {
+                .interested => try channel.send(.unchoke),
+                .request => |request| {
+                    self.requested[request.piece_index] = true;
+                    const offset = request.piece_index * wire.block_bytes_max + request.begin_bytes;
+                    try channel.send(.{ .piece = .{
+                        .piece_index = request.piece_index,
+                        .begin_bytes = request.begin_bytes,
+                        .block = self.data[offset..][0..request.length_bytes],
+                    } });
+                },
+                else => {},
+            }
+        }
+    }
+};
+
+test "swarm live pieces loopback: priority zero pieces are neither requested nor written" {
+    const io = std.testing.io;
+    const data = try std.testing.allocator.alloc(u8, MultiSeed.piece_count * wire.block_bytes_max);
+    defer std.testing.allocator.free(data);
+    for (data, 0..) |*byte, index| byte.* = @as(u8, @truncate((index *% 131) ^ (index >> 9))) | 1;
+    var metadata: MultiTorrent = .{};
+    const torrent = try metadata.parse(data);
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const live = try TestLive.create();
+    defer live.destroy();
+    var priorities: [MultiSeed.piece_count]u8 = @splat(4);
+    priorities[3] = 0;
+    priorities[17] = 0;
+    priorities[31] = 0;
+    try live.live.pieces.set_priorities(io, &priorities);
+    var seed: LiveSeed = .{
+        .server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{}),
+        .info_hash = torrent.info_hash,
+        .data = data,
+    };
+    defer seed.server.deinit(io);
+    var task = try io.concurrent(LiveSeed.run, .{ &seed, io });
+    defer task.cancel(io) catch {};
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "data", .{ .read = true });
+    defer file.close(io);
+    try transfer(io, torrent, .{
+        .storage = .{ .single = file },
+        .peers = &.{seed.server.socket.address},
+        .peer_id = @splat(1),
+        .deadline_ms = now_ms(io) + 20000,
+        .peer_timeout_ms = 10000,
+        .live = &live.live,
+    }, workspace);
+    task.cancel(io) catch {};
+    const written = try std.testing.allocator.alloc(u8, data.len);
+    defer std.testing.allocator.free(written);
+    const length = try file.readPositionalAll(io, written, 0);
+    @memset(written[length..], 0);
+    for (0..MultiSeed.piece_count) |piece| {
+        const range = written[piece * wire.block_bytes_max ..][0..wire.block_bytes_max];
+        const expected = data[piece * wire.block_bytes_max ..][0..wire.block_bytes_max];
+        const wanted = priorities[piece] != 0;
+        try std.testing.expectEqual(wanted, seed.requested[piece]);
+        try std.testing.expectEqual(wanted, piece_controls.has_verified(
+            &live.live.verified,
+            @intCast(piece),
+        ));
+        if (wanted) try std.testing.expectEqualSlices(u8, expected, range) else {
+            try std.testing.expect(std.mem.allEqual(u8, range, 0));
+        }
+    }
+}
+
+test "swarm options: peer limits and trusted resume bitfields are validated" {
+    try std.testing.expectError(error.InvalidPeerLimit, validate_scheduling(.{
+        .storage = .{ .single = .stdin() },
+        .peers = &.{},
+        .peer_id = @splat(0),
+        .deadline_ms = 0,
+        .peer_timeout_ms = 1000,
+        .peers_max = peers_inline_max + 1,
+    }));
+    try std.testing.expectError(error.InvalidPeerLimit, validate_scheduling(.{
+        .storage = .{ .single = .stdin() },
+        .peers = &.{},
+        .peer_id = @splat(0),
+        .deadline_ms = 0,
+        .peer_timeout_ms = 1000,
+        .peers_max = 0,
+    }));
+    try std.testing.expectEqualSlices(u8, &.{0xe0}, try trusted_bitfield(3, &.{0xe0}));
+    try std.testing.expectError(error.InvalidResumeBitfield, trusted_bitfield(3, &.{0xf0}));
+    try std.testing.expectError(error.InvalidResumeBitfield, trusted_bitfield(9, &.{0xff}));
+    try std.testing.expectEqual(@as(usize, 0), (try trusted_bitfield(0, &.{})).len);
+}
+
+test "swarm resume: trusted verified pieces skip the storage rescan" {
+    const io = std.testing.io;
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "data", .{ .read = true });
+    defer file.close(io);
+    try file.writeStreamingAll(io, "zzzzzzzzzzzz");
+    var progress: progress_module.Progress = .{};
+    try transfer(io, fixture.shared.torrent, .{
+        .storage = .{ .single = file },
+        .peers = &.{},
+        .peer_id = @splat(1),
+        .deadline_ms = now_ms(io) + 1000,
+        .peer_timeout_ms = 1000,
+        .progress = &progress,
+        .verified_pieces = &.{0xf0},
+    }, fixture.workspace);
+    try std.testing.expectEqual(@as(u8, 0xf0), fixture.workspace.verified[0]);
+    try std.testing.expectEqual(@as(u64, 12), progress.snapshot().verified_bytes);
+    try std.testing.expectError(error.InvalidResumeBitfield, transfer(io, fixture.shared.torrent, .{
+        .storage = .{ .single = file },
+        .peers = &.{},
+        .peer_id = @splat(1),
+        .deadline_ms = now_ms(io) + 1000,
+        .peer_timeout_ms = 1000,
+        .verified_pieces = &.{ 0xf0, 0 },
+    }, fixture.workspace));
+}
+
+test {
+    _ = incoming_peers;
+    _ = @import("incoming_swarm_test.zig");
+    _ = @import("dynamic_handover_test.zig");
+    _ = choker_module;
+    _ = rate_meter;
+    _ = share_mode;
+    _ = holepunch_module;
+    _ = class_rates;
+    _ = block_picker;
+}
+
+fn test_ordering_shared(workspace: *Workspace, options: Options) !Shared {
+    @memset(&workspace.verified, 0);
+    try workspace.availability.reset(8);
+    try workspace.availability.bitfield(0, &.{0xff});
+    try workspace.availability.bitfield(1, &.{0xf0});
+    try workspace.picker.init_in_place(.{
+        .piece_count = 8,
+        .piece_length_bytes = 32768,
+        .last_piece_length_bytes = 32768,
+    });
+    return .{
+        .io = std.testing.io,
+        .torrent = .{
+            .source = &test_ordering_hashes,
+            .files = &.{},
+            .path_components = &.{},
+            .announce = .{},
+            .info = .{},
+            .name = .{},
+            .pieces = .{ .start = 0, .end = test_ordering_hashes.len },
+            .length_bytes = 8 * 32768,
+            .piece_length_bytes = 32768,
+            .info_hash = @splat(0),
+        },
+        .workspace = workspace,
+        .scheduler = try Scheduler.init(8, &workspace.verified),
+        .options = options,
+    };
+}
+
+const test_ordering_hashes: [160]u8 = @splat(0);
+
+fn test_ordering_options(io: Io) Options {
+    return .{
+        .storage = .{ .single = .stdin() },
+        .peers = &.{},
+        .peer_id = @splat(0),
+        .deadline_ms = now_ms(io) + 1000,
+        .peer_timeout_ms = 1000,
+    };
+}
+
+test "swarm slots: a startup arena above 32 peers keeps one piece in flight per peer" {
+    const io = std.testing.io;
+    const allocator = std.testing.allocator;
+    const workspace = try allocator.create(Workspace);
+    defer allocator.destroy(workspace);
+    var shared = try test_ordering_shared(workspace, test_ordering_options(io));
+    try shared.configure();
+    try std.testing.expectEqual(@as(u8, download_peers.piece_slots_default), shared.slots_active);
+    var arena = try download_peers.Arena.init(allocator, 96);
+    defer arena.deinit(allocator);
+    var options = test_ordering_options(io);
+    options.peer_memory = arena;
+    shared = try test_ordering_shared(workspace, options);
+    try shared.configure();
+    try std.testing.expectEqual(@as(u8, 96), shared.slots_active);
+    try std.testing.expectEqual(@as(usize, 96), shared.scheduler.slots_len);
+    try std.testing.expectEqual(@as(usize, 96), shared.transports().len);
+    try shared.workspace.picker.begin_piece(95, 3);
+    try std.testing.expectError(error.InvalidSlotIndex, shared.workspace.picker.begin_piece(96, 4));
+    const memory = shared.piece_memory();
+    try std.testing.expect(memory.len >= 96 * shared.torrent.piece_length_bytes);
+    try std.testing.expect(@intFromPtr(memory.ptr) >= @intFromPtr(arena.bytes.ptr));
+}
+
+test "swarm picker: deadlines then stream urgency outrank partial pieces" {
+    const io = std.testing.io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var options = test_ordering_options(io);
+    options.piece_deadlines = &.{.{ .piece_index = 6, .deadline_ms = 5 }};
+    var shared = try test_ordering_shared(workspace, options);
+    try shared.configure();
+    shared.prepare_pieces();
+    var output: [2]block_picker.Block = undefined;
+    const first = try shared.pick(0, .{ .offered = &.{0xff}, .output = &output });
+    try std.testing.expectEqual(@as(usize, 2), first.blocks.len);
+    for (first.blocks) |block| try std.testing.expectEqual(@as(u32, 6), block.piece_index);
+    shared.options.piece_deadlines = &.{};
+    var one: [1]block_picker.Block = undefined;
+    const partial = try shared.pick(0, .{ .offered = &.{0xff}, .output = &one });
+    try std.testing.expectEqual(@as(usize, 1), partial.blocks.len);
+    const required = [_]u8{0x01};
+    const urgent = [_]u8{0x00};
+    shared.scheduler.required = &required;
+    shared.scheduler.urgent = &urgent;
+    var next: [1]block_picker.Block = undefined;
+    const ranked = try shared.pick(1, .{ .offered = &.{0xff}, .output = &next });
+    try std.testing.expectEqual(@as(u32, 7), ranked.blocks[0].piece_index);
+    try std.testing.expect(partial.blocks[0].piece_index != 7);
+}
+
+test "swarm picker: sequential download claims the first missing piece despite rarity" {
+    const io = std.testing.io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var options = test_ordering_options(io);
+    options.sequential = true;
+    var shared = try test_ordering_shared(workspace, options);
+    try shared.configure();
+    shared.prepare_pieces();
+    var output: [4]block_picker.Block = undefined;
+    const picked = try shared.pick(0, .{ .offered = &.{0xff}, .output = &output });
+    try std.testing.expectEqual(@as(usize, 4), picked.blocks.len);
+    try std.testing.expectEqual(@as(u32, 0), picked.blocks[0].piece_index);
+    try std.testing.expectEqual(@as(u32, 1), picked.blocks[2].piece_index);
+    try std.testing.expectError(error.TooManyDeadlines, validate_deadlines(
+        &@as([block_picker.deadlines_max + 1]block_picker.Deadline, @splat(.{
+            .piece_index = 0,
+            .deadline_ms = 0,
+        })),
+        8,
+    ));
+    try std.testing.expectError(error.InvalidPieceIndex, validate_deadlines(
+        &.{.{ .piece_index = 8, .deadline_ms = 0 }},
+        8,
+    ));
+}
+
+const TestLive = struct {
+    live: stream_module.Live,
+    priorities: [64]u8,
+    availability: [64]u8,
+    queue: [piece_slots_max]piece_controls.QueueEntry,
+    deadlines: [8]piece_controls.Deadline,
+    deadline_alerts: [8]bool,
+    deadline_snapshot: [8]piece_controls.Deadline,
+
+    fn create() !*TestLive {
+        const self = try std.testing.allocator.create(TestLive);
+        in_place.assign_defaults(stream_module.Live, &self.live);
+        self.live.pieces.attach(.{
+            .priorities = &self.priorities,
+            .availability = &self.availability,
+            .queue = &self.queue,
+            .deadlines = &self.deadlines,
+            .deadline_alerts = &self.deadline_alerts,
+            .deadline_snapshot = &self.deadline_snapshot,
+        });
+        return self;
+    }
+
+    fn destroy(self: *TestLive) void {
+        std.testing.allocator.destroy(self);
+    }
+};
+
+fn test_live_shared(workspace: *Workspace, live: *TestLive) !Shared {
+    var options = test_ordering_options(std.testing.io);
+    options.live = &live.live;
+    var shared = try test_ordering_shared(workspace, options);
+    try shared.configure();
+    shared.prepare_pieces();
+    return shared;
+}
+
+fn test_pick_piece(shared: *Shared, worker: u8) !u32 {
+    var output: [2]block_picker.Block = undefined;
+    const picked = try shared.pick(worker, .{ .offered = &.{0xff}, .output = &output });
+    try std.testing.expectEqual(@as(usize, 2), picked.blocks.len);
+    try std.testing.expectEqual(picked.blocks[0].piece_index, picked.blocks[1].piece_index);
+    return picked.blocks[0].piece_index;
+}
+
+test "swarm live pieces: priority zero pieces are never claimed and idle partials are reaped" {
+    const io = std.testing.io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const live = try TestLive.create();
+    defer live.destroy();
+    var shared = try test_live_shared(workspace, live);
+    const rare = try test_pick_piece(&shared, 0);
+    try std.testing.expect(rare >= 4);
+    try live.live.pieces.set_priorities(io, &.{ 4, 4, 4, 4, 0, 0, 0, 0 });
+    for (0..2) |block| try shared.workspace.picker.abort(0, .{
+        .piece_index = rare,
+        .block_index = @intCast(block),
+    });
+    for (0..4) |_| try std.testing.expect(try test_pick_piece(&shared, 0) < 4);
+    try std.testing.expectEqual(@as(u32, 4), shared.scheduler.target_count);
+    try std.testing.expect(shared.workspace.picker.slot_index(rare) == null);
+    var output: [2]block_picker.Block = undefined;
+    const exhausted = try shared.pick(0, .{ .offered = &.{0x0f}, .output = &output });
+    try std.testing.expectEqual(@as(usize, 0), exhausted.blocks.len);
+    try live.live.pieces.reset_priorities(io);
+    try std.testing.expect(try test_pick_piece(&shared, 0) >= 4);
+    try std.testing.expectEqual(@as(u32, 8), shared.scheduler.target_count);
+}
+
+test "swarm resume: unfinished blocks load from storage and are never requested again" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "partial", .{ .read = true });
+    defer file.close(io);
+    const block: [wire.block_bytes_max]u8 = @splat(0x5a);
+    try file.writePositionalAll(io, &block, 3 * 32768);
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const live = try TestLive.create();
+    defer live.destroy();
+    try live.live.pieces.restore_unfinished(io, &.{
+        .{ .piece = 3, .bitmask = "\x80" },
+        .{ .piece = 5, .bitmask = "\xc0" },
+        .{ .piece = 9, .bitmask = "\x80" },
+    });
+    var shared = try test_live_shared(workspace, live);
+    shared.options.storage = .{ .single = file };
+    try shared.capture_unfinished();
+    try std.testing.expectEqual(@as(u8, 3), shared.unfinished_len);
+    try shared.restore_unfinished();
+    try std.testing.expectEqual(@as(u8, 0), shared.unfinished_len);
+    try std.testing.expect(shared.workspace.picker.slot_index(5) == null);
+    const slot: u8 = @intCast(shared.workspace.picker.slot_index(3).?);
+    try std.testing.expectEqual(block_picker.BlockState.finished, shared.workspace.picker
+        .block_state(.{ .piece_index = 3, .block_index = 0 }));
+    try std.testing.expectEqualSlices(u8, &block, shared.slot_bytes(slot, 32768)[0..block.len]);
+    var output: [4]block_picker.Block = undefined;
+    const picked = try shared.pick(0, .{ .offered = &.{0x10}, .output = &output });
+    try std.testing.expectEqual(@as(usize, 1), picked.blocks.len);
+    try std.testing.expectEqual(@as(u32, 3), picked.blocks[0].piece_index);
+    try std.testing.expectEqual(@as(u32, 1), picked.blocks[0].block_index);
+}
+
+test "swarm live pieces: sequential download toggles while pieces are in flight" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const live = try TestLive.create();
+    defer live.destroy();
+    var shared = try test_live_shared(workspace, live);
+    shared.options.sequential = true;
+    try std.testing.expect(try test_pick_piece(&shared, 0) >= 4);
+    live.live.pieces.set_sequential(true);
+    try std.testing.expectEqual(@as(u32, 0), try test_pick_piece(&shared, 0));
+    try std.testing.expectEqual(@as(u32, 1), try test_pick_piece(&shared, 1));
+    live.live.pieces.set_sequential(false);
+    try std.testing.expect(try test_pick_piece(&shared, 0) >= 4);
+}
+
+test "swarm live pieces: a deadline set mid-download is honored without restarting" {
+    const io = std.testing.io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const live = try TestLive.create();
+    defer live.destroy();
+    var shared = try test_live_shared(workspace, live);
+    shared.options.piece_deadlines = &.{.{ .piece_index = 5, .deadline_ms = 1 }};
+    try std.testing.expect(try test_pick_piece(&shared, 0) != 5);
+    try live.live.pieces.set_deadline(io, .{ .piece_index = 2, .deadline_ms = 5 }, false);
+    try std.testing.expectEqual(@as(u32, 2), try test_pick_piece(&shared, 0));
+    try live.live.pieces.set_deadline(io, .{ .piece_index = 1, .deadline_ms = 1 }, false);
+    try std.testing.expectEqual(@as(u32, 1), try test_pick_piece(&shared, 1));
+}
+
+test "swarm live pieces: availability and the download queue are published at most each second" {
+    const io = std.testing.io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const live = try TestLive.create();
+    defer live.destroy();
+    var shared = try test_live_shared(workspace, live);
+    const first = try test_pick_piece(&shared, 0);
+    var counts: [64]u8 = undefined;
+    const published = (try live.live.pieces.copy_availability(io, &counts)).?;
+    try std.testing.expectEqualSlices(u8, &.{ 2, 2, 2, 2, 1, 1, 1, 1 }, published);
+    var queue: [piece_slots_max]piece_controls.QueueEntry = undefined;
+    const initial = (try live.live.pieces.copy_queue(io, &queue)).?;
+    try std.testing.expectEqual(@as(usize, 0), initial.len);
+    const second = try test_pick_piece(&shared, 1);
+    try std.testing.expectEqual(@as(usize, 0), (try live.live.pieces.copy_queue(io, &queue)).?.len);
+    try shared.sync_live_locked(true);
+    const entries = (try live.live.pieces.copy_queue(io, &queue)).?;
+    try std.testing.expectEqual(@as(usize, 2), entries.len);
+    try std.testing.expectEqual(first, entries[0].piece_index);
+    try std.testing.expectEqual(second, entries[1].piece_index);
+    const states = [_]piece_controls.BlockState{ .requested, .requested };
+    try std.testing.expectEqualSlices(piece_controls.BlockState, &states, entries[0].blocks());
+    var mask: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), (try piece_controls.unfinished_bitmask(
+        &entries[0],
+        &mask,
+    )).len);
+}
+
+fn test_many_files_torrent(
+    files: []torrent_module.File,
+    source: []const u8,
+) torrent_module.Torrent {
+    for (files, 0..) |*file, index| file.* = .{
+        .length_bytes = 4,
+        .path_components_start = @intCast(index),
+        .path_components_count = 1,
+    };
+    return .{
+        .source = source,
+        .files = files,
+        .path_components = &.{},
+        .announce = .{},
+        .info = .{},
+        .name = .{},
+        .pieces = .{ .start = 0, .end = @intCast(files.len * 20) },
+        .length_bytes = files.len * 4,
+        .piece_length_bytes = 4,
+        .info_hash = @splat(0),
+        .multi_file = true,
+    };
+}
+
+test "swarm: an initial word set selects files past sixty four with and without a policy" {
+    const io = std.testing.io;
+    const allocator = std.testing.allocator;
+    var files: [130]torrent_module.File = undefined;
+    const source = try allocator.alloc(u8, files.len * 20);
+    defer allocator.free(source);
+    @memset(source, 0);
+    const torrent = test_many_files_torrent(&files, source);
+    const words = [_]u64{ 0, 1 << 6, 1 << 1 };
+    const workspace = try allocator.create(Workspace);
+    defer allocator.destroy(workspace);
+    var options: Options = .{
+        .selected_set = &words,
+        .storage = .{ .single = .stdin() },
+        .peers = &.{},
+        .peer_id = @splat(0),
+        .deadline_ms = 0,
+        .peer_timeout_ms = 1000,
+    };
+    try validate_selection(torrent, options);
+    const wanted = (try initial_wanted(torrent, options, workspace)).?;
+    for (0..files.len) |piece| {
+        const expected = piece == 70 or piece == 129;
+        const bit = wanted[piece / 8] & (@as(u8, 0x80) >> @intCast(piece % 8)) != 0;
+        try std.testing.expectEqual(expected, bit);
+    }
+    var memory = try file_policy.FilePolicyMemory.init(allocator, 256);
+    defer memory.deinit(allocator);
+    var policy = try file_policy.Controller.init_with_memory(memory);
+    options.policy = &policy;
+    try prepare_stream_controller(io, torrent, options);
+    try std.testing.expect(try initial_wanted(torrent, options, workspace) == null);
+    try std.testing.expectEqual(@as(u32, 2), policy.snapshot(io).selected_count);
+    var selected: [3]u64 = undefined;
+    try std.testing.expectEqualSlices(u64, &words, try policy.copy_selected(io, &selected));
+    options.policy = null;
+    options.selected_files = 1;
+    try std.testing.expectError(error.InvalidFileSelection, validate_selection(torrent, options));
+    options.selected_files = null;
+    options.selected_set = &.{ 0, 0, 1 << 2 };
+    try std.testing.expectError(error.InvalidFileIndex, validate_selection(torrent, options));
+    options.selected_set = &.{ 0, 1 };
+    try std.testing.expectError(error.InvalidFileIndex, validate_selection(torrent, options));
+}

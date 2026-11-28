@@ -1,0 +1,1384 @@
+const std = @import("std");
+const in_place = @import("../io/in_place.zig");
+const trust_bundle = @import("../crypto/trust_bundle.zig");
+const Io = std.Io;
+const tiers = @import("tiers.zig");
+const tracker_url = @import("url.zig");
+const udp = @import("udp.zig");
+const client = @import("udp_client.zig");
+const http_client = @import("http_client.zig");
+const http_url = @import("http_url.zig");
+const http_scrape = @import("http_scrape.zig");
+const dns_policy = @import("dns_policy.zig");
+const dns_preferences = @import("dns_preferences.zig");
+const external_address = @import("external_address.zig");
+const job_pool = @import("../io/job_pool.zig");
+const discovery = @import("../session/discovery.zig");
+const monitor_module = @import("monitor.zig");
+const schedule_module = @import("schedule.zig");
+const announce_network = @import("announce_network.zig");
+const tracker_status = @import("tracker_status.zig");
+const alerts = @import("../session/alerts.zig");
+
+pub const stop_budget_ms = 1000;
+pub const unlisted_wait_ms = 60_000;
+pub const admission_poll_ms = 1000;
+pub const scrape_interval_ms_min: u32 = 60000;
+pub const scrape_files_max = 8;
+
+const Record = struct {
+    url: []const u8 = &.{},
+    session: ?client.Session = null,
+    http_address: ?Io.net.IpAddress = null,
+    started: bool = false,
+    started_attempted: bool = false,
+    retired: bool = false,
+    retry_after_ms: i64 = 0,
+    failed_rounds: u8 = 0,
+    scrape_next_ms: i64 = 0,
+    scrape_failed_rounds: u8 = 0,
+    scrape_unsupported: bool = false,
+    status: tracker_status.Entry = .{},
+
+    fn scrape_candidate(self: *const Record) bool {
+        return self.url.len != 0 and self.started and !self.retired and
+            !self.scrape_unsupported and (self.session != null or self.http_address != null);
+    }
+};
+
+pub const Handle = union(enum) {
+    future: Io.Future(void),
+    job: *Running,
+
+    pub fn cancel(self: *Handle, io: Io) void {
+        switch (self.*) {
+            .future => |*future| future.cancel(io),
+            .job => |running| running.cancel(io),
+        }
+    }
+};
+
+pub const Running = struct {
+    task: Task,
+    resolver: discovery.Source,
+    schedule: schedule_module.Schedule = .{},
+    entry: *job_pool.Entry = undefined,
+    started: bool = false,
+    stopped: bool = false,
+
+    fn step(context: *anyopaque, entry: *job_pool.Entry, io: Io) job_pool.Outcome {
+        const self: *Running = @ptrCast(@alignCast(context));
+        self.task.monitor.job.store(entry, .release);
+        if (self.started) self.task.take_reannounce(&self.schedule);
+        self.started = true;
+        const wake_ms = self.task.iterate(&self.resolver, &self.schedule) catch |err| {
+            if (err == error.Canceled) return .{ .parked_until_ms = job_pool.never_ms };
+            self.task.monitor.failed(err) catch {};
+            self.stop();
+            return .finished;
+        };
+        if (self.task.monitor.wake_pending()) return .{ .parked_until_ms = now_ms(io) };
+        return .{ .parked_until_ms = wake_ms };
+    }
+
+    fn cancel(self: *Running, io: Io) void {
+        self.entry.cancel(io);
+        self.stop();
+    }
+
+    fn stop(self: *Running) void {
+        if (self.stopped) return;
+        self.stopped = true;
+        self.task.stop();
+        if (self.task.monitor.board) |board| board.leave_consumer();
+        self.task.monitor.job.store(null, .release);
+    }
+};
+
+pub const Workspace = struct {
+    running: Running = undefined,
+    root_cache: trust_bundle.Cache = .{},
+    catalog: tiers.Catalog = .{},
+    records: [tiers.trackers_max]Record = @splat(.{}),
+    resolver: discovery.Workspace = undefined,
+    scrape_stats: [1]udp.Scrape = undefined,
+    scrape_files: [scrape_files_max]http_scrape.File = undefined,
+    published: [tiers.trackers_max]tracker_status.Status = undefined,
+    added: [tracker_status.records_max]tracker_status.Added = undefined,
+};
+
+const Target = struct {
+    host: []const u8,
+    literal: ?Io.net.IpAddress,
+    protocol: dns_preferences.Protocol,
+    port: u16,
+};
+
+const Scraped = struct { swarm: monitor_module.Swarm, min_interval_ms: i64 };
+
+pub const Task = struct {
+    io: Io,
+    workspace: *Workspace,
+    tls_root_der: []const u8 = &.{},
+    monitor: *monitor_module.Monitor,
+    uploaded_bytes: *const std.atomic.Value(u64),
+    downloaded_bytes: ?*const std.atomic.Value(u64) = null,
+    left_bytes: u64 = 0,
+    info_hash: [20]u8,
+    peer_id: [20]u8,
+    address: Io.net.IpAddress,
+    timeout_ms: u32 = 3000,
+    key: u32,
+    fanout: tiers.Fanout = .{},
+    dns_policy: ?*dns_policy.Resolver = null,
+    scrape_interval_ms: u32 = 0,
+    external_address: ?*external_address.ExternalAddress = null,
+    network: announce_network.Network = .{},
+    alert_sink: ?*const alerts.Sink = null,
+    ip_filter: ?*@import("../net/ip_filter_controller.zig").Controller = null,
+    jobs: ?*job_pool.Pool = null,
+
+    pub fn start(self: Task) !?Handle {
+        if (self.tls_root_der.len > trust_bundle.bytes_max) return error.InputTooLarge;
+        try self.network.validate();
+        if (self.timeout_ms == 0 or self.timeout_ms > 60000) return error.InvalidTimeout;
+        if (self.scrape_interval_ms != 0 and self.scrape_interval_ms < scrape_interval_ms_min) {
+            return error.InvalidScrapeInterval;
+        }
+        if (self.workspace.catalog.len == 0 and self.monitor.board == null) return null;
+        self.workspace.root_cache = .{};
+        var entropy: [32]u8 = undefined;
+        self.io.random(&entropy);
+        self.workspace.catalog.shuffle(entropy);
+        if (self.fanout.prefer_udp) self.workspace.catalog.prefer_udp(.{});
+        self.monitor.phase.store(.announcing, .release);
+        if (self.start_job()) |handle| return handle;
+        const future = self.io.concurrent(run, .{self}) catch |err| {
+            self.monitor.failed(err) catch {};
+            self.monitor.phase.store(.stopped, .release);
+            return err;
+        };
+        return .{ .future = future };
+    }
+
+    fn start_job(self: Task) ?Handle {
+        const pool = self.jobs orelse return null;
+        const running = &self.workspace.running;
+        running.* = .{ .task = self, .resolver = self.tracker_resolver() };
+        if (self.monitor.board) |board| board.enter_consumer();
+        running.entry = pool.add(self.io, .{ .context = running, .step = Running.step }) catch {
+            if (self.monitor.board) |board| board.leave_consumer();
+            return null;
+        };
+        return .{ .job = running };
+    }
+
+    fn tracker_resolver(self: Task) discovery.Source {
+        return .{
+            .workspace = &self.workspace.resolver,
+            .network = self.network,
+            .network_admitted = true,
+        };
+    }
+
+    fn run(self: Task) void {
+        if (self.monitor.board) |board| board.enter_consumer();
+        defer if (self.monitor.board) |board| board.leave_consumer();
+        defer self.stop();
+        self.loop() catch |err| {
+            if (err != error.Canceled) self.monitor.failed(err) catch {};
+        };
+    }
+
+    fn loop(self: Task) !void {
+        var resolver = self.tracker_resolver();
+        var schedule: schedule_module.Schedule = .{};
+        while (true) {
+            const wake_ms = try self.iterate(&resolver, &schedule);
+            try self.monitor.wait_until(self.io, wake_ms);
+            self.take_reannounce(&schedule);
+        }
+    }
+
+    fn take_reannounce(self: Task, schedule: *schedule_module.Schedule) void {
+        if (!self.monitor.take_reannounce()) return;
+        self.clear_retry_backoff();
+        schedule.request(now_ms(self.io));
+    }
+
+    fn iterate(
+        self: Task,
+        resolver: *discovery.Source,
+        schedule: *schedule_module.Schedule,
+    ) !i64 {
+        try self.io.checkCancel();
+        self.sync_board(schedule);
+        const listed = self.workspace.catalog.len != 0;
+        const admitted = self.network.announce_admitted();
+        if (listed and admitted and now_ms(self.io) >= schedule.next_ms) {
+            self.monitor.phase.store(.announcing, .release);
+            try self.complete_round(resolver, schedule);
+        }
+        try self.scrape_due();
+        if (self.monitor.take_scrape()) |request| try self.scrape_requested(request);
+        self.publish(schedule.next_ms);
+        self.monitor.phase.store(.waiting, .release);
+        if (!admitted) return now_ms(self.io) + admission_poll_ms;
+        if (!listed) return now_ms(self.io) + unlisted_wait_ms;
+        return @min(schedule.next_ms, self.scrape_wake_ms());
+    }
+
+    fn clear_retry_backoff(self: Task) void {
+        for (&self.workspace.records) |*value| value.retry_after_ms = 0;
+    }
+
+    fn complete_round(
+        self: Task,
+        resolver: *discovery.Source,
+        schedule: *schedule_module.Schedule,
+    ) !void {
+        if (try self.round(resolver)) |interval| {
+            return schedule.succeeded(now_ms(self.io), interval);
+        }
+        try schedule.failed(now_ms(self.io));
+        schedule.next_ms = self.retry_wake_ms();
+    }
+
+    fn retry_wake_ms(self: Task) i64 {
+        var earliest_ms: i64 = std.math.maxInt(i64);
+        const catalog = &self.workspace.catalog;
+        for (catalog.entries[0..catalog.len]) |entry| {
+            const value = self.find_record(entry.url) orelse {
+                earliest_ms = now_ms(self.io);
+                continue;
+            };
+            if (!value.retired) earliest_ms = @min(earliest_ms, value.retry_after_ms);
+        }
+        if (earliest_ms == std.math.maxInt(i64)) return earliest_ms;
+        return @max(earliest_ms, now_ms(self.io) +| schedule_module.manual_delay_ms_min);
+    }
+
+    fn round(self: Task, resolver: *discovery.Source) !?u32 {
+        try self.order_by_policy();
+        var walk: tiers.Walk = .{ .fanout = self.fanout };
+        var interval: ?u32 = null;
+        const catalog = &self.workspace.catalog;
+        for (0..catalog.len) |index| {
+            const entry = catalog.entries[index];
+            switch (walk.step(entry.tier)) {
+                .attempt => {},
+                .skip => continue,
+                .stop => break,
+            }
+            const value = try self.record(entry.url);
+            if (value.retired or now_ms(self.io) < value.retry_after_ms) continue;
+            const event: udp.Event = if (value.started) .none else .started;
+            self.alerting().announcing(self.io, self.slot_of(value), @backingInt(event));
+            const announced = self.announce(resolver, entry.url) catch |err| {
+                if (err == error.Canceled) return err;
+                if (err != error.TrackerFailure) value.status.record_failure(err, &.{});
+                self.alerting().failed(self.io, &value.status, self.slot_of(value), err);
+                self.defer_record(value, self.retry_hint(entry.url));
+                try self.monitor.failed(err);
+                continue;
+            };
+            value.failed_rounds = 0;
+            value.retry_after_ms = 0;
+            self.alerting().announced(self.io, &value.status, self.slot_of(value));
+            try self.monitor.success();
+            try catalog.promote(index);
+            walk.succeeded(entry.tier);
+            interval = @min(interval orelse announced, announced);
+        }
+        return interval;
+    }
+
+    fn alerting(self: Task) tracker_status.Alerting {
+        return .{ .sink = self.alert_sink orelse self.monitor.alert_sink };
+    }
+
+    fn slot_of(self: Task, value: *const Record) u8 {
+        const offset = @intFromPtr(value) - @intFromPtr(&self.workspace.records[0]);
+        return @intCast(offset / @sizeOf(Record));
+    }
+
+    fn sync_board(self: Task, schedule: *schedule_module.Schedule) void {
+        const board = self.monitor.board orelse return;
+        if (!board.has_pending()) return;
+        const taken = board.take(self.io, &self.workspace.added);
+        const catalog = &self.workspace.catalog;
+        if (taken.replace) {
+            for (&self.workspace.records) |*value| {
+                if (value.session) |*session| session.deinit(self.io);
+                value.* = .{};
+            }
+            catalog.len = 0;
+        }
+        for (taken.added) |added| {
+            var known = false;
+            for (catalog.entries[0..catalog.len]) |entry| {
+                known = known or std.mem.eql(u8, entry.url, added.url);
+            }
+            if (known) continue;
+            catalog.append(added.url, added.tier) catch |err| {
+                self.alerting().failed(self.io, &tracker_status.Entry{}, 0, err);
+                continue;
+            };
+        }
+        schedule.request(now_ms(self.io));
+        self.publish(schedule.next_ms);
+    }
+
+    fn publish(self: Task, next_ms: i64) void {
+        const board = self.monitor.board orelse return;
+        const catalog = &self.workspace.catalog;
+        const blank: Record = .{};
+        for (catalog.entries[0..catalog.len], 0..) |entry, index| {
+            const found = self.find_record(entry.url);
+            const value = found orelse &blank;
+            const zero: Io.net.IpAddress = .{ .ip4 = .{ .bytes = @splat(0), .port = 0 } };
+            const address = if (value.session) |session| session.address else value.http_address;
+            self.workspace.published[index] = .{
+                .url = entry.url,
+                .tier = entry.tier,
+                .tracker_index = if (found) |existing| self.slot_of(existing) else 0xff,
+                .address = address orelse zero,
+                .next_announce_ms = @max(next_ms, value.retry_after_ms),
+                .min_announce_ms = 0,
+                .failed_rounds = value.failed_rounds,
+                .retired = value.retired,
+                .started = value.started,
+                .completed_sent = false,
+                .working = value.started and value.failed_rounds == 0,
+                .updating = false,
+                .entry = value.status,
+            };
+        }
+        board.publish(self.io, self.workspace.published[0..catalog.len]);
+    }
+
+    fn scrape_requested(self: Task, request: monitor_module.ScrapeRequest) !void {
+        for (&self.workspace.records) |*value| {
+            if (request.tracker_index) |index| if (self.slot_of(value) != index) continue;
+            if (!value.scrape_candidate()) continue;
+            try self.scrape_one(value);
+        }
+    }
+
+    fn retry_hint(self: Task, url: []const u8) schedule_module.RetryHint {
+        if (!is_http(url)) return .unspecified;
+        return self.workspace.resolver.http.retry_hint;
+    }
+
+    fn find_record(self: Task, url: []const u8) ?*Record {
+        for (&self.workspace.records) |*value| {
+            if (value.url.len != 0 and std.mem.eql(u8, value.url, url)) return value;
+        }
+        return null;
+    }
+
+    fn deferred(self: Task, url: []const u8) bool {
+        const value = self.find_record(url) orelse return false;
+        return value.retired or now_ms(self.io) < value.retry_after_ms;
+    }
+
+    fn defer_record(self: Task, value: *Record, hint: schedule_module.RetryHint) void {
+        const delay_ms = switch (hint) {
+            .never => {
+                value.retired = true;
+                return;
+            },
+            .unspecified => schedule_module.backoff_delay_ms(value.failed_rounds),
+            .minutes => |minutes| schedule_module.retry_in_delay_ms(minutes),
+        };
+        value.failed_rounds = @min(value.failed_rounds +| 1, schedule_module.backoff_shift_max);
+        value.retry_after_ms = now_ms(self.io) +| delay_ms;
+    }
+
+    fn record(self: Task, url: []const u8) !*Record {
+        if (self.find_record(url)) |value| return value;
+        for (&self.workspace.records) |*value| {
+            if (value.url.len == 0) {
+                value.url = url;
+                return value;
+            }
+        }
+        return error.TooManyTrackers;
+    }
+
+    fn order_by_policy(self: Task) !void {
+        const resolver = self.dns_policy orelse return;
+        var ranks: [tiers.trackers_max]tiers.Rank = undefined;
+        const catalog = &self.workspace.catalog;
+        for (catalog.entries[0..catalog.len], 0..) |entry, index| {
+            ranks[index] = self.policy_rank(resolver, entry.url) catch |err| rank: {
+                if (err == error.Canceled) return err;
+                break :rank .{ .group = index, .rank = std.math.maxInt(u32) };
+            };
+        }
+        try catalog.order_groups(&ranks);
+    }
+
+    fn policy_rank(self: Task, resolver: *dns_policy.Resolver, url: []const u8) !tiers.Rank {
+        const target = try policy_target(url);
+        const group = external_address.host_key(target.host);
+        if (target.literal != null) return .{ .group = group, .rank = 0 };
+        if (!self.network.local_lookup_allowed(network_use(target))) {
+            return .{ .group = group, .rank = 0 };
+        }
+        const decision = try resolver.decision(
+            self.io,
+            target.host,
+            target.protocol,
+            target.port,
+            self.policy_options(),
+        );
+        const rank: u32 = switch (decision) {
+            .allowed => |allowed| @intCast(@min(allowed.rank, std.math.maxInt(u32) - 1)),
+            .denied, .excluded => std.math.maxInt(u32),
+        };
+        return .{ .group = group, .rank = rank };
+    }
+
+    fn policy_options(self: Task) dns_policy.Options {
+        return .{ .timeout_ms = self.timeout_ms, .deadline_ms = now_ms(self.io) + self.timeout_ms };
+    }
+
+    fn policy_port(self: Task, target: Target) !u16 {
+        const resolver = self.dns_policy orelse return target.port;
+        if (target.literal != null) return target.port;
+        if (!self.network.local_lookup_allowed(network_use(target))) return target.port;
+        const decision = try resolver.decision(
+            self.io,
+            target.host,
+            target.protocol,
+            target.port,
+            self.policy_options(),
+        );
+        return (try decision.check()).port;
+    }
+
+    fn announce(self: Task, resolver: *discovery.Source, url: []const u8) !u32 {
+        self.workspace.resolver.http.retry_hint = .unspecified;
+        const secure = std.ascii.startsWithIgnoreCase(url, "https://");
+        if (secure and self.tls_root_der.len == 0) return error.UnsupportedTrackerScheme;
+        if (secure or std.ascii.startsWithIgnoreCase(url, "http://")) {
+            return self.announce_http(resolver, url);
+        }
+        const parsed = try tracker_url.parse_udp(url);
+        const value = try self.record(url);
+        const port = try self.policy_port(try policy_target(url));
+        const finish_ms = now_ms(self.io) + self.timeout_ms;
+        if (value.session) |*session| {
+            if (session.relay_lost(self.io) or session.address.getPort() != port) {
+                session.deinit(self.io);
+                value.session = null;
+            }
+        }
+        if (value.session == null) {
+            const addresses = try resolver.resolve_tracker(self.io, .{
+                .host = parsed.host,
+                .port = port,
+                .literal = if (parsed.literal) |literal| with_port(literal, port) else null,
+            }, .tracker_udp, self.context(finish_ms));
+            value.session = try client.Session.open_host(self.io, .{
+                .address = try self.matching_address(addresses),
+                .hostname = parsed.host,
+                .config = self.network.proxy,
+                .finish = timestamp_ms(finish_ms),
+            });
+        }
+        try self.admit_tracker(value.session.?.address);
+        return self.announce_udp(value, parsed, finish_ms);
+    }
+
+    fn admit_tracker(self: Task, address: Io.net.IpAddress) !void {
+        const filter = self.ip_filter orelse return;
+        const unspecified = switch (address) {
+            .ip4 => |value| std.mem.allEqual(u8, &value.bytes, 0),
+            .ip6 => |value| std.mem.allEqual(u8, &value.bytes, 0),
+        };
+        if (unspecified) return;
+        if (!filter.allows(self.io, address)) return error.TrackerBlocked;
+    }
+
+    fn announce_udp(self: Task, value: *Record, parsed: tracker_url.Udp, finish_ms: i64) !u32 {
+        const attempted_before = value.started_attempted;
+        const response = value.session.?.announce(self.io, self.options(
+            value.session.?.address,
+            parsed,
+            if (value.started) .none else .started,
+            finish_ms,
+        ), self.buffers()) catch |err| {
+            value.started_attempted = attempted_before or value.session.?.announce_attempted;
+            if (value.session.?.relay != null) {
+                value.session.?.deinit(self.io);
+                value.session = null;
+            }
+            return err;
+        };
+        value.started_attempted = attempted_before or value.session.?.announce_attempted;
+        if (response == .failure) {
+            if (!value.started) value.started_attempted = attempted_before;
+            value.status.record_failure(error.TrackerFailure, response.failure);
+            return error.TrackerFailure;
+        }
+        value.started = true;
+        value.status.record_success(response.success);
+        self.announced_swarm(value);
+        return response.success.regular_interval_seconds();
+    }
+
+    fn announce_http(self: Task, resolver: *discovery.Source, url: []const u8) !u32 {
+        const parsed = try http_url.parse(url);
+        const value = try self.record(url);
+        _ = try self.policy_port(try policy_target(url));
+        const finish_ms = now_ms(self.io) + self.timeout_ms;
+        if (value.http_address == null) {
+            value.http_address = try self.resolve_http(resolver, parsed, finish_ms);
+        }
+        try self.admit_tracker(value.http_address.?);
+        const attempted_before = value.started_attempted;
+        const workspace = &self.workspace.resolver.http;
+        workspace.announce_attempted = false;
+        var request = self.http_options(
+            value.http_address.?,
+            parsed,
+            if (value.started) .none else .started,
+            finish_ms,
+        );
+        request.tracker_id = value.status.tracker_id_bytes();
+        const response = http_client.announce(self.io, request, workspace) catch |err| {
+            value.started_attempted = attempted_before or workspace.announce_attempted;
+            return err;
+        };
+        value.started_attempted = attempted_before or workspace.announce_attempted;
+        if (response == .failure) {
+            if (!value.started) value.started_attempted = attempted_before;
+            value.status.record_failure(error.TrackerFailure, response.failure);
+            return error.TrackerFailure;
+        }
+        value.started = true;
+        value.status.record_success(response.success);
+        self.announced_swarm(value);
+        if (response.success.external_ip) |ip| try self.vote_external(parsed.host, ip);
+        return response.success.regular_interval_seconds();
+    }
+
+    fn announced_swarm(self: Task, value: *Record) void {
+        if (self.scrape_interval_ms == 0) return;
+        const next_ms = now_ms(self.io) +| @as(i64, self.scrape_interval_ms);
+        value.scrape_next_ms = @max(value.scrape_next_ms, next_ms);
+    }
+
+    fn vote_external(self: Task, host: []const u8, ip: udp.ExternalIp) !void {
+        const shared = self.external_address orelse return;
+        shared.vote(self.io, host, ip) catch |err| {
+            if (err == error.Canceled) return err;
+        };
+    }
+
+    fn context(self: Task, finish_ms: i64) discovery.Context {
+        return .{
+            .listening_address = if (self.address.getPort() == 0) null else self.address,
+            .info_hash = self.info_hash,
+            .peer_id = self.peer_id,
+            .key = self.key,
+            .deadline_ms = finish_ms,
+            .operation_timeout_ms = self.timeout_ms,
+            .left_bytes = self.left_bytes,
+        };
+    }
+
+    fn resolve_http(
+        self: Task,
+        resolver: *discovery.Source,
+        parsed: http_url.Http,
+        finish_ms: i64,
+    ) !Io.net.IpAddress {
+        const addresses = try resolver.resolve_tracker(self.io, .{
+            .host = parsed.host,
+            .port = parsed.port,
+            .literal = parsed.literal,
+        }, .tracker_http, self.context(finish_ms));
+        return self.matching_address(addresses);
+    }
+
+    fn scrape_wake_ms(self: Task) i64 {
+        var wake_ms: i64 = std.math.maxInt(i64);
+        if (self.scrape_interval_ms == 0) return wake_ms;
+        for (&self.workspace.records) |*value| {
+            if (value.scrape_candidate()) wake_ms = @min(wake_ms, value.scrape_next_ms);
+        }
+        return wake_ms;
+    }
+
+    fn scrape_due(self: Task) !void {
+        if (self.scrape_interval_ms == 0) return;
+        for (&self.workspace.records) |*value| {
+            if (!value.scrape_candidate() or now_ms(self.io) < value.scrape_next_ms) continue;
+            try self.scrape_one(value);
+        }
+    }
+
+    fn scrape_one(self: Task, value: *Record) !void {
+        const index = self.slot_of(value);
+        const scraped = self.scrape_record(value) catch |err| {
+            if (err == error.Canceled) return err;
+            if (err == error.ScrapeUnsupported) value.scrape_unsupported = true;
+            self.defer_scrape(value);
+            self.alerting().scrape_failed(self.io, err, index);
+            try self.monitor.scrape_failed();
+            return;
+        };
+        value.scrape_failed_rounds = 0;
+        const interval_ms = @max(@as(i64, self.scrape_interval_ms), scraped.min_interval_ms);
+        value.scrape_next_ms = now_ms(self.io) +| interval_ms;
+        value.status.record_scrape(scraped.swarm);
+        self.alerting().scraped(self.io, scraped.swarm, index);
+        try self.monitor.scraped(scraped.swarm);
+    }
+
+    fn defer_scrape(self: Task, value: *Record) void {
+        const delay_ms = schedule_module.backoff_delay_ms(value.scrape_failed_rounds);
+        const failed_rounds = value.scrape_failed_rounds +| 1;
+        value.scrape_failed_rounds = @min(failed_rounds, schedule_module.backoff_shift_max);
+        value.scrape_next_ms = now_ms(self.io) +| @max(delay_ms, self.scrape_interval_ms);
+    }
+
+    fn scrape_record(self: Task, value: *Record) !Scraped {
+        const finish_ms = now_ms(self.io) + self.timeout_ms;
+        const deadline: Io.Clock.Timestamp = .{
+            .clock = .awake,
+            .raw = .fromNanoseconds(@as(i96, finish_ms) * std.time.ns_per_ms),
+        };
+        if (value.http_address) |address| return self.scrape_http(value.url, address, deadline);
+        const session = if (value.session) |*session| session else return error.ScrapeUnsupported;
+        const response = try session.scrape(self.io, .{
+            .address = session.address,
+            .info_hashes = &.{self.info_hash},
+            .timeout_ms = self.timeout_ms,
+            .deadline = deadline,
+            .proxy = self.network.proxy,
+        }, .{ .packet = &self.workspace.resolver.packet, .stats = &self.workspace.scrape_stats });
+        const stats = switch (response) {
+            .failure => return error.TrackerFailure,
+            .success => |stats| stats,
+        };
+        if (stats.len != 1) return error.InvalidScrapeCount;
+        return .{ .swarm = .{
+            .complete = stats[0].seeders,
+            .incomplete = stats[0].leechers,
+            .downloaded = stats[0].completed,
+            .observed_ms = now_ms(self.io),
+        }, .min_interval_ms = 0 };
+    }
+
+    fn scrape_http(
+        self: Task,
+        url: []const u8,
+        address: Io.net.IpAddress,
+        deadline: Io.Clock.Timestamp,
+    ) !Scraped {
+        const scrape_options = try self.network.scrape_options(.{
+            .address = address,
+            .url = try http_url.parse(url),
+            .info_hashes = &.{self.info_hash},
+            .timeout_ms = self.timeout_ms,
+            .deadline = deadline,
+            .tls_root_der = self.tls_root_der,
+            .tls_root_cache = &self.workspace.root_cache,
+        });
+        const response = try http_client.scrape(
+            self.io,
+            scrape_options,
+            &self.workspace.resolver.http,
+            &self.workspace.scrape_files,
+        );
+        const scraped = switch (response) {
+            .failure => return error.TrackerFailure,
+            .success => |scraped| scraped,
+        };
+        for (scraped.files) |file| {
+            if (!std.mem.eql(u8, &file.info_hash, &self.info_hash)) continue;
+            return .{ .swarm = .{
+                .complete = file.seeders,
+                .incomplete = file.leechers,
+                .downloaded = file.completed,
+                .observed_ms = now_ms(self.io),
+            }, .min_interval_ms = @as(i64, scraped.min_request_interval_seconds) * 1000 };
+        }
+        return error.ScrapeTorrentMissing;
+    }
+
+    fn http_options(
+        self: Task,
+        address: Io.net.IpAddress,
+        parsed: http_url.Http,
+        event: udp.Event,
+        finish_ms: i64,
+    ) http_client.Options {
+        return self.network.announce_options(.{
+            .address = address,
+            .url = parsed,
+            .tls_root_der = self.tls_root_der,
+            .tls_root_cache = &self.workspace.root_cache,
+            .info_hash = self.info_hash,
+            .peer_id = self.peer_id,
+            .left_bytes = self.left_bytes,
+            .downloaded_bytes = if (self.downloaded_bytes) |value| value.load(.acquire) else 0,
+            .uploaded_bytes = self.uploaded_bytes.load(.acquire),
+            .port = self.address.getPort(),
+            .num_want = 0,
+            .event = event,
+            .key = self.key,
+            .timeout_ms = self.timeout_ms,
+            .deadline = timestamp_ms(finish_ms),
+        });
+    }
+
+    fn matching_address(self: Task, addresses: []const Io.net.IpAddress) !Io.net.IpAddress {
+        for (addresses) |address| {
+            if (std.meta.activeTag(address) == std.meta.activeTag(self.address)) return address;
+        }
+        return error.AddressFamilyUnsupported;
+    }
+
+    fn options(
+        self: Task,
+        address: Io.net.IpAddress,
+        parsed: tracker_url.Udp,
+        event: udp.Event,
+        finish_ms: i64,
+    ) client.Options {
+        return .{
+            .address = address,
+            .info_hash = self.info_hash,
+            .peer_id = self.peer_id,
+            .left_bytes = self.left_bytes,
+            .downloaded_bytes = if (self.downloaded_bytes) |value| value.load(.acquire) else 0,
+            .uploaded_bytes = self.uploaded_bytes.load(.acquire),
+            .port = self.address.getPort(),
+            .num_want = 0,
+            .event = event,
+            .key = self.key,
+            .url_data = parsed.url_data,
+            .timeout_ms = self.timeout_ms,
+            .deadline = .{
+                .clock = .awake,
+                .raw = .fromNanoseconds(@as(i96, finish_ms) * std.time.ns_per_ms),
+            },
+        };
+    }
+
+    fn buffers(self: Task) client.Buffers {
+        return .{
+            .packet = &self.workspace.resolver.packet,
+            .peers = &self.workspace.resolver.udp_peers,
+        };
+    }
+
+    fn stop(self: Task) void {
+        const protection = self.io.swapCancelProtection(.blocked);
+        defer _ = self.io.swapCancelProtection(protection);
+        defer for (&self.workspace.records) |*value| {
+            if (value.session) |*session| session.deinit(self.io);
+        };
+        const finish_ms = now_ms(self.io) + stop_budget_ms;
+        for ([_]bool{ true, false }) |confirmed| {
+            for (&self.workspace.records) |*value| {
+                if (value.started == confirmed and value.started_attempted) {
+                    self.stop_record(value, finish_ms);
+                }
+            }
+        }
+        self.monitor.phase.store(.stopped, .release);
+    }
+
+    fn stop_http(self: Task, value: *Record, finish_ms: i64) void {
+        if (now_ms(self.io) >= finish_ms) return;
+        const address = value.http_address orelse return;
+        const parsed = http_url.parse(value.url) catch return;
+        var request = self.http_options(address, parsed, .stopped, finish_ms);
+        request.tracker_id = value.status.tracker_id_bytes();
+        const response = http_client.announce(
+            self.io,
+            request,
+            &self.workspace.resolver.http,
+        ) catch |err| {
+            self.monitor.failed(err) catch {};
+            return;
+        };
+        if (response == .failure) {
+            self.monitor.failed(error.TrackerFailure) catch {};
+        } else self.monitor.success() catch {};
+    }
+
+    fn stop_record(self: Task, value: *Record, finish_ms: i64) void {
+        if (value.http_address != null) return self.stop_http(value, finish_ms);
+        const session = if (value.session) |*session| session else return;
+        if (now_ms(self.io) >= finish_ms) return;
+        const parsed = tracker_url.parse_udp(value.url) catch return;
+        const response = session.announce(self.io, self.options(
+            session.address,
+            parsed,
+            .stopped,
+            finish_ms,
+        ), self.buffers()) catch |err| {
+            self.monitor.failed(err) catch {};
+            return;
+        };
+        if (response == .failure) {
+            self.monitor.failed(error.TrackerFailure) catch {};
+        } else self.monitor.success() catch {};
+    }
+};
+
+fn timestamp_ms(value_ms: i64) Io.Clock.Timestamp {
+    return .{ .clock = .awake, .raw = .fromNanoseconds(@as(i96, value_ms) * std.time.ns_per_ms) };
+}
+
+fn network_use(target: Target) announce_network.Use {
+    return if (target.protocol == .udp) .tracker_udp else .tracker_http;
+}
+
+fn now_ms(io: Io) i64 {
+    return Io.Clock.awake.now(io).toMilliseconds();
+}
+
+fn is_http(url: []const u8) bool {
+    return std.ascii.startsWithIgnoreCase(url, "https://") or
+        std.ascii.startsWithIgnoreCase(url, "http://");
+}
+
+fn policy_target(url: []const u8) !Target {
+    if (is_http(url)) {
+        const parsed = try http_url.parse(url);
+        return .{
+            .host = parsed.host,
+            .literal = parsed.literal,
+            .protocol = .tcp,
+            .port = parsed.port,
+        };
+    }
+    const parsed = try tracker_url.parse_udp(url);
+    return .{
+        .host = parsed.host,
+        .literal = parsed.literal,
+        .protocol = .udp,
+        .port = parsed.port,
+    };
+}
+
+fn with_port(address: Io.net.IpAddress, port: u16) Io.net.IpAddress {
+    var copy = address;
+    copy.setPort(port);
+    return copy;
+}
+
+const TestGate = struct {
+    count: std.atomic.Value(u32) = .init(0),
+    ready: Io.Event = .unset,
+    release: Io.Event = .unset,
+};
+
+fn test_wait(io: Io, gate: *TestGate) void {
+    const count = gate.count.fetchAdd(1, .acq_rel) + 1;
+    if (count == @import("../io/runtime.zig").workers_max) gate.ready.set(io);
+    gate.release.wait(io) catch {};
+}
+
+test "tracker announcer: worker exhaustion publishes stopped and releases task storage" {
+    const runtime_module = @import("../io/runtime.zig");
+    var runtime: runtime_module.Runtime = undefined;
+    try runtime.init();
+    defer runtime.deinit();
+    const io = runtime.io();
+    var gate: TestGate = .{};
+    var group: Io.Group = .init;
+    defer group.cancel(io);
+    for (0..runtime_module.workers_max) |_| try group.concurrent(io, test_wait, .{ io, &gate });
+    try gate.ready.wait(io);
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    workspace.catalog.len = 1;
+    workspace.catalog.entries[0] = .{ .tier = 0, .url = "udp://127.0.0.1:9" };
+    var monitor: monitor_module.Monitor = .{};
+    var uploaded: std.atomic.Value(u64) = .init(0);
+    const task = Task{
+        .io = io,
+        .workspace = &workspace,
+        .monitor = &monitor,
+        .uploaded_bytes = &uploaded,
+        .info_hash = @splat(0),
+        .peer_id = @splat(0),
+        .address = .{ .ip4 = .loopback(6881) },
+        .key = 0,
+    };
+    try std.testing.expectError(error.ConcurrencyUnavailable, task.start());
+    try std.testing.expectEqual(monitor_module.Phase.stopped, monitor.snapshot().phase);
+    try std.testing.expectEqualStrings("ConcurrencyUnavailable", monitor.snapshot().error_name);
+    gate.release.set(io);
+    try group.await(io);
+    try runtime.quiesce();
+    try std.testing.expectEqual(@as(u32, 0), runtime.pool.snapshot().used);
+    try std.testing.expectEqual(@as(usize, 0), runtime.pool.snapshot().denied);
+}
+
+test "tracker announcer: HTTP seed options preserve address identity counters and events" {
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var uploaded: std.atomic.Value(u64) = .init(9007199254740993);
+    const task: Task = .{
+        .io = std.testing.io,
+        .workspace = &workspace,
+        .tls_root_der = "root DER",
+        .monitor = &monitor,
+        .uploaded_bytes = &uploaded,
+        .info_hash = @splat(1),
+        .peer_id = @splat(2),
+        .address = .{ .ip4 = .loopback(6881) },
+        .key = 3,
+    };
+    const source = "https://127.0.0.1:8080/announce?passkey=secret";
+    const parsed = try http_url.parse(source);
+    for ([_]udp.Event{ .started, .none, .stopped }) |event| {
+        const options = task.http_options(.{ .ip4 = .loopback(8080) }, parsed, event, 9000);
+        try std.testing.expectEqual(@as(u64, 9007199254740993), options.uploaded_bytes);
+        try std.testing.expectEqual(@as(u64, 0), options.downloaded_bytes);
+        try std.testing.expectEqual(@as(u64, 0), options.left_bytes);
+        try std.testing.expectEqual(@as(u16, 6881), options.port);
+        try std.testing.expectEqual(@as(u16, 8080), options.address.getPort());
+        try std.testing.expectEqual(@as(u32, 3), options.key);
+        try std.testing.expectEqual(event, options.event);
+        try std.testing.expect(options.url.secure);
+        try std.testing.expectEqual(
+            @intFromPtr(task.tls_root_der.ptr),
+            @intFromPtr(options.tls_root_der.ptr),
+        );
+        try std.testing.expectEqual(@as(i32, 0), options.num_want);
+        try std.testing.expectEqual(@as(i64, 9000), options.deadline.?.raw.toMilliseconds());
+        try std.testing.expectEqualSlices(u8, &task.info_hash, &options.info_hash);
+        try std.testing.expectEqualSlices(u8, &task.peer_id, &options.peer_id);
+        try std.testing.expectEqualStrings("/announce?passkey=secret", options.url.target);
+        try std.testing.expectEqual(
+            @intFromPtr(parsed.target.ptr),
+            @intFromPtr(options.url.target.ptr),
+        );
+    }
+}
+
+test "tracker announcer: HTTP family matching and explicit unsupported TLS" {
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var uploaded: std.atomic.Value(u64) = .init(0);
+    const task: Task = .{
+        .io = std.testing.io,
+        .workspace = &workspace,
+        .monitor = &monitor,
+        .uploaded_bytes = &uploaded,
+        .info_hash = @splat(1),
+        .peer_id = @splat(2),
+        .address = .{ .ip4 = .loopback(6881) },
+        .key = 3,
+    };
+    const ipv4: Io.net.IpAddress = .{ .ip4 = .loopback(80) };
+    const ipv6: Io.net.IpAddress = .{ .ip6 = .loopback(80) };
+    const matched = try task.matching_address(&.{ ipv6, ipv4 });
+    try std.testing.expect(ipv4.eql(&matched));
+    try std.testing.expectError(error.AddressFamilyUnsupported, task.matching_address(&.{ipv6}));
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectError(
+        error.UnsupportedTrackerScheme,
+        task.announce(&resolver, "https://127.0.0.1:80/announce"),
+    );
+    for (workspace.records) |value| try std.testing.expectEqual(@as(usize, 0), value.url.len);
+}
+
+test "tracker announcer: automatic seeding keeps real received bytes in UDP and HTTP lifecycle" {
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var uploaded: std.atomic.Value(u64) = .init(7);
+    var downloaded: std.atomic.Value(u64) = .init(9007199254740993);
+    const task: Task = .{
+        .io = std.testing.io,
+        .workspace = &workspace,
+        .monitor = &monitor,
+        .uploaded_bytes = &uploaded,
+        .downloaded_bytes = &downloaded,
+        .info_hash = @splat(1),
+        .peer_id = @splat(2),
+        .address = .{ .ip4 = .loopback(6881) },
+        .key = 3,
+    };
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(8080) };
+    const parsed_udp = try tracker_url.parse_udp("udp://127.0.0.1:8080/a");
+    const parsed_http = try http_url.parse("http://127.0.0.1:8080/a");
+    for ([_]udp.Event{ .started, .none, .stopped }) |event| {
+        const a = task.options(address, parsed_udp, event, 9000);
+        const b = task.http_options(address, parsed_http, event, 9000);
+        try std.testing.expectEqual(@as(u64, 9007199254740993), a.downloaded_bytes);
+        try std.testing.expectEqual(a.downloaded_bytes, b.downloaded_bytes);
+        try std.testing.expectEqual(@as(u64, 7), b.uploaded_bytes);
+        try std.testing.expectEqual(@as(u64, 0), b.left_bytes);
+        try std.testing.expectEqual(@as(u32, 3), b.key);
+    }
+    downloaded.store(25, .release);
+    try std.testing.expectEqual(
+        @as(u64, 25),
+        task.options(address, parsed_udp, .stopped, 9000).downloaded_bytes,
+    );
+    var partial = task;
+    partial.left_bytes = 9007199254740995;
+    for ([_]udp.Event{ .started, .none, .stopped }) |event| {
+        const a = partial.options(address, parsed_udp, event, 9000);
+        const b = partial.http_options(address, parsed_http, event, 9000);
+        try std.testing.expectEqual(partial.left_bytes, a.left_bytes);
+        try std.testing.expectEqual(a.left_bytes, b.left_bytes);
+        try std.testing.expectEqual(@as(u64, 25), b.downloaded_bytes);
+        try std.testing.expectEqual(event, a.event);
+        try std.testing.expectEqual(event, b.event);
+    }
+}
+
+test "tracker announcer: BEP 31 hints skip deferred and retired trackers in later rounds" {
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var uploaded: std.atomic.Value(u64) = .init(0);
+    const task: Task = .{
+        .io = std.testing.io,
+        .workspace = &workspace,
+        .monitor = &monitor,
+        .uploaded_bytes = &uploaded,
+        .info_hash = @splat(1),
+        .peer_id = @splat(2),
+        .address = .{ .ip4 = .loopback(6881) },
+        .key = 3,
+    };
+    try std.testing.expect(!task.deferred("http://a/announce"));
+    const first = try task.record("http://a/announce");
+    const second = try task.record("http://b/announce");
+    task.defer_record(first, .unspecified);
+    try std.testing.expect(task.deferred("http://a/announce"));
+    try std.testing.expect(first.retry_after_ms <= now_ms(std.testing.io) + 15000);
+    try std.testing.expectEqual(@as(u8, 1), first.failed_rounds);
+    task.defer_record(first, .{ .minutes = 3 });
+    try std.testing.expect(task.deferred("http://a/announce"));
+    try std.testing.expect(first.retry_after_ms >= now_ms(std.testing.io) + 2 * 60000);
+    task.defer_record(second, .never);
+    try std.testing.expect(second.retired);
+    try std.testing.expect(task.deferred("http://b/announce"));
+    first.retry_after_ms = 0;
+    try std.testing.expect(!task.deferred("http://a/announce"));
+}
+
+fn test_task(workspace: *Workspace, monitor: *monitor_module.Monitor) Task {
+    const uploaded = struct {
+        var value: std.atomic.Value(u64) = .init(0);
+    };
+    return .{
+        .io = std.testing.io,
+        .workspace = workspace,
+        .monitor = monitor,
+        .uploaded_bytes = &uploaded.value,
+        .info_hash = @splat(1),
+        .peer_id = @splat(2),
+        .address = .{ .ip4 = .loopback(6881) },
+        .timeout_ms = 500,
+        .key = 3,
+    };
+}
+
+test "tracker announcer: UDP failures back off per tracker and the round wakes at the minimum" {
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    const task = test_task(&workspace, &monitor);
+    workspace.catalog.len = 3;
+    workspace.catalog.entries[0] = .{ .tier = 0, .url = "udp://a.example:1" };
+    workspace.catalog.entries[1] = .{ .tier = 0, .url = "http://b.example/announce" };
+    workspace.catalog.entries[2] = .{ .tier = 1, .url = "udp://c.example:1" };
+    const now = now_ms(std.testing.io);
+    const a = try task.record("udp://a.example:1");
+    const b = try task.record("http://b.example/announce");
+    const c = try task.record("udp://c.example:1");
+    task.defer_record(a, .unspecified);
+    task.defer_record(a, .unspecified);
+    try std.testing.expect(a.retry_after_ms >= now + 30000);
+    task.defer_record(b, .{ .minutes = 2 });
+    task.defer_record(c, .never);
+    try std.testing.expectEqual(a.retry_after_ms, task.retry_wake_ms());
+    a.retry_after_ms = 0;
+    try std.testing.expect(task.retry_wake_ms() >= now + schedule_module.manual_delay_ms_min);
+    a.retired = true;
+    b.retired = true;
+    try std.testing.expectEqual(@as(i64, std.math.maxInt(i64)), task.retry_wake_ms());
+    workspace.catalog.entries[2].url = "udp://d.example:1";
+    try std.testing.expect(task.retry_wake_ms() < now + 60000);
+    workspace.resolver.http.retry_hint = .{ .minutes = 9 };
+    try std.testing.expect(task.retry_hint("udp://a.example:1") == .unspecified);
+    try std.testing.expect(task.retry_hint("http://b.example/announce") == .minutes);
+}
+
+test "tracker announcer: BEP 34 cached policy denies orders and substitutes tracker ports" {
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var resolver: dns_policy.Resolver = .{ .server = .{ .ip4 = .loopback(9) } };
+    var task = test_task(&workspace, &monitor);
+    task.dns_policy = &resolver;
+    const now = now_ms(std.testing.io);
+    const dns = @import("../net/dns.zig");
+    const listed = [_]dns_preferences.Preference{
+        .{ .protocol = .udp, .port = 6969 },
+        .{ .protocol = .tcp, .port = 80 },
+    };
+    try resolver.cache.store(try dns.Name.init("tracker.test"), .{
+        .ordered = &listed,
+    }, 600, now);
+    try resolver.cache.store(try dns.Name.init("denied.test"), .deny_all, 600, now);
+    workspace.catalog.len = 4;
+    workspace.catalog.entries[0] = .{ .tier = 0, .url = "http://tracker.test/announce" };
+    workspace.catalog.entries[1] = .{ .tier = 0, .url = "udp://127.0.0.1:7" };
+    workspace.catalog.entries[2] = .{ .tier = 0, .url = "udp://tracker.test:6969" };
+    workspace.catalog.entries[3] = .{ .tier = 1, .url = "udp://denied.test:1" };
+    try task.order_by_policy();
+    try std.testing.expectEqualStrings("udp://tracker.test:6969", workspace.catalog.entries[0].url);
+    try std.testing.expectEqualStrings("udp://127.0.0.1:7", workspace.catalog.entries[1].url);
+    try std.testing.expectEqualStrings(
+        "http://tracker.test/announce",
+        workspace.catalog.entries[2].url,
+    );
+    const moved = try task.policy_port(try policy_target("udp://tracker.test:1337"));
+    try std.testing.expectEqual(@as(u16, 6969), moved);
+    try std.testing.expectError(
+        error.TrackerDenied,
+        task.policy_port(try policy_target("udp://denied.test:1")),
+    );
+    try std.testing.expectError(
+        error.TrackerPolicyExcluded,
+        task.policy_port(try policy_target("http://tracker.test:8080/announce")),
+    );
+    const literal = try task.policy_port(try policy_target("http://[::1]:81/announce"));
+    try std.testing.expectEqual(@as(u16, 81), literal);
+    var resolver_source: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectError(
+        error.TrackerDenied,
+        task.announce(&resolver_source, "udp://denied.test:1"),
+    );
+}
+
+test "tracker announcer: BEP 24 votes reach the shared external address ballot" {
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var shared: external_address.ExternalAddress = .{};
+    var task = test_task(&workspace, &monitor);
+    try task.vote_external("a.example", .{ .ipv4 = .{ 192, 0, 2, 9 } });
+    try std.testing.expect((try shared.leader(std.testing.io, .ipv4)) == null);
+    task.external_address = &shared;
+    try task.vote_external("a.example", .{ .ipv4 = .{ 192, 0, 2, 9 } });
+    try task.vote_external("b.example", .{ .ipv4 = @splat(0) });
+    const leader = (try shared.leader(std.testing.io, .ipv4)).?;
+    try std.testing.expectEqual(@as(u32, 1), leader.voters);
+    try std.testing.expectEqualSlices(u8, &.{ 192, 0, 2, 9 }, &leader.address.ipv4);
+}
+
+const FakeUdpTracker = struct {
+    socket: Io.net.Socket,
+    announces: std.atomic.Value(u32) = .init(0),
+    scrapes: std.atomic.Value(u32) = .init(0),
+
+    fn init(io: Io) !FakeUdpTracker {
+        const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+        return .{ .socket = try local.bind(io, .{ .mode = .dgram, .protocol = .udp }) };
+    }
+
+    fn url(self: *const FakeUdpTracker, output: []u8) ![]const u8 {
+        return std.fmt.bufPrint(output, "udp://127.0.0.1:{d}", .{self.socket.address.getPort()});
+    }
+
+    fn serve(self: *FakeUdpTracker, io: Io, requests: u32) !void {
+        const timeout: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(3) } };
+        var bytes: [512]u8 = undefined;
+        for (0..requests) |_| {
+            const message = try self.socket.receiveTimeout(io, &bytes, timeout);
+            if (message.data.len < 16) return error.TestUnexpectedResult;
+            const action = std.mem.readInt(u32, message.data[8..12], .big);
+            var reply: [20]u8 = undefined;
+            std.mem.writeInt(u32, reply[0..4], action, .big);
+            @memcpy(reply[4..8], message.data[12..16]);
+            const words: [3]u32 = switch (action) {
+                0 => .{ 0, 0x1234, 0 },
+                1 => .{ 1800, 2, 3 },
+                2 => .{ 5, 6, 7 },
+                else => return error.TestUnexpectedResult,
+            };
+            for (words, 0..) |word, index| {
+                std.mem.writeInt(u32, reply[8 + index * 4 ..][0..4], word, .big);
+            }
+            if (action == 1) _ = self.announces.fetchAdd(1, .acq_rel);
+            if (action == 2) _ = self.scrapes.fetchAdd(1, .acq_rel);
+            const length: usize = if (action == 0) 16 else 20;
+            try self.socket.sendTimeout(io, &message.from, reply[0..length], timeout);
+        }
+    }
+};
+
+fn release_sessions(workspace: *Workspace) void {
+    for (&workspace.records) |*value| {
+        if (value.session) |*session| session.deinit(std.testing.io);
+        value.session = null;
+    }
+}
+
+fn fanout_round(fanout: tiers.Fanout) ![2]u32 {
+    const io = std.testing.io;
+    var trackers = [_]FakeUdpTracker{ try .init(io), try .init(io) };
+    defer for (&trackers) |*tracker| tracker.socket.close(io);
+    var urls: [2][64]u8 = undefined;
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    defer release_sessions(&workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    task.fanout = fanout;
+    workspace.catalog.len = 2;
+    for (&trackers, 0..) |*tracker, index| {
+        workspace.catalog.entries[index] = .{ .tier = @intCast(index), .url = try tracker.url(
+            &urls[index],
+        ) };
+    }
+    var first = try io.concurrent(FakeUdpTracker.serve, .{ &trackers[0], io, 2 });
+    defer first.cancel(io) catch {};
+    var second = try io.concurrent(FakeUdpTracker.serve, .{ &trackers[1], io, 2 });
+    defer second.cancel(io) catch {};
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    return .{ trackers[0].announces.load(.acquire), trackers[1].announces.load(.acquire) };
+}
+
+test "tracker announcer: BEP 12 tier walk stops at first success unless all tiers is set" {
+    try std.testing.expectEqual([2]u32{ 1, 0 }, try fanout_round(.{}));
+    try std.testing.expectEqual(
+        [2]u32{ 1, 1 },
+        try fanout_round(.{ .announce_to_all_tiers = true }),
+    );
+}
+
+test "tracker announcer: periodic UDP scrape publishes swarm counts and reschedules" {
+    const io = std.testing.io;
+    var tracker: FakeUdpTracker = try .init(io);
+    defer tracker.socket.close(io);
+    var url_bytes: [64]u8 = undefined;
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    defer release_sessions(&workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    task.scrape_interval_ms = scrape_interval_ms_min;
+    workspace.catalog.len = 1;
+    workspace.catalog.entries[0] = .{ .tier = 0, .url = try tracker.url(&url_bytes) };
+    var server = try io.concurrent(FakeUdpTracker.serve, .{ &tracker, io, 3 });
+    defer server.cancel(io) catch {};
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expect(task.scrape_wake_ms() == std.math.maxInt(i64));
+    _ = try task.round(&resolver);
+    try std.testing.expect(task.scrape_wake_ms() >= now_ms(io) + scrape_interval_ms_min - 1000);
+    workspace.records[0].scrape_next_ms = 0;
+    try std.testing.expectEqual(@as(i64, 0), task.scrape_wake_ms());
+    try task.scrape_due();
+    try server.await(io);
+    const swarm = monitor.snapshot().swarm.?;
+    try std.testing.expectEqual(@as(u32, 5), swarm.complete);
+    try std.testing.expectEqual(@as(u32, 7), swarm.incomplete);
+    try std.testing.expectEqual(@as(u32, 6), swarm.downloaded);
+    try std.testing.expectEqual(@as(u32, 1), tracker.scrapes.load(.acquire));
+    try std.testing.expect(task.scrape_wake_ms() >= now_ms(io) + scrape_interval_ms_min - 1000);
+    try task.scrape_due();
+    try std.testing.expectEqual(@as(u32, 1), monitor.snapshot().scrapes);
+    task.scrape_interval_ms = 1;
+    try std.testing.expectError(error.InvalidScrapeInterval, task.start());
+}
+
+test "tracker announcer: seed announces echo tracker id and post warning alerts" {
+    const io = std.testing.io;
+    const Script = @import("download_lifecycle_test.zig").ScriptHttpTracker;
+    var remote = try Script.init(io, &.{
+        "d8:intervali60e5:peers0:10:tracker id2:t915:warning message2:hie",
+        "d14:failure reason4:gonee",
+        "d8:intervali60e5:peers0:e",
+    });
+    defer remote.server.deinit(io);
+    var future = try io.concurrent(Script.serve, .{ &remote, io });
+    defer _ = future.cancel(io) catch {};
+    const queue = try std.testing.allocator.create(alerts.Queue);
+    defer std.testing.allocator.destroy(queue);
+    queue.reset();
+    try queue.configure(io, 16, alerts.mask_all);
+    const sink: alerts.Sink = .{ .queue = queue };
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    in_place.assign_defaults(Workspace, workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(workspace, &monitor);
+    task.alert_sink = &sink;
+    var url_bytes: [128]u8 = undefined;
+    try workspace.catalog.append(try remote.url(&url_bytes), 0);
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectEqual(@as(?u32, 60), try task.round(&resolver));
+    try std.testing.expectEqual(@as(?u32, null), try task.round(&resolver));
+    workspace.records[0].retry_after_ms = 0;
+    try std.testing.expectEqual(@as(?u32, 60), try task.round(&resolver));
+    try future.await(io);
+    try std.testing.expect(std.mem.indexOf(u8, remote.request(1), "&trackerid=t9") != null);
+    try std.testing.expect(std.mem.indexOf(u8, remote.request(2), "&trackerid=t9") != null);
+    try std.testing.expectEqualStrings("t9", workspace.records[0].status.tracker_id_bytes());
+    var output: [8]alerts.Alert = undefined;
+    const posted = queue.pop(io, &output).alerts;
+    var kinds: [8]alerts.Kind = undefined;
+    for (posted, 0..) |alert, index| kinds[index] = alert.kind;
+    try std.testing.expectEqualSlices(alerts.Kind, &.{
+        .tracker_announce, .tracker_reply,    .trackerid,
+        .tracker_warning,  .tracker_announce, .tracker_error,
+        .tracker_announce, .tracker_reply,
+    }, kinds[0..posted.len]);
+    try std.testing.expectEqual(@as(u8, 2), posted[0].payload.tracker.event);
+    try std.testing.expectEqual(@as(u8, 0), posted[6].payload.tracker.event);
+}
+
+test "tracker announcer: IP filtered seed tracker is skipped until the filter allows it" {
+    const io = std.testing.io;
+    const Script = @import("download_lifecycle_test.zig").ScriptHttpTracker;
+    const controller_module = @import("../net/ip_filter_controller.zig");
+    const ip_filter = @import("../net/ip_filter.zig");
+    var remote = try Script.init(io, &.{"d8:intervali60e5:peers0:e"});
+    defer remote.server.deinit(io);
+    const filter = try std.testing.allocator.create(controller_module.Controller);
+    defer std.testing.allocator.destroy(filter);
+    in_place.assign_defaults(controller_module.Controller, filter);
+    const blocked = remote.server.socket.address;
+    _ = try filter.configure(io, &.{try ip_filter.Range.addresses(blocked, blocked)});
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    in_place.assign_defaults(Workspace, workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(workspace, &monitor);
+    task.ip_filter = filter;
+    var url_bytes: [128]u8 = undefined;
+    try workspace.catalog.append(try remote.url(&url_bytes), 0);
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectEqual(@as(?u32, null), try task.round(&resolver));
+    try std.testing.expectEqual(@as(usize, 0), remote.served);
+    try std.testing.expectEqual(@as(u32, 1), monitor.snapshot().failures);
+    _ = try filter.configure(io, &.{});
+    workspace.records[0].retry_after_ms = 0;
+    var future = try io.concurrent(Script.serve, .{ &remote, io });
+    defer _ = future.cancel(io) catch {};
+    try std.testing.expectEqual(@as(?u32, 60), try task.round(&resolver));
+    try std.testing.expectEqual(@as(usize, 1), remote.served);
+}

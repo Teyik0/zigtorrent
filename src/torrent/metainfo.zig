@@ -1,9 +1,13 @@
 const std = @import("std");
-const bencode = @import("bencode.zig");
+const bencode = @import("../bencode.zig");
+const file_attributes = @import("file_attributes.zig");
+pub const Attributes = file_attributes.Attributes;
+pub const LocalDataHints = file_attributes.LocalDataHints;
+pub const StringIterator = file_attributes.StringIterator;
 
 pub const hash_bytes_len: u32 = 20;
 
-pub const ParseError = bencode.ParseError || error{
+pub const ParseError = bencode.ParseError || file_attributes.Error || error{
     MissingField,
     InvalidFieldType,
     InvalidLength,
@@ -13,12 +17,16 @@ pub const ParseError = bencode.ParseError || error{
     InvalidPath,
     InvalidFileMode,
     UnsupportedFormat,
+    UnsupportedMerkleTorrent,
 };
 
 pub const File = struct {
     length_bytes: u64,
     path_components_start: u32,
     path_components_count: u32,
+    attributes: Attributes = .{},
+    sha1: bencode.Span = .{},
+    symlink_path: bencode.Span = .{},
 };
 
 pub const Buffers = struct {
@@ -32,14 +40,36 @@ pub const Torrent = struct {
     files: []const File,
     path_components: []const bencode.Span,
     announce: bencode.Span,
+    info: bencode.Span,
     name: bencode.Span,
     pieces: bencode.Span,
     length_bytes: u64,
     piece_length_bytes: u64,
     info_hash: [hash_bytes_len]u8,
+    multi_file: bool = false,
+    private_torrent: bool = false,
+    hints: LocalDataHints = .{},
+
+    pub fn info_bytes(self: Torrent) error{InvalidMetadataSpan}![]const u8 {
+        if (self.info.start > self.info.end or self.info.end > self.source.len) {
+            return error.InvalidMetadataSpan;
+        }
+        return self.source[self.info.start..self.info.end];
+    }
 
     pub fn piece_count(self: Torrent) u32 {
         return (self.pieces.end - self.pieces.start) / hash_bytes_len;
+    }
+
+    pub fn symlink_target(self: Torrent, file: File) file_attributes.Error!StringIterator {
+        return StringIterator.init(self.source, file.symlink_path);
+    }
+
+    pub fn file_sha1(self: Torrent, file: File) ?*const [hash_bytes_len]u8 {
+        const span = file.sha1;
+        if (span.end < span.start or span.end - span.start != hash_bytes_len) return null;
+        if (span.end > self.source.len) return null;
+        return self.source[span.start..][0..hash_bytes_len];
     }
 };
 
@@ -51,14 +81,45 @@ pub fn parse(
     const root = tree.root() orelse return error.InvalidFieldType;
     if (root.data != .dict) return error.InvalidFieldType;
 
-    const announce = try string_field(tree, tree.root_index, "announce");
-    try validate_text(tree, announce);
-    const info_index = tree.get(tree.root_index, "info") orelse
-        return error.MissingField;
+    var announce: bencode.Span = .{};
+    if (tree.get(tree.root_index, "announce-list") == null and
+        tree.get(tree.root_index, "announce") != null)
+    {
+        announce = try string_field(tree, tree.root_index, "announce");
+        try validate_text(tree, announce);
+    }
+    const info_index = tree.get(tree.root_index, "info") orelse return error.MissingField;
+    return parse_info_tree(tree, .{
+        .root_index = tree.root_index,
+        .info_index = info_index,
+        .announce = announce,
+    }, buffers);
+}
+
+pub fn parse_info(source: []const u8, buffers: Buffers) ParseError!Torrent {
+    const tree = try bencode.parse_with_buffer(source, buffers.nodes, .{});
+    return parse_info_tree(tree, .{ .info_index = tree.root_index }, buffers);
+}
+
+const InfoLocation = struct {
+    root_index: bencode.NodeIndex = .null,
+    info_index: bencode.NodeIndex,
+    announce: bencode.Span = .{},
+};
+
+fn parse_info_tree(
+    tree: bencode.Tree,
+    location: InfoLocation,
+    buffers: Buffers,
+) ParseError!Torrent {
+    const info_index = location.info_index;
     const info = tree.get_node(info_index) orelse return error.InvalidFieldType;
     if (info.data != .dict) return error.InvalidFieldType;
     if (tree.get(info_index, "meta version") != null) {
         return error.UnsupportedFormat;
+    }
+    if (tree.get(info_index, "pieces") == null and tree.get(info_index, "root hash") != null) {
+        return error.UnsupportedMerkleTorrent;
     }
 
     const layout = try read_file_layout(tree, info_index, buffers);
@@ -85,16 +146,27 @@ pub fn parse(
     std.crypto.hash.Sha1.hash(info_bytes, &info_hash, .{});
 
     return .{
-        .source = source,
+        .source = tree.source,
         .files = buffers.files[0..layout.files_count],
         .path_components = buffers.path_components[0..layout.path_components_count],
-        .announce = announce,
+        .announce = location.announce,
+        .info = info.raw,
         .name = name,
         .pieces = pieces,
         .length_bytes = length_bytes,
         .piece_length_bytes = piece_length_bytes,
         .info_hash = info_hash,
+        .multi_file = layout.multi_file,
+        .private_torrent = try private_field(tree, info_index),
+        .hints = try file_attributes.read_hints(tree, location.root_index, info_index),
     };
+}
+
+fn private_field(tree: bencode.Tree, info_index: bencode.NodeIndex) ParseError!bool {
+    if (tree.get(info_index, "private") == null) return false;
+    const value = try integer_field(tree, info_index, "private");
+    if (value != 0 and value != 1) return error.InvalidFieldType;
+    return value == 1;
 }
 
 fn required_node(
@@ -138,6 +210,7 @@ fn validate_text(tree: bencode.Tree, span: bencode.Span) ParseError!void {
 }
 
 const FilesSummary = struct {
+    multi_file: bool = false,
     files_count: u32,
     path_components_count: u32,
     length_bytes: u64,
@@ -154,6 +227,9 @@ fn read_file_layout(
 
     if (has_files) return read_files(tree, info_index, buffers);
 
+    const extras = try file_attributes.read_extras(tree, info_index);
+    if (extras.attributes.symlink) return error.InvalidSymlink;
+    if (extras.attributes.padding) return error.InvalidAttributes;
     const length = try integer_field(tree, info_index, "length");
     if (length < 0) return error.InvalidLength;
 
@@ -167,6 +243,8 @@ fn read_file_layout(
         .length_bytes = length_bytes,
         .path_components_start = 0,
         .path_components_count = 1,
+        .attributes = extras.attributes,
+        .sha1 = extras.sha1,
     };
     buffers.path_components[0] = name;
 
@@ -196,9 +274,8 @@ fn read_files(
             return error.InvalidFieldType;
         if (file.data != .dict) return error.InvalidFieldType;
 
-        const length = try integer_field(tree, current, "length");
-        if (length < 0) return error.InvalidLength;
-        const file_length_bytes: u64 = @intCast(length);
+        const extras = try file_attributes.read_extras(tree, current);
+        const file_length_bytes = try entry_length(tree, current, extras);
 
         const total = @addWithOverflow(length_bytes, file_length_bytes);
         if (total[1] != 0) return error.Overflow;
@@ -215,6 +292,9 @@ fn read_files(
             .length_bytes = file_length_bytes,
             .path_components_start = path_components_count,
             .path_components_count = path_count,
+            .attributes = extras.attributes,
+            .sha1 = extras.sha1,
+            .symlink_path = extras.symlink_path,
         };
 
         length_bytes = total[0];
@@ -224,9 +304,22 @@ fn read_files(
 
     return .{
         .files_count = files.child_count,
+        .multi_file = true,
         .path_components_count = path_components_count,
         .length_bytes = length_bytes,
     };
+}
+
+fn entry_length(
+    tree: bencode.Tree,
+    file_index: bencode.NodeIndex,
+    extras: file_attributes.Extras,
+) ParseError!u64 {
+    if (extras.attributes.symlink and tree.get(file_index, "length") == null) return 0;
+    const length = try integer_field(tree, file_index, "length");
+    if (length < 0) return error.InvalidLength;
+    if (extras.attributes.symlink and length != 0) return error.InvalidSymlink;
+    return @intCast(length);
 }
 
 fn read_path(
@@ -504,6 +597,7 @@ test "torrent: files preserve order and share the flat path buffer" {
         .path_components = &components,
     });
     try std.testing.expectEqualDeep(FilesSummary{
+        .multi_file = true,
         .files_count = 2,
         .path_components_count = 3,
         .length_bytes = 100,
@@ -998,4 +1092,153 @@ fn check_fuzz_buffer_capacities(expected: Torrent) !void {
             parse(expected.source, limited),
         );
     }
+}
+
+test "torrent: trackerless and raw info admission share validation without wrapping copies" {
+    const info = "d6:lengthi0e4:name1:x12:piece lengthi4e6:pieces0:e";
+    var nodes: [32]bencode.Node = undefined;
+    var files: [1]File = undefined;
+    var paths: [1]bencode.Span = undefined;
+    const buffers = Buffers{ .nodes = &nodes, .files = &files, .path_components = &paths };
+    const raw = try parse_info(info, buffers);
+    try std.testing.expectEqualStrings(info, try raw.info_bytes());
+    var invalid_span = raw;
+    invalid_span.info.end = std.math.maxInt(u32);
+    try std.testing.expectError(error.InvalidMetadataSpan, invalid_span.info_bytes());
+    try std.testing.expectEqual(@intFromPtr(info.ptr), @intFromPtr(raw.source.ptr));
+    const wrapped = try parse("d4:info" ++ info ++ "e", buffers);
+    try std.testing.expectEqualSlices(u8, &raw.info_hash, &wrapped.info_hash);
+    try std.testing.expectEqual(@as(u32, 0), raw.announce.end);
+    try std.testing.expectEqual(@as(u32, 0), wrapped.announce.end);
+    try std.testing.expectError(
+        error.UnsupportedFormat,
+        parse_info("d12:meta versioni2ee", buffers),
+    );
+    try std.testing.expectError(error.InvalidFieldType, parse_info("le", buffers));
+    try std.testing.expectError(error.InvalidFileMode, parse_info("de", buffers));
+}
+
+test "torrent: announce-list ignores the legacy announce value" {
+    const source = "d8:announcei3e13:announce-listll17:udp://127.0.0.1:9ee" ++
+        "4:infod6:lengthi0e4:name1:x12:piece lengthi4e6:pieces0:ee";
+    var nodes: [32]bencode.Node = undefined;
+    var files: [1]File = undefined;
+    var paths: [1]bencode.Span = undefined;
+    const torrent = try parse(source, .{
+        .nodes = &nodes,
+        .files = &files,
+        .path_components = &paths,
+    });
+    try std.testing.expectEqual(@as(u32, 0), torrent.announce.end);
+}
+
+test "torrent: private flag is optional binary and retained inside the info hash" {
+    var nodes: [32]bencode.Node = undefined;
+    var files: [1]File = undefined;
+    var paths: [1]bencode.Span = undefined;
+    const buffers = Buffers{ .nodes = &nodes, .files = &files, .path_components = &paths };
+    const prefix = "d6:lengthi0e4:name1:x12:piece lengthi1e6:pieces0:";
+    const public = try parse_info(prefix ++ "e", buffers);
+    try std.testing.expect(!public.private_torrent);
+    const disabled = try parse_info(prefix ++ "7:privatei0ee", buffers);
+    try std.testing.expect(!disabled.private_torrent);
+    const private = try parse_info(prefix ++ "7:privatei1ee", buffers);
+    try std.testing.expect(private.private_torrent);
+    try std.testing.expect(!std.mem.eql(u8, &public.info_hash, &private.info_hash));
+    inline for (.{ "i2e", "i-1e", "1:x", "le" }) |value| {
+        try std.testing.expectError(
+            error.InvalidFieldType,
+            parse_info(prefix ++ "7:private" ++ value ++ "e", buffers),
+        );
+    }
+}
+
+test "torrent: BEP 47 attributes sha1 symlinks and padding are exposed per file" {
+    const source = "d4:infod5:filesl" ++
+        "d4:attr1:x6:lengthi3e4:pathl3:bin1:aee" ++
+        "d4:attr1:p6:lengthi1e4:pathl4:.pad1:1ee" ++
+        "d4:attr2:lh4:pathl4:linke12:symlink pathl3:bin1:aee" ++
+        "d6:lengthi4e4:pathl1:be4:sha120:0123456789abcdefghije" ++
+        "e4:name4:root12:piece lengthi4e6:pieces40:" ++
+        "0123456789012345678901234567890123456789ee";
+    var nodes: [64]bencode.Node = undefined;
+    var files: [4]File = undefined;
+    var paths: [8]bencode.Span = undefined;
+    const torrent = try parse(source, .{
+        .nodes = &nodes,
+        .files = &files,
+        .path_components = &paths,
+    });
+    try std.testing.expectEqual(@as(u64, 8), torrent.length_bytes);
+    try std.testing.expect(torrent.files[0].attributes.executable);
+    try std.testing.expect(torrent.files[1].attributes.padding);
+    const link = torrent.files[2];
+    try std.testing.expect(link.attributes.symlink and link.attributes.hidden);
+    try std.testing.expectEqual(@as(u64, 0), link.length_bytes);
+    var target = try torrent.symlink_target(link);
+    try std.testing.expectEqualStrings("bin", (try target.next()).?);
+    try std.testing.expectEqualStrings("a", (try target.next()).?);
+    try std.testing.expect((try target.next()) == null);
+    try std.testing.expect(torrent.file_sha1(torrent.files[0]) == null);
+    const digest = torrent.file_sha1(torrent.files[3]) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("0123456789abcdefghij", digest);
+}
+
+test "torrent: BEP 47 rejects nonzero symlinks single-file links and padding roots" {
+    const pieces = "12:piece lengthi4e6:pieces0:";
+    const cases = .{
+        .{
+            "d4:infod5:filesld4:attr1:l6:lengthi1e4:pathl1:a" ++
+                "e12:symlink pathl1:beee4:name1:r" ++ pieces ++ "ee",
+            error.InvalidSymlink,
+        },
+        .{
+            "d4:infod4:attr1:l6:lengthi0e4:name1:r" ++ pieces ++ "12:symlink pathl1:bee" ++ "e",
+            error.InvalidSymlink,
+        },
+        .{ "d4:infod4:attr1:p6:lengthi0e4:name1:r" ++ pieces ++ "ee", error.InvalidAttributes },
+        .{ "d4:infod6:lengthi0e4:name1:r" ++ pieces ++ "4:sha12:abee", error.InvalidFileHash },
+    };
+    var nodes: [64]bencode.Node = undefined;
+    var files: [4]File = undefined;
+    var paths: [8]bencode.Span = undefined;
+    inline for (cases) |case| {
+        try std.testing.expectError(case[1], parse(case[0], .{
+            .nodes = &nodes,
+            .files = &files,
+            .path_components = &paths,
+        }));
+    }
+    const executable = try parse(
+        "d4:infod4:attr1:x6:lengthi0e4:name1:r" ++ pieces ++ "ee",
+        .{ .nodes = &nodes, .files = &files, .path_components = &paths },
+    );
+    try std.testing.expect(executable.files[0].attributes.executable);
+}
+
+test "torrent: BEP 38 hints merge root and info lists and BEP 30 merkle is explicit" {
+    const info = "d6:lengthi0e4:name1:x12:piece lengthi4e6:pieces0:" ++
+        "7:similarl20:aaaaaaaaaaaaaaaaaaaaee";
+    const source = "d11:collectionsl4:demoe4:info" ++ info ++ "e";
+    var nodes: [32]bencode.Node = undefined;
+    var files: [1]File = undefined;
+    var paths: [1]bencode.Span = undefined;
+    const buffers = Buffers{ .nodes = &nodes, .files = &files, .path_components = &paths };
+    const torrent = try parse(source, buffers);
+    var similar = try torrent.hints.similar(torrent.source);
+    try std.testing.expectEqualStrings("aaaaaaaaaaaaaaaaaaaa", (try similar.next()).?);
+    try std.testing.expect((try similar.next()) == null);
+    var collections = try torrent.hints.collections(torrent.source);
+    try std.testing.expectEqualStrings("demo", (try collections.next()).?);
+    const raw = try parse_info(info, buffers);
+    var raw_collections = try raw.hints.collections(raw.source);
+    try std.testing.expect((try raw_collections.next()) == null);
+    try std.testing.expectError(error.InvalidLocalDataHints, parse(
+        "d4:infod6:lengthi0e4:name1:x12:piece lengthi4e6:pieces0:7:similarl1:xeee",
+        buffers,
+    ));
+    try std.testing.expectError(error.UnsupportedMerkleTorrent, parse(
+        "d4:infod6:lengthi0e4:name1:x12:piece lengthi4e9:root hash20:aaaaaaaaaaaaaaaaaaaaee",
+        buffers,
+    ));
 }

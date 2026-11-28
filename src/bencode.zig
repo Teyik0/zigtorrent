@@ -19,8 +19,11 @@ pub const Diagnostic = struct {
     offset: u32,
 };
 
+pub const dict_keys_limit: u32 = 65536;
+
 pub const ParseOptions = struct {
     diagnostic: ?*?Diagnostic = null,
+    dict_keys_max: u32 = dict_keys_max,
 };
 
 pub const Node = struct {
@@ -270,7 +273,8 @@ pub const Parser = struct {
 
     fn validate_dict_key(self: *Parser, key: Span, start: usize) ParseError!void {
         const frame = &self.stack[self.stack_len - 1];
-        if (frame.child_count >= dict_keys_max) return self.fail(error.TooManyKeys, start);
+        const keys_max = @min(self.options.dict_keys_max, dict_keys_limit);
+        if (frame.child_count >= keys_max) return self.fail(error.TooManyKeys, start);
         if (frame.prev_key) |prev_key| {
             switch (std.mem.order(
                 u8,
@@ -374,6 +378,14 @@ pub const Parser = struct {
     }
 
     pub fn parse(self: *Parser) ParseError!Tree {
+        return self.parse_mode(.complete);
+    }
+
+    pub fn parse_prefix(self: *Parser) ParseError!Tree {
+        return self.parse_mode(.prefix);
+    }
+
+    fn parse_mode(self: *Parser, mode: enum { complete, prefix }) ParseError!Tree {
         if (self.pos != 0 or self.nodes_count != 1) return self.fail(error.InvalidFormat, self.pos);
         if (self.source.len == 0) return self.fail(error.UnexpectedEof, self.pos);
         const root_index: NodeIndex = @fromBackingInt(@as(u32, 1));
@@ -403,11 +415,13 @@ pub const Parser = struct {
         }
 
         if (self.stack_len != 0) return self.fail(error.UnexpectedEof, self.pos);
-        if (self.pos != self.source.len) return self.fail(error.InvalidFormat, self.pos);
+        if (mode == .complete and self.pos != self.source.len) {
+            return self.fail(error.InvalidFormat, self.pos);
+        }
         std.debug.assert(self.nodes_count > @backingInt(root_index));
 
         return Tree{
-            .source = self.source,
+            .source = self.source[0..self.pos],
             .nodes = self.nodes[0..self.nodes_count],
             .root_index = root_index,
             .allocated_buffer = null,
@@ -422,6 +436,15 @@ pub fn parse_with_buffer(
 ) ParseError!Tree {
     var parser = try Parser.init(source, node_buffer, options);
     return parser.parse();
+}
+
+pub fn parse_prefix_with_buffer(
+    source: []const u8,
+    node_buffer: []Node,
+    options: ParseOptions,
+) ParseError!Tree {
+    var parser = try Parser.init(source, node_buffer, options);
+    return parser.parse_prefix();
 }
 
 pub fn parse_alloc(
@@ -863,5 +886,21 @@ fn check_fuzz_tree(tree: Tree) !void {
             current = child.next_sibling;
         }
         try std.testing.expect(current == .null);
+    }
+}
+
+test "bencode: explicit prefix mode leaves binary suffix unparsed" {
+    const source = "d8:msg_typei1e5:piecei0ee\x00\xffi00e";
+    var nodes: [16]Node = undefined;
+    const tree = try parse_prefix_with_buffer(source, &nodes, .{});
+    try std.testing.expectEqualStrings("d8:msg_typei1e5:piecei0ee", tree.source);
+    try std.testing.expectEqual(@intFromPtr(source.ptr), @intFromPtr(tree.source.ptr));
+    try std.testing.expectEqualStrings("\x00\xffi00e", source[tree.source.len..]);
+    try std.testing.expectError(error.InvalidFormat, parse_with_buffer(source, &nodes, .{}));
+    for (0..tree.source.len) |length| {
+        try std.testing.expectError(
+            error.UnexpectedEof,
+            parse_prefix_with_buffer(source[0..length], &nodes, .{}),
+        );
     }
 }

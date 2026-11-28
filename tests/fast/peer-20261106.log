@@ -1,0 +1,125 @@
+1/123 peer_fast_test.test_0...OK
+2/123 peer.state.test.fast extension: messages require bilateral negotiation and initial availability...OK
+3/123 peer.state.test.fast extension: allowed messages are advisory and choke retains exact obligations...OK
+4/123 peer.state.test.fast extension: cancelled requests can complete once and denied uploads need reject...OK
+5/123 peer.state.test.peer state: initial choke, interest and first bitfield rules...OK
+6/123 peer.state.test.peer state: bounded requests, cancellation and exact block association...OK
+7/123 peer.state.test.peer state: deterministic timeouts, clock boundaries and choke...OK
+8/123 peer.state.test.peer state: seeding requests respect choking and interest...OK
+9/123 peer.state.test.peer state: only requested data reaches verified assembly...OK
+10/123 peer.state.test.peer state: availability, hostile input and zero request capacity...OK
+11/123 peer.state.test.peer state: fuzz bounded transition sequences...OK
+12/123 peer.state.test.peer state: extension messages require negotiation and preserve bitfield position...OK
+13/123 peer.state.test.peer state: DontHave cancels only its piece without changing choke or interest...OK
+14/123 peer.state.test.fast extension: upload state integrates allowed choke cancel and exact completion...OK
+15/123 peer.state.test.fast extension: expiry and dont-have preserve response obligations...OK
+16/123 peer.state.test.fast extension: failed response write retains ledger and duplicate send fails...OK
+17/123 peer.state.test.fast extension: upload queue saturation fails closed without losing rejects...OK
+18/123 peer.state.test.fast extension: piece send validates before write and commits after success...OK
+19/123 peer.download_machine.test.fast extension: download pipeline requests allowed pieces through choke and retries reject...OK
+20/123 peer.download_machine.test.download machine: pipeline eight reserves refills and verifies reordered exact bytes...OK
+21/123 peer.download_machine.test.download machine: choke retains accepted blocks and ignores stale or unsolicited data...OK
+22/123 peer.download_machine.test.download machine: hash failure clears receipt and retries before exposing bytes...OK
+23/123 peer.download_machine.test.download machine: timing validation and saturation are explicit and bounded...OK
+24/123 peer.download_machine.test.download machine: segmented wire input preserves pending until a complete decoded frame...OK
+25/123 peer.download_machine.test.download machine: constructor rejects mismatched capacities and unverified completion flags...OK
+26/123 peer.download_machine.test.download machine: reinitializing an assembler reuses buffers across a short final piece...OK
+27/123 peer.download_machine.test.download machine: unnegotiated reject frames cannot alter pending requests...OK
+28/123 peer.download_machine.test.download machine: bounded control and reordered data fuzz reaches verified bytes...OK
+29/123 peer.message.test.peer messages: every message, truncation, capacity and zero copy...OK
+30/123 peer.message.test.peer messages: independent request vector and concatenated frames...OK
+31/123 peer.message.test.fast extension: wire opcodes and hostile lengths are exact...OK
+32/123 peer.message.test.peer messages: hostile lengths and unsupported message ids fail early...OK
+33/123 peer.message.test.peer messages: piece boundaries, empty torrents and bitfield padding...OK
+34/123 peer.message.test.peer messages: fuzz bounded frames...OK
+35/123 peer.message.test.peer messages: receiver handles every fragmentation and coalesced next frame...OK
+36/123 peer.message.test.peer messages: receiver fails closed on capacity and malicious prefix...OK
+37/123 peer.message.test.peer messages: malformed incoming ranges and padding are rejected...OK
+38/123 peer.message.test.peer messages: maximum block and u32 layouts stay bounded...OK
+39/123 peer.message.test.peer messages: invalid layouts return errors...OK
+40/123 peer.message.test.peer messages: bounded extension payload is borrowed and roundtrips...OK
+41/123 peer.message.test.fast extension: raw and fragmented decoders reject absent negotiation...OK
+42/123 peer.fast.test.fast extension: official allowed set vectors and shared IPv4 prefix...OK
+43/123 peer.fast.test.fast extension: generated sets reject impossible and oversized work...OK
+44/123 peer.fast.test.fast extension: remote allowed set is bounded and duplicate idempotent...OK
+45/123 peer.fast.test.fast upload ledger preserves obligations through choke cancel and send failure...OK
+46/123 peer.request_window.test.request window: eight requests bound admission and refill without duplicates...OK
+47/123 peer.request_window.test.request window: choke releases pending holes while keeping verified blocks...OK
+48/123 peer.request_window.test.request window: capacity and exact request identity do not mutate caller state...OK
+49/123 peer.request_window.test.request window: bounded fuzz preserves progress across choke and reordered responses...OK
+50/123 peer.request_window.test.request window: reservation respects caller output and remaining peer capacity...OK
+51/123 peer.request_window.test.request window: virtual deadline expires eight requests without reissuing...OK
+52/123 peer.request_window.test.request window: expired older requests stop a partly refreshed window...OK
+53/123 peer.request_window.test.request window: staged backpressure preserves cursor and refills out of order...OK
+54/123 peer.request_window.test.rate requests: denial and validation preserve pending slots and quota...OK
+55/123 peer.request_window.test.rate requests: staged cursors and memory blocks share one global burst...OK
+56/123 torrent.piece.test.piece: known SHA1, exact length and corruption...OK
+57/123 torrent.piece.test.piece: reverse blocks, duplicates, immutable verified result...OK
+58/123 torrent.piece.test.piece: hash failure resets all blocks for a clean retry...OK
+59/123 torrent.piece.test.piece: reject wrong, overlapping, short and conflicting blocks...OK
+60/123 torrent.piece.test.piece: capacities and block request boundaries...OK
+61/123 torrent.piece.test.piece: actual torrent metadata selects last piece and hash...OK
+62/123 torrent.piece.test.piece: deterministic fragmented wire exchange reassembles verified data...OK
+63/123 torrent.piece.test.piece: fuzz reordered blocks, duplicates and corrupt data...OK
+64/123 session.transfer_rates.test.transfer rates: global and torrent zero independently block without charging...OK
+65/123 session.transfer_rates.test.transfer rates: exact refill and shared quota survive repeated configuration...OK
+66/123 session.transfer_rates.test.transfer rates: local denial preserves global credit and retries the slower scope...OK
+67/123 session.transfer_rates.test.transfer rates: invalid configuration clocks scopes and overflow are transactional...OK
+68/123 session.transfer_rates.test.transfer rates: fractional refill retains sub-byte credit across denied reservations...OK
+69/123 session.transfer_rates.test.transfer rates: concurrent torrents cannot oversubscribe the shared global burst...OK
+70/123 crypto.sha1.test.SHA1: empty abc and million-byte vectors match standard digests...OK
+71/123 crypto.sha1.test.SHA1: unaligned inputs padding boundaries empty updates and peek retain exact state...OK
+72/123 crypto.sha1.test.SHA1: bounded fragmented messages retain standard digest fuzz...OK
+73/123 bencode.test.bencode: valid integers...OK
+74/123 bencode.test.bencode: integer errors...OK
+75/123 bencode.test.bencode: valid byte strings...OK
+76/123 bencode.test.bencode: string errors...OK
+77/123 bencode.test.bencode: iterative lists without recursion...OK
+78/123 bencode.test.bencode: dictionaries...OK
+79/123 bencode.test.bencode: nested dictionaries and raw slice extraction...OK
+80/123 bencode.test.bencode: dictionary validation and stack overflow protection...OK
+81/123 bencode.test.bencode: parse_alloc with leak detection...OK
+82/123 bencode.test.bencode: buffer too small...OK
+83/123 bencode.test.bencode: rejects multiple roots and duplicate empty keys...OK
+84/123 bencode.test.bencode: all truncated prefixes...OK
+85/123 bencode.test.bencode: numeric overflows...OK
+86/123 bencode.test.bencode: exact capacity and empty buffers...OK
+87/123 bencode.test.bencode: exact depth and overflow...OK
+88/123 bencode.test.bencode: startup allocations freed on error...OK
+89/123 bencode.test.bencode: dictionary keys limit...OK
+90/123 bencode.test.bencode: diagnostics locate errors in bytes...OK
+91/123 bencode.test.bencode: diagnostics of limits and startup allocation...OK
+92/123 bencode.test.bencode: spans recover source bytes without copy...OK
+93/123 bencode.test.bencode: u32 offsets limit without giant allocation...OK
+94/123 bencode.test.bencode: fuzz arbitrary bytes...OK
+95/123 bencode.test.bencode: explicit prefix mode leaves binary suffix unparsed...OK
+96/123 torrent.metainfo.test.torrent: metadata borrows source and outlives node scratch...OK
+97/123 torrent.metainfo.test.torrent: empty file and maximum supported integer...OK
+98/123 torrent.metainfo.test.torrent: rejects invalid schema...OK
+99/123 torrent.metainfo.test.torrent: propagates bencode errors and resource exhaustion...OK
+100/123 torrent.metainfo.test.torrent: file and path buffers must hold the single file...OK
+101/123 torrent.metainfo.test.torrent: path components borrow source without overwriting unused buffer...OK
+102/123 torrent.metainfo.test.torrent: path rejects invalid shape and components...OK
+103/123 torrent.metainfo.test.torrent: insufficient path capacity is rejected before writing...OK
+104/123 torrent.metainfo.test.torrent: files preserve order and share the flat path buffer...OK
+105/123 torrent.metainfo.test.torrent: files reject invalid entries and total length overflow...OK
+106/123 torrent.metainfo.test.torrent: files enforce file capacity and remaining path capacity...OK
+107/123 torrent.metainfo.test.torrent: multi-file parsing validates pieces across file boundaries...OK
+108/123 torrent.metainfo.test.torrent: multi-file parsing rejects mismatched pieces and unsafe root names...OK
+109/123 torrent.metainfo.test.torrent: fuzz mutations of valid metadata...OK
+110/123 torrent.metainfo.test.torrent: fuzz generated single-file metadata...OK
+111/123 torrent.metainfo.test.torrent: fuzz generated multi-file metadata...OK
+112/123 torrent.metainfo.test.torrent: trackerless and raw info admission share validation without wrapping copies...OK
+113/123 torrent.metainfo.test.torrent: announce-list ignores the legacy announce value...OK
+114/123 torrent.metainfo.test.torrent: private flag is optional binary and retained inside the info hash...OK
+115/123 peer.handshake.test.peer wire prefix: routing identity is available before remote peer id...OK
+116/123 peer.handshake.test.peer wire prefix: every truncation and malformed protocol retains explicit errors...OK
+117/123 peer.handshake.test.peer wire: handshake exact bytes and trailing frame...OK
+118/123 peer.handshake.test.peer wire: all truncated handshakes and output capacities...OK
+119/123 peer.handshake.test.peer wire: reject protocol and identity mismatches...OK
+120/123 peer.handshake.test.peer wire: fuzz bounded handshake inputs...OK
+121/123 peer.handshake.test.peer wire: extension flag is independent from other reserved bits...OK
+122/123 peer.handshake.test.peer wire: fast requires both peers and the precise reserved bit...OK
+123/123 peer.handshake.test.peer wire: explicit alternate handshake keeps protocol peer and primary checks strict...OK
+All 123 tests passed.
+11 fuzz tests found.

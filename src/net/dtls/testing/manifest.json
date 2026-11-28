@@ -1,0 +1,57 @@
+{
+  "fixture": "DTLS1.2 AES128GCM SHA256 EMS independent Node crypto reference",
+  "fixtures": [
+    {
+      "bytes": 48,
+      "name": "master.bin",
+      "sha256": "55566603881f503f7c2555b3da67e8adbfd49046c7722b63e3f976ba68d70224"
+    },
+    {
+      "bytes": 40,
+      "name": "key-block.bin",
+      "sha256": "514074ccfeecf9f9ec9eada32ee32636261d344ad483190e7c870fc5115dbd9a"
+    },
+    {
+      "bytes": 12,
+      "name": "client-finished.bin",
+      "sha256": "c926e6cc1b8d3d3712086064c579238b2b790902735dfe16c2aed0ef6b35dc54"
+    },
+    {
+      "bytes": 12,
+      "name": "server-finished.bin",
+      "sha256": "83200c122aa34cbe4605408f1f0526866c025e10bd87725e484f6af30fa4c74a"
+    },
+    {
+      "bytes": 32,
+      "name": "transcript.bin",
+      "sha256": "5b14cde4a5213bc3fcce794a767fd2e22e03ceb9eac08d4a407aa91a96f5240a"
+    },
+    {
+      "bytes": 59,
+      "name": "record-first.bin",
+      "sha256": "0e4c7c481fd932a301111112db1f62cd4be45fdcbe2b3b56d24138b2c0cc9f6b"
+    },
+    {
+      "bytes": 42,
+      "name": "record-later.bin",
+      "sha256": "3a2bed6767a99defec6508cfe2e8bf66eef73289dac367a46d7a90398f011041"
+    },
+    {
+      "bytes": 37,
+      "name": "record-reordered.bin",
+      "sha256": "ab7d31b066950b5f63b95250e636ac418fe275feb74ea0e0fb9d9698e6aa5530"
+    },
+    {
+      "bytes": 51,
+      "name": "record-explicit.bin",
+      "sha256": "e4148b84bd57e10949b6b7e23e69e5f3c8a345b9f7faa4decb9fb30d4d6ac949"
+    },
+    {
+      "bytes": 50,
+      "name": "record-highest.bin",
+      "sha256": "2f0e45f0ba82cd15c2a75dc64aabc33a58894e02cc445a4eb03f50dae96ff8cf"
+    }
+  ],
+  "node": "v24.4.0",
+  "openssl": "3.0.16"
+}
