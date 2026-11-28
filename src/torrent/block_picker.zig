@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const in_place = @import("../io/in_place.zig");
 
 pub const pieces_max = 65536;
@@ -176,15 +177,13 @@ pub fn Picker(comptime capacity: Capacity) type {
             block_count: u32,
         ) *Downloading {
             self.set_piece_active(piece_index, true);
-            slot.* = .{
-                .piece_index = piece_index,
-                .block_count = block_count,
-                .states = undefined,
-                .requesters = undefined,
-            };
+            std.debug.assert(block_count <= capacity.blocks_max);
+            in_place.assign_some_payload_untouched(?Downloading, slot);
             const active = &slot.*.?;
-            @memset(&active.states, .none);
-            @memset(&active.requesters, 0);
+            active.piece_index = piece_index;
+            active.block_count = block_count;
+            @memset(active.states[0..block_count], .none);
+            @memset(active.requesters[0..block_count], 0);
             return active;
         }
 
@@ -1148,4 +1147,39 @@ test "block picker: a per peer piece budget keeps requests inside held pieces" {
     });
     try std.testing.expectEqual(@as(usize, 4), other.len);
     for (other) |block| try std.testing.expectEqual(@as(u32, 1), block.piece_index);
+}
+
+fn modified_pages(bytes: []align(std.heap.page_size_min) const u8) !usize {
+    const page_bytes = std.heap.pageSize();
+    var vector: [4096]u8 = undefined;
+    const pages = bytes.len / page_bytes;
+    if (pages > vector.len) return error.TestBufferTooSmall;
+    try std.posix.mincore(@constCast(bytes.ptr), pages * page_bytes, &vector);
+    var modified: usize = 0;
+    for (vector[0..pages]) |flags| modified += @intFromBool(flags & 0x4 != 0);
+    return modified;
+}
+
+test "block picker: reset and begun pieces dirty only slot tags and used blocks" {
+    if (comptime !builtin.os.tag.isDarwin()) return error.SkipZigTest;
+    const LargePicker = Picker(.{ .downloading_max = 255, .blocks_max = 4096 });
+    const lazy_memory = @import("../io/lazy_memory.zig");
+    const allocator = std.heap.page_allocator;
+    const alignment = comptime std.mem.Alignment.fromByteUnits(std.heap.page_size_min);
+    const memory = try lazy_memory.alloc_aligned(allocator, LargePicker, alignment, 1);
+    defer lazy_memory.free(allocator, memory);
+    const picker = &memory[0];
+    const bytes: []align(std.heap.page_size_min) const u8 = @alignCast(std.mem.asBytes(picker));
+    try picker.init_in_place(.{
+        .piece_count = 400,
+        .piece_length_bytes = 1 << 20,
+        .last_piece_length_bytes = 1 << 20,
+    });
+    for (0..8) |slot| try picker.begin_piece(slot, @intCast(slot));
+    const pages_total = bytes.len / std.heap.pageSize();
+    const pages_bound = 255 + 8 * 2 + 4;
+    try std.testing.expect(pages_total > 4 * pages_bound);
+    try std.testing.expect(try modified_pages(bytes) <= pages_bound);
+    picker.reset();
+    try std.testing.expect(try modified_pages(bytes) <= pages_bound);
 }

@@ -99,7 +99,25 @@ pub fn assign_null(comptime Value: type, target: *Value) void {
     const payload_bytes = @sizeOf(@typeInfo(Value).optional.child);
     const tag_start = if (payload_bytes < bytes.len) payload_bytes else 0;
     @memset(bytes[tag_start..], 0);
-    std.debug.assert(target.* == null);
+    std.debug.assert(!present(Value, target));
+}
+
+pub fn assign_some_payload_untouched(comptime Value: type, target: *Value) void {
+    const bytes = std.mem.asBytes(target);
+    const payload_bytes = @sizeOf(@typeInfo(Value).optional.child);
+    if (comptime payload_bytes >= @sizeOf(Value))
+        @compileError(@typeName(Value) ++ " has no separate optional tag");
+    @memset(bytes[payload_bytes..], 0);
+    bytes[payload_bytes] = 1;
+    std.debug.assert(present(Value, target));
+}
+
+pub fn present(comptime Value: type, target: *const Value) bool {
+    if (target.*) |*payload| {
+        _ = payload;
+        return true;
+    }
+    return false;
 }
 
 fn assign_splat(
@@ -274,4 +292,21 @@ test "in place defaults: single named field uses its declared default" {
     large_sample.total = 0;
     assign_field(LargeOuter, &large_sample, "total");
     try std.testing.expectEqual(@as(u64, 11), large_sample.total);
+}
+
+test "in place optional: payload stays untouched while the tag becomes present" {
+    const Payload = struct { header: u32, blocks: [64]u8 };
+    const expected: ?Payload = .{ .header = 7, .blocks = @splat(3) };
+    var target: ?Payload = null;
+    const bytes = std.mem.asBytes(&target);
+    @memset(bytes[0..@sizeOf(Payload)], 0x5c);
+    assign_some_payload_untouched(?Payload, &target);
+    try std.testing.expect(target != null);
+    for (bytes[0..@sizeOf(Payload)]) |byte| try std.testing.expectEqual(@as(u8, 0x5c), byte);
+    const tag_expected = std.mem.asBytes(&expected)[@sizeOf(Payload)];
+    try std.testing.expectEqual(tag_expected, bytes[@sizeOf(Payload)]);
+    target.?.header = 7;
+    try std.testing.expectEqual(@as(u32, 7), target.?.header);
+    assign_null(?Payload, &target);
+    try std.testing.expect(target == null);
 }
