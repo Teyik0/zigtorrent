@@ -13,7 +13,6 @@ const Io = std.Io;
 
 pub const queue_packets_max = 64;
 pub const pending_timeout_us = 3000000;
-pub const receive_poll_us = 25000;
 pub const send_timeout_us_max = 100000;
 pub const tombstone_replies_max = 64;
 pub const solicited_max = 16;
@@ -383,6 +382,17 @@ const Router = struct {
                 self.counters.expired +|= 1;
             }
         }
+    }
+
+    fn next_deadline_us(self: *const Router, limit_us: u64) u64 {
+        var deadline_us = limit_us;
+        for (self.tombstones) |entry| {
+            if (entry.active) deadline_us = @min(deadline_us, entry.finish_us);
+        }
+        for (self.pending) |entry| {
+            if (entry.active) deadline_us = @min(deadline_us, entry.opened_us +| pending_timeout_us);
+        }
+        return deadline_us;
     }
 
     fn ingest(self: *Router, options: Ingest) !Route {
@@ -1275,7 +1285,7 @@ pub const Multiplexer = struct {
         self.mutex.lockUncancelable(io);
         self.wake(io);
         self.mutex.unlock(io);
-        if (self.task) |*task| task.await(io);
+        if (self.task) |*task| task.cancel(io);
         self.task = null;
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
@@ -1336,7 +1346,8 @@ pub const Multiplexer = struct {
     fn run(self: *Multiplexer, io: Io, socket: Io.net.Socket) void {
         self.run_loop(io, socket) catch |err| {
             self.mutex.lockUncancelable(io);
-            self.failure = err;
+            const stopped = err == error.Canceled and self.stop_requested.load(.acquire);
+            if (!stopped) self.failure = err;
             self.mutex.unlock(io);
         };
         self.mutex.lockUncancelable(io);
@@ -1370,9 +1381,11 @@ pub const Multiplexer = struct {
                 turns = 0;
             }
             turns += 1;
-            const message = socket.receiveTimeout(io, incoming, deadline(
-                self.bounded_finish(current_us + receive_poll_us),
-            )) catch |err| {
+            const message = socket.receiveTimeout(
+                io,
+                incoming,
+                self.receive_timeout(io, current_us),
+            ) catch |err| {
                 if (err == error.Timeout) {
                     try self.tick(io);
                     continue;
@@ -1414,6 +1427,15 @@ pub const Multiplexer = struct {
             .bytes = datagram.payload,
             .trunc = message.flags.trunc or datagram.payload.len > packet.packet_bytes_max,
         };
+    }
+
+    fn receive_timeout(self: *Multiplexer, io: Io, current_us: u64) Io.Timeout {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        const unbounded = std.math.maxInt(u64);
+        const deadline_us = self.bounded_finish(self.router.next_deadline_us(unbounded));
+        if (deadline_us == unbounded) return .none;
+        return deadline(@max(deadline_us, current_us +| 1000));
     }
 
     fn tick(self: *Multiplexer, io: Io) !void {

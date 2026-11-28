@@ -53,7 +53,7 @@ pub const Region = struct {
 pub const buffer_bytes = 16 * 1024;
 pub const poll_ms = 20;
 pub const idle_timeout_ms = 120_000;
-pub const accept_poll_ms = 250;
+pub const accept_poll_ms = 30_000;
 pub const handshake_timeout_ms = 10_000;
 pub const write_timeout_ms = 10_000;
 
@@ -100,6 +100,7 @@ pub const Service = struct {
     endpoints: mux.Storage(endpoints_capacity) = undefined,
     bridges_inline: [bridges_inline_max]Bridge = @splat(.{}),
     bridges: []Bridge = &.{},
+    bridges_used: usize = 0,
 
     pub fn start(self: *Service, io: Io, config: Config) !Snapshot {
         if (self.running) return error.AlreadyRunning;
@@ -109,8 +110,10 @@ pub const Service = struct {
         const region = config.multiplexer_region orelse self.endpoints.region();
         const capacity = try region.capacity();
         in_place.assign_defaults(@TypeOf(self.multiplexer), &self.multiplexer);
-        for (bridges) |*bridge| bridge.busy.store(false, .release);
+        const reused = bridges.ptr == self.bridges.ptr and bridges.len == self.bridges.len;
+        if (reused) for (bridges[0..self.bridges_used]) |*bridge| bridge.busy.store(false, .release);
         self.bridges = bridges;
+        self.bridges_used = 0;
         self.counters = .{
             .endpoints_capacity = capacity.endpoints,
             .bridges_capacity = @intCast(bridges.len),
@@ -194,8 +197,9 @@ pub const Service = struct {
     }
 
     fn dispatch(self: *Service, io: Io, handle: mux.Handle) void {
-        for (self.bridges) |*bridge| {
+        for (self.bridges, 0..) |*bridge, index| {
             if (bridge.busy.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) continue;
+            self.bridges_used = @max(self.bridges_used, index + 1);
             self.group.concurrent(io, run_bridge, .{ self, io, bridge, handle }) catch {
                 bridge.busy.store(false, .release);
                 break;
