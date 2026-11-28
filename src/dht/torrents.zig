@@ -70,17 +70,28 @@ pub const Registry = struct {
     slots_attached: []Slot = &.{},
     generation_next: u32 = 1,
     limit: u16 = torrents_max,
+    used: u16 = 0,
 
     pub fn attach(self: *Registry, storage: []Slot) void {
         std.debug.assert(storage.len <= torrents_capacity_max);
-        for (storage) |*slot| slot.* = .{};
         self.slots_attached = storage;
         self.limit = @intCast(@max(storage.len, torrents_max));
+        self.used = 0;
+    }
+
+    fn capacity_slots(self: *Registry) []Slot {
+        if (self.slots_attached.len != 0) return self.slots_attached;
+        return &self.slots_inline;
     }
 
     fn slots(self: *Registry) []Slot {
-        if (self.slots_attached.len != 0) return self.slots_attached;
-        return &self.slots_inline;
+        return self.capacity_slots()[0..self.used];
+    }
+
+    fn registered_locked(self: *Registry) u16 {
+        var count: u16 = 0;
+        for (self.slots()) |*slot| count += @intFromBool(slot.active);
+        return count;
     }
 
     pub fn add(self: *Registry, io: Io, registration: Registration) !Handle {
@@ -99,10 +110,12 @@ pub const Registry = struct {
                 return error.DhtTorrentAlreadyRegistered;
         }
         if (count >= self.limit) return error.TooManyDhtTorrents;
-        const index = free orelse return error.TooManyDhtTorrents;
+        const extended = free == null and self.used < self.capacity_slots().len;
+        const index = free orelse if (extended) self.used else return error.TooManyDhtTorrents;
         if (self.generation_next == std.math.maxInt(u32)) return error.GenerationExhausted;
         const generation = self.generation_next;
         self.generation_next += 1;
+        if (extended) self.used += 1;
         self.slots()[index] = .{
             .active = true,
             .generation = generation,
@@ -149,9 +162,7 @@ pub const Registry = struct {
     pub fn registered(self: *Registry, io: Io) u16 {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        var count: u16 = 0;
-        for (self.slots()) |*slot| count += @intFromBool(slot.active);
-        return count;
+        return self.registered_locked();
     }
 
     pub fn claim_due(self: *Registry, io: Io, due: Due) ?Claim {

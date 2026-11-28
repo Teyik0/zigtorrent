@@ -215,6 +215,20 @@ pub const Slab = struct {
     core: Core = .{},
     relays: []Relay = &.{},
 
+    pub fn bind(self: *Slab, relays: []Relay) void {
+        if (self.relays.ptr == relays.ptr and self.relays.len == relays.len) return;
+        std.debug.assert(self.idle());
+        self.relays = relays;
+        self.core.relays_used = 0;
+    }
+
+    fn idle(self: *const Slab) bool {
+        for (self.relays[0..self.core.relays_used]) |*relay| {
+            if (relay.state != .free) return false;
+        }
+        return true;
+    }
+
     pub fn capacity(self: *const Slab) u32 {
         return @intCast(self.relays.len);
     }
@@ -259,17 +273,23 @@ const Core = struct {
     group: Io.Group = .init,
     stopping: bool = false,
     totals: Snapshot = .{},
+    relays_used: u32 = 0,
 
     fn reserve(self: *Core, io: Io, relays: []Relay) !u32 {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         if (self.stopping) return error.PeerRelayStopped;
-        for (relays, 0..) |*relay, index| {
+        for (relays[0..self.relays_used], 0..) |*relay, index| {
             if (relay.state != .free) continue;
             relay.state = .reserved;
             return @intCast(index);
         }
-        return error.PeerRelayFull;
+        if (self.relays_used == relays.len) return error.PeerRelayFull;
+        const index = self.relays_used;
+        in_place.assign_defaults(Relay, &relays[index]);
+        relays[index].state = .reserved;
+        self.relays_used += 1;
+        return index;
     }
 
     fn release(self: *Core, io: Io, relay: *Relay) void {
@@ -341,7 +361,7 @@ const Core = struct {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         var result = self.totals;
-        for (relays) |*relay| {
+        for (relays[0..self.relays_used]) |*relay| {
             switch (relay.state) {
                 .free => continue,
                 .reserved => result.reserved += 1,

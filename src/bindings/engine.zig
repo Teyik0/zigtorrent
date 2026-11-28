@@ -1,5 +1,6 @@
 const std = @import("std");
 const in_place = @import("../io/in_place.zig");
+const lazy_memory = @import("../io/lazy_memory.zig");
 const errors = @import("errors.zig");
 const trust_abi = @import("trust.zig");
 const engine_module = @import("../session/engine.zig");
@@ -2133,18 +2134,29 @@ fn seed_request(bytes: []const u8, header: SeedHeader) !Request {
 
 pub const bridge_stack_bytes = 1024 * 1024;
 pub const storage_bytes = @sizeOf(State);
-var state: State = undefined;
+var state_fallback: State = undefined;
+var state: *State = &state_fallback;
 var state_phase: std.atomic.Value(u8) = .init(0);
 
 fn shared_state() *State {
-    if (state_phase.load(.acquire) == 2) return &state;
+    if (state_phase.load(.acquire) == 2) return state;
     if (state_phase.cmpxchgStrong(0, 1, .acquire, .acquire) == null) {
-        state.prepare();
+        state = reserve_state();
         state_phase.store(2, .release);
-        return &state;
+        return state;
     }
     while (state_phase.load(.acquire) != 2) std.atomic.spinLoopHint();
-    return &state;
+    return state;
+}
+
+fn reserve_state() *State {
+    const allocator = std.heap.page_allocator;
+    const reserved = lazy_memory.alloc(allocator, State, 1) catch {
+        state_fallback.prepare();
+        return &state_fallback;
+    };
+    lazy_memory.assign_defaults(allocator, State, &reserved[0]);
+    return &reserved[0];
 }
 
 test "native trust: engine admission is session scoped and failures cannot publish stale output" {

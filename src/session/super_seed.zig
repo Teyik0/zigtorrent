@@ -45,15 +45,31 @@ pub const Mode = struct {
     }
 };
 
+const PeerSet = std.bit_set.Static(peers_max);
+
 pub const Controller = struct {
     mutex: Io.Mutex = .init,
     piece_count: u32 = 0,
+    known: PeerSet = .empty,
+    live: PeerSet = .empty,
     issued: [availability.bytes_max]u8 = @splat(0),
     peers: [peers_max]Peer = @splat(.{}),
 
     pub fn init(self: *Controller, piece_count: u32) !void {
         if (piece_count > availability.pieces_max) return error.TooManyPieces;
-        self.* = .{ .piece_count = piece_count };
+        self.mutex = .init;
+        self.piece_count = piece_count;
+        self.known = .empty;
+        self.live = .empty;
+        @memset(self.issued[0 .. (piece_count + 7) / 8], 0);
+    }
+
+    fn slot(self: *Controller, index: u8) *Peer {
+        if (!self.known.isSet(index)) {
+            self.peers[index] = .{};
+            self.known.set(index);
+        }
+        return &self.peers[index];
     }
 
     pub fn prepare(self: *Controller, piece_count: u32, bits: ?[]const u8) !void {
@@ -75,7 +91,7 @@ pub const Controller = struct {
         if (options.index >= peers_max) return error.InvalidPeer;
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
-        const peer = &self.peers[options.index];
+        const peer = self.slot(options.index);
         if (peer.active) return error.PeerBusy;
         if (peer.generation == std.math.maxInt(u64)) return error.GenerationExhausted;
         peer.* = .{
@@ -83,6 +99,7 @@ pub const Controller = struct {
             .generation = peer.generation + 1,
             .peer_id = options.peer_id,
         };
+        self.live.set(options.index);
         return .{ .index = options.index, .generation = peer.generation };
     }
 
@@ -91,6 +108,7 @@ pub const Controller = struct {
         defer self.mutex.unlock(io);
         const peer = self.get(lease) catch return;
         peer.active = false;
+        self.live.unset(lease.index);
         peer.offered = null;
         peer.uploaded = false;
     }
@@ -108,7 +126,9 @@ pub const Controller = struct {
             const shift: u3 = @intCast(self.piece_count % 8);
             peer.complete = peer.available[full_bytes] == ~(@as(u8, 0xff) >> shift);
         }
-        for (&self.peers) |*other| {
+        var others = self.live.iterator(.{});
+        while (others.next()) |other_index| {
+            const other = &self.peers[other_index];
             if (!other.active or std.mem.eql(u8, &peer.peer_id, &other.peer_id)) continue;
             if (other.offered) |index| {
                 if (availability.has(&peer.available, index)) other.propagation_observed = true;
@@ -208,6 +228,7 @@ pub const Controller = struct {
 
     fn get(self: *Controller, lease: Lease) !*Peer {
         if (lease.index >= peers_max) return error.InvalidPeer;
+        if (!self.known.isSet(lease.index)) return error.StalePeer;
         const peer = &self.peers[lease.index];
         if (!peer.active or peer.generation != lease.generation) return error.StalePeer;
         return peer;
@@ -215,7 +236,9 @@ pub const Controller = struct {
 
     fn propagated(self: *const Controller, peer: *const Peer, index: u32) bool {
         if (peer.propagation_observed) return true;
-        for (&self.peers) |*other| {
+        var others = self.live.iterator(.{});
+        while (others.next()) |other_index| {
+            const other = &self.peers[other_index];
             if (!other.active or std.mem.eql(u8, &peer.peer_id, &other.peer_id)) continue;
             if (availability.has(&other.available, index)) return true;
         }
@@ -223,14 +246,18 @@ pub const Controller = struct {
     }
 
     fn pending(self: *const Controller, index: u32) bool {
-        for (&self.peers) |*peer| {
+        var peers = self.live.iterator(.{});
+        while (peers.next()) |peer_index| {
+            const peer = &self.peers[peer_index];
             if (peer.active and peer.offered == index) return true;
         }
         return false;
     }
 
     fn uploaded_offer(self: *const Controller, index: u32) bool {
-        for (&self.peers) |*peer| {
+        var peers = self.live.iterator(.{});
+        while (peers.next()) |peer_index| {
+            const peer = &self.peers[peer_index];
             if (peer.active and peer.offered == index and peer.uploaded) return true;
         }
         return false;
@@ -239,7 +266,9 @@ pub const Controller = struct {
     fn rank(self: *const Controller, index: u32) u8 {
         if (!availability.has(&self.issued, index)) return 0;
         var count: u8 = 1;
-        for (&self.peers) |*peer| {
+        var peers = self.live.iterator(.{});
+        while (peers.next()) |peer_index| {
+            const peer = &self.peers[peer_index];
             if (peer.active and availability.has(&peer.available, index)) count += 1;
         }
         return count;
@@ -466,7 +495,7 @@ test "super seed: validation and generation exhaustion preserve live state" {
         .peer_id = @splat(2),
     }));
     try std.testing.expectEqual(@as(?u32, 0), try controller.next(io, first));
-    controller.peers[1].generation = std.math.maxInt(u64);
+    controller.slot(1).generation = std.math.maxInt(u64);
     try std.testing.expectError(error.GenerationExhausted, controller.register(io, .{
         .index = 1,
         .peer_id = @splat(2),

@@ -108,11 +108,12 @@ pub const Service = struct {
     counters: Snapshot = .{},
     slots: [slots_max]Slot = @splat(.{}),
     external: []Slot = &.{},
+    slots_used: usize = 0,
 
     pub fn attach_slots(self: *Service, external: []Slot) void {
-        for (self.all()) |*slot| std.debug.assert(slot.owner == 0);
-        for (external) |*slot| in_place.assign_defaults(Slot, slot);
+        for (self.live()) |*slot| std.debug.assert(slot.owner == 0);
         self.external = external;
+        self.slots_used = 0;
     }
 
     pub fn torrents_capacity(self: *const Service) usize {
@@ -124,12 +125,28 @@ pub const Service = struct {
         return if (self.external.len != 0) self.external else &self.slots;
     }
 
+    fn live(self: *Service) []Slot {
+        return self.all()[0..self.slots_used];
+    }
+
+    fn slot_at(self: *Service, io: Io, index: usize) *Slot {
+        std.debug.assert(index <= self.slots_used);
+        const slot = &self.all()[index];
+        if (index == self.slots_used) {
+            in_place.assign_defaults(Slot, slot);
+            self.mutex.lockUncancelable(io);
+            defer self.mutex.unlock(io);
+            self.slots_used += 1;
+        }
+        return slot;
+    }
+
     pub fn configure(self: *Service, io: Io, config: Config) !Snapshot {
         const urls = config.trackers;
         if (urls.len > trackers_max) return error.RtcTrackersFull;
         if (unspecified(config.bind_address)) return error.RtcBindAddressRequired;
         if (config.stun_server) |server| if (server.getPort() == 0) return error.InvalidPort;
-        for (self.all()) |*slot| if (slot.owner != 0) return error.EngineBusy;
+        for (self.live()) |*slot| if (slot.owner != 0) return error.EngineBusy;
         var turn_addresses: [turn_servers_max]Io.net.IpAddress = undefined;
         try rtc_turn.validate(config.turn_servers, &turn_addresses);
         var endpoints: [trackers_max]signaling.Endpoint = undefined;
@@ -160,7 +177,7 @@ pub const Service = struct {
         result.trackers = self.trackers_len;
         result.turn_servers = @intCast(self.turn.servers().len);
         result.active_slots = 0;
-        for (self.all()) |*slot| result.active_slots += @intFromBool(slot.owner != 0);
+        for (self.live()) |*slot| result.active_slots += @intFromBool(slot.owner != 0);
         return result;
     }
 
@@ -174,8 +191,9 @@ pub const Service = struct {
         }
         self.detach(io, options.handle);
         var started: u32 = 0;
-        for (self.all()) |*slot| {
+        for (0..self.all().len) |index| {
             if (started == slots_per_torrent) break;
+            const slot = self.slot_at(io, index);
             if (slot.owner != 0) continue;
             slot.owner = options.handle;
             slot.attach = options;
@@ -192,7 +210,7 @@ pub const Service = struct {
     }
 
     pub fn detach(self: *Service, io: Io, handle: u32) void {
-        for (self.all()) |*slot| {
+        for (self.live()) |*slot| {
             if (slot.owner != handle) continue;
             slot.stopping.store(true, .release);
             if (slot.future) |*future| future.cancel(io);
@@ -202,7 +220,7 @@ pub const Service = struct {
     }
 
     pub fn stop(self: *Service, io: Io) void {
-        for (self.all()) |*slot| {
+        for (self.live()) |*slot| {
             if (slot.owner == 0) continue;
             self.detach(io, slot.owner);
         }
@@ -254,7 +272,7 @@ pub const Service = struct {
     fn try_claim_offer(self: *Service, io: Io, slot: *Slot) bool {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        for (self.all()) |*other| {
+        for (self.live()) |*other| {
             if (other == slot or !other.offering) continue;
             if (std.mem.eql(u8, &other.info_hash, &slot.info_hash)) return false;
         }

@@ -77,6 +77,7 @@ pub const Service = struct {
     inline_subscriptions: [policy.transfers_max]?Subscription = @splat(null),
     inline_contacts: [policy.transfers_max]policy.Contact = undefined,
     memory: Memory = .{},
+    subscriptions_used: usize = 0,
     networks: [policy.interfaces_max]policy.Network = undefined,
     networks_len: u8 = 0,
     sockets: [policy.interfaces_max]transport.Socket = undefined,
@@ -103,11 +104,15 @@ pub const Service = struct {
         std.debug.assert(memory.records.len == memory.subscriptions.len);
         std.debug.assert(memory.records.len == memory.contacts.len);
         self.memory = memory;
-        for (memory.subscriptions) |*subscription| subscription.* = null;
+        self.subscriptions_used = 0;
         self.registry.attach(memory.records);
     }
 
     pub fn subscriptions(self: *Service) []?Subscription {
+        return self.subscription_slots()[0..self.subscriptions_used];
+    }
+
+    fn subscription_slots(self: *Service) []?Subscription {
         if (self.memory.subscriptions.len != 0) return self.memory.subscriptions;
         return &self.inline_subscriptions;
     }
@@ -121,6 +126,7 @@ pub const Service = struct {
         if (!self.initialized) return;
         _ = self.stop(io) catch {};
         for (self.subscriptions()) |*subscription| subscription.* = null;
+        self.subscriptions_used = 0;
         self.initialized = false;
     }
 
@@ -208,8 +214,12 @@ pub const Service = struct {
                 if (value.handle == subscription.handle) found = index;
             } else if (free == null) free = index;
         }
-        const index = found orelse free orelse return error.TooManyLsdTransfers;
+        const capacity = self.subscription_slots().len;
+        const extended = found == null and free == null and self.subscriptions_used < capacity;
+        const index = found orelse free orelse
+            if (extended) self.subscriptions_used else return error.TooManyLsdTransfers;
         try self.refresh(subscription);
+        if (extended) self.subscriptions_used += 1;
         self.subscriptions()[index] = subscription;
     }
 

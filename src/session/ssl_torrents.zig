@@ -204,7 +204,7 @@ const Job = struct {
             .address = initial.socket.address,
             .transport = .ssl,
             .flags = .{ .encrypted = true },
-            .ssl_info_hash = self.service.entries[self.entry_index.?].info_hash,
+            .ssl_info_hash = self.service.entry_slots()[self.entry_index.?].info_hash,
         });
         return .{
             .local = .{ .plain = target },
@@ -221,7 +221,7 @@ const Job = struct {
         const routing = service.router_view().selector();
         const selected = try routing.select(routing.context, name);
         const index = service.entry_of(selected.identity) orelse return error.SslTorrentUnknown;
-        service.entries[index].users += 1;
+        service.entry_slots()[index].users += 1;
         self.entry_index = index;
         return selected;
     }
@@ -258,6 +258,8 @@ pub const Service = struct {
     entries_external: []Entry = &.{},
     router_external: []ssl_peer.Torrent = &.{},
     required_external: []Required = &.{},
+    entries_used: u32 = 0,
+    required_used: u32 = 0,
 
     pub fn torrents_capacity(self: *const Service) usize {
         return if (self.entries_external.len != 0) self.entries_external.len else torrents_max;
@@ -267,33 +269,46 @@ pub const Service = struct {
         return if (self.entries_external.len != 0) self.entries_external else &self.entries;
     }
 
+    fn entries_live(self: *Service) []Entry {
+        return self.entry_slots()[0..self.entries_used];
+    }
+
     fn required_slots(self: *Service) []Required {
         if (self.required_external.len != 0) return self.required_external;
         return &self.required;
+    }
+
+    fn required_live(self: *Service) []Required {
+        return self.required_slots()[0..self.required_used];
     }
 
     pub fn attach(self: *Service, memory: Memory) !void {
         if (self.server != null) return error.SslListenerBusy;
         if (memory.relays.len != memory.jobs.len or memory.relays.len == 0)
             return error.InvalidCapacity;
-        self.pool.relays = memory.relays;
+        self.pool.bind(memory.relays);
         self.jobs = memory.jobs;
         if (memory.entries.len == 0) return;
-        for (self.entry_slots()) |*entry| if (entry.active or entry.users != 0)
+        for (self.entries_live()) |*entry| if (entry.active or entry.users != 0)
             return error.EngineBusy;
+        for (self.required_live()) |*entry| if (entry.active) return error.EngineBusy;
         self.entries_external = memory.entries;
         self.router_external = memory.router;
         self.required_external = memory.required;
+        self.entries_used = 0;
+        self.required_used = 0;
         self.router = .{ .torrents = &.{} };
     }
 
     pub fn detach(self: *Service) void {
         std.debug.assert(self.server == null);
-        self.pool.relays = &.{};
+        self.pool.bind(&.{});
         self.jobs = &.{};
         self.entries_external = &.{};
         self.router_external = &.{};
         self.required_external = &.{};
+        self.entries_used = 0;
+        self.required_used = 0;
         self.router = .{ .torrents = &.{} };
     }
 
@@ -303,7 +318,7 @@ pub const Service = struct {
 
     fn bind_capacity(self: *Service) void {
         if (self.jobs.len != 0) return;
-        self.pool.relays = &self.relays_inline;
+        self.pool.bind(&self.relays_inline);
         self.jobs = &self.jobs_inline;
     }
 
@@ -346,7 +361,7 @@ pub const Service = struct {
 
     fn snapshot_locked(self: *Service, io: Io) Snapshot {
         var torrents: u32 = 0;
-        for (self.entry_slots()) |*entry| torrents += @intFromBool(entry.active);
+        for (self.entries_live()) |*entry| torrents += @intFromBool(entry.active);
         return .{
             .address = if (self.server) |server| server.socket.address else null,
             .torrents = torrents,
@@ -365,6 +380,7 @@ pub const Service = struct {
         const entry = &self.entry_slots()[index];
         errdefer entry.identity.clear();
         try load_entry(entry, certificate);
+        self.entries_used = @max(self.entries_used, index + 1);
         const router = self.router_view();
         if (self.find_entry(certificate.info_hash)) |previous| {
             _ = router.remove(self.entry_slots()[previous].info_hash);
@@ -393,22 +409,25 @@ pub const Service = struct {
     pub fn require(self: *Service, io: Io, info_hash: InfoHash, alias: ?InfoHash) !void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        var vacant: ?usize = null;
-        for (self.required_slots(), 0..) |*entry, index| {
+        var vacant: ?u32 = null;
+        for (self.required_live(), 0..) |*entry, index| {
             if (entry.matches(info_hash)) {
                 entry.* = .{ .active = true, .info_hash = info_hash, .alias = alias };
                 return;
             }
-            if (!entry.active and vacant == null) vacant = index;
+            if (!entry.active and vacant == null) vacant = @intCast(index);
         }
+        const capacity = self.required_slots().len;
+        if (vacant == null and self.required_used < capacity) vacant = self.required_used;
         const index = vacant orelse return error.SslTorrentTableFull;
         self.required_slots()[index] = .{ .active = true, .info_hash = info_hash, .alias = alias };
+        self.required_used = @max(self.required_used, index + 1);
     }
 
     pub fn release_requirement(self: *Service, io: Io, info_hash: InfoHash) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        for (self.required_slots()) |*entry| {
+        for (self.required_live()) |*entry| {
             if (entry.matches(info_hash)) entry.* = .{};
         }
     }
@@ -417,7 +436,7 @@ pub const Service = struct {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         if (self.find_entry(info_hash)) |index| return self.entry_slots()[index].info_hash;
-        for (self.required_slots()) |*entry| if (entry.matches(info_hash)) return entry.info_hash;
+        for (self.required_live()) |*entry| if (entry.matches(info_hash)) return entry.info_hash;
         return null;
     }
 
@@ -501,21 +520,22 @@ pub const Service = struct {
     }
 
     fn find_entry(self: *Service, info_hash: InfoHash) ?u32 {
-        for (self.entry_slots(), 0..) |*entry, index| {
+        for (self.entries_live(), 0..) |*entry, index| {
             if (entry.matches(info_hash)) return @intCast(index);
         }
         return null;
     }
 
     fn free_entry(self: *Service) ?u32 {
-        for (self.entry_slots(), 0..) |*entry, index| {
+        for (self.entries_live(), 0..) |*entry, index| {
             if (!entry.active and entry.users == 0) return @intCast(index);
         }
+        if (self.entries_used < self.entry_slots().len) return self.entries_used;
         return null;
     }
 
     fn entry_of(self: *Service, identity: *const peer_identity.Identity) ?u32 {
-        for (self.entry_slots(), 0..) |*entry, index| {
+        for (self.entries_live(), 0..) |*entry, index| {
             if (entry.active and &entry.identity == identity) return @intCast(index);
         }
         return null;
@@ -597,7 +617,6 @@ pub const Memory = struct {
         const relays = try lazy_memory.alloc(allocator, peer_relay.Relay, capacity);
         errdefer lazy_memory.free(allocator, relays);
         const jobs = try lazy_memory.alloc(allocator, Job, capacity);
-        for (relays) |*relay| lazy_memory.assign_defaults(allocator, peer_relay.Relay, relay);
         for (jobs) |*job| lazy_memory.assign_defaults(allocator, Job, job);
         return .{ .relays = relays, .jobs = jobs };
     }
@@ -612,7 +631,6 @@ pub const Memory = struct {
         self.router = try lazy_memory.alloc(allocator, ssl_peer.Torrent, entries);
         self.required = try lazy_memory.alloc(allocator, Required, required);
         for (self.entries) |*entry| lazy_memory.assign_defaults(allocator, Entry, entry);
-        for (self.required) |*entry| entry.* = .{};
     }
 
     fn free_torrents(self: *Memory, allocator: std.mem.Allocator) void {

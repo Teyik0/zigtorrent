@@ -131,6 +131,7 @@ pub const Registry = struct {
     interval_ms: u64 = announce_interval_ms,
     records: [transfers_max]Record = @splat(.{}),
     external: []Record = &.{},
+    used: usize = 0,
     schedules: [interfaces_max]Schedule = @splat(.{}),
     cookie: [wire.cookie_bytes_max]u8 = undefined,
     cookie_len: u8 = 0,
@@ -147,20 +148,25 @@ pub const Registry = struct {
 
     pub fn attach(self: *Registry, external: []Record) void {
         std.debug.assert(external.len <= transfers_capacity_max);
-        for (external) |*record| record.* = .{};
         self.external = external;
+        self.used = 0;
     }
 
     pub fn capacity(self: *const Registry) usize {
         return if (self.external.len != 0) self.external.len else transfers_max;
     }
 
-    fn all(self: *Registry) []Record {
+    fn slots(self: *Registry) []Record {
         return if (self.external.len != 0) self.external else &self.records;
     }
 
+    fn all(self: *Registry) []Record {
+        return self.slots()[0..self.used];
+    }
+
     fn all_const(self: *const Registry) []const Record {
-        return if (self.external.len != 0) self.external else &self.records;
+        const records = if (self.external.len != 0) self.external else &self.records;
+        return records[0..self.used];
     }
 
     pub fn update(self: *Registry, transfer: Transfer) !void {
@@ -171,7 +177,8 @@ pub const Registry = struct {
             if (record.handle == transfer.handle) found = index;
             if (record.handle == 0 and free == null) free = index;
         }
-        const index = found orelse free orelse return error.TooManyLsdTransfers;
+        const index = found orelse free orelse self.extend() orelse
+            return error.TooManyLsdTransfers;
         const old = &self.all()[index];
         const unchanged = old.handle == transfer.handle and old.port == transfer.port and
             same_listener(old.listen_address, transfer.listen_address) and
@@ -193,6 +200,13 @@ pub const Registry = struct {
         };
         @memcpy(replacement.hashes[0..transfer.hashes.len], transfer.hashes);
         self.all()[index] = replacement;
+    }
+
+    fn extend(self: *Registry) ?usize {
+        if (self.used == self.capacity()) return null;
+        self.slots()[self.used] = .{};
+        self.used += 1;
+        return self.used - 1;
     }
 
     pub fn remove(self: *Registry, handle: u32) bool {
