@@ -1,0 +1,1701 @@
+build.zig
+  s_e78c08b0582e10::t_12f2e5ca409525 6,10-27,29-30,45-48,71-1574,1590-2707,2709-2785
+build.zig.zon
+  s_dc73c88c2e31e1::t_890886351b392d 4,6
+src/bencode.zig
+  s_05939466d0a8c3::t_dbb148af28deaa 22-23,26,276-277,381-388,418-420,424,441-449,891-906
+src/bindings/alerts.zig
+  s_05939466d0a8c3::t_e8635e1e9a631e 1-698
+src/bindings/availability.zig
+  s_dc73c88c2e31e1::t_9f804e82669a11 1-135
+src/bindings/browser.zig
+  s_05939466d0a8c3::t_de59f2ab0896f9 1-382
+src/bindings/browser_seed.zig
+  s_9c40821d8dd3fe::t_de3d1b0447cd81 1-231
+src/bindings/browser_tracker.zig
+  s_dc73c88c2e31e1::t_480f9ee08ed5e3 1-270
+src/bindings/creation.zig
+  s_05939466d0a8c3::t_72c74b97812c45 1-174
+src/bindings/dht_listener.zig
+  s_05939466d0a8c3::t_5c0a869cc3377f 1-1028
+src/bindings/engine.zig
+  s_3146f7e9eeaeab::t_803ecfc0812bc5 1-4175
+src/bindings/errors.zig
+  s_e78c08b0582e10::t_c6dc389e4c91c8 1-2598
+src/bindings/feed_subscriptions.zig
+  s_05939466d0a8c3::t_277c79aa8b44f5 1-303
+src/bindings/feeds.zig
+  s_05939466d0a8c3::t_a9d0a8715947db 1-395
+src/bindings/ffi_async.zig
+  s_8ae668486b1f57::t_b86bdd9ba6ae6f 1-419
+src/bindings/file_paths.zig
+  s_05939466d0a8c3::t_638d10af61bf4d 1-93
+src/bindings/file_policy.zig
+  s_05939466d0a8c3::t_5b1060ca6a11e6 1-243
+src/bindings/lsd.zig
+  s_67186a039ba057::t_d103acbd6ba98c 1-201
+src/bindings/metadata_v2.zig
+  s_05939466d0a8c3::t_b42b1098df6b3f 1-387
+src/bindings/native_metadata.zig
+  s_67186a039ba057::t_2bbcbd7d95b7b7 1-89
+src/bindings/network_settings.zig
+  s_05939466d0a8c3::t_2c5fe8475d786f 1-270
+src/bindings/node.zig
+  s_05939466d0a8c3::t_79e6b3b9f3db3c 1-179
+src/bindings/node_api.zig
+  s_05939466d0a8c3::t_ee2e26907e27a2 1-257
+src/bindings/node_async.zig
+  s_05939466d0a8c3::t_39247795da6937 1-232
+src/bindings/piece_api.zig
+  s_05939466d0a8c3::t_b394906d63c4b1 1-401
+src/bindings/port_mapping.zig
+  s_05939466d0a8c3::t_59c7c9b23adb2c 1-534
+src/bindings/rtc.zig
+  s_05939466d0a8c3::t_cd9f9454178b1e 1-213
+src/bindings/session_controls.zig
+  s_05939466d0a8c3::t_dc4b4e2a2980fc 1-551
+src/bindings/storage_ops.zig
+  s_05939466d0a8c3::t_9ad54bf282d059 1-285
+src/bindings/tcp_listener.zig
+  s_05939466d0a8c3::t_b608c07ced69a6 1-180
+src/bindings/torrent_export.zig
+  s_05939466d0a8c3::t_9380ea0104cd55 1-175
+src/bindings/torrent_staging.zig
+  s_3146f7e9eeaeab::t_da9f39144e0cf1 1-169
+src/bindings/trackers.zig
+  s_05939466d0a8c3::t_3942478c306831 1-386
+src/bindings/trust.zig
+  s_67186a039ba057::t_abe4b1152ec19a 1-104
+src/bindings/wasm.zig
+  s_dc73c88c2e31e1::t_7d4da5d06c2242 1-35
+src/bindings/webseeds.zig
+  s_05939466d0a8c3::t_9f8bf401800a39 1-169
+src/cli/certificate.zig
+  s_05939466d0a8c3::t_6a9495c1f049fb 1-63
+src/cli/create.zig
+  s_05939466d0a8c3::t_0c6458c6be99fe 1-155
+src/cli/dht.zig
+  s_05939466d0a8c3::t_af8f2f859b0734 1-142
+src/cli/magnet.zig
+  s_dc73c88c2e31e1::t_66ea18886aaa72 1-92
+src/cli/metadata.zig
+  s_dc73c88c2e31e1::t_026fc55903f8fc 1-81
+src/cli/tls.zig
+  s_05939466d0a8c3::t_5f1ca4024b2c98 1-110
+src/cli/transport.zig
+  s_dc73c88c2e31e1::t_124da2e553d050 1-191
+src/cli/trust.zig
+  s_67186a039ba057::t_19d02966b2a9c7 1-22
+src/cli/utp.zig
+  s_dc73c88c2e31e1::t_fa327e799e1d98 1-57
+src/cli/v2.zig
+  s_dc73c88c2e31e1::t_530d21b9d46dd0 1-81
+src/cli/v2_magnet.zig
+  s_05939466d0a8c3::t_52a02dba4a39d8 1-51
+src/crypto/chain.zig
+  s_05939466d0a8c3::t_789a0b2fbf265a 1-771
+src/crypto/der.zig
+  s_dc73c88c2e31e1::t_916617ceb6abc5 1-195
+src/crypto/pem.zig
+  s_dc73c88c2e31e1::t_c92387a2463e92 1-531
+src/crypto/private_key.zig
+  s_05939466d0a8c3::t_7579fcd01a0f6f 1-309
+src/crypto/rsa_private.zig
+  s_05939466d0a8c3::t_4bbb51828066bd 1-319
+src/crypto/server_identity.zig
+  s_dc73c88c2e31e1::t_1b398941d47093 1-288
+src/crypto/sha1.zig
+  s_9c40821d8dd3fe::t_9aaffab1c161bd 1-189
+src/crypto/signature.zig
+  s_dc73c88c2e31e1::t_d1ebc2844bc3e1 1-497
+src/crypto/testing/certificates.zig
+  s_10c312a5342571::t_dfaf564816c2c9 1-254
+src/crypto/testing/signature_vectors/README.md
+  s_dc73c88c2e31e1::t_67ced7c21c4017 1-29
+src/crypto/testing/signature_vectors/ed25519.pem
+  s_dc73c88c2e31e1::t_92dd804e0936b3 1-3
+src/crypto/testing/signature_vectors/ed25519.sig
+  s_dc73c88c2e31e1::t_00eeddcfb01e87 1
+src/crypto/testing/signature_vectors/generate.mjs
+  s_dc73c88c2e31e1::t_b841243b45e303 1-66
+src/crypto/testing/signature_vectors/manifest.json
+  s_dc73c88c2e31e1::t_15f2315b118a96 1-43
+src/crypto/testing/signature_vectors/p256.key
+  s_dc73c88c2e31e1::t_2732ddd114e065 1-2
+src/crypto/testing/signature_vectors/p256.pem
+  s_dc73c88c2e31e1::t_c6c3c81d2d67c4 1-4
+src/crypto/testing/signature_vectors/p384.key
+  s_dc73c88c2e31e1::t_b80d6e532fb5fe 1
+src/crypto/testing/signature_vectors/p384.pem
+  s_dc73c88c2e31e1::t_25f4dfa5728b18 1-5
+src/crypto/testing/signature_vectors/rsa2048.pem
+  s_dc73c88c2e31e1::t_4f5d6b2879b01d 1-9
+src/crypto/testing/signature_vectors/rsa2048.pkcs1.sha256.sig
+  s_dc73c88c2e31e1::t_169b1df9e3a536 1-3
+src/crypto/testing/signature_vectors/rsa2048.pss.sha384.sig
+  s_dc73c88c2e31e1::t_305095e3aa2efb 1-2
+src/crypto/testing/signature_vectors/rsa2048.pss.sha512.sig
+  s_dc73c88c2e31e1::t_0929f5c0e9468b 1-3
+src/crypto/testing/signature_vectors/rsa3072.pem
+  s_dc73c88c2e31e1::t_dabdc43674e8d3 1-11
+src/crypto/testing/signature_vectors/rsa3072.pkcs1.sha256.sig
+  s_dc73c88c2e31e1::t_118aa710a83d12 1
+src/crypto/testing/signature_vectors/rsa3072.pss.sha512.sig
+  s_dc73c88c2e31e1::t_4c4dabc6f61cc8 1-4
+src/crypto/testing/signature_vectors/rsa4096.pem
+  s_dc73c88c2e31e1::t_295457ed6a8ed1 1-14
+src/crypto/testing/signature_vectors/verify.mjs
+  s_dc73c88c2e31e1::t_363cea59133e51 1-34
+src/crypto/testing/ssl_fixtures/ed25519.key
+  s_05939466d0a8c3::t_4d2ed4234c1c8e 1-3
+src/crypto/testing/ssl_fixtures/encrypted.key
+  s_05939466d0a8c3::t_7fa0a2b882ac80 1-30
+src/crypto/testing/ssl_fixtures/leaf_p256.key
+  s_05939466d0a8c3::t_7205a52d5e8c34 1-8
+src/crypto/testing/ssl_fixtures/leaf_p256.pem
+  s_05939466d0a8c3::t_b075c23e38eeb0 1-15
+src/crypto/testing/ssl_fixtures/leaf_p256.pkcs8.key
+  s_05939466d0a8c3::t_57be2b419279b6 1-5
+src/crypto/testing/ssl_fixtures/leaf_rsa.key
+  s_05939466d0a8c3::t_56d41297b8c54c 1-28
+src/crypto/testing/ssl_fixtures/leaf_rsa.pem
+  s_05939466d0a8c3::t_ebc02631cd5b4e 1-19
+src/crypto/testing/ssl_fixtures/leaf_rsa.pkcs1.key
+  s_05939466d0a8c3::t_a939114a661fa6 1-27
+src/crypto/testing/ssl_fixtures/leaf_rsa3072.key
+  s_05939466d0a8c3::t_e676a897dc6041 1-40
+src/crypto/testing/ssl_fixtures/root_rsa.pem
+  s_05939466d0a8c3::t_f41e2d3c931e84 1-19
+src/crypto/testing/ssl_fixtures/rsa1024.pkcs1.key
+  s_05939466d0a8c3::t_33b2b57bd9e4cb 1-15
+src/crypto/testing/ssl_fixtures/secp384r1.key
+  s_05939466d0a8c3::t_f92c7dd6430550 1-6
+src/crypto/testing/tls_profiles/README.md
+  s_dc73c88c2e31e1::t_55e2714a84fc9b 1-88
+src/crypto/testing/tls_profiles/ec_rsa/issuer.pem
+  s_dc73c88c2e31e1::t_a2a81b2aa84ec0 1-12
+src/crypto/testing/tls_profiles/ec_rsa/leaf.pem
+  s_dc73c88c2e31e1::t_d94141c839ffa1 1-17
+src/crypto/testing/tls_profiles/ec_rsa/leaf_key.pem
+  s_dc73c88c2e31e1::t_c4d7730e395065 1-28
+src/crypto/testing/tls_profiles/ec_rsa/leaf_wrong_host.pem
+  s_dc73c88c2e31e1::t_17490af08e5431 1-17
+src/crypto/testing/tls_profiles/ec_rsa/root.pem
+  s_dc73c88c2e31e1::t_34885338e841d2 1-10
+src/crypto/testing/tls_profiles/ec_rsa/wrong_key.pem
+  s_dc73c88c2e31e1::t_938c19c3c8dae7 1-28
+src/crypto/testing/tls_profiles/ed_ec/issuer.pem
+  s_dc73c88c2e31e1::t_3705cac11aee03 1-18
+src/crypto/testing/tls_profiles/ed_ec/leaf.pem
+  s_dc73c88c2e31e1::t_3a5bf52e26c684 1-19
+src/crypto/testing/tls_profiles/ed_ec/leaf_key.pem
+  s_dc73c88c2e31e1::t_18b81cd6aa6f9d 1-6
+src/crypto/testing/tls_profiles/ed_ec/leaf_wrong_host.pem
+  s_dc73c88c2e31e1::t_9e1355fd1f0fad 1-19
+src/crypto/testing/tls_profiles/ed_ec/root.pem
+  s_dc73c88c2e31e1::t_80350af6ccbd2a 1-9
+src/crypto/testing/tls_profiles/ed_ec/wrong_key.pem
+  s_dc73c88c2e31e1::t_4d34ba6e4ddd48 1-6
+src/crypto/testing/tls_profiles/ed_rsa/issuer.pem
+  s_dc73c88c2e31e1::t_3253189a9727b8 1-11
+src/crypto/testing/tls_profiles/ed_rsa/leaf.pem
+  s_dc73c88c2e31e1::t_f8ca34e4ee30fd 1-21
+src/crypto/testing/tls_profiles/ed_rsa/leaf_key.pem
+  s_dc73c88c2e31e1::t_c2557ed739b64d 1-52
+src/crypto/testing/tls_profiles/ed_rsa/leaf_wrong_host.pem
+  s_dc73c88c2e31e1::t_3108501e4e8c58 1-21
+src/crypto/testing/tls_profiles/ed_rsa/root.pem
+  s_dc73c88c2e31e1::t_4c8a83ad73a03a 1-9
+src/crypto/testing/tls_profiles/ed_rsa/wrong_key.pem
+  s_dc73c88c2e31e1::t_e6143036f27202 1-52
+src/crypto/testing/tls_profiles/keys/issuer_p256.pem
+  s_dc73c88c2e31e1::t_78ce9746c319dc 1-5
+src/crypto/testing/tls_profiles/keys/issuer_p384.pem
+  s_dc73c88c2e31e1::t_1bcf2c64eef2fa 1-6
+src/crypto/testing/tls_profiles/keys/issuer_rsa2048.pem
+  s_dc73c88c2e31e1::t_475216979f8c1b 1-28
+src/crypto/testing/tls_profiles/keys/issuer_rsa3072.pem
+  s_dc73c88c2e31e1::t_3dfebf4f2eab5e 1-40
+src/crypto/testing/tls_profiles/keys/issuer_rsa4096.pem
+  s_dc73c88c2e31e1::t_9c8da3bd80a145 1-52
+src/crypto/testing/tls_profiles/keys/leaf_ed25519.pem
+  s_dc73c88c2e31e1::t_71ebffa177d360 1-3
+src/crypto/testing/tls_profiles/keys/leaf_p256.pem
+  s_dc73c88c2e31e1::t_6486fc1a7bae27 1-5
+src/crypto/testing/tls_profiles/keys/leaf_p384.pem
+  s_dc73c88c2e31e1::t_7a2f74eb4de8bb 1-6
+src/crypto/testing/tls_profiles/keys/leaf_rsa2048.pem
+  s_dc73c88c2e31e1::t_bd3b2662f3e99c 1-28
+src/crypto/testing/tls_profiles/keys/leaf_rsa3072.pem
+  s_dc73c88c2e31e1::t_0b970decfb50ac 1-40
+src/crypto/testing/tls_profiles/keys/leaf_rsa4096.pem
+  s_dc73c88c2e31e1::t_a6a764adcb1a05 1-52
+src/crypto/testing/tls_profiles/keys/root_ed25519.pem
+  s_dc73c88c2e31e1::t_fde0131d294a58 1-3
+src/crypto/testing/tls_profiles/keys/root_p256.pem
+  s_dc73c88c2e31e1::t_d6dad85f1dd5ba 1-5
+src/crypto/testing/tls_profiles/keys/root_p384.pem
+  s_dc73c88c2e31e1::t_f7882481cdacb3 1-6
+src/crypto/testing/tls_profiles/keys/root_rsa2048.pem
+  s_dc73c88c2e31e1::t_d5f3441b606181 1-28
+src/crypto/testing/tls_profiles/keys/root_rsa3072.pem
+  s_dc73c88c2e31e1::t_6afe4804736721 1-40
+src/crypto/testing/tls_profiles/keys/root_rsa4096.pem
+  s_dc73c88c2e31e1::t_baaa1f625c4aaa 1-52
+src/crypto/testing/tls_profiles/keys/wrong_ed25519.pem
+  s_dc73c88c2e31e1::t_dec7e1151b37c3 1-3
+src/crypto/testing/tls_profiles/keys/wrong_p256.pem
+  s_dc73c88c2e31e1::t_4af8454a3fb4b6 1-5
+src/crypto/testing/tls_profiles/keys/wrong_p384.pem
+  s_dc73c88c2e31e1::t_8f2f4203f5a9d7 1-6
+src/crypto/testing/tls_profiles/keys/wrong_rsa2048.pem
+  s_dc73c88c2e31e1::t_81f0689d666c45 1-28
+src/crypto/testing/tls_profiles/keys/wrong_rsa3072.pem
+  s_dc73c88c2e31e1::t_325dc03befca52 1-40
+src/crypto/testing/tls_profiles/keys/wrong_rsa4096.pem
+  s_dc73c88c2e31e1::t_6bf74eddfe66f1 1-52
+src/crypto/testing/tls_profiles/manifest.json
+  s_dc73c88c2e31e1::t_d0862e21ca1afb 1-729
+src/crypto/testing/tls_profiles/p256/issuer.pem
+  s_dc73c88c2e31e1::t_58a5e50caf1f76 1-11
+src/crypto/testing/tls_profiles/p256/leaf.pem
+  s_dc73c88c2e31e1::t_0e6605768f0099 1-12
+src/crypto/testing/tls_profiles/p256/leaf_key.pem
+  s_dc73c88c2e31e1::t_c7dddbe4789e1a 1-5
+src/crypto/testing/tls_profiles/p256/leaf_wrong_host.pem
+  s_dc73c88c2e31e1::t_f2ed09cc706d3a 1-12
+src/crypto/testing/tls_profiles/p256/root.pem
+  s_dc73c88c2e31e1::t_92f78a3fb88c96 1-10
+src/crypto/testing/tls_profiles/p256/wrong_key.pem
+  s_dc73c88c2e31e1::t_8bb29d9780f206 1-5
+src/crypto/testing/tls_profiles/p256_sha384/issuer.pem
+  s_dc73c88c2e31e1::t_71eb40318ae94c 1-11
+src/crypto/testing/tls_profiles/p256_sha384/leaf.pem
+  s_dc73c88c2e31e1::t_8edbf86265a930 1-12
+src/crypto/testing/tls_profiles/p256_sha384/leaf_key.pem
+  s_dc73c88c2e31e1::t_bd25666da598fa 1-5
+src/crypto/testing/tls_profiles/p256_sha384/leaf_wrong_host.pem
+  s_dc73c88c2e31e1::t_986a3d5d5c8d50 1-12
+src/crypto/testing/tls_profiles/p256_sha384/root.pem
+  s_dc73c88c2e31e1::t_f4e3bde36d2ec9 1-10
+src/crypto/testing/tls_profiles/p256_sha384/wrong_key.pem
+  s_dc73c88c2e31e1::t_b18c6f9d69dea3 1-5
+src/crypto/testing/tls_profiles/p384/issuer.pem
+  s_dc73c88c2e31e1::t_82005eca71af88 1-12
+src/crypto/testing/tls_profiles/p384/leaf.pem
+  s_dc73c88c2e31e1::t_2123a642b1e219 1-13
+src/crypto/testing/tls_profiles/p384/leaf_key.pem
+  s_dc73c88c2e31e1::t_d7511afd0483b3 1-6
+src/crypto/testing/tls_profiles/p384/leaf_wrong_host.pem
+  s_dc73c88c2e31e1::t_7dd427bdabf777 1-13
+src/crypto/testing/tls_profiles/p384/root.pem
+  s_dc73c88c2e31e1::t_0d7e343c6916ec 1-11
+src/crypto/testing/tls_profiles/p384/wrong_key.pem
+  s_dc73c88c2e31e1::t_fdea7a87ffc937 1-6
+src/crypto/testing/tls_profiles/p384_sha256/issuer.pem
+  s_dc73c88c2e31e1::t_017d470036b48b 1-12
+src/crypto/testing/tls_profiles/p384_sha256/leaf.pem
+  s_dc73c88c2e31e1::t_06cd3b750da816 1-13
+src/crypto/testing/tls_profiles/p384_sha256/leaf_key.pem
+  s_dc73c88c2e31e1::t_998579404f55db 1-6
+src/crypto/testing/tls_profiles/p384_sha256/leaf_wrong_host.pem
+  s_dc73c88c2e31e1::t_a495e03be0f219 1-13
+src/crypto/testing/tls_profiles/p384_sha256/root.pem
+  s_dc73c88c2e31e1::t_4132bb14738811 1-12
+src/crypto/testing/tls_profiles/p384_sha256/wrong_key.pem
+  s_dc73c88c2e31e1::t_1438f8e33c428c 1-6
+src/crypto/testing/tls_profiles/rsa2048/issuer.pem
+  s_dc73c88c2e31e1::t_1f1147fc390c76 1-19
+src/crypto/testing/tls_profiles/rsa2048/leaf.pem
+  s_dc73c88c2e31e1::t_0db2826fa0f0e6 1-20
+src/crypto/testing/tls_profiles/rsa2048/leaf_key.pem
+  s_dc73c88c2e31e1::t_a6bdca4148ee2a 1-28
+src/crypto/testing/tls_profiles/rsa2048/leaf_wrong_host.pem
+  s_dc73c88c2e31e1::t_f6eff8e03bfd12 1-20
+src/crypto/testing/tls_profiles/rsa2048/root.pem
+  s_dc73c88c2e31e1::t_bbdb65344f6b9e 1-19
+src/crypto/testing/tls_profiles/rsa2048/wrong_key.pem
+  s_dc73c88c2e31e1::t_1da27bc19ecaed 1-28
+src/crypto/testing/tls_profiles/rsa3072/issuer.pem
+  s_dc73c88c2e31e1::t_7930c107de5d95 1-25
+src/crypto/testing/tls_profiles/rsa3072/leaf.pem
+  s_dc73c88c2e31e1::t_590f9b4c8e9db5 1-25
+src/crypto/testing/tls_profiles/rsa3072/leaf_key.pem
+  s_dc73c88c2e31e1::t_3257bb9239919e 1-40
+src/crypto/testing/tls_profiles/rsa3072/leaf_wrong_host.pem
+  s_dc73c88c2e31e1::t_0b04901c92fed0 1-25
+src/crypto/testing/tls_profiles/rsa3072/root.pem
+  s_dc73c88c2e31e1::t_fdb4eee8e6d7c5 1-24
+src/crypto/testing/tls_profiles/rsa3072/wrong_key.pem
+  s_dc73c88c2e31e1::t_3910774aa1cb4f 1-40
+src/crypto/testing/tls_profiles/rsa4096/issuer.pem
+  s_dc73c88c2e31e1::t_1d3d4ebbab7ba0 1-30
+src/crypto/testing/tls_profiles/rsa4096/leaf.pem
+  s_dc73c88c2e31e1::t_f7be4bc8c816ee 1-31
+src/crypto/testing/tls_profiles/rsa4096/leaf_key.pem
+  s_dc73c88c2e31e1::t_17ea2fff50df25 1-52
+src/crypto/testing/tls_profiles/rsa4096/leaf_wrong_host.pem
+  s_dc73c88c2e31e1::t_0d3556675462b6 1-31
+src/crypto/testing/tls_profiles/rsa4096/root.pem
+  s_dc73c88c2e31e1::t_7c923de15e4d76 1-29
+src/crypto/testing/tls_profiles/rsa4096/wrong_key.pem
+  s_dc73c88c2e31e1::t_670917fc5ec6a2 1-52
+src/crypto/testing/tls_profiles/rsa_ec/issuer.pem
+  s_dc73c88c2e31e1::t_35b203864fac54 1-22
+src/crypto/testing/tls_profiles/rsa_ec/leaf.pem
+  s_dc73c88c2e31e1::t_bb42987ab1c831 1-16
+src/crypto/testing/tls_profiles/rsa_ec/leaf_key.pem
+  s_dc73c88c2e31e1::t_148ed5d207d5d2 1-5
+src/crypto/testing/tls_profiles/rsa_ec/leaf_wrong_host.pem
+  s_dc73c88c2e31e1::t_96cf170659d049 1-16
+src/crypto/testing/tls_profiles/rsa_ec/root.pem
+  s_dc73c88c2e31e1::t_4e355416e44b91 1-24
+src/crypto/testing/tls_profiles/rsa_ec/wrong_key.pem
+  s_dc73c88c2e31e1::t_5c0d3795fac1f1 1-5
+src/crypto/testing/tls_profiles/rsa_ec_ed/issuer.pem
+  s_dc73c88c2e31e1::t_977f80871bce13 1-21
+src/crypto/testing/tls_profiles/rsa_ec_ed/leaf.pem
+  s_dc73c88c2e31e1::t_d0c73d05e09b3c 1-12
+src/crypto/testing/tls_profiles/rsa_ec_ed/leaf_key.pem
+  s_dc73c88c2e31e1::t_dab38a56307faa 1-3
+src/crypto/testing/tls_profiles/rsa_ec_ed/leaf_wrong_host.pem
+  s_dc73c88c2e31e1::t_24611358ef383c 1-12
+src/crypto/testing/tls_profiles/rsa_ec_ed/root.pem
+  s_dc73c88c2e31e1::t_35112a087aaad5 1-29
+src/crypto/testing/tls_profiles/rsa_ec_ed/wrong_key.pem
+  s_dc73c88c2e31e1::t_e8461590a1361b 1-3
+src/crypto/trust_bundle.zig
+  s_05939466d0a8c3::t_300597dfb00785 1-244
+src/dht/announcements.zig
+  s_dc73c88c2e31e1::t_3e788fee8fb953 1-180
+src/dht/announcer.zig
+  s_05939466d0a8c3::t_465e8bed3682d4 1-607
+src/dht/bootstrap.zig
+  s_05939466d0a8c3::t_ffa343ac091cff 1-244
+src/dht/candidates.zig
+  s_05939466d0a8c3::t_ac864e6bd34eca 1-289
+src/dht/identity.zig
+  s_dc73c88c2e31e1::t_c5b20dac1cd39f 1-236
+src/dht/item_lookup.zig
+  s_05939466d0a8c3::t_019a401c86748b 1-508
+src/dht/item_message.zig
+  s_05939466d0a8c3::t_57978df2d99650 1-283
+src/dht/item_store.zig
+  s_05939466d0a8c3::t_9be7afb12c8927 1-270
+src/dht/listener.zig
+  s_05939466d0a8c3::t_dfba739cb49560 1-867
+src/dht/lookup.zig
+  s_05939466d0a8c3::t_0f471401b4fcb4 1-436
+src/dht/message.zig
+  s_05939466d0a8c3::t_cc7beec04fa79d 1-396
+src/dht/monitor.zig
+  s_8ae668486b1f57::t_4a37a5c8231cc0 1-360
+src/dht/node.zig
+  s_05939466d0a8c3::t_8cc36f4915aae3 1-237
+src/dht/node_fixture.zig
+  s_05939466d0a8c3::t_300b8615a33894 1-80
+src/dht/node_state.zig
+  s_05939466d0a8c3::t_60a19bc6083574 1-201
+src/dht/node_test.zig
+  s_05939466d0a8c3::t_fbf24e4e2c3328 1-349
+src/dht/peer_refresh.zig
+  s_10c312a5342571::t_aa2d8a85ba6460 1-323
+src/dht/public_identity.zig
+  s_a50fbabbc8df3d::t_7026355c5c0e91 1-76
+src/dht/query_driver.zig
+  s_05939466d0a8c3::t_2082b697ade939 1-395
+src/dht/routing_cache.zig
+  s_dc73c88c2e31e1::t_8014188a1333c0 1-351
+src/dht/routing_session.zig
+  s_05939466d0a8c3::t_bd7b05d7b069ba 1-1525
+src/dht/routing_store.zig
+  s_05939466d0a8c3::t_b268ed428caf90 1-624
+src/dht/routing_table.zig
+  s_05939466d0a8c3::t_a78e229907b4ae 1-1000
+src/dht/routing_wire.zig
+  s_16d2db25775b11::t_5bee8ba9f5278e 1-224
+src/dht/sample_crawl.zig
+  s_05939466d0a8c3::t_d02038edf45436 1-270
+src/dht/sample_infohashes.zig
+  s_05939466d0a8c3::t_a7976cb8e8b72f 1-171
+src/dht/scrape_bloom.zig
+  s_05939466d0a8c3::t_54d612b5ace736 1-184
+src/dht/scrape_lookup.zig
+  s_05939466d0a8c3::t_6c47d1079bedf4 1-245
+src/dht/server.zig
+  s_05939466d0a8c3::t_4107ee85a05eac 1-1079
+src/dht/server_protocol.zig
+  s_05939466d0a8c3::t_8da389bb30d2ea 1-1623
+src/dht/server_quota.zig
+  s_05939466d0a8c3::t_5cf32c5bc242c8 1-249
+src/dht/server_state.zig
+  s_05939466d0a8c3::t_afc8d4a206f0b4 1-179
+src/dht/server_store.zig
+  s_05939466d0a8c3::t_0e718d3e55024f 1-777
+src/dht/settings.zig
+  s_05939466d0a8c3::t_a879eccc8ad54c 1-147
+src/dht/torrent_search.zig
+  s_05939466d0a8c3::t_c230669c3c6ea9 1-673
+src/dht/torrents.zig
+  s_05939466d0a8c3::t_321958d1dee50f 1-326
+src/dht_completion_test.zig
+  s_a50fbabbc8df3d::t_884d10aeec63bf 1-5
+src/dtls_identity_fixture.zig
+  s_10c312a5342571::t_0a5b4402dcdaf9 1-39
+src/dtls_server_probe.zig
+  s_9c40821d8dd3fe::t_156bad974487be 1-234
+src/dtls_test.zig
+  s_9c40821d8dd3fe::t_0e18ad279a163e 1-16
+src/fast_session_test.zig
+  s_16d2db25775b11::t_1ef7787f72728c 1-6
+src/feed/btsearch.zig
+  s_05939466d0a8c3::t_571615b7039f57 1-196
+src/feed/distributed.zig
+  s_05939466d0a8c3::t_b5cc9697aaee06 1-397
+src/feed/pubsub.zig
+  s_05939466d0a8c3::t_f8975969b9feed 1-357
+src/feed/rss.zig
+  s_05939466d0a8c3::t_fe9ce0dbe3d787 1-343
+src/feed/xml.zig
+  s_05939466d0a8c3::t_065af76581debb 1-377
+src/gather_probe.zig
+  s_10c312a5342571::t_ef59b5f5a65db7 1-149
+src/holepunch_probe.zig
+  s_05939466d0a8c3::t_70971821006215 1-363
+src/holepunch_test.zig
+  s_05939466d0a8c3::t_c2968c5069e94e 1-992
+src/ice_probe.zig
+  s_67186a039ba057::t_6aa03de230926a 1-225
+src/ice_test.zig
+  s_10c312a5342571::t_8a62c048d9c050 1-11
+src/io/event.zig
+  s_8ae668486b1f57::t_8a0ba23c06b1b1 1-6
+src/io/in_place.zig
+  s_3146f7e9eeaeab::t_ce4c9869766f06 1-277
+src/io/lazy_memory.zig
+  s_3146f7e9eeaeab::t_ed43f6db2a6f6a 1-105
+src/io/pool.zig
+  s_3146f7e9eeaeab::t_4d0cee14999c58 1-172
+src/io/runtime.zig
+  s_3146f7e9eeaeab::t_07fe53caf696fd 1-589
+src/io/thread_budget.zig
+  s_3146f7e9eeaeab::t_84360a228a397a 1-115
+src/ip_filter_probe.zig
+  s_67186a039ba057::t_2732808215810f 1-53
+src/lsd/interfaces.zig
+  s_05939466d0a8c3::t_c43dbe13a30b5e 1-667
+src/lsd/message.zig
+  s_05939466d0a8c3::t_2d9b31884a4eb6 1-382
+src/lsd/policy.zig
+  s_05939466d0a8c3::t_5b10326808a5a0 1-775
+src/lsd/service.zig
+  s_3146f7e9eeaeab::t_786b3788dff962 1-716
+src/lsd/socket.zig
+  s_67186a039ba057::t_21e5c498b70b07 1-276
+src/lsd/zeroconf.zig
+  s_05939466d0a8c3::t_ca7780aac16f1f 1-658
+src/main.zig
+  s_05939466d0a8c3::t_3fe2fec429b617 4-14,21-77,105-110,121-233,249-268,272-329,350-354
+src/mse_probe.zig
+  s_05939466d0a8c3::t_a45ff8ae5732b2 1-361
+src/mse_test.zig
+  s_05939466d0a8c3::t_4dfe6eed2b44bb 1-6
+src/native_inspection_probe.zig
+  s_67186a039ba057::t_27d6ef292635d6 1-3
+src/natpmp/client.zig
+  s_76d2d869bc7148::t_e5336b83ddd8ae 1-342
+src/natpmp/service.zig
+  s_76d2d869bc7148::t_f392afeedcd599 1-326
+src/natpmp/service_test.zig
+  s_05939466d0a8c3::t_a50480d230872f 1-307
+src/net/connect_posix.zig
+  s_dc73c88c2e31e1::t_8ba1b067fc1f84 1-139
+src/net/dns.zig
+  s_05939466d0a8c3::t_726ba00e76c448 1-542
+src/net/dns_client.zig
+  s_05939466d0a8c3::t_9a6edb1c28c819 1-733
+src/net/dns_srv.zig
+  s_05939466d0a8c3::t_fa4fb06460fd7f 1-595
+src/net/dtls/client.zig
+  s_10c312a5342571::t_246a5abe065b1b 1-553
+src/net/dtls/connection.zig
+  s_9c40821d8dd3fe::t_86a39571983439 1-112
+src/net/dtls/exchange.zig
+  s_9c40821d8dd3fe::t_e97d51650a3a7b 1-75
+src/net/dtls/flight.zig
+  s_9c40821d8dd3fe::t_32620380bcd859 1-367
+src/net/dtls/fragments.zig
+  s_10c312a5342571::t_f9716047132982 1-422
+src/net/dtls/handshake.zig
+  s_9c40821d8dd3fe::t_c4c7775c874f30 1-332
+src/net/dtls/identity.zig
+  s_05939466d0a8c3::t_75f627f7c3493c 1-364
+src/net/dtls/keys.zig
+  s_10c312a5342571::t_54b4c7f88228e2 1-133
+src/net/dtls/record.zig
+  s_10c312a5342571::t_6ba9b30bec0abb 1-397
+src/net/dtls/root.zig
+  s_9c40821d8dd3fe::t_4462c4677c943f 1-25
+src/net/dtls/server.zig
+  s_9c40821d8dd3fe::t_fc1bb60f8085d4 1-806
+src/net/dtls/server_handshake.zig
+  s_9c40821d8dd3fe::t_c8435d697a8dec 1-359
+src/net/dtls/testing/check_identity.mjs
+  s_10c312a5342571::t_684e45d3070582 1-34
+src/net/dtls/testing/client-finished.bin
+  s_67186a039ba057::t_f21e4a5a49e0ff 1
+src/net/dtls/testing/generate.mjs
+  s_10c312a5342571::t_e5f6ffb394a492 1-80
+src/net/dtls/testing/manifest.json
+  s_67186a039ba057::t_6664ea74d1be3a 1-57
+src/net/dtls/testing/master.bin
+  s_67186a039ba057::t_1cfc21e93d1b3a 1
+src/net/dtls/testing/server-finished.bin
+  s_67186a039ba057::t_33aafd7b27f9f3 1
+src/net/dtls/testing/transcript.bin
+  s_67186a039ba057::t_bffc51c8906540 1
+src/net/endpoint.zig
+  s_dc73c88c2e31e1::t_f0f53745305b68 1-67
+src/net/i2p/destination.zig
+  s_05939466d0a8c3::t_4920f20a9fd839 1-338
+src/net/i2p/sam.zig
+  s_05939466d0a8c3::t_3a6306cbf7b8c4 1-439
+src/net/i2p/session.zig
+  s_05939466d0a8c3::t_6dd2efd051bc07 1-412
+src/net/i2p/testing/fake_sam.zig
+  s_05939466d0a8c3::t_79267beabff878 1-331
+src/net/ice/agent.zig
+  s_05939466d0a8c3::t_019657ba8ada5a 1-1216
+src/net/ice/credentials.zig
+  s_67186a039ba057::t_d8e476ca41834c 1-92
+src/net/ice/gather.zig
+  s_10c312a5342571::t_8730750262de74 1-527
+src/net/ice/socket_gather.zig
+  s_10c312a5342571::t_62d33ae33331da 1-98
+src/net/ice/types.zig
+  s_10c312a5342571::t_f19c5ccf77c460 1-92
+src/net/ice/wire.zig
+  s_67186a039ba057::t_5eaa9107809fbb 1-322
+src/net/interfaces_gateway.zig
+  s_05939466d0a8c3::t_d9d92d36c0f987 1-803
+src/net/interfaces_netlink.zig
+  s_05939466d0a8c3::t_1e8ac603bf0114 1-349
+src/net/ip_filter_controller.zig
+  s_05939466d0a8c3::t_a1851b064c0078 1-545
+src/net/ip_filter_rules.zig
+  s_05939466d0a8c3::t_7ec541ba8d8325 1-271
+src/net/iphlpapi.zig
+  s_05939466d0a8c3::t_2cd76d662f0afe 1-135
+src/net/mse/cipher.zig
+  s_f3669b5d3a7e8d::t_5842cba48ebcc8 1-86
+src/net/mse/duplex.zig
+  s_05939466d0a8c3::t_d923e2472aae6e 1-151
+src/net/mse/handshake.zig
+  s_05939466d0a8c3::t_57ef286a237cf8 1-269
+src/net/mse/key_exchange.zig
+  s_f3669b5d3a7e8d::t_f0d67499fbc569 1-69
+src/net/mse/policy.zig
+  s_05939466d0a8c3::t_3f34967270ece6 1-114
+src/net/mse/root.zig
+  s_05939466d0a8c3::t_4bf0459dcd0465 1-17
+src/net/mse/socket.zig
+  s_05939466d0a8c3::t_022e66ddfee070 1-492
+src/net/mse/stream.zig
+  s_f3669b5d3a7e8d::t_fe25d77b4cc944 1-167
+src/net/peer_failure.zig
+  s_05939466d0a8c3::t_350843fe642e78 1-155
+src/net/proxy/association_state.zig
+  s_05939466d0a8c3::t_1a7f6cabc590eb 1-59
+src/net/proxy/client.zig
+  s_96d41f93dcfb7d::t_a1e8b26576edc1 1-184
+src/net/proxy/host.zig
+  s_05939466d0a8c3::t_04bcb20944181c 1-99
+src/net/proxy/http_connect.zig
+  s_96d41f93dcfb7d::t_841433cef193c0 1-59
+src/net/proxy/policy.zig
+  s_96d41f93dcfb7d::t_8f8adb044bb536 1-98
+src/net/proxy/root.zig
+  s_05939466d0a8c3::t_bf0a1ce5c916d3 1-26
+src/net/proxy/route.zig
+  s_05939466d0a8c3::t_9a4516f722d0ef 1-164
+src/net/proxy/socks4.zig
+  s_96d41f93dcfb7d::t_a99cbb096db6a6 1-45
+src/net/proxy/socks5.zig
+  s_05939466d0a8c3::t_30cc31c0ebc8e7 1-140
+src/net/proxy/test_relay.zig
+  s_05939466d0a8c3::t_67ec0406b2cb1c 1-208
+src/net/proxy/udp_associate.zig
+  s_96d41f93dcfb7d::t_a1255a358cfa3e 1-99
+src/net/proxy/udp_fixture.zig
+  s_05939466d0a8c3::t_a283b0fed0c9ae 1-395
+src/net/proxy/udp_relay.zig
+  s_2607129e6797a8::t_295f36aed9dfbb 1-334
+src/net/sctp/channel.zig
+  s_67186a039ba057::t_a9447bda67153e 1-507
+src/net/sctp/chunks.zig
+  s_10c312a5342571::t_5bc6f298f8bde8 1-446
+src/net/sctp/cookie.zig
+  s_10c312a5342571::t_8caf6f23766a01 1-165
+src/net/sctp/dcep.zig
+  s_10c312a5342571::t_2420497643d537 1-207
+src/net/sctp/establish.zig
+  s_9c40821d8dd3fe::t_8eb2d69c949590 1-917
+src/net/sctp/packet.zig
+  s_9c40821d8dd3fe::t_e157ac9a97a9a9 1-371
+src/net/sctp/parameters.zig
+  s_10c312a5342571::t_54d3836d7ddd9e 1-114
+src/net/sctp/receive.zig
+  s_10c312a5342571::t_845b7c719f4288 1-845
+src/net/sctp/reconfiguration.zig
+  s_10c312a5342571::t_ed797a2467c2b9 1-791
+src/net/sctp/root.zig
+  s_10c312a5342571::t_141482adea0b86 1-25
+src/net/sctp/send.zig
+  s_9c40821d8dd3fe::t_d23b753aac9ac7 1-973
+src/net/sctp/shutdown.zig
+  s_9c40821d8dd3fe::t_67f398f89c8fe8 1-461
+src/net/sctp/testing/chromium-init.json
+  s_9c40821d8dd3fe::t_eb5c3a417a2815 1-20
+src/net/sctp/testing/cookie_generate.py
+  s_10c312a5342571::t_592d50a05be7cd 1-18
+src/net/sctp/testing/generate.py
+  s_67186a039ba057::t_efe4aa35f11f7c 1-71
+src/net/sctp/testing/manifest.json
+  s_9c40821d8dd3fe::t_2271679b0fd35a 1-47
+src/net/socket_options.zig
+  s_060895690297e2::t_27a147345b8a37 1-97
+src/net/ssl_peer.zig
+  s_05939466d0a8c3::t_9223cf6530c852 1-514
+src/net/stun/packet.zig
+  s_9c40821d8dd3fe::t_3d7f897fa90706 1-680
+src/net/tcp.zig
+  s_05939466d0a8c3::t_feb6a5dd9fc403 1-1416
+src/net/tcp_deadline.zig
+  s_05939466d0a8c3::t_bf3358478bc6ee 1-333
+src/net/tcp_peer.zig
+  s_05939466d0a8c3::t_7af56d1a8c178c 1-607
+src/net/transport_attempt.zig
+  s_10c312a5342571::t_74665acad9deea 1-39
+src/net/turn/client.zig
+  s_10c312a5342571::t_7c2f6d5dddc007 1-866
+src/net/turn/wire.zig
+  s_9c40821d8dd3fe::t_de3d97d3e035f6 1-559
+src/net/udp_share.zig
+  s_05939466d0a8c3::t_f3588bcd7c4d8c 1-251
+src/net/utp/address.zig
+  s_dc73c88c2e31e1::t_0cc4234013d9c0 1-90
+src/net/utp/congestion.zig
+  s_05939466d0a8c3::t_af1d2effa1dd4e 1-466
+src/net/utp/connection.zig
+  s_05939466d0a8c3::t_c5c614d7bd6fe4 1-3238
+src/net/utp/multiplexer.zig
+  s_3146f7e9eeaeab::t_0209925382308a 1-3787
+src/net/utp/packet.zig
+  s_10c312a5342571::t_ba8660eea2e13d 1-289
+src/net/utp/path_mtu.zig
+  s_10c312a5342571::t_d439f7929cfedd 1-371
+src/net/utp/socket_mtu.zig
+  s_10c312a5342571::t_e7d335dcb61f5c 1-236
+src/net/utp/stream.zig
+  s_05939466d0a8c3::t_b3436946415544 1-1887
+src/net/webrtc/connection.zig
+  s_05939466d0a8c3::t_5fc090f95cfb24 1-707
+src/net/webrtc/native_signaling.zig
+  s_76d2d869bc7148::t_9a9a555b5a793a 1-353
+src/net/webrtc/peer.zig
+  s_76d2d869bc7148::t_1781a2d5392e16 1-389
+src/net/webrtc/sdp.zig
+  s_05939466d0a8c3::t_c6e7b404666b88 1-901
+src/net/webrtc/socket_driver.zig
+  s_05939466d0a8c3::t_15ec00dc9e0587 1-296
+src/net/webrtc/stream.zig
+  s_67186a039ba057::t_9051d67e56c256 1-180
+src/net/webrtc/transport.zig
+  s_9c40821d8dd3fe::t_3c7288fa584a9d 1-677
+src/net/websocket/client.zig
+  s_9c40821d8dd3fe::t_78969f868c19ca 1-401
+src/net/websocket/wire.zig
+  s_9c40821d8dd3fe::t_65924bcf5c2c46 1-587
+src/net/websocket/write_deadline.zig
+  s_67186a039ba057::t_f875c210b0d963 1-94
+src/pcp/client.zig
+  s_76d2d869bc7148::t_b5ff9d136badf2 1-169
+src/pcp/lease.zig
+  s_453006b30d797f::t_dc32db3a623155 1-53
+src/pcp/message.zig
+  s_05939466d0a8c3::t_9e9e06c092c8ac 1-103
+src/pcp/root.zig
+  s_96d41f93dcfb7d::t_db82e04601780e 1-10
+src/pcp/service.zig
+  s_76d2d869bc7148::t_d3ffaa8319194b 1-297
+src/pcp_test.zig
+  s_96d41f93dcfb7d::t_874389356c0bac 1-3
+src/peer/download_machine.zig
+  s_f06452d2adfad4::t_8576d0e55f04c0 1-425
+src/peer/extension.zig
+  s_05939466d0a8c3::t_3f2752be829675 1-585
+src/peer/fast.zig
+  s_16d2db25775b11::t_8932d38c6a0802 1-257
+src/peer/framer.zig
+  s_dc73c88c2e31e1::t_012395078696e1 1-77
+src/peer/handshake.zig
+  s_67186a039ba057::t_08b32296efeb76 1-270
+src/peer/hash.zig
+  s_dc73c88c2e31e1::t_ea4365facff3bd 1-464
+src/peer/hash_service.zig
+  s_05939466d0a8c3::t_0c908244ad07d3 1-1231
+src/peer/holepunch/driver.zig
+  s_05939466d0a8c3::t_6cbe189961470d 1-686
+src/peer/holepunch/message.zig
+  s_05939466d0a8c3::t_c9f206129302fa 1-253
+src/peer/holepunch/root.zig
+  s_05939466d0a8c3::t_eb8c88596fc0ca 1-11
+src/peer/holepunch/transport.zig
+  s_05939466d0a8c3::t_3dfa7b513a5907 1-89
+src/peer/message.zig
+  s_f06452d2adfad4::t_de39b2752c9125 1-651
+src/peer/metadata.zig
+  s_3146f7e9eeaeab::t_44188414236f0c 1-559
+src/peer/metadata_machine.zig
+  s_05939466d0a8c3::t_049a9ce814407c 1-442
+src/peer/metadata_service.zig
+  s_05939466d0a8c3::t_0d452b0d009c30 1-275
+src/peer/peer_id.zig
+  s_05939466d0a8c3::t_7fa574a0b5c656 1-299
+src/peer/peer_priority.zig
+  s_05939466d0a8c3::t_eccf5e414294c2 1-194
+src/peer/pex.zig
+  s_dc73c88c2e31e1::t_67322fddbf0a4d 1-591
+src/peer/pex_publish.zig
+  s_05939466d0a8c3::t_294f58470ba1ee 1-472
+src/peer/piece_window.zig
+  s_10c312a5342571::t_e97481e24f97b4 1-229
+src/peer/rate_meter.zig
+  s_05939466d0a8c3::t_c07fe816b8da7c 1-70
+src/peer/request_window.zig
+  s_05939466d0a8c3::t_b09bdaf535ee27 1-779
+src/peer/smart_ban.zig
+  s_05939466d0a8c3::t_73dc46d5245176 1-256
+src/peer/state.zig
+  s_05939466d0a8c3::t_a3334c1d247e5a 1-868
+src/peer/tracker_exchange.zig
+  s_05939466d0a8c3::t_1efc8108e48c0c 1-324
+src/peer_fast_test.zig
+  s_16d2db25775b11::t_492d0b8212b4d8 1-6
+src/proxy_test.zig
+  s_05939466d0a8c3::t_2233ced2318cd1 1-708
+src/resume_probe.zig
+  s_05939466d0a8c3::t_d27a8b35d42da3 1-254
+src/root.zig
+  s_915eb32bfee6b4::t_8ebc8d926c73c9 2-83,85-185,187-254,257-395,397-412,414-553
+src/rtc_native_peer_probe.zig
+  s_05939466d0a8c3::t_b478aa2a673e3f 1-214
+src/rtc_native_signaling_test.zig
+  s_67186a039ba057::t_fa0a32b7784bbc 1-3
+src/rtc_native_tracker_probe.zig
+  s_05939466d0a8c3::t_c203bc307581e7 1-361
+src/rtc_peer_probe.zig
+  s_67186a039ba057::t_059f67e14567c2 1-226
+src/rtc_tracker_fixture.zig
+  s_76d2d869bc7148::t_47afe1a53659cc 1-422
+src/rtc_transfer_test.zig
+  s_76d2d869bc7148::t_04e3856fcc4fa6 1-473
+src/sctp_test.zig
+  s_10c312a5342571::t_5cf0008904ea5f 1-7
+src/sdp_probe.zig
+  s_10c312a5342571::t_0d8b81822c9fb4 1-93
+src/session/active_pool.zig
+  s_91ef0aa96c5536::t_b00ba3953929f9 1-231
+src/session/auto_seed.zig
+  s_05939466d0a8c3::t_2979467a9ca3dd 1-147
+src/session/availability.zig
+  s_05939466d0a8c3::t_44f396d34bd70f 1-521
+src/session/browser_download.zig
+  s_05939466d0a8c3::t_a4c4854afeac6f 1-1737
+src/session/browser_metadata.zig
+  s_dc73c88c2e31e1::t_665498fb3cca6e 1-93
+src/session/browser_seed.zig
+  s_9c40821d8dd3fe::t_f7b2a04c00d104 1-1113
+src/session/check_queue.zig
+  s_05939466d0a8c3::t_6af336b21579bb 1-187
+src/session/choker.zig
+  s_05939466d0a8c3::t_1e204a98a6dcb2 1-770
+src/session/class_rates.zig
+  s_05939466d0a8c3::t_9f38918c6d3d2d 1-194
+src/session/creation.zig
+  s_3146f7e9eeaeab::t_007727969bcad3 1-499
+src/session/dht_operations.zig
+  s_05939466d0a8c3::t_4fa2c705ba62a0 1-743
+src/session/dht_relay.zig
+  s_05939466d0a8c3::t_00794f358e00f5 1-251
+src/session/dht_settings.zig
+  s_05939466d0a8c3::t_d54e1369aa3d8d 1-104
+src/session/dial_control.zig
+  s_05939466d0a8c3::t_a53adb24e54ad5 1-121
+src/session/direct_v2_discovery.zig
+  s_05939466d0a8c3::t_f83322a5ffc8b0 1-621
+src/session/discovery.zig
+  s_05939466d0a8c3::t_79ea132eb00994 1-2503
+src/session/download.zig
+  s_e78c08b0582e10::t_7231ee2a76aaaa 1-438
+src/session/download_peers.zig
+  s_05939466d0a8c3::t_f6217d34d57d4c 1-158
+src/session/download_scale_test.zig
+  s_05939466d0a8c3::t_1a8d77095aad5d 1-302
+src/session/dynamic_handover_test.zig
+  s_e78c08b0582e10::t_3dde0248441023 1-300
+src/session/engine.zig
+  s_44ef9b5ea51dc8::t_28209e00ea0943 1-13168
+src/session/engine_capacity_test.zig
+  s_05939466d0a8c3::t_b275feef469fdc 1-905
+src/session/engine_deadline_scale_test.zig
+  s_05939466d0a8c3::t_fc69ba74bc1836 1-221
+src/session/engine_dht_test.zig
+  s_05939466d0a8c3::t_3fe5438f4578ff 1-356
+src/session/engine_memory.zig
+  s_1c6645e8677a68::t_bc9dfd7f076809 1-238
+src/session/engine_network_test.zig
+  s_05939466d0a8c3::t_81baa1e184f886 1-827
+src/session/engine_parity_test.zig
+  s_05939466d0a8c3::t_46e9461196e4d6 1-245
+src/session/engine_pieces_test.zig
+  s_05939466d0a8c3::t_f08aa0b565c408 1-498
+src/session/engine_relay_seed_test.zig
+  s_2607129e6797a8::t_04277d2a5b8399 1-971
+src/session/engine_rtc_test.zig
+  s_76d2d869bc7148::t_c04c526b11adc1 1-492
+src/session/engine_scale_test.zig
+  s_05939466d0a8c3::t_283636e241d692 1-547
+src/session/engine_session_test.zig
+  s_05939466d0a8c3::t_ee5f7fc0ada844 1-193
+src/session/engine_settings_test.zig
+  s_05939466d0a8c3::t_cbfff7a27b3151 1-320
+src/session/engine_storage_test.zig
+  s_05939466d0a8c3::t_edcdb52af457e5 1-1002
+src/session/engine_super_seed_test.zig
+  s_05939466d0a8c3::t_5814bab109b724 1-137
+src/session/engine_tables.zig
+  s_3146f7e9eeaeab::t_f92fb19f19300b 1-133
+src/session/engine_tracker_test.zig
+  s_05939466d0a8c3::t_ee377e98f8ff3e 1-419
+src/session/engine_udp_dial_test.zig
+  s_05939466d0a8c3::t_d73bcc9486bfc6 1-259
+src/session/engine_utp_close_test.zig
+  s_3146f7e9eeaeab::t_28684a4cce3173 1-201
+src/session/file_capacity_test.zig
+  s_05939466d0a8c3::t_0c43a4f75171e0 1-393
+src/session/file_policy.zig
+  s_e78c08b0582e10::t_21150dec72aa65 1-1531
+src/session/holepunch_hub.zig
+  s_05939466d0a8c3::t_484f570e9a98f9 1-197
+src/session/hybrid_magnet.zig
+  s_05939466d0a8c3::t_e2cc480d9116ed 1-585
+src/session/i2p_peers.zig
+  s_05939466d0a8c3::t_56b64b15b70438 1-496
+src/session/identity_settings.zig
+  s_060895690297e2::t_ca39e599766fa3 1-55
+src/session/incoming_listener.zig
+  s_05939466d0a8c3::t_7445c44e248f54 1-935
+src/session/incoming_routes.zig
+  s_05939466d0a8c3::t_22618c36424daf 1-295
+src/session/incoming_seed.zig
+  s_44ef9b5ea51dc8::t_f82511732e553f 1-1220
+src/session/incoming_swarm_test.zig
+  s_05939466d0a8c3::t_0395919cc8defd 1-661
+src/session/incoming_tcp.zig
+  s_915eb32bfee6b4::t_8a83c15f0d996b 1-378
+src/session/local_availability.zig
+  s_05939466d0a8c3::t_571590d6fa999c 1-320
+src/session/magnet.zig
+  s_44ef9b5ea51dc8::t_484e8bf68814e4 1-1469
+src/session/magnet_peers.zig
+  s_05939466d0a8c3::t_6c4bac9adbaf5d 1-65
+src/session/manual_peers.zig
+  s_05939466d0a8c3::t_5a70ac333da16b 1-133
+src/session/metadata.zig
+  s_05939466d0a8c3::t_04b60c673c0731 1-1379
+src/session/network_settings.zig
+  s_05939466d0a8c3::t_ca83cabf925b70 1-1467
+src/session/obfuscated_trackers.zig
+  s_3146f7e9eeaeab::t_c0cc14aa41fcaf 1-47
+src/session/peer_candidates.zig
+  s_05939466d0a8c3::t_6fea980bd9a575 1-1248
+src/session/peer_classes.zig
+  s_05939466d0a8c3::t_a205ce0778dfde 1-199
+src/session/peer_hooks.zig
+  s_05939466d0a8c3::t_d10b69ccb49635 1-265
+src/session/peer_inbox.zig
+  s_67186a039ba057::t_f0041608625633 1-288
+src/session/peer_relay.zig
+  s_05939466d0a8c3::t_27626062c51460 1-561
+src/session/peer_security_test.zig
+  s_05939466d0a8c3::t_28510cc12550e3 1-280
+src/session/peer_settings.zig
+  s_05939466d0a8c3::t_93ef7907113377 1-159
+src/session/peer_stats.zig
+  s_05939466d0a8c3::t_e91d345bdaf08d 1-701
+src/session/peer_wait.zig
+  s_05939466d0a8c3::t_ac787f1634696f 1-37
+src/session/piece_controls.zig
+  s_3146f7e9eeaeab::t_c291f19c21cf67 1-634
+src/session/piece_share.zig
+  s_05939466d0a8c3::t_39821f90112bc2 1-246
+src/session/piece_view.zig
+  s_05939466d0a8c3::t_4498acceb20c3e 1-228
+src/session/port_mapping.zig
+  s_76d2d869bc7148::t_3c5920e03a0803 1-1014
+src/session/port_mapping_test.zig
+  s_76d2d869bc7148::t_b95e7ffd021157 1-1014
+src/session/progress.zig
+  s_dc73c88c2e31e1::t_9c9d9a7d6fe4e2 1-148
+src/session/queue.zig
+  s_05939466d0a8c3::t_671c5fdf0a5d80 1-497
+src/session/relay_origins.zig
+  s_05939466d0a8c3::t_a8ce2220360f1a 1-220
+src/session/resume_controls.zig
+  s_05939466d0a8c3::t_aa2e08d9dd68d0 1-224
+src/session/resume_session.zig
+  s_3146f7e9eeaeab::t_64bf9f6e9a347c 1-543
+src/session/resume_trees.zig
+  s_05939466d0a8c3::t_a6c89c39980663 1-201
+src/session/rtc_peer.zig
+  s_76d2d869bc7148::t_c52988458327e6 1-550
+src/session/rtc_swarm.zig
+  s_76d2d869bc7148::t_59b4cee05237d2 1-520
+src/session/rtc_turn.zig
+  s_05939466d0a8c3::t_7b8b54118be88c 1-145
+src/session/seed_availability.zig
+  s_dc73c88c2e31e1::t_743a8d761f9597 1-261
+src/session/seed_handoff.zig
+  s_915eb32bfee6b4::t_f6f03d9cc0382f 1-277
+src/session/seed_handoff_test.zig
+  s_05939466d0a8c3::t_02f2fef0597f92 1-848
+src/session/seed_host.zig
+  s_915eb32bfee6b4::t_ce884ab7469368 1-103
+src/session/seed_mode.zig
+  s_05939466d0a8c3::t_54fc7a02563a36 1-135
+src/session/seed_monitor.zig
+  s_44ef9b5ea51dc8::t_b974096eb4dda9 1-344
+src/session/seed_peers.zig
+  s_05939466d0a8c3::t_8388400b2a707e 1-103
+src/session/seed_receive.zig
+  s_16d2db25775b11::t_b4731db0bd57aa 1-583
+src/session/seed_relay.zig
+  s_05939466d0a8c3::t_3d7238c0831e69 1-345
+src/session/seed_utp_relay.zig
+  s_2607129e6797a8::t_f1f49e7b5f2f8c 1-237
+src/session/session_state.zig
+  s_05939466d0a8c3::t_39aab1288afd32 1-252
+src/session/share_mode.zig
+  s_05939466d0a8c3::t_41303489b2844f 1-175
+src/session/ssl_torrents.zig
+  s_3146f7e9eeaeab::t_373e8b4380eff0 1-1040
+src/session/staged_download.zig
+  s_9c40821d8dd3fe::t_978433622b676e 1-287
+src/session/stream.zig
+  s_05939466d0a8c3::t_d05d5a046438e9 1-628
+src/session/stream_control.zig
+  s_05939466d0a8c3::t_a58023d22331e9 1-664
+src/session/stream_fences.zig
+  s_05939466d0a8c3::t_0c003de17e81cd 1-757
+src/session/stream_plan.zig
+  s_dc73c88c2e31e1::t_3691d084002ef1 1-659
+src/session/stream_reservations.zig
+  s_05939466d0a8c3::t_d10f7d9e7817d9 1-775
+src/session/super_seed.zig
+  s_05939466d0a8c3::t_fd1d3a26af65a2 1-556
+src/session/swarm.zig
+  s_44ef9b5ea51dc8::t_3840e3186433c7 1-7014
+src/session/swarm_policy.zig
+  s_05939466d0a8c3::t_6caaf730bf11b5 1-790
+src/session/swarm_settings.zig
+  s_05939466d0a8c3::t_fff0c8f5b48c61 1-330
+src/session/swarm_utp_relay.zig
+  s_2607129e6797a8::t_8a3f175fc078a5 1-569
+src/session/testing/relay_echo.zig
+  s_05939466d0a8c3::t_94c37a15fdca37 1-92
+src/session/torrent_envelope.zig
+  s_05939466d0a8c3::t_0cf8a453c0b05a 1-428
+src/session/torrent_limits.zig
+  s_05939466d0a8c3::t_12371d4114f92a 1-72
+src/session/tracker_settings.zig
+  s_05939466d0a8c3::t_d5a745a9dcbc6d 1-87
+src/session/transfer_deadline.zig
+  s_67186a039ba057::t_78472dac6439f8 1-213
+src/session/transfer_rates.zig
+  s_05939466d0a8c3::t_9536a962b14b3d 1-372
+src/session/tuning_settings.zig
+  s_05939466d0a8c3::t_0476dd57b33bf4 1-140
+src/session/upload_rates.zig
+  s_05939466d0a8c3::t_91bb93643beb40 1-197
+src/session/utp_download.zig
+  s_05939466d0a8c3::t_a761d6681d92e9 1-162
+src/session/utp_ingress.zig
+  s_3146f7e9eeaeab::t_008a53f03aab0c 1-477
+src/session/utp_seed.zig
+  s_05939466d0a8c3::t_c4af1b25abacb6 1-579
+src/session/v2_discovery_work.zig
+  s_05939466d0a8c3::t_40e8617f0dc74a 1-409
+src/session/v2_download.zig
+  s_3146f7e9eeaeab::t_53cf13dac794da 1-6514
+src/session/v2_layers.zig
+  s_05939466d0a8c3::t_75f11c95bc39db 1-1051
+src/session/v2_magnet.zig
+  s_05939466d0a8c3::t_77286563226782 1-735
+src/session/v2_pex.zig
+  s_05939466d0a8c3::t_b5f0f198a01ac9 1-467
+src/session/v2_pex_publish.zig
+  s_05939466d0a8c3::t_651e0e31fca4ea 1-384
+src/session/v2_policy.zig
+  s_05939466d0a8c3::t_b2a42d794beeab 1-860
+src/session/v2_policy_tests.zig
+  s_05939466d0a8c3::t_62ca23d51bcb21 1-397
+src/session/v2_resolve.zig
+  s_05939466d0a8c3::t_ef6e3588ee2644 1-715
+src/session/v2_swarm.zig
+  s_05939466d0a8c3::t_03cc9ffe0fa289 1-1426
+src/session/v2_swarm_test.zig
+  s_05939466d0a8c3::t_ee8f5bf4474b99 1-1257
+src/session/webseed_sources.zig
+  s_3146f7e9eeaeab::t_cc7e0cdab389db 1-293
+src/settings_probe.zig
+  s_05939466d0a8c3::t_69bfbb2e9868d1 1-196
+src/ssl_probe.zig
+  s_05939466d0a8c3::t_24ab5f89fb0126 1-297
+src/storage/file_paths.zig
+  s_3146f7e9eeaeab::t_f26e7aedfa0328 1-328
+src/storage/files.zig
+  s_3146f7e9eeaeab::t_c907ace354a226 1-3353
+src/storage/full_check.zig
+  s_05939466d0a8c3::t_9ff0f637d1155b 1-567
+src/storage/move.zig
+  s_05939466d0a8c3::t_eb555414af748e 1-566
+src/storage/part_file.zig
+  s_05939466d0a8c3::t_3e9923a88add0a 1-263
+src/storage/piece_stage.zig
+  s_05939466d0a8c3::t_9747e6f575a62e 1-977
+src/storage/reselection.zig
+  s_05939466d0a8c3::t_d74d0bd0319888 1-756
+src/storage/resume_data.zig
+  s_3146f7e9eeaeab::t_174a1e366bf96e 1-1346
+src/storage/v2.zig
+  s_05939466d0a8c3::t_513773ea6b0238 1-626
+src/storage/v2_piece.zig
+  s_05939466d0a8c3::t_3ad6053a1e96ce 1-786
+src/storage/v2_reselection.zig
+  s_05939466d0a8c3::t_67d4a8ed078dfb 1-1284
+src/storage/v2_verified.zig
+  s_05939466d0a8c3::t_6d88226fabfe38 1-731
+src/storage/verified_piece.zig
+  s_dc73c88c2e31e1::t_a68edfccbf2133 1-419
+src/tls/client.zig
+  s_05939466d0a8c3::t_a6bdd06e8a880c 1-545
+src/tls/crypto.zig
+  s_dc73c88c2e31e1::t_3f3e0a8e46ecfd 1-164
+src/tls/handshake.zig
+  s_05939466d0a8c3::t_a71c7d30ffd25c 1-531
+src/tls/key_exchange.zig
+  s_05939466d0a8c3::t_1a1dab614ae581 1-79
+src/tls/mutual.zig
+  s_05939466d0a8c3::t_4bb3938060e29e 1-714
+src/tls/mutual_wire.zig
+  s_05939466d0a8c3::t_f7c133a074b48d 1-680
+src/tls/peer_identity.zig
+  s_05939466d0a8c3::t_639b29ba04621a 1-318
+src/tls/record.zig
+  s_dc73c88c2e31e1::t_5cfd0232e899db 1-318
+src/torrent/block_picker.zig
+  s_05939466d0a8c3::t_b098a2f3eb8198 1-1151
+src/torrent/create.zig
+  s_05939466d0a8c3::t_bcd87477cb09bc 1-800
+src/torrent/create_files.zig
+  s_3146f7e9eeaeab::t_1c606940ffc6ca 1-987
+src/torrent/create_v2.zig
+  s_05939466d0a8c3::t_f87851991cc6ec 1-727
+src/torrent/feed_update.zig
+  s_05939466d0a8c3::t_23b42729d40f72 1-464
+src/torrent/file_attributes.zig
+  s_05939466d0a8c3::t_00fdb4e82ea89c 1-300
+src/torrent/file_policy.zig
+  s_05939466d0a8c3::t_2eebb711c17d2e 1-471
+src/torrent/hybrid.zig
+  s_05939466d0a8c3::t_cd7f5879210a4f 1-645
+src/torrent/magnet.zig
+  s_05939466d0a8c3::t_b34895e9b398c4 1-440
+src/torrent/merkle.zig
+  s_05939466d0a8c3::t_a4da2d10c42293 1-530
+src/torrent/merkle_v1.zig
+  s_05939466d0a8c3::t_938369c93dc1f0 1-400
+src/torrent/metainfo.zig
+  s_05939466d0a8c3::t_f915052178fc76 2-6,10,20,27-29,43,49-58,63-73,84-115,121-123,149,152-153,159-161,165-171,213,230-232,246-247,277-278,295-297,307,313-324,600,1096-1244
+src/torrent/metainfo_v2.zig
+  s_05939466d0a8c3::t_09fc01b788f0b4 1-1015
+src/torrent/mutable_torrent.zig
+  s_05939466d0a8c3::t_967144722ede05 1-485
+src/torrent/piece.zig
+  s_05939466d0a8c3::t_d8bd9280c6c8d3 1-395
+src/torrent/scheduler.zig
+  s_05939466d0a8c3::t_7ac4489ec2fb7b 1-1695
+src/torrent/selection.zig
+  s_05939466d0a8c3::t_cdbbcb33fa1923 1-548
+src/torrent/signing.zig
+  s_05939466d0a8c3::t_79f2d3a134f3dc 1-471
+src/torrent/ssl_cert.zig
+  s_05939466d0a8c3::t_1ca137ad546216 1-236
+src/torrent/v2_bundle.zig
+  s_05939466d0a8c3::t_c524f881832b21 1-395
+src/torrent/v2_file_policy.zig
+  s_05939466d0a8c3::t_31ca51c6335562 1-511
+src/torrent/v2_layout.zig
+  s_05939466d0a8c3::t_0697fbd14bd402 1-469
+src/torrent/v2_selection.zig
+  s_05939466d0a8c3::t_a854fe1fe69be4 1-517
+src/torrent/webseed.zig
+  s_05939466d0a8c3::t_10b1a7e177ebf9 1-110
+src/torrent_hints/local_data.zig
+  s_05939466d0a8c3::t_a99c47175eb09d 1-128
+src/tracker/announce_network.zig
+  s_05939466d0a8c3::t_4db4d814e35395 1-199
+src/tracker/announcer.zig
+  s_915eb32bfee6b4::t_acf90fcc8811f9 1-1384
+src/tracker/dns_policy.zig
+  s_05939466d0a8c3::t_e93b5aeb358771 1-312
+src/tracker/dns_preferences.zig
+  s_05939466d0a8c3::t_05039dcc9ac1ae 1-325
+src/tracker/download_accounting.zig
+  s_dc73c88c2e31e1::t_8c91b4ca52b931 1-264
+src/tracker/download_lifecycle.zig
+  s_05939466d0a8c3::t_d4200446526b39 1-2411
+src/tracker/download_lifecycle_test.zig
+  s_05939466d0a8c3::t_525c9f6988e8cb 1-472
+src/tracker/external_address.zig
+  s_05939466d0a8c3::t_9c57084e2be1c5 1-204
+src/tracker/http.zig
+  s_05939466d0a8c3::t_0deca3838921c1 1-613
+src/tracker/http_client.zig
+  s_05939466d0a8c3::t_b8071fe11708f2 1-989
+src/tracker/http_encoding.zig
+  s_05939466d0a8c3::t_4018ac9fee30cc 1-190
+src/tracker/http_framing.zig
+  s_05939466d0a8c3::t_8b8131d9bf890c 1-423
+src/tracker/http_response.zig
+  s_05939466d0a8c3::t_680cfa6581b9ca 1-334
+src/tracker/http_scrape.zig
+  s_05939466d0a8c3::t_c91d9049a954d8 1-268
+src/tracker/http_url.zig
+  s_05939466d0a8c3::t_78067dd76c2272 1-260
+src/tracker/json.zig
+  s_05939466d0a8c3::t_1f2e491c27e471 1-319
+src/tracker/local_discovery.zig
+  s_05939466d0a8c3::t_ffc25472083894 1-323
+src/tracker/local_tracker.zig
+  s_05939466d0a8c3::t_e846a7838d0d1e 1-446
+src/tracker/monitor.zig
+  s_915eb32bfee6b4::t_9a42e4f8a4afc8 1-313
+src/tracker/obfuscation.zig
+  s_05939466d0a8c3::t_fd078a596d3c54 1-504
+src/tracker/runtime_admission.zig
+  s_05939466d0a8c3::t_0776b81246c054 1-130
+src/tracker/schedule.zig
+  s_05939466d0a8c3::t_275114cd18e222 1-212
+src/tracker/tiers.zig
+  s_05939466d0a8c3::t_b510b265bda5a5 1-555
+src/tracker/tracker_status.zig
+  s_3146f7e9eeaeab::t_762f55d06072b3 1-576
+src/tracker/udp.zig
+  s_05939466d0a8c3::t_38923842a6415b 1-460
+src/tracker/udp_client.zig
+  s_05939466d0a8c3::t_4b70d9aa517986 1-820
+src/tracker/udp_options.zig
+  s_dc73c88c2e31e1::t_289c79736cde3f 1-64
+src/tracker/url.zig
+  s_dc73c88c2e31e1::t_9f1297d6dbc7a3 1-131
+src/tracker/websocket.zig
+  s_10c312a5342571::t_c72e87c94b4fcd 1-877
+src/tracker/websocket_session.zig
+  s_76d2d869bc7148::t_fe11e2cf3c9ba1 1-527
+src/tracker_probe.zig
+  s_67186a039ba057::t_4b7aceb2919616 1-212
+src/turn_client_probe.zig
+  s_10c312a5342571::t_5b51cae5f450ca 1-191
+src/turn_fixture.zig
+  s_05939466d0a8c3::t_3c729178114dac 1-373
+src/turn_probe.zig
+  s_9c40821d8dd3fe::t_63068c9cfcebcc 1-250
+src/turn_test.zig
+  s_9c40821d8dd3fe::t_efb788a745cf2f 1-4
+src/upnp/client.zig
+  s_76d2d869bc7148::t_e0eaa982ced8b6 1-148
+src/upnp/root.zig
+  s_453006b30d797f::t_212528d868aef8 1-14
+src/upnp/service.zig
+  s_76d2d869bc7148::t_951adb9cb228db 1-357
+src/upnp/soap.zig
+  s_05939466d0a8c3::t_87f5539980087b 1-110
+src/upnp/xml.zig
+  s_05939466d0a8c3::t_fdaa87fdebbd62 1-214
+src/upnp_test.zig
+  s_67186a039ba057::t_5551190fbdf80f 1-3
+src/wasm.zig
+  s_dc73c88c2e31e1::t_540aeaebeb6beb 1-3
+src/webrtc_probe.zig
+  s_67186a039ba057::t_56e51acfe1d0cd 1-1577
+src/webrtc_test.zig
+  s_10c312a5342571::t_c895dcc5d0e0c4 1-8
+src/webseed/adapter.zig
+  s_05939466d0a8c3::t_372522d1d4ea96 1-212
+src/webseed/catalog.zig
+  s_3146f7e9eeaeab::t_3d0651228a1c17 1-220
+src/webseed/client.zig
+  s_05939466d0a8c3::t_f7c3ac9c144880 1-198
+src/webseed/dial.zig
+  s_05939466d0a8c3::t_0957d3c838766d 1-121
+src/webseed/exact_source.zig
+  s_05939466d0a8c3::t_8afcec1e88a095 1-190
+src/webseed/exact_source_test.zig
+  s_05939466d0a8c3::t_ffec1f812a2f50 1-292
+src/webseed/hoffman.zig
+  s_05939466d0a8c3::t_686107cef204f4 1-342
+src/webseed/hoffman_client.zig
+  s_05939466d0a8c3::t_83378a5e670adf 1-427
+src/webseed/mapping.zig
+  s_32e6ed6a66b6c7::t_78860e88ab82be 1-94
+src/webseed/response.zig
+  s_67186a039ba057::t_4a87b6ba9654ee 1-145
+src/webseed/root.zig
+  s_05939466d0a8c3::t_f60723fbc4a165 1-501
+src/webseed/table.zig
+  s_3146f7e9eeaeab::t_2548eff25d780d 1-377
+src/webseed_engine_test.zig
+  s_05939466d0a8c3::t_c72656e83c194f 1-606
+src/webseed_probe.zig
+  s_32e6ed6a66b6c7::t_dc799b73926b7d 1-28
+src/webseed_scheduler_test.zig
+  s_05939466d0a8c3::t_b4995a8eeaa497 1-283
+src/webseed_test.zig
+  s_05939466d0a8c3::t_17d085f1a61736 1-533
+src/websocket_probe.zig
+  s_10c312a5342571::t_b03bf47ab28bad 1-182
+src/websocket_tls_fixture.zig
+  s_9c40821d8dd3fe::t_846f9ebe6f4321 1-22
+tests/fast/decoder-20261106.sha256
+  s_16d2db25775b11::t_fc4fab429c7edc 1-2
+tests/fast/peer-20261106.log
+  s_32e6ed6a66b6c7::t_e33c3c4553751a 1-125
+tests/fast/peer-20261106.sha256
+  s_32e6ed6a66b6c7::t_0f9b40e51ecaea 1-3
+tests/fast/session-20261106.sha256
+  s_16d2db25775b11::t_ea7d379aa15c7a 1-8
+tests/fast/session-v1-20261106.log
+  s_16d2db25775b11::t_8049cc56bee375 1-5
+tests/fast/session-v1-v2-20261106.log
+  s_16d2db25775b11::t_24d06195cb3c6a 1-7
+tests/fast/session-v2-first-compile-20261106.log
+  s_16d2db25775b11::t_5ec7f0637fa9a7 1-6
+tests/integration.zig
+  s_dc73c88c2e31e1::t_3c823bf4b0c730 1-91
+tests/integration/certificates.zig
+  s_dc73c88c2e31e1::t_641b6bffb80845 1-210
+tests/integration/context.zig
+  s_77d699b907196a::t_9157c37174adb7 1-98
+tests/integration/dht.zig
+  s_dc73c88c2e31e1::t_1fad369059dacb 1-513
+tests/integration/dht_cache.zig
+  s_dc73c88c2e31e1::t_8a04025328199f 1-361
+tests/integration/dht_routing.zig
+  s_dc73c88c2e31e1::t_bd0be58b4d8a8d 1-357
+tests/integration/dht_seed.zig
+  s_05939466d0a8c3::t_2a65e79d56fc81 1-357
+tests/integration/dht_server.zig
+  s_dc73c88c2e31e1::t_d5b498b6fec6b7 1-478
+tests/integration/donthave.zig
+  s_05939466d0a8c3::t_d67a52fe4c13e2 1-362
+tests/integration/download.zig
+  s_dc73c88c2e31e1::t_68d82a0ef8476c 1-132
+tests/integration/download_tracker.zig
+  s_dc73c88c2e31e1::t_7e11249388b1c2 1-372
+tests/integration/download_upload.zig
+  s_05939466d0a8c3::t_341c663cc0a51c 1-330
+tests/integration/endgame.zig
+  s_05939466d0a8c3::t_02f3b22b2f0933 1-224
+tests/integration/fixture.zig
+  s_77d699b907196a::t_de642faebc7753 1-37
+tests/integration/http_tracker.zig
+  s_dc73c88c2e31e1::t_10e6f536c59a0b 1-420
+tests/integration/https_cli.zig
+  s_67186a039ba057::t_a6efc6d70ec6a3 1-228
+tests/integration/hybrid.zig
+  s_dc73c88c2e31e1::t_8c150fad6442db 1-332
+tests/integration/magnet.zig
+  s_dc73c88c2e31e1::t_2766fdff919ba3 1-223
+tests/integration/magnet_tracker.zig
+  s_77d699b907196a::t_526f7b6bb6ea6b 1-400
+tests/integration/metadata.zig
+  s_77d699b907196a::t_70b7d1efc8f4e9 1-107
+tests/integration/metadata_peer.zig
+  s_77d699b907196a::t_90c2f9a1615218 1-182
+tests/integration/metadata_seed.zig
+  s_05939466d0a8c3::t_f2e6ae2b7423ef 1-335
+tests/integration/multifile.zig
+  s_77d699b907196a::t_9d2d7e3cca47bd 1-334
+tests/integration/network.zig
+  s_77d699b907196a::t_90c7219558d9e1 1-94
+tests/integration/pex.zig
+  s_05939466d0a8c3::t_afb63b4d96e4e2 1-323
+tests/integration/pex_outgoing.zig
+  s_05939466d0a8c3::t_9b0fec6a82fd1a 1-289
+tests/integration/pipeline.zig
+  s_dc73c88c2e31e1::t_b2ba8eed2092f7 1-325
+tests/integration/process.zig
+  s_77d699b907196a::t_70309f5681fb35 1-114
+tests/integration/rarest.zig
+  s_05939466d0a8c3::t_078df5434c2878 1-286
+tests/integration/resume.zig
+  s_77d699b907196a::t_546e3c9086ccd8 1-147
+tests/integration/seed.zig
+  s_77d699b907196a::t_39680210bfd26f 1-208
+tests/integration/seed_concurrency.zig
+  s_05939466d0a8c3::t_d9d4a3e4c69809 1-278
+tests/integration/seed_tracker.zig
+  s_dc73c88c2e31e1::t_0f801ce8ac94cc 1-336
+tests/integration/selection.zig
+  s_05939466d0a8c3::t_c493eb3536a1bd 1-419
+tests/integration/swarm.zig
+  s_05939466d0a8c3::t_540cebcefea781 1-458
+tests/integration/tcp.zig
+  s_77d699b907196a::t_353390fae9633a 1-114
+tests/integration/tcp_peer.zig
+  s_05939466d0a8c3::t_9c5063e00579d0 1-148
+tests/integration/tls.zig
+  s_dc73c88c2e31e1::t_02964b56a1542d 1-233
+tests/integration/tracker_udp.zig
+  s_77d699b907196a::t_acb7182950496a 1-178
+tests/integration/udp_tracker.zig
+  s_77d699b907196a::t_2aa8d8c1550a87 1-45
+tests/integration/utp.zig
+  s_dc73c88c2e31e1::t_4aab348467e41a 1-347
+tests/integration/utp_cli.zig
+  s_dc73c88c2e31e1::t_05defe2f7687a1 1-153
+tests/integration/utp_close.zig
+  s_10c312a5342571::t_4deaa96bb00d11 1-177
+tests/integration/utp_concurrent.zig
+  s_dc73c88c2e31e1::t_b82fc8bb1ee495 1-430
+tests/integration/utp_ipv6.zig
+  s_dc73c88c2e31e1::t_8f5badfd82b36f 1-448
+tests/integration/utp_reference.cc
+  s_dc73c88c2e31e1::t_a33d31b465078a 1-227
+tests/integration/utp_relay.zig
+  s_dc73c88c2e31e1::t_b721b450da467f 1-112
+tests/integration/utp_swarm.zig
+  s_05939466d0a8c3::t_54e95f4a003f2a 1-675
+tests/integration/utp_v2_cli.zig
+  s_dc73c88c2e31e1::t_f85112faec8a40 1-544
+tests/integration/v2_selection.zig
+  s_dc73c88c2e31e1::t_542746336092be 1-205
+tests/integration/v2_transfer.zig
+  s_05939466d0a8c3::t_f4e7505b6f0c27 1-833
+tests/integration/v2_upload.zig
+  s_dc73c88c2e31e1::t_a2893c9c0a3c2f 1-130
+tests/reference/download_libtorrent.cc
+  s_05939466d0a8c3::t_8221b66dd4c34e 1-158
+tests/reference/dtls_client.mjs
+  s_9c40821d8dd3fe::t_afdc98019ec9c7 1-359
+tests/reference/dtls_server.mjs
+  s_9c40821d8dd3fe::t_0bbd7bd579792b 1-328
+tests/reference/dtls_server_verify.mjs
+  s_9c40821d8dd3fe::t_52039cf86dea6b 1-163
+tests/reference/holepunch_libtorrent.cc
+  s_05939466d0a8c3::t_74d83ed223d04c 1-382
+tests/reference/ip_filter_libtorrent.cc
+  s_67186a039ba057::t_bad2cfbd6a5142 1-59
+tests/reference/libtorrent_interop.py
+  s_05939466d0a8c3::t_cb54a947533548 1-684
+tests/reference/mse_libtorrent.cc
+  s_05939466d0a8c3::t_56675e83d24593 1-195
+tests/reference/native_gather_errors.mjs
+  s_9c40821d8dd3fe::t_15048a6924b440 1-76
+tests/reference/partial_seed_libtorrent.cc
+  s_05939466d0a8c3::t_b20f83a1ac4021 1-224
+tests/reference/resume_libtorrent.cc
+  s_05939466d0a8c3::t_83750b1499dafb 1-278
+tests/reference/rtc_peer.mjs
+  s_32e6ed6a66b6c7::t_7f76e19b8ce747 1-181
+tests/reference/selection_libtorrent.cc
+  s_dc73c88c2e31e1::t_f09674901fe03a 1-29
+tests/reference/settings_libtorrent.cc
+  s_05939466d0a8c3::t_d1922f68169ca1 1-196
+tests/reference/ssl_libtorrent.cc
+  s_05939466d0a8c3::t_9e96812bde792e 1-217
+tests/reference/stun_gather.mjs
+  s_67186a039ba057::t_b43092abda7615 1-244
+tests/reference/turn_client.mjs
+  s_9c40821d8dd3fe::t_e23dd91551f319 1-379
+tests/reference/turn_wire.mjs
+  s_9c40821d8dd3fe::t_058cd9e60c0177 1-376
+tests/reference/v1_only_proxy.ts
+  s_05939466d0a8c3::t_a8b3076e4bde6d 1-124
+tests/reference/v2_libtorrent.cc
+  s_05939466d0a8c3::t_6ac2ae2d4fe6dc 1-159
+tests/reference/v2_seed_interop.ts
+  s_05939466d0a8c3::t_a9026bb63ea538 1-289
+tests/reference/websocket.mjs
+  s_10c312a5342571::t_365458175977c6 1-384
+tests/simulation.zig
+  s_77d699b907196a::t_3096564a01551b 1-264
+tests/webseed/https.py
+  s_32e6ed6a66b6c7::t_c438143925fef5 1-152
+src/bindings/metadata.zig
+  s_05939466d0a8c3::t_231f39ad5edf65 1-149
+src/bindings/native.zig
+  s_05939466d0a8c3::t_6c35900f3d68c9 1-142
+src/bindings/natpmp.zig
+  s_05939466d0a8c3::t_d470873f521dc8 1-245
+src/crypto/certificate.zig
+  s_05939466d0a8c3::t_209a39f571f623 1-1182
+src/dht/mutable_item.zig
+  s_05939466d0a8c3::t_dba1e71abe114a 1-165
+src/dtls_probe.zig
+  s_05939466d0a8c3::t_3cd8d2f410617c 1-215
+src/io/job_pool.zig
+  s_05939466d0a8c3::t_a67bd407d962b6 1-221
+src/natpmp/lease.zig
+  s_05939466d0a8c3::t_012c41ff2ffa77 1-162
+src/natpmp/message.zig
+  s_05939466d0a8c3::t_68ddc9c14af645 1-210
+src/natpmp_abi_test.zig
+  s_05939466d0a8c3::t_2750f268aa57b2 1-3
+src/net/ip_filter.zig
+  s_05939466d0a8c3::t_34910593fde1ed 1-262
+src/net/tcp_listener.zig
+  s_05939466d0a8c3::t_53b48c048001f9 1-158
+src/rtc_peer_test.zig
+  s_05939466d0a8c3::t_501d987e57adfa 1-3
+src/session/alerts.zig
+  s_05939466d0a8c3::t_90d41447567e3b 1-1494
+src/session/auto_seed_v2.zig
+  s_05939466d0a8c3::t_00d4ffc4219be4 1-131
+src/session/incoming_peers.zig
+  s_05939466d0a8c3::t_d65bacb7011122 1-130
+src/session/peer_hooks_test.zig
+  s_05939466d0a8c3::t_91956840f5a1c9 1-241
+src/session/seed.zig
+  s_05939466d0a8c3::t_70e2cc9a43d919 1-4192
+src/session/seed_server.zig
+  s_05939466d0a8c3::t_9ef5eac82b6397 1-930
+src/session/stream_ranges.zig
+  s_05939466d0a8c3::t_68c7e7e0c97a78 1-234
+src/session/trust_store.zig
+  s_05939466d0a8c3::t_c036cf9c83d8e9 1-83
+src/session/upload.zig
+  s_05939466d0a8c3::t_2e105dd237b9fb 1-396
+src/session/v2_seed.zig
+  s_05939466d0a8c3::t_fe8778806007aa 1-4652
+src/session/v2_stream.zig
+  s_05939466d0a8c3::t_3c6ffbd1e70e36 1-383
+src/storage/resume.zig
+  s_05939466d0a8c3::t_741382772a8c51 1-217
+src/torrent/picker.zig
+  s_05939466d0a8c3::t_6aafecb6b7f828 1-116
+src/upnp/description.zig
+  s_05939466d0a8c3::t_025c6196526993 1-108
+src/upnp/ssdp.zig
+  s_05939466d0a8c3::t_d86b9a36857169 1-215
+src/websocket_test.zig
+  s_05939466d0a8c3::t_db03c806114607 1-7
+tests/reference/reference_command.py
+  s_05939466d0a8c3::t_1b1a8eaddf1b88 1-54
+tests/reference/tracker.mjs
+  s_05939466d0a8c3::t_3c272ad072edc2 1-304
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "657f5058b8a08ebe43f2573d299f5bb0eab4ea06",
+  "prompts": {},
+  "sessions": {
+    "s_05939466d0a8c3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d305fcd8-382b-468d-a110-93b64d6f3b8c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_060895690297e2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "436087ab-ac27-48b9-a8b2-d111fac44e56",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_10c312a5342571": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a18e06-dbb6-7a00-b753-ef9b0f94e448",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_16d2db25775b11": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1b173-b567-7cc0-b42f-fcf5167cc8df",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_1c6645e8677a68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c769bc36-e020-406c-830d-d88021b48859",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_2607129e6797a8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1029cfd0-0b0d-4483-a532-e03092d5763b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_3146f7e9eeaeab": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "45fa0f51-259d-45ba-aca9-bf67fbf03330",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_32e6ed6a66b6c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1b173-c73d-7ce0-a244-c157dca6004e",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_44ef9b5ea51dc8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "733cb252-8834-4613-98cf-f6cd2efa2cb7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_453006b30d797f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1b183-c222-7572-9599-48b78abb9158",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_67186a039ba057": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a333-ef7f-7e62-8d2d-9a0dbc0b9e2a",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_76d2d869bc7148": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "350984b6-37ad-4db4-83ac-83a72de5150c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_77d699b907196a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a18cdb-8d62-7de2-b43f-cbd11a3a2054",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_8ae668486b1f57": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9c813eae-df1a-4887-99b1-825ce08e6cfd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_915eb32bfee6b4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4eec1713-22d8-4f3d-9221-3abb5890efb1",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_91ef0aa96c5536": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6331faa8-f73e-4164-9a32-d1c9695e7aa0",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_96d41f93dcfb7d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1b183-c20f-7d23-bde4-81feaa700f7c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_9c40821d8dd3fe": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a350-ea9d-7c32-97c1-1613f876fb52",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_a50fbabbc8df3d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1b173-ced3-78b1-9b37-09593c246c60",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_dc73c88c2e31e1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a18c3c-f9b4-7912-be13-71319c71847f",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_e78c08b0582e10": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1e9f97f1-e43d-4002-8011-26357466759b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_f06452d2adfad4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1a8e4-1f0d-70b0-b743-7fd3941557a8",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_f3669b5d3a7e8d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1b183-c20f-7d23-bde4-820dfc1df162",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
