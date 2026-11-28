@@ -1,6 +1,5 @@
 const std = @import("std");
 const Io = std.Io;
-const io_event = @import("event.zig");
 
 pub const jobs_max = 512;
 pub const spawn_retry_ms = 5;
@@ -32,7 +31,7 @@ pub const Entry = struct {
             .free, .ready, .finished, .closing => {},
         }
         pool.mutex.unlock(io);
-        pool.changed.set(io);
+        pool.signal(io);
     }
 
     pub fn cancel(self: *Entry, io: Io) void {
@@ -67,13 +66,13 @@ pub const Entry = struct {
             },
         }
         self.wake_pending = false;
-        pool.changed.set(io);
+        pool.signal(io);
     }
 };
 
 pub const Pool = struct {
     mutex: Io.Mutex = .init,
-    changed: Io.Event = .unset,
+    changes: std.atomic.Value(u32) = .init(0),
     entries: [jobs_max]Entry = @splat(.{}),
     used: usize = 0,
     active: usize = 0,
@@ -90,7 +89,7 @@ pub const Pool = struct {
         const index = (@intFromPtr(entry) - @intFromPtr(&self.entries)) / @sizeOf(Entry);
         self.used = @max(self.used, index + 1);
         self.active += 1;
-        self.changed.set(io);
+        self.signal(io);
         return entry;
     }
 
@@ -100,18 +99,21 @@ pub const Pool = struct {
         for (self.entries[0..self.used]) |entry| std.debug.assert(entry.state == .free);
     }
 
+    fn signal(self: *Pool, io: Io) void {
+        _ = self.changes.fetchAdd(1, .release);
+        io.futexWake(u32, &self.changes.raw, std.math.maxInt(u32));
+    }
+
     fn schedule(self: *Pool, io: Io) void {
         while (true) {
             io.checkCancel() catch return;
-            io_event.rearm(&self.changed);
+            const observed = self.changes.load(.acquire);
             const deadline_ms = self.launch_due(io);
             const timeout: Io.Timeout = if (deadline_ms == never_ms) .none else .{ .deadline = .{
                 .clock = .awake,
                 .raw = .fromNanoseconds(@as(i96, deadline_ms) * std.time.ns_per_ms),
             } };
-            self.changed.waitTimeout(io, timeout) catch |err| {
-                if (err == error.Canceled) return;
-            };
+            io.futexWaitTimeout(u32, &self.changes.raw, observed, timeout) catch return;
         }
     }
 
