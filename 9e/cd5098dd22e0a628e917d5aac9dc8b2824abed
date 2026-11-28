@@ -1,0 +1,21 @@
+sdk/src/bun/actor.ts
+  s_ecfa0ac8022887::t_16498e1144e1be 1,12-13,25,34-38,52,80,84-107,119-120,176-183,267-302,318-321
+src/bindings/ffi_async.zig
+  s_ecfa0ac8022887::t_3995b5ccb5af87 25-26,29,69,74-80,113,133,231-236,372-407
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9ecd5098dd22e0a628e917d5aac9dc8b2824abed",
+  "prompts": {},
+  "sessions": {
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
