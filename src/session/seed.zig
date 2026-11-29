@@ -348,7 +348,7 @@ pub fn prepare_existing(
     try prepare_upload_policy(io, options, layout.piece_count, workspace);
     workspace.tracker.catalog = existing.catalog;
     workspace.tracker.reset_records();
-    in_place.assign_defaults(@TypeOf(workspace.dht), &workspace.dht);
+    lazy_memory.reset_defaults(@TypeOf(workspace.dht), &workspace.dht);
     var service = try metadata_service.Service.init(
         try torrent.info_bytes(),
         torrent.info_hash,
@@ -432,7 +432,7 @@ fn serve_session(
     else
         .{};
     workspace.tracker.reset_records();
-    in_place.assign_defaults(@TypeOf(workspace.dht), &workspace.dht);
+    lazy_memory.reset_defaults(@TypeOf(workspace.dht), &workspace.dht);
     var service = try metadata_service.Service.init(
         try torrent.info_bytes(),
         torrent.info_hash,
@@ -760,7 +760,7 @@ pub const Hosted = struct {
             return result;
         const workspace = session.workspace;
         workspace.relay.init();
-        in_place.assign_defaults(pex_publish.Registry, &workspace.registry);
+        lazy_memory.reset_defaults(pex_publish.Registry, &workspace.registry);
         try workspace.registry.set_listener(session.io, address);
         result.relay = &workspace.relay;
         result.publication = &workspace.registry;

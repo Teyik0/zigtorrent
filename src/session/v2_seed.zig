@@ -1,5 +1,6 @@
 const std = @import("std");
 const in_place = @import("../io/in_place.zig");
+const lazy_memory = @import("../io/lazy_memory.zig");
 const transfer_rates = @import("transfer_rates.zig");
 const class_rates = @import("class_rates.zig");
 const upload_rates = @import("upload_rates.zig");
@@ -279,7 +280,7 @@ pub fn prepare_existing(
     try seed.prepare_upload_policy(io, options, layout.piece_count, workspace);
     workspace.tracker.catalog = existing.catalog;
     workspace.tracker.reset_records();
-    in_place.assign_defaults(@TypeOf(workspace.dht), &workspace.dht);
+    lazy_memory.reset_defaults(@TypeOf(workspace.dht), &workspace.dht);
     var service = try create_metadata_service(
         torrent,
         seed.startup_buffer(options, workspace.startup_nodes()),
@@ -373,7 +374,7 @@ fn serve_session(
     else
         .{};
     workspace.tracker.reset_records();
-    in_place.assign_defaults(@TypeOf(workspace.dht), &workspace.dht);
+    lazy_memory.reset_defaults(@TypeOf(workspace.dht), &workspace.dht);
     var service = try create_metadata_service(
         torrent,
         seed.startup_buffer(options, workspace.startup_nodes()),
@@ -615,7 +616,7 @@ pub const Hosted = struct {
 
     fn published(self: *Hosted, address: Io.net.IpAddress) !Session {
         const session = self.session;
-        in_place.assign_defaults(pex_publish.Registry, &self.registry);
+        lazy_memory.reset_defaults(pex_publish.Registry, &self.registry);
         var result = session;
         result.publication = session.publication orelse &self.registry;
         try result.publication.?.set_listener(session.io, address);

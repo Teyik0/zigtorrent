@@ -1,7 +1,7 @@
 const std = @import("std");
 const wire = @import("message.zig");
 const address_policy = @import("../../net/utp/address.zig");
-const in_place = @import("../../io/in_place.zig");
+const lazy_memory = @import("../../io/lazy_memory.zig");
 
 pub const Endpoint = wire.Endpoint;
 pub const ErrorCode = wire.ErrorCode;
@@ -118,7 +118,7 @@ pub const Driver = struct {
     counters: Counters = .{},
 
     pub fn init(self: *Driver, options: Options) void {
-        in_place.assign_defaults(Driver, self);
+        lazy_memory.reset_defaults(Driver, self);
         self.options = options;
     }
 

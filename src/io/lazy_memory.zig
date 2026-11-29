@@ -44,6 +44,11 @@ pub fn assign_defaults(allocator: Allocator, comptime T: type, target: *T) void 
     in_place.assign_defaults(T, target);
 }
 
+pub fn reset_defaults(comptime T: type, target: *T) void {
+    discard(std.mem.asBytes(target));
+    in_place.assign_defaults_zeroed(T, target);
+}
+
 pub fn discard(slice: anytype) void {
     const bytes = @constCast(std.mem.sliceAsBytes(slice));
     if (bytes.len == 0) return;
@@ -102,4 +107,22 @@ test "lazy memory: regions are returned untouched and released without leaks" {
     const empty = try alloc(allocator, u32, 0);
     free(allocator, empty);
     try std.testing.expectError(error.OutOfMemory, alloc(allocator, u64, std.math.maxInt(usize)));
+}
+
+test "lazy memory: reset defaults restores values without keeping zero pages" {
+    const Value = struct {
+        count: u32 = 7,
+        bytes: [64 * 1024]u8 = @splat(0),
+        flag: bool = false,
+    };
+    const allocator = std.heap.page_allocator;
+    const values = try alloc(allocator, Value, 1);
+    defer free(allocator, values);
+    @memset(&values[0].bytes, 9);
+    values[0].count = 1;
+    values[0].flag = true;
+    reset_defaults(Value, &values[0]);
+    try std.testing.expectEqual(@as(u32, 7), values[0].count);
+    try std.testing.expect(!values[0].flag);
+    for (values[0].bytes) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
 }
