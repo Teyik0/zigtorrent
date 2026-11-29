@@ -19,13 +19,22 @@ pub const Cipher = struct {
     }
 
     pub fn apply(self: *Cipher, bytes: []u8) void {
+        var state = self.permutation;
+        defer std.crypto.secureZero(u8, &state);
+        var i = self.i;
+        var j = self.j;
         for (bytes) |*byte| {
-            self.i +%= 1;
-            self.j +%= self.permutation[self.i];
-            std.mem.swap(u8, &self.permutation[self.i], &self.permutation[self.j]);
-            const index = self.permutation[self.i] +% self.permutation[self.j];
-            byte.* ^= self.permutation[index];
+            i +%= 1;
+            const at_i = state[i];
+            j +%= at_i;
+            const at_j = state[j];
+            state[i] = at_j;
+            state[j] = at_i;
+            byte.* ^= state[at_i +% at_j];
         }
+        self.permutation = state;
+        self.i = i;
+        self.j = j;
     }
 
     pub fn clear(self: *Cipher) void {

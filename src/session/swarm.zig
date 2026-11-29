@@ -130,6 +130,8 @@ comptime {
     std.debug.assert(arena_bytes >= tcp.piece_bytes_max);
 }
 
+const incoming_bytes_max = 64 * 1024;
+
 pub const PeerWorkspace = struct {
     available: [tcp.pieces_max / 8]u8,
     advertised: [tcp.pieces_max / 8]u8,
@@ -137,7 +139,7 @@ pub const PeerWorkspace = struct {
     needed: [tcp.pieces_max / 8]u8,
     suppressed: [tcp.pieces_max / 8]u8,
     pending: [request_window.queue_depth_max]?peer_module.Pending,
-    incoming: [4096]u8,
+    incoming: [incoming_bytes_max]u8,
     extension_nodes: [extension_nodes_max]bencode.Node,
     frame: [wire.block_bytes_max + 13]u8,
     outgoing: [wire.block_bytes_max + 13]u8,
