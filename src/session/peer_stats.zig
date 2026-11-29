@@ -132,7 +132,7 @@ pub const Relay = struct {
 
 pub const Table = struct {
     mutex: Io.Mutex = .init,
-    inline_entries: [peers_max]Entry = @splat(.{}),
+    inline_entries: [peers_max]Entry = undefined,
     external: []Entry = &.{},
     entries_used_max: u16 = 0,
     sink: alerts.Sink = .{},
@@ -268,26 +268,32 @@ pub const Table = struct {
         const dialable = connection.connection == .standard_bittorrent;
         if (dialable and connection.flags & Flags.outgoing_connection != 0)
             self.remember_locked(connection.endpoint);
-        for (self.entries(), 0..) |*entry, index| {
-            if (entry.used) continue;
-            if (self.generation == std.math.maxInt(u32)) return error.GenerationExhausted;
-            self.generation += 1;
-            entry.* = .{
-                .used = true,
-                .generation = self.generation,
-                .info = .{
-                    .endpoint = connection.endpoint,
-                    .flags = connection.flags & Flags.all,
-                    .source = connection.source,
-                    .connection = connection.connection,
-                    .connected_ms = connection.now_ms,
-                },
-                .sample_ms = connection.now_ms,
-            };
-            self.entries_used_max = @max(self.entries_used_max, @as(u16, @intCast(index + 1)));
-            return .{ .index = @intCast(index), .generation = self.generation };
+        const table = self.entries();
+        const index = self.free_index(table) orelse return error.PeerTableFull;
+        if (self.generation == std.math.maxInt(u32)) return error.GenerationExhausted;
+        self.generation += 1;
+        table[index] = .{
+            .used = true,
+            .generation = self.generation,
+            .info = .{
+                .endpoint = connection.endpoint,
+                .flags = connection.flags & Flags.all,
+                .source = connection.source,
+                .connection = connection.connection,
+                .connected_ms = connection.now_ms,
+            },
+            .sample_ms = connection.now_ms,
+        };
+        self.entries_used_max = @max(self.entries_used_max, @as(u16, @intCast(index + 1)));
+        return .{ .index = @intCast(index), .generation = self.generation };
+    }
+
+    fn free_index(self: *const Table, table: []const Entry) ?usize {
+        for (table[0..self.entries_used_max], 0..) |*entry, index| {
+            if (!entry.used) return index;
         }
-        return error.PeerTableFull;
+        if (self.entries_used_max == table.len) return null;
+        return self.entries_used_max;
     }
 
     fn live_entry(self: *Table, lease: Lease) !*Entry {

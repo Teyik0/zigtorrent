@@ -36,7 +36,7 @@ const AnyAddress = struct {
 };
 
 pub const Pool = struct {
-    records: [peers_max]Record = @splat(.{}),
+    records: [peers_max]Record = undefined,
     len: u8 = 0,
     pex_len: u8 = 0,
     priority_local: ?Io.net.IpAddress = null,

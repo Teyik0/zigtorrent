@@ -5560,7 +5560,7 @@ pub const Engine = struct {
         slot.observed_uploaded_bytes = 0;
         slot.observed_received_bytes = 0;
         slot.manual_peers.clear();
-        slot.peer_list = .{};
+        in_place.assign_defaults(peer_candidates.Pool, &slot.peer_list);
         slot.announces = .{};
         slot.tracker_admitted.store(true, .release);
         slot.finished_seen = false;
