@@ -1,4 +1,3 @@
-import { createHash, X509Certificate } from "node:crypto";
 import { rootCertificates } from "node:tls";
 import { create_engine_with, wrap_engine } from "./engine";
 import type { EngineCommand } from "./engine_codec";
@@ -16,14 +15,32 @@ export type NativeTlsTrust = Readonly<{
 }>;
 export type NativeEngine = Engine & Readonly<{ tls_trust: NativeTlsTrust }>;
 
-function bundled_roots(): Uint8Array {
+const pem_header = "-----BEGIN CERTIFICATE-----";
+const pem_footer = "-----END CERTIFICATE-----";
+
+function pem_certificate(pem: string): Uint8Array<ArrayBuffer> {
+    const start = pem.indexOf(pem_header);
+    const end = pem.indexOf(pem_footer);
+    if (start === -1 || end <= start) {
+        return new Uint8Array(0);
+    }
+    const body = pem.slice(start + pem_header.length, end).replace(/\s+/gu, "");
+    return Buffer.from(body, "base64");
+}
+
+async function sha256_hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    return Buffer.from(digest).toString("hex");
+}
+
+function bundled_roots(): Uint8Array<ArrayBuffer> {
     if (rootCertificates.length === 0 || rootCertificates.length > 256) {
         throw new Error("TooManyCertificates");
     }
     const roots: Uint8Array[] = [];
     let length = 0;
     for (const pem of rootCertificates) {
-        const bytes = new X509Certificate(pem).raw;
+        const bytes = pem_certificate(pem);
         if (bytes.byteLength === 0 || bytes.byteLength > 16_384) {
             throw new Error("CertificateInputTooLarge");
         }
@@ -51,28 +68,29 @@ export async function create_native_engine_with(
             if (inspected.session_id !== session_id) {
                 throw new Error("InvalidEngineSession");
             }
-            const accepted: Uint8Array[] = [];
-            const rejected: { sha256: string; error: ErrorCode }[] = [];
+            const accepted: Uint8Array<ArrayBuffer>[] = [];
+            const rejecting: Promise<{ sha256: string; error: ErrorCode }>[] = [];
             for (const record of inspected.records) {
                 const certificate = source.subarray(record.start, record.start + record.length);
-                if (record.error) {
-                    rejected.push(
-                        Object.freeze({
-                            error: record.error.code,
-                            sha256: createHash("sha256").update(certificate).digest("hex"),
-                        })
+                const failure = record.error;
+                if (failure) {
+                    rejecting.push(
+                        sha256_hex(certificate).then((sha256) =>
+                            Object.freeze({ error: failure.code, sha256 })
+                        )
                     );
                 } else {
                     accepted.push(certificate);
                 }
             }
+            const rejected = await Promise.all(rejecting);
             if (accepted.length === 0) {
                 throw new Error("TlsTrustRequired");
             }
             const roots = Buffer.concat(accepted);
             tls_trust = Object.freeze({
                 admitted_count: accepted.length,
-                bundle_sha256: createHash("sha256").update(roots).digest("hex"),
+                bundle_sha256: await sha256_hex(roots),
                 certificate_count: inspected.records.length,
                 rejected: Object.freeze(rejected),
                 source: "runtime-bundled",
