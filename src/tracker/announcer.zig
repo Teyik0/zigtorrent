@@ -99,12 +99,21 @@ pub const Workspace = struct {
     running: Running = undefined,
     root_cache: trust_bundle.Cache = .{},
     catalog: tiers.Catalog = .{},
-    records: [tiers.trackers_max]Record = @splat(.{}),
+    records: [tiers.trackers_max]Record = undefined,
+    records_used: u8 = 0,
     resolver: discovery.Workspace = undefined,
     scrape_stats: [1]udp.Scrape = undefined,
     scrape_files: [scrape_files_max]http_scrape.File = undefined,
     published: [tiers.trackers_max]tracker_status.Status = undefined,
     added: [tracker_status.records_max]tracker_status.Added = undefined,
+
+    pub fn reset_records(self: *Workspace) void {
+        self.records_used = 0;
+    }
+
+    pub fn live_records(self: *Workspace) []Record {
+        return self.records[0..self.records_used];
+    }
 };
 
 const Target = struct {
@@ -229,7 +238,7 @@ pub const Task = struct {
     }
 
     fn clear_retry_backoff(self: Task) void {
-        for (&self.workspace.records) |*value| value.retry_after_ms = 0;
+        for (self.workspace.live_records()) |*value| value.retry_after_ms = 0;
     }
 
     fn complete_round(
@@ -308,10 +317,10 @@ pub const Task = struct {
         const taken = board.take(self.io, &self.workspace.added);
         const catalog = &self.workspace.catalog;
         if (taken.replace) {
-            for (&self.workspace.records) |*value| {
+            for (self.workspace.live_records()) |*value| {
                 if (value.session) |*session| session.deinit(self.io);
-                value.* = .{};
             }
+            self.workspace.reset_records();
             catalog.len = 0;
         }
         for (taken.added) |added| {
@@ -358,7 +367,7 @@ pub const Task = struct {
     }
 
     fn scrape_requested(self: Task, request: monitor_module.ScrapeRequest) !void {
-        for (&self.workspace.records) |*value| {
+        for (self.workspace.live_records()) |*value| {
             if (request.tracker_index) |index| if (self.slot_of(value) != index) continue;
             if (!value.scrape_candidate()) continue;
             try self.scrape_one(value);
@@ -371,7 +380,7 @@ pub const Task = struct {
     }
 
     fn find_record(self: Task, url: []const u8) ?*Record {
-        for (&self.workspace.records) |*value| {
+        for (self.workspace.live_records()) |*value| {
             if (value.url.len != 0 and std.mem.eql(u8, value.url, url)) return value;
         }
         return null;
@@ -397,13 +406,18 @@ pub const Task = struct {
 
     fn record(self: Task, url: []const u8) !*Record {
         if (self.find_record(url)) |value| return value;
-        for (&self.workspace.records) |*value| {
+        for (self.workspace.live_records()) |*value| {
             if (value.url.len == 0) {
                 value.url = url;
                 return value;
             }
         }
-        return error.TooManyTrackers;
+        const workspace = self.workspace;
+        if (workspace.records_used == workspace.records.len) return error.TooManyTrackers;
+        const value = &workspace.records[workspace.records_used];
+        value.* = .{ .url = url };
+        workspace.records_used += 1;
+        return value;
     }
 
     fn order_by_policy(self: Task) !void {
@@ -607,7 +621,7 @@ pub const Task = struct {
     fn scrape_wake_ms(self: Task) i64 {
         var wake_ms: i64 = std.math.maxInt(i64);
         if (self.scrape_interval_ms == 0) return wake_ms;
-        for (&self.workspace.records) |*value| {
+        for (self.workspace.live_records()) |*value| {
             if (value.scrape_candidate()) wake_ms = @min(wake_ms, value.scrape_next_ms);
         }
         return wake_ms;
@@ -615,7 +629,7 @@ pub const Task = struct {
 
     fn scrape_due(self: Task) !void {
         if (self.scrape_interval_ms == 0) return;
-        for (&self.workspace.records) |*value| {
+        for (self.workspace.live_records()) |*value| {
             if (!value.scrape_candidate() or now_ms(self.io) < value.scrape_next_ms) continue;
             try self.scrape_one(value);
         }
@@ -781,12 +795,12 @@ pub const Task = struct {
     fn stop(self: Task) void {
         const protection = self.io.swapCancelProtection(.blocked);
         defer _ = self.io.swapCancelProtection(protection);
-        defer for (&self.workspace.records) |*value| {
+        defer for (self.workspace.live_records()) |*value| {
             if (value.session) |*session| session.deinit(self.io);
         };
         const finish_ms = now_ms(self.io) + stop_budget_ms;
         for ([_]bool{ true, false }) |confirmed| {
-            for (&self.workspace.records) |*value| {
+            for (self.workspace.live_records()) |*value| {
                 if (value.started == confirmed and value.started_attempted) {
                     self.stop_record(value, finish_ms);
                 }
@@ -994,7 +1008,7 @@ test "tracker announcer: HTTP family matching and explicit unsupported TLS" {
         error.UnsupportedTrackerScheme,
         task.announce(&resolver, "https://127.0.0.1:80/announce"),
     );
-    for (workspace.records) |value| try std.testing.expectEqual(@as(usize, 0), value.url.len);
+    for (workspace.live_records()) |value| try std.testing.expectEqual(@as(usize, 0), value.url.len);
 }
 
 test "tracker announcer: automatic seeding keeps real received bytes in UDP and HTTP lifecycle" {
@@ -1230,7 +1244,7 @@ const FakeUdpTracker = struct {
 };
 
 fn release_sessions(workspace: *Workspace) void {
-    for (&workspace.records) |*value| {
+    for (workspace.live_records()) |*value| {
         if (value.session) |*session| session.deinit(std.testing.io);
         value.session = null;
     }

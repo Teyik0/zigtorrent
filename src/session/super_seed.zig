@@ -47,12 +47,14 @@ pub const Mode = struct {
 
 const PeerSet = std.bit_set.Static(peers_max);
 
+const head_alignment = 64;
+
 pub const Controller = struct {
-    mutex: Io.Mutex = .init,
-    piece_count: u32 = 0,
-    known: PeerSet = .empty,
-    live: PeerSet = .empty,
-    issued: [availability.bytes_max]u8 = @splat(0),
+    mutex: Io.Mutex align(head_alignment) = .init,
+    piece_count: u32 align(head_alignment) = 0,
+    known: PeerSet align(head_alignment) = .empty,
+    live: PeerSet align(head_alignment) = .empty,
+    issued: [availability.bytes_max]u8 align(head_alignment) = @splat(0),
     peers: [peers_max]Peer = @splat(.{}),
 
     pub fn init(self: *Controller, piece_count: u32) !void {

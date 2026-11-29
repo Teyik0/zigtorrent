@@ -347,7 +347,7 @@ pub fn prepare_existing(
     workspace.phase = .startup;
     try prepare_upload_policy(io, options, layout.piece_count, workspace);
     workspace.tracker.catalog = existing.catalog;
-    workspace.tracker.records = @splat(.{});
+    workspace.tracker.reset_records();
     in_place.assign_defaults(@TypeOf(workspace.dht), &workspace.dht);
     var service = try metadata_service.Service.init(
         try torrent.info_bytes(),
@@ -431,7 +431,7 @@ fn serve_session(
         )
     else
         .{};
-    workspace.tracker.records = @splat(.{});
+    workspace.tracker.reset_records();
     in_place.assign_defaults(@TypeOf(workspace.dht), &workspace.dht);
     var service = try metadata_service.Service.init(
         try torrent.info_bytes(),

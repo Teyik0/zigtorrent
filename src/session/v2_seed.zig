@@ -278,7 +278,7 @@ pub fn prepare_existing(
     workspace.phase = .startup;
     try seed.prepare_upload_policy(io, options, layout.piece_count, workspace);
     workspace.tracker.catalog = existing.catalog;
-    workspace.tracker.records = @splat(.{});
+    workspace.tracker.reset_records();
     in_place.assign_defaults(@TypeOf(workspace.dht), &workspace.dht);
     var service = try create_metadata_service(
         torrent,
@@ -372,7 +372,7 @@ fn serve_session(
         )
     else
         .{};
-    workspace.tracker.records = @splat(.{});
+    workspace.tracker.reset_records();
     in_place.assign_defaults(@TypeOf(workspace.dht), &workspace.dht);
     var service = try create_metadata_service(
         torrent,
@@ -735,7 +735,7 @@ fn legacy_target(
 ) AnnounceTarget {
     const legacy = &session.workspace.legacy;
     legacy.tracker.catalog = session.workspace.tracker.catalog;
-    legacy.tracker.records = @splat(.{});
+    legacy.tracker.reset_records();
     legacy.tracker_monitor = .{ .board = session.options.mirror_board };
     legacy.dht_monitor = .{};
     in_place.assign_defaults(@TypeOf(legacy.dht), &legacy.dht);

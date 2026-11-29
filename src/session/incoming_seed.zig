@@ -325,7 +325,7 @@ pub const Manager = struct {
         const session = &prepared.session;
         const workspace = &session.workspace.tracker;
         workspace.catalog = .{};
-        workspace.records = @splat(.{});
+        workspace.reset_records();
         board.requeue(io);
         self.tracker_future = (tracker_announcer.Task{
             .io = io,

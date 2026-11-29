@@ -29,3 +29,12 @@ interrupt-wakeup rate over the window, both from `proc_pid_rusage`, `top` CPU an
 thread count, and the `vmmap -summary` VM_ALLOCATE row. Set `IDLE_VMMAP_DIR` to
 keep the full `vmmap -noCoalesce` output. `IDLE_SDK` selects another SDK entry
 point, which lets you compare an older addon with its matching SDK.
+
+Tofu's release build bundles the SDK. Importing `sdk/src` makes Bun keep the
+transpiled TypeScript of every module, about 2.8 MB more of Bun heap. For
+release-like numbers, bundle the SDK first:
+
+```sh
+bun build sdk/src/index.ts --target bun --minify --outfile "$IDLE_ROOT/sdk.js"
+IDLE_SDK="$IDLE_ROOT/sdk.js" bun bench/idle/measure.ts zigtorrent,libtorrent 0,1,8,32 seed 250
+```
