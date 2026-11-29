@@ -841,6 +841,7 @@ fn serve_client(
     index: u8,
     timeout: Io.Timeout,
 ) !void {
+    defer lazy_memory.discard(std.mem.asBytes(session.workspace.peer(index)));
     const monitor = session.options.monitor;
     defer if (monitor) |value| value.disconnected();
     if (!incoming_admitted(session.options, connection)) return connection.close(session.io);
