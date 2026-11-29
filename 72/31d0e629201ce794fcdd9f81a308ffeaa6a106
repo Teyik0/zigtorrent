@@ -1,0 +1,26 @@
+src/session/v2_seed.zig
+  s_ecfa0ac8022887::t_c021179bf4babb 3
+  s_ecfa0ac8022887::t_34383285973ba4 283,377,619
+src/session/seed.zig
+  s_ecfa0ac8022887::t_2947146bad561f 351,435,763
+src/io/lazy_memory.zig
+  s_ecfa0ac8022887::t_2947146bad561f 47-51,111-128
+src/peer/holepunch/driver.zig
+  s_ecfa0ac8022887::t_2947146bad561f 4,121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7231d0e629201ce794fcdd9f81a308ffeaa6a106",
+  "prompts": {},
+  "sessions": {
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
