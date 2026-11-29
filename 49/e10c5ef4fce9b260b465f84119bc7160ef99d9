@@ -1,0 +1,21 @@
+sdk/src/native_trust.ts
+  s_ecfa0ac8022887::t_051daf699b505f 21,31,36,71
+  s_ecfa0ac8022887::t_b8cfeca0bfe3ef 18-20,22-30,32-35,43,93
+  s_ecfa0ac8022887::t_cee61d9f321c59 72,75-80,86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "49e10c5ef4fce9b260b465f84119bc7160ef99d9",
+  "prompts": {},
+  "sessions": {
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
