@@ -55,13 +55,35 @@ pub fn discard(slice: anytype) void {
     const page = std.heap.pageSize();
     const start = std.mem.alignForward(usize, @intFromPtr(bytes.ptr), page);
     const end = std.mem.alignBackward(usize, @intFromPtr(bytes.ptr) + bytes.len, page);
-    if (end <= start or !unmap_pages(start, end - start)) {
-        @memset(bytes, 0);
-        return;
-    }
-    @memset(bytes[0 .. start - @intFromPtr(bytes.ptr)], 0);
-    @memset(bytes[end - @intFromPtr(bytes.ptr) ..], 0);
+    if (end <= start or !unmap_pages(start, end - start)) return clear_pages(bytes);
+    clear_pages(bytes[0 .. start - @intFromPtr(bytes.ptr)]);
+    clear_pages(bytes[end - @intFromPtr(bytes.ptr) ..]);
 }
+
+fn clear_pages(bytes: []u8) void {
+    const page = std.heap.pageSize();
+    var cursor: usize = 0;
+    while (cursor < bytes.len) {
+        const address = @intFromPtr(bytes.ptr) + cursor;
+        const page_end = std.mem.alignBackward(usize, address, page) + page;
+        const length = @min(bytes.len - cursor, page_end - address);
+        if (page_touched(address)) @memset(bytes[cursor..][0..length], 0);
+        cursor += length;
+    }
+}
+
+fn page_touched(address: usize) bool {
+    if (comptime !builtin.os.tag.isDarwin()) return true;
+    const page = std.heap.pageSize();
+    const base: *align(std.heap.page_size_min) anyopaque =
+        @ptrFromInt(std.mem.alignBackward(usize, address, page));
+    var state: [1]u8 = undefined;
+    if (std.c.mincore(base, page, &state) != 0) return true;
+    return state[0] & (mincore_incore | mincore_paged_out) != 0;
+}
+
+const mincore_incore = 0x1;
+const mincore_paged_out = 0x20;
 
 fn unmap_pages(start: usize, length: usize) bool {
     if (builtin.os.tag == .windows or builtin.os.tag == .wasi or
@@ -125,4 +147,21 @@ test "lazy memory: reset defaults restores values without keeping zero pages" {
     try std.testing.expectEqual(@as(u32, 7), values[0].count);
     try std.testing.expect(!values[0].flag);
     for (values[0].bytes) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
+}
+
+test "lazy memory: discard leaves untouched edge pages uncommitted and clears touched ones" {
+    const allocator = std.heap.page_allocator;
+    const page = std.heap.pageSize();
+    const values = try alloc(allocator, u8, 4 * page);
+    defer free(allocator, values);
+    values[page + 1] = 7;
+    discard(values[page / 2 .. 3 * page + page / 2]);
+    try std.testing.expectEqual(@as(u8, 0), values[page + 1]);
+    if (comptime builtin.os.tag.isDarwin()) {
+        try std.testing.expect(!page_touched(@intFromPtr(values.ptr)));
+        try std.testing.expect(!page_touched(@intFromPtr(values.ptr) + 3 * page));
+    }
+    values[3 * page] = 5;
+    discard(values[page / 2 .. 3 * page + page / 2]);
+    try std.testing.expectEqual(@as(u8, 0), values[3 * page]);
 }
