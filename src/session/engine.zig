@@ -1969,6 +1969,7 @@ pub const Engine = struct {
     slots: []Slot = &.{},
     slots_reserved: []Slot = &.{},
     trust: @import("trust_store.zig").Store = .{},
+    trust_default: []const u8 = &.{},
     tables: engine_tables.Tables = .{},
     active_pool: ActivePool = .{},
     connection_budget: seed_monitor_module.SessionBudget = .{},
@@ -2386,10 +2387,22 @@ pub const Engine = struct {
         return slot;
     }
 
+    pub fn admit_default_trust(
+        self: *Engine,
+        source: []const u8,
+        parts: []const @import("trust_store.zig").Part,
+    ) void {
+        self.trust.release(self.trust_default);
+        self.trust_default = self.trust.acquire_joined(source, parts) orelse &.{};
+    }
+
     fn set_trust(self: *Engine, slot: *Slot, bytes: []const u8) void {
         self.trust.release(slot.tls_roots);
         slot.tls_roots = &.{};
-        if (bytes.len == 0) return;
+        if (bytes.len == 0) {
+            slot.tls_roots = self.trust.share(self.trust_default);
+            return;
+        }
         slot.tls_roots = self.trust.acquire(bytes) orelse own: {
             @memcpy(slot.tls_root[0..bytes.len], bytes);
             break :own slot.tls_root[0..bytes.len];
@@ -2455,6 +2468,7 @@ pub const Engine = struct {
         self.resume_output = &.{};
         self.resume_workspace.attach(.{});
         self.trust.deinit(allocator);
+        self.trust_default = &.{};
         lazy_memory.free(allocator, self.slots_reserved);
         self.slots_reserved = &.{};
         self.slots = &.{};
@@ -8303,6 +8317,33 @@ test "engine: trust root bundle is copied once and rejects hostile startup bytes
     const oversized: [tls_root_bytes_max + 1]u8 = @splat(0);
     try std.testing.expectError(error.InputTooLarge, validate_tls_root(&oversized));
     try std.testing.expectError(error.InvalidDer, validate_tls_root(&.{0}));
+}
+
+test "engine: transfers without explicit roots share the admitted default trust" {
+    const fixtures = @import("../crypto/testing/certificates.zig");
+    var bytes: [fixtures.bytes_max]u8 = undefined;
+    const root = try fixtures.create(.{
+        .subject = "root",
+        .issuer = "root",
+        .is_ca = true,
+        .key_usage = 32,
+        .subject_seed = @splat(2),
+        .issuer_seed = @splat(2),
+    }, &bytes);
+    const engine = try std.testing.allocator.create(Engine);
+    defer std.testing.allocator.destroy(engine);
+    engine.prepare();
+    try engine.init();
+    defer engine.deinit();
+    engine.admit_default_trust(root, &.{.{ .start = 0, .end = root.len }});
+    try std.testing.expectEqualSlices(u8, root, engine.trust_default);
+    const magnet = "magnet:?xt=urn:btih:0000000000000000000000000000000000000000";
+    const handle = try engine.start(.{ .magnet = magnet, .output_path = "unused-default-trust" });
+    const slot = &engine.slots[0];
+    try std.testing.expectEqual(engine.trust_default.ptr, slot.tls_roots.ptr);
+    try std.testing.expectEqualSlices(u8, root, slot.options.tls_root_der);
+    try engine.remove(handle);
+    try std.testing.expectEqualSlices(u8, root, engine.trust_default);
 }
 
 const V2Test = struct {

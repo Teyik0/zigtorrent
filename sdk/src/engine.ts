@@ -123,7 +123,6 @@ type Session = {
     closed: boolean;
     closing?: Promise<void>;
     command: EngineCommand;
-    default_roots?: Uint8Array;
 };
 
 function validate_handle(handle: number): void {
@@ -200,10 +199,7 @@ async function snapshot_command(
         (opcode >= 2 && opcode <= 5) || opcode === 32 || opcode === 33 ? handle : undefined
     );
     const inner = encode_webseeds(
-        encode_file_paths(
-            encode_command(opcode, session.id, handle, options, session.default_roots),
-            options?.file_paths
-        ),
+        encode_file_paths(encode_command(opcode, session.id, handle, options), options?.file_paths),
         options?.webseeds
     );
     const source =
@@ -239,7 +235,7 @@ export async function create_engine_with(
     const session: Session = { closed: false, command, id: session_id };
     if (initialize_trust) {
         try {
-            session.default_roots = new Uint8Array(await initialize_trust(session_id));
+            await initialize_trust(session_id);
         } catch (cause) {
             await Promise.resolve(command(encode_command(6, session_id), decode_snapshot)).catch(
                 () => undefined
@@ -321,7 +317,7 @@ export async function create_engine_with(
         async start_seed(options): Promise<number> {
             check_open(session);
             const inner = encode_file_paths(
-                encode_seed_command(session.id, options, session.default_roots),
+                encode_seed_command(session.id, options),
                 options.file_paths
             );
             const result = await invoke(
@@ -343,10 +339,7 @@ export async function create_engine_with(
         async start_v2(options): Promise<number> {
             check_open(session);
             const inner = encode_webseeds(
-                encode_file_paths(
-                    encode_v2_command(session.id, options, session.default_roots),
-                    options.file_paths
-                ),
+                encode_file_paths(encode_v2_command(session.id, options), options.file_paths),
                 options.webseeds
             );
             const result = await invoke(

@@ -3,6 +3,7 @@ const lazy_memory = @import("../io/lazy_memory.zig");
 const bytes_max = @import("../crypto/trust_bundle.zig").bytes_max;
 
 pub const entries_max = 4;
+pub const Part = struct { start: usize, end: usize };
 
 pub const Store = struct {
     memory: []u8 = &.{},
@@ -31,6 +32,35 @@ pub const Store = struct {
         return entry[0..bytes.len];
     }
 
+    pub fn acquire_joined(self: *Store, source: []const u8, parts: []const Part) ?[]const u8 {
+        if (self.memory.len == 0) return null;
+        var length: usize = 0;
+        for (parts) |part| {
+            std.debug.assert(part.start <= part.end and part.end <= source.len);
+            length += part.end - part.start;
+        }
+        if (length == 0 or length > bytes_max) return null;
+        const index = self.vacant() orelse return null;
+        const entry = self.region(index);
+        var cursor: usize = 0;
+        for (parts) |part| {
+            const bytes = source[part.start..part.end];
+            @memcpy(entry[cursor..][0..bytes.len], bytes);
+            cursor += bytes.len;
+        }
+        self.lengths[index] = length;
+        self.users[index] = 1;
+        return entry[0..length];
+    }
+
+    pub fn share(self: *Store, bytes: []const u8) []const u8 {
+        if (bytes.len == 0) return bytes;
+        const index = self.index_of(bytes);
+        std.debug.assert(self.users[index] != 0);
+        self.users[index] += 1;
+        return bytes;
+    }
+
     pub fn release(self: *Store, bytes: []const u8) void {
         if (bytes.len == 0 or self.memory.len == 0) return;
         const base = @intFromPtr(self.memory.ptr);
@@ -42,6 +72,13 @@ pub const Store = struct {
         if (self.users[index] != 0) return;
         self.lengths[index] = 0;
         lazy_memory.discard(self.region(index));
+    }
+
+    fn index_of(self: *const Store, bytes: []const u8) usize {
+        const base = @intFromPtr(self.memory.ptr);
+        const address = @intFromPtr(bytes.ptr);
+        std.debug.assert(address >= base and address < base + self.memory.len);
+        return (address - base) / bytes_max;
     }
 
     fn region(self: *Store, index: usize) []u8 {
@@ -80,4 +117,21 @@ test "trust store: equal bundles share one copy and distinct bundles stay bounde
     try std.testing.expectEqualStrings("epsilon", store.acquire("epsilon").?);
     for (held) |value| store.release(value);
     store.release("foreign");
+}
+
+test "trust store: joined parts form one shared bundle without a caller buffer" {
+    const allocator = std.heap.page_allocator;
+    var store = try Store.init(allocator);
+    defer store.deinit(allocator);
+    const source = "xxalphayybeta";
+    const parts = [_]Part{ .{ .start = 2, .end = 7 }, .{ .start = 9, .end = 13 } };
+    const joined = store.acquire_joined(source, &parts).?;
+    try std.testing.expectEqualStrings("alphabeta", joined);
+    const shared = store.share(joined);
+    try std.testing.expectEqual(joined.ptr, shared.ptr);
+    try std.testing.expectEqual(joined.ptr, store.acquire("alphabeta").?.ptr);
+    store.release(shared);
+    store.release(joined);
+    try std.testing.expectEqualStrings("alphabeta", store.acquire("alphabeta").?);
+    try std.testing.expect(store.acquire_joined(source, &.{}) == null);
 }

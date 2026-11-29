@@ -3,6 +3,7 @@ const bundle = @import("../crypto/trust_bundle.zig");
 const certificate = @import("../crypto/certificate.zig");
 const chain = @import("../crypto/chain.zig");
 const errors = @import("errors.zig");
+const trust_store = @import("../session/trust_store.zig");
 
 pub const record_bytes = 16;
 pub const output_bytes_max = 16 + record_bytes * chain.roots_max;
@@ -48,6 +49,23 @@ pub fn encode(session: u32, source: []const u8, output: []u8) ![]const u8 {
         };
     }
     return destination;
+}
+
+pub const roots_max = chain.roots_max;
+
+pub fn accepted(encoded: []const u8, parts: []trust_store.Part) []const trust_store.Part {
+    const count = read(encoded, 8);
+    const stride = read(encoded, 12);
+    std.debug.assert(count <= parts.len);
+    var length: usize = 0;
+    for (0..count) |index| {
+        const offset = 16 + index * stride;
+        if (read(encoded, offset + 8) != 0) continue;
+        const start = read(encoded, offset);
+        parts[length] = .{ .start = start, .end = start + read(encoded, offset + 4) };
+        length += 1;
+    }
+    return parts[0..length];
 }
 
 fn read(source: []const u8, offset: usize) u32 {

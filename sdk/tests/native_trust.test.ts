@@ -122,7 +122,7 @@ function snapshot(handle = 0): Uint8Array {
     return bytes;
 }
 
-test("native startup owns its roots and closes the opened session if admission fails", async () => {
+test("native startup admits its roots once and closes the opened session if admission fails", async () => {
     const requests: Uint8Array[] = [];
     const roots = new Uint8Array([41, 42]);
     const engine = await create_engine_with(
@@ -137,7 +137,11 @@ test("native startup owns its roots and closes the opened session if admission f
     );
     roots.fill(0);
     expect(await engine.start({ magnet: "m", output_path: "x" })).toBe(2);
-    expect(requests[1]?.subarray(-2)).toEqual(new Uint8Array([41, 42]));
+    const [, start_bytes] = requests;
+    assert(start_bytes);
+    const start = new DataView(start_bytes.buffer);
+    expect(start.getUint32(4, true)).toBe(1);
+    expect(start_bytes.includes(41)).toBe(false);
     await engine.close();
     const failed: Uint8Array[] = [];
     await expect(
