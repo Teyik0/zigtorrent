@@ -10,7 +10,7 @@ type Binding = {
 
 type Options = Readonly<{
     count: number;
-    kind: "seed" | "download" | "transfer";
+    kind: "seed" | "pause" | "download" | "transfer";
     seeder_address?: string;
     root: string;
     binding_path: string;
@@ -38,7 +38,9 @@ export async function run_libtorrent(
         const fixture = seed_fixture(options.root, index, fixture_bytes());
         const id = `t${index}`;
         const save_path =
-            options.kind === "seed" ? fixture.directory : `${options.root}/download-${process.pid}-${index}`;
+            options.kind === "seed" || options.kind === "pause"
+                ? fixture.directory
+                : `${options.root}/download-${process.pid}-${index}`;
         binding.command(
             session,
             JSON.stringify({
@@ -49,6 +51,7 @@ export async function run_libtorrent(
             })
         );
         binding.command(session, JSON.stringify({ id, op: "admit" }));
+        if (options.kind === "pause") binding.command(session, JSON.stringify({ id, op: "pause" }));
         if (options.seeder_address) {
             const [host, port] = options.seeder_address.split(":");
             binding.command(session, JSON.stringify({ host, id, op: "connectPeer", port: Number(port) }));
@@ -64,7 +67,7 @@ export async function run_libtorrent(
                 ) as { done: boolean };
                 if (snapshot.done) break;
                 if (Date.now() > deadline) throw new Error(`transfer t${index} timed out`);
-                await Bun.sleep(100);
+                await Bun.sleep(Number(process.env.IDLE_WAIT_POLL_MS ?? 100));
             }
         }
     }

@@ -2,13 +2,17 @@
 import { join } from "node:path";
 import type { Engine } from "../../sdk/src/index.ts";
 
-const sdk_path = process.env.IDLE_SDK || new URL("../../sdk/src/index.ts", import.meta.url).pathname;
-const { alert_mask, create_engine } = (await import(sdk_path)) as typeof import("../../sdk/src/index.ts");
+type Sdk = typeof import("../../sdk/src/index.ts");
+
+async function load_sdk(): Promise<Sdk> {
+    const sdk_path = process.env.IDLE_SDK || new URL("../../sdk/src/index.ts", import.meta.url).pathname;
+    return (await import(sdk_path)) as Sdk;
+}
 import { fixture_bytes, seed_fixture } from "./fixture.ts";
 
 type Options = Readonly<{
     count: number;
-    kind: "seed" | "download" | "transfer";
+    kind: "seed" | "pause" | "download" | "transfer";
     seeder_address?: string;
     root: string;
     native_path?: string;
@@ -26,6 +30,7 @@ function unwrap<T>(result: { data: T; error: null } | { data: null; error: { cod
 let listen_port = 0;
 
 async function open_session(options: Options): Promise<Engine> {
+    const { alert_mask, create_engine } = await load_sdk();
     const engine = unwrap(
         await create_engine({
             ...(options.native_path ? { native_path: options.native_path } : {}),
@@ -60,6 +65,7 @@ async function open_session(options: Options): Promise<Engine> {
             enable_outgoing_tcp: true,
             enable_outgoing_utp: true,
             enable_upnp: false,
+            ...(process.env.IDLE_PLAINTEXT ? { out_enc_policy: "disabled", in_enc_policy: "disabled" } : {}),
         })
     );
     const listening = unwrap(await engine.listen_tcp({ listen_address: "127.0.0.1:0" }));
@@ -74,7 +80,7 @@ async function add_torrents(engine: Engine, options: Options): Promise<number[]>
     const handles: number[] = [];
     for (let index = 0; index < options.count; index += 1) {
         const fixture = seed_fixture(options.root, index, fixture_bytes());
-        if (options.kind === "seed") {
+        if (options.kind === "seed" || options.kind === "pause") {
             handles.push(
                 unwrap(
                     await engine.start_seed({ source_path: `${fixture.directory}/${fixture.name}`, torrent: fixture.torrent })
@@ -117,7 +123,7 @@ async function wait_complete(engine: Engine, handles: number[], address: string)
             if (Date.now() > deadline) {
                 throw new Error(`transfer ${handle} timed out ${JSON.stringify(snapshot, (_, v) => (typeof v === "bigint" ? Number(v) : v))}`);
             }
-            await Bun.sleep(250);
+            await Bun.sleep(Number(process.env.IDLE_WAIT_POLL_MS ?? 250));
         }
     }
 }
@@ -128,6 +134,10 @@ export async function run_zigtorrent(
     const engine = await open_session(options);
     const handles = await add_torrents(engine, options);
     for (const handle of handles) {
+        if (options.kind === "pause") {
+            unwrap(await engine.pause(handle));
+            continue;
+        }
         unwrap(await engine.set_auto_managed(handle, true));
         if (options.kind !== "seed") {
             await engine.admit_storage(handle);

@@ -18,6 +18,7 @@ bun bench/idle/measure.ts zigtorrent,libtorrent 1,8,32 transfer 250
 Scenarios:
 
 - `seed`: N complete seeds with no peers.
+- `pause`: N complete torrents added and then paused.
 - `seed` with `IDLE_WATCH=1`: each seed also holds one idle TCP peer (`watcher.ts`)
   that completes the handshake and then only sends keep-alives.
 - `transfer`: N torrents are downloaded from a libtorrent seeder in another
@@ -38,3 +39,21 @@ release-like numbers, bundle the SDK first:
 bun build sdk/src/index.ts --target bun --minify --outfile "$IDLE_ROOT/sdk.js"
 IDLE_SDK="$IDLE_ROOT/sdk.js" bun bench/idle/measure.ts zigtorrent,libtorrent 0,1,8,32 seed 250
 ```
+
+## Transfers
+
+`throughput.ts` runs one engine in its own process and measures a single
+transfer: elapsed time, process CPU (all threads, from `process.cpuUsage`),
+peak footprint sampled every 50 ms, and interrupt wakeups. In `download`
+mode a libtorrent seeder (`seeder.ts`) serves the torrents. In `upload`
+mode the engine seeds and a libtorrent leecher (`leecher.ts`) downloads
+from it. Engine startup is included, so use payloads of 256 MiB or more.
+
+```sh
+IDLE_BYTES=$((256*1024*1024)) IDLE_WAIT_POLL_MS=50 \
+    bun bench/idle/throughput.ts zigtorrent 1 download "$IDLE_ROOT"
+```
+
+Set `IDLE_THREAD_DIR` to keep a `ps -M` thread table and a one-second
+`sample` of the process after the transfer. Each script loads only its own
+engine; the zigtorrent session imports the SDK when it opens.

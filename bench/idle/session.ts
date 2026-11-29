@@ -1,10 +1,8 @@
 import { rmSync } from "node:fs";
-import { run_libtorrent } from "./libtorrent_session.ts";
-import { run_zigtorrent } from "./zigtorrent_session.ts";
 
 const [engine_name = "zigtorrent", count_text = "0", kind = "seed", root = "", poll_text = "0"] =
     process.argv.slice(2);
-if (!root || !["seed", "download", "transfer"].includes(kind)) {
+if (!root || !["seed", "pause", "download", "transfer"].includes(kind)) {
     throw new Error("Usage: bun session.ts zigtorrent|libtorrent COUNT seed|download ROOT POLL_MS");
 }
 const seeder_port = 20000 + (process.pid % 20000);
@@ -41,8 +39,14 @@ const opened =
           ? ((await import(process.env.IDLE_SDK || "../../sdk/src/index.ts")),
             { close: async () => {}, port: 0 })
         : engine_name === "libtorrent"
-        ? await run_libtorrent({ ...shared, binding_path: process.env.LIBTORRENT_NODE ?? "" })
-        : await run_zigtorrent({ ...shared, native_path: process.env.ZIGTORRENT_NODE });
+        ? await (await import("./libtorrent_session.ts")).run_libtorrent({
+              ...shared,
+              binding_path: process.env.LIBTORRENT_NODE ?? "",
+          })
+        : await (await import("./zigtorrent_session.ts")).run_zigtorrent({
+              ...shared,
+              native_path: process.env.ZIGTORRENT_NODE,
+          });
 if (seeder) {
     seeder.kill("SIGKILL");
     await seeder.exited;
