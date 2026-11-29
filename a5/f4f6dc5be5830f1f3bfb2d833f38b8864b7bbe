@@ -1,0 +1,38 @@
+src/session/engine.zig
+  s_ecfa0ac8022887::t_5f3de2d09bc741 1972,2390-2398,2402-2405
+  s_ecfa0ac8022887::t_c47222e1d183f3 8322-8348
+  s_ecfa0ac8022887::t_bc160d71545cf3 2471
+sdk/src/engine.ts
+  s_ecfa0ac8022887::t_903a46bc086d87 202,342
+  s_ecfa0ac8022887::t_aadf01ef573e3c 238
+  s_ecfa0ac8022887::t_073583732963c1 320
+src/bindings/engine.zig
+  s_ecfa0ac8022887::t_bc160d71545cf3 6,1035-1037
+  s_ecfa0ac8022887::t_e8069ad3b2b9a0 2191
+src/bindings/trust.zig
+  s_ecfa0ac8022887::t_4d5a5d852e0a9a 6
+  s_ecfa0ac8022887::t_bc160d71545cf3 54-70
+sdk/tests/native_trust.test.ts
+  s_ecfa0ac8022887::t_6ac7c9e2bdeb1f 140
+  s_ecfa0ac8022887::t_8a097ebfa46dfa 125,141-142
+  s_ecfa0ac8022887::t_b1c38c2ca8a2f9 143-144
+src/session/trust_store.zig
+  s_ecfa0ac8022887::t_5f3de2d09bc741 6,35-63,77-83,121-136
+  s_ecfa0ac8022887::t_4d93f9dd7b8970 137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a5f4f6dc5be5830f1f3bfb2d833f38b8864b7bbe",
+  "prompts": {},
+  "sessions": {
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
