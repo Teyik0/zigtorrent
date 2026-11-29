@@ -1,0 +1,23 @@
+src/bindings/ffi_async.zig
+  s_ecfa0ac8022887::t_68ba70eb55074b 3,11,276-277,283-285
+  s_ecfa0ac8022887::t_5f82de9b16b8c3 286-287
+src/bindings/node.zig
+  s_ecfa0ac8022887::t_3f547f005a3e15 1,11
+  s_ecfa0ac8022887::t_53f05086a15a87 12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3013f5f9e267fd56e67846ce2cde33b511953f16",
+  "prompts": {},
+  "sessions": {
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
