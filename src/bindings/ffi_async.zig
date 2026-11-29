@@ -1,5 +1,6 @@
 const std = @import("std");
 const in_place = @import("../io/in_place.zig");
+const lazy_memory = @import("../io/lazy_memory.zig");
 const io_event = @import("../io/event.zig");
 const Io = std.Io;
 const engine = @import("engine.zig");
@@ -7,6 +8,7 @@ const errors = @import("errors.zig");
 const pool_module = @import("../io/pool.zig");
 
 pub const requests_max = 8;
+const slot_retained_bytes = 16 * 1024;
 const reserved = std.math.maxInt(u32);
 const Phase = enum(u8) { free, ready, complete };
 const Slot = struct {
@@ -271,9 +273,16 @@ pub export fn zt_async_release(token: u32, id: u32) callconv(.c) u32 {
     defer bridge.gate.store(false, .release);
     const slot = bridge.result(token, id) orelse return code(error.InvalidEngineRequest);
     if (slot.closes) bridge.finish(false) catch |err| return code(err);
+    trim(&slot.input, slot.input_length);
+    trim(&slot.output, slot.output_length);
     slot.phase.store(.free, .release);
     _ = bridge.received.fetchAdd(1, .release);
     return 0;
+}
+
+fn trim(bytes: []u8, used_bytes: usize) void {
+    if (used_bytes <= slot_retained_bytes) return;
+    lazy_memory.discard(bytes[slot_retained_bytes..used_bytes]);
 }
 
 pub export fn zt_async_abort(token: u32) callconv(.c) u32 {

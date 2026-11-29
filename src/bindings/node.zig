@@ -1,3 +1,4 @@
+const std = @import("std");
 const abi = @import("zigtorrent").metadata_abi;
 const native = @import("zigtorrent").native_abi;
 const engine = @import("zigtorrent").engine_abi;
@@ -6,6 +7,8 @@ comptime {
     _ = native;
     _ = @import("zigtorrent").ffi_async;
 }
+
+pub const std_options: std.Options = .{ .signal_stack_size = null };
 
 const api = @import("zigtorrent").node_api;
 const asynchronous = @import("zigtorrent").node_async;
