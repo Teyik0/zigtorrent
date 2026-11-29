@@ -85,54 +85,71 @@ pub fn Pool(comptime Work: type) type {
             }
         };
 
+        pub const Arenas = struct {
+            seed_arena: ?seed_peers.Arena = null,
+            download_arena: ?download_peers.Arena = null,
+        };
+
         entries: []Entry = &.{},
+        arenas: []Arenas = &.{},
+        entries_ready: u32 = 0,
         used: u32 = 0,
         used_max: u32 = 0,
 
         pub fn init(allocator: std.mem.Allocator, options: Options) !Self {
             if (options.count == 0) return error.InvalidEngineRequest;
-            const entries = try lazy_memory.alloc(allocator, Entry, options.count);
-            for (entries) |*entry| {
-                entry.seed_arena = null;
-                entry.download_arena = null;
-                entry.owner = free_owner;
-                entry.idle_ticks = 0;
-                entry.host.reset(null);
-            }
-            var result: Self = .{ .entries = entries };
+            var result: Self = .{};
             errdefer result.deinit(allocator);
-            if (options.download_peers_max != 0) for (entries) |*entry| {
-                entry.download_arena = try download_peers.Arena.init(
+            result.arenas = try lazy_memory.alloc(allocator, Arenas, options.count);
+            for (result.arenas) |*arenas| arenas.* = .{};
+            result.entries = try lazy_memory.alloc(allocator, Entry, options.count);
+            if (options.download_peers_max != 0) for (result.arenas) |*arenas| {
+                arenas.download_arena = try download_peers.Arena.init(
                     allocator,
                     options.download_peers_max,
                 );
             };
             if (!options.arena_required()) return result;
-            for (entries) |*entry|
-                entry.seed_arena = try seed_peers.Arena.init(allocator, options.seed_peers_max);
+            for (result.arenas) |*arenas| {
+                arenas.seed_arena = try seed_peers.Arena.init(allocator, options.seed_peers_max);
+            }
             return result;
         }
 
         pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
-            for (self.entries) |*entry| {
-                if (entry.seed_arena) |*arena| arena.deinit(allocator);
-                if (entry.download_arena) |*arena| arena.deinit(allocator);
+            for (self.arenas) |*arenas| {
+                if (arenas.seed_arena) |*arena| arena.deinit(allocator);
+                if (arenas.download_arena) |*arena| arena.deinit(allocator);
             }
+            lazy_memory.free(allocator, self.arenas);
             lazy_memory.free(allocator, self.entries);
             self.* = .{};
         }
 
         pub fn acquire(self: *Self, owner: u32) ?*Entry {
             std.debug.assert(owner != free_owner);
-            for (self.entries) |*entry| {
-                if (entry.owner != free_owner) continue;
-                entry.owner = owner;
-                entry.idle_ticks = 0;
-                self.used += 1;
-                self.used_max = @max(self.used_max, self.used);
-                return entry;
+            const entry = self.free_entry() orelse return null;
+            entry.owner = owner;
+            entry.idle_ticks = 0;
+            self.used += 1;
+            self.used_max = @max(self.used_max, self.used);
+            return entry;
+        }
+
+        fn free_entry(self: *Self) ?*Entry {
+            for (self.entries[0..self.entries_ready]) |*entry| {
+                if (entry.owner == free_owner) return entry;
             }
-            return null;
+            if (self.entries_ready == self.entries.len) return null;
+            const entry = &self.entries[self.entries_ready];
+            const arenas = self.arenas[self.entries_ready];
+            entry.seed_arena = arenas.seed_arena;
+            entry.download_arena = arenas.download_arena;
+            entry.owner = free_owner;
+            entry.idle_ticks = 0;
+            entry.host.reset(null);
+            self.entries_ready += 1;
+            return entry;
         }
 
         pub fn release(self: *Self, entry: *Entry) void {
@@ -171,6 +188,7 @@ test "active pool: entries are lent once and returned without leaks" {
     try std.testing.expect(first != second);
     try std.testing.expect(pool.acquire(3) == null);
     try std.testing.expectEqual(@as(u8, 8), first.seed_arena.?.peers_count);
+    try std.testing.expectEqual(@as(u32, 2), pool.entries_ready);
     pool.release(first);
     try std.testing.expectEqual(@as(u32, 1), pool.available());
     try std.testing.expect(pool.acquire(4) == first);

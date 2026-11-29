@@ -1,5 +1,6 @@
 const std = @import("std");
 const in_place = @import("../io/in_place.zig");
+const lazy_memory = @import("../io/lazy_memory.zig");
 const trust_bundle = @import("../crypto/trust_bundle.zig");
 const transfer_rates = @import("transfer_rates.zig");
 const class_rates = @import("class_rates.zig");
@@ -1474,6 +1475,7 @@ fn verify_file(
         verified_bytes += info.length_bytes;
         if (options.progress) |progress| progress.set_verified_bytes(verified_bytes);
     }
+    lazy_memory.discard(&options.workspace.peer(0).bytes);
 }
 
 pub const Source = struct {

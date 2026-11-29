@@ -1,5 +1,6 @@
 const std = @import("std");
 const in_place = @import("../io/in_place.zig");
+const lazy_memory = @import("../io/lazy_memory.zig");
 const utp_address = @import("../net/utp/address.zig");
 const Io = std.Io;
 const tcp = @import("../net/tcp.zig");
@@ -106,6 +107,7 @@ pub fn serve(io: Io, torrent: torrent_module.Torrent, options: Options, buffers:
         .verified = &scan_peer.available,
         .deadline_ms = @intCast(finish_us / 1000),
     });
+    lazy_memory.discard(&scan_peer.bytes);
     if (verified != torrent.piece_count()) return error.HashMismatch;
     try utp.check_deadline(io, finish_us);
     const peer_id = try seed.local_peer_id(io);

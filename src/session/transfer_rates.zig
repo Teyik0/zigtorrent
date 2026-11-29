@@ -126,12 +126,13 @@ pub const Controller = struct {
     mutex: Io.Mutex = .init,
     buckets_inline: [scopes_inline_max][2]Bucket = @splat(@splat(.{})),
     buckets_attached: [][2]Bucket = &.{},
+    buckets_ready: usize = 0,
 
     pub fn attach(self: *Controller, storage: [][2]Bucket) void {
         std.debug.assert(storage.len == 0 or storage.len > global_scope);
         std.debug.assert(storage.len <= scopes_capacity_max);
-        for (storage) |*pair| pair.* = @splat(.{});
         self.buckets_attached = storage;
+        self.buckets_ready = 0;
     }
 
     pub fn scopes_count(self: *const Controller) usize {
@@ -139,9 +140,12 @@ pub const Controller = struct {
         return scopes_inline_max;
     }
 
-    fn buckets(self: *Controller) [][2]Bucket {
-        if (self.buckets_attached.len != 0) return self.buckets_attached;
-        return &self.buckets_inline;
+    fn pair(self: *Controller, scope_index: ScopeIndex) *[2]Bucket {
+        if (self.buckets_attached.len == 0) return &self.buckets_inline[scope_index];
+        while (self.buckets_ready <= scope_index) : (self.buckets_ready += 1) {
+            self.buckets_attached[self.buckets_ready] = @splat(.{});
+        }
+        return &self.buckets_attached[scope_index];
     }
 
     pub fn reset_scope(self: *Controller, io: Io, scope_index: ScopeIndex) !void {
@@ -149,7 +153,7 @@ pub const Controller = struct {
             return error.InvalidRateScope;
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
-        self.buckets()[scope_index] = @splat(.{});
+        self.pair(scope_index).* = @splat(.{});
     }
 
     pub fn configure(
@@ -172,20 +176,20 @@ pub const Controller = struct {
         if (scope_index >= self.scopes_count()) return error.InvalidRateScope;
         if (limits.download_limit_bytes_s < -1 or limits.upload_limit_bytes_s < -1)
             return error.InvalidRateLimit;
-        var next = self.buckets()[scope_index];
+        var next = self.pair(scope_index).*;
         try next[0].configure(limits.download_limit_bytes_s, now_ms);
         try next[1].configure(limits.upload_limit_bytes_s, now_ms);
-        self.buckets()[scope_index] = next;
+        self.pair(scope_index).* = next;
     }
 
     pub fn get_limits(self: *Controller, io: Io, scope_index: ScopeIndex) !Limits {
         if (scope_index >= self.scopes_count()) return error.InvalidRateScope;
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
-        const pair = self.buckets()[scope_index];
+        const limits = self.pair(scope_index).*;
         return .{
-            .download_limit_bytes_s = pair[0].limit_bytes_s,
-            .upload_limit_bytes_s = pair[1].limit_bytes_s,
+            .download_limit_bytes_s = limits[0].limit_bytes_s,
+            .upload_limit_bytes_s = limits[1].limit_bytes_s,
         };
     }
 
@@ -201,9 +205,8 @@ pub const Controller = struct {
         if (request.length_bytes == 0 or request.length_bytes > wire.block_bytes_max)
             return error.InvalidRateRequest;
         const direction = @backingInt(request.direction);
-        const table = self.buckets();
-        var global = table[global_scope][direction];
-        var local = table[request.scope_index][direction];
+        var global = self.pair(global_scope)[direction];
+        var local = self.pair(request.scope_index)[direction];
         try global.advance(now_ms);
         try local.advance(now_ms);
         const global_decision = try global.decision(request, now_ms);
@@ -213,8 +216,8 @@ pub const Controller = struct {
             global.charge(request.length_bytes);
             local.charge(request.length_bytes);
         }
-        table[global_scope][direction] = global;
-        table[request.scope_index][direction] = local;
+        self.pair(global_scope)[direction] = global;
+        self.pair(request.scope_index)[direction] = local;
         return .{
             .allowed = allowed,
             .retry_ms = if (global_decision.retry_ms) |global_ms|

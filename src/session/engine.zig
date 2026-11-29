@@ -1986,6 +1986,7 @@ pub const Engine = struct {
     seed_connections_max: u8 = seed_monitor_module.active_connections_max,
     generation: u32 = 0,
     initialized: bool = false,
+    opened_before: bool = false,
     read_piece_bytes: [tcp.piece_bytes_max]u8 = undefined,
     piece_scratch: [stream_module.pieces_max]u8 = undefined,
     ready_pieces: [piece_controls.reads_max + piece_controls.deadlines_max]u32 = undefined,
@@ -2144,7 +2145,10 @@ pub const Engine = struct {
         try validate_init(options);
         try self.allocate_slots(options);
         errdefer self.free_slots();
-        inline for (reopened_fields) |name| in_place.assign_field(Engine, self, name);
+        if (self.opened_before) {
+            inline for (reopened_fields) |name| in_place.assign_field(Engine, self, name);
+        }
+        self.opened_before = true;
         self.attach_tables();
         self.class_limiter = .init(&self.peer_classes);
         self.resume_directory_length = 0;

@@ -106,7 +106,7 @@ pub const Service = struct {
     publisher: relay_origins.Publisher = .{},
     identity: rtc_peer.Identity = .{ .key = @splat(0) },
     counters: Snapshot = .{},
-    slots: [slots_max]Slot = @splat(.{}),
+    slots: [slots_max]Slot = undefined,
     external: []Slot = &.{},
     slots_used: usize = 0,
 

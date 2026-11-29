@@ -168,7 +168,7 @@ pub fn Pool(comptime capacity: u32) type {
         pub const relays_max = capacity;
 
         core: Core = .{},
-        relays: [capacity]Relay = @splat(.{}),
+        relays: [capacity]Relay = undefined,
 
         pub fn reserve(self: *Self, io: Io) !u32 {
             return self.core.reserve(io, &self.relays);
