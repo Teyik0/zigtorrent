@@ -1,0 +1,21 @@
+src/session/swarm.zig
+  s_ecfa0ac8022887::t_2a95af1ea37c80 133-134,142
+src/net/mse/cipher.zig
+  s_ecfa0ac8022887::t_6d007f394ff43b 22-25,27-33,35-37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cbd1cb09c029fd84c98f18be153a61674a93ab9c",
+  "prompts": {},
+  "sessions": {
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
