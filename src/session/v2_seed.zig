@@ -58,6 +58,7 @@ pub const PeerWorkspace = struct {
     stage_workspace: piece_stage.Workspace,
     stage_cache: ?piece_stage.Stage,
     withdrawn_piece: ?u32,
+    cached_piece: ?u32,
     hash_workspace: hash_service.NativeWorkspace,
     frame: [peer_frame_bytes_max]u8,
     receive: [peer_frame_bytes_max]u8,
@@ -74,6 +75,7 @@ pub const PeerWorkspace = struct {
     fn reset(self: *PeerWorkspace) void {
         self.stage_cache = null;
         self.withdrawn_piece = null;
+        self.cached_piece = null;
         self.choke_uploaded_bytes = 0;
     }
 
@@ -1552,13 +1554,8 @@ fn serve_block_unchecked(channel: tcp.Channel, source: Source, request: wire.Req
             return seed.lazy_failure(source, request.piece_index, err);
         return seed.lazy_passed(source, request.piece_index);
     }
-    const bytes = read_verified_piece(
-        source.io,
-        source.storage,
-        source.torrent,
-        request.piece_index,
-        &source.workspace.bytes,
-    ) catch |err| return seed.lazy_failure(source, request.piece_index, err);
+    const bytes = read_upload_piece(source, request.piece_index) catch |err|
+        return seed.lazy_failure(source, request.piece_index, err);
     try seed.lazy_passed(source, request.piece_index);
     @memset(source.workspace.bytes[bytes.len..length], 0);
     try seed.send_upload(channel, source.upload_peer, .{ .piece = .{
@@ -1569,6 +1566,22 @@ fn serve_block_unchecked(channel: tcp.Channel, source: Source, request: wire.Req
     try seed.record_upload(source, request);
 }
 
+fn read_upload_piece(source: Source, index: u32) ![]const u8 {
+    const info = try layout_module.info(source.torrent, index);
+    const workspace = source.workspace;
+    if (workspace.cached_piece == index) return workspace.bytes[0..info.length_bytes];
+    workspace.cached_piece = null;
+    const bytes = try read_verified_piece(
+        source.io,
+        source.storage,
+        source.torrent,
+        index,
+        &workspace.bytes,
+    );
+    workspace.cached_piece = index;
+    return bytes;
+}
+
 fn serve_staged_block(
     channel: tcp.Channel,
     source: Source,
@@ -1576,6 +1589,7 @@ fn serve_staged_block(
     request: wire.Request,
 ) !void {
     const workspace = source.workspace;
+    workspace.cached_piece = null;
     const stage = try source.staged_piece(info);
     const finish_ms = try seed.operation_finish_ms(
         source.io,
@@ -1732,7 +1746,7 @@ fn fixture_source(
     };
 }
 
-test "v2 seed: aligned short file requests verify each piece before every send" {
+test "v2 seed: aligned short file requests verify each piece read before sending it" {
     const io = std.testing.io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
@@ -1765,8 +1779,10 @@ test "v2 seed: aligned short file requests verify each piece before every send" 
     }));
     try temporary.dir.writeFile(io, .{ .sub_path = "source/a", .data = "bad" });
     writer = .fixed(&output);
-    try std.testing.expectError(error.HashMismatch, serve_block(channel, source, request));
-    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
+    try serve_block(channel, source, request);
+    const cached = (try wire.decode(writer.buffered(), channel.layout)).message;
+    try std.testing.expectEqualStrings("bc", cached.piece.block);
+    writer = .fixed(&output);
     try serve_block(channel, source, .{
         .piece_index = 1,
         .begin_bytes = 0,
@@ -1774,6 +1790,9 @@ test "v2 seed: aligned short file requests verify each piece before every send" 
     });
     const second = (try wire.decode(writer.buffered(), channel.layout)).message;
     try std.testing.expectEqualStrings("de", second.piece.block);
+    writer = .fixed(&output);
+    try std.testing.expectError(error.HashMismatch, serve_block(channel, source, request));
+    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
 }
 
 test "v2 seed: every file verifies before listening or publishing a bitfield" {
