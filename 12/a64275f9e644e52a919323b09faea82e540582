@@ -1,0 +1,38 @@
+bench/idle/leecher.ts
+  s_ecfa0ac8022887::t_6d38878f035193 1,55-57
+  s_ecfa0ac8022887::t_4ba735af0f9076 2-54,58-60
+bench/idle/throughput.ts
+  s_ecfa0ac8022887::t_e0aef374182759 57-64
+  s_ecfa0ac8022887::t_2dc7b5cd180944 95-103
+  s_ecfa0ac8022887::t_9ef7e1590979f2 1-56,65-94,104-108
+bench/idle/session.ts
+  s_ecfa0ac8022887::t_e0aef374182759 42-49
+  s_ecfa0ac8022887::t_5d252487382911 5
+bench/idle/zigtorrent_session.ts
+  s_ecfa0ac8022887::t_e0aef374182759 5-10,33
+  s_ecfa0ac8022887::t_5d252487382911 15,83,137-140
+  s_ecfa0ac8022887::t_b247b25f33893a 68
+  s_ecfa0ac8022887::t_9ef7e1590979f2 126
+bench/idle/libtorrent_session.ts
+  s_ecfa0ac8022887::t_4ba735af0f9076 13
+  s_ecfa0ac8022887::t_5d252487382911 41-43,54
+  s_ecfa0ac8022887::t_9ef7e1590979f2 70
+bench/idle/README.md
+  s_ecfa0ac8022887::t_ab2c8eadbcb3d0 21,42-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "12a64275f9e644e52a919323b09faea82e540582",
+  "prompts": {},
+  "sessions": {
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
