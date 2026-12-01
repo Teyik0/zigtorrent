@@ -1,0 +1,26 @@
+src/session/engine.zig
+  s_ecfa0ac8022887::t_7f69664be023d6 599-600,603-604,751-757,892-893,993,999-1016,1138,1316,1346,1383,1403,1433,1515,1622,1859,2340,3846-3849,3875,3928,3994,4076,4195,4220,4501-4507,4515,5030-5047,5052,5988,6056,6105,6125,6133,6138-6139,6151,6169,6175,6189-6190,6197,6207,6218,6221,6236,6247-6253,7810-7812,7818
+src/storage/file_paths.zig
+  s_ecfa0ac8022887::t_7f69664be023d6 163,202-204
+  s_ecfa0ac8022887::t_b710abb4c4eae4 205-206
+src/webseed/table.zig
+  s_ecfa0ac8022887::t_7f69664be023d6 167-180,302-304,313
+src/session/engine_settings_test.zig
+  s_ecfa0ac8022887::t_7f69664be023d6 199-200,271-273
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0b06657e6295af7e527e61e33ac967db4f0be00a",
+  "prompts": {},
+  "sessions": {
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
