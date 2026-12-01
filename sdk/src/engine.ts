@@ -225,7 +225,7 @@ async function snapshot_command(
 
 export async function create_engine_with(
     command: EngineCommand,
-    initialize_trust?: (session_id: number) => Promise<Uint8Array>,
+    initialize_trust?: (session_id: number) => Promise<unknown>,
     capacity?: number | EngineCapacity
 ): Promise<EngineBackend> {
     const { session_id } = await command(encode_engine_open(capacity), decode_snapshot);

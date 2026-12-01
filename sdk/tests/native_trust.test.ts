@@ -4,7 +4,12 @@ import { create_engine_with } from "../src/engine.ts";
 import { encode_command } from "../src/engine_codec.ts";
 import { error_codes } from "../src/error_codes.ts";
 import { encode_seed_command } from "../src/seed_codec.ts";
-import { decode_trust, encode_trust } from "../src/trust_codec.ts";
+import {
+    decode_bundled_trust,
+    decode_trust,
+    encode_bundled_trust,
+    encode_trust,
+} from "../src/trust_codec.ts";
 import { encode_v2_command } from "../src/v2_codec.ts";
 
 function admission(): Uint8Array {
@@ -110,6 +115,47 @@ test("native default roots reach every TLS start and explicit private roots repl
             defaults
         )
     ).toThrow("TlsTrustRequired");
+});
+
+function bundled_admission(): Uint8Array {
+    const records = admission();
+    const bytes = new Uint8Array(records.byteLength + 32 * 3);
+    bytes.set(records);
+    bytes.fill(0xaa, records.byteLength, records.byteLength + 32);
+    bytes.fill(0x01, records.byteLength + 32, records.byteLength + 64);
+    bytes.fill(0x02, records.byteLength + 64);
+    return bytes;
+}
+
+test("bundled trust requests carry no roots and decode admitted and rejected digests", () => {
+    const request = encode_bundled_trust(17);
+    const view = new DataView(request.buffer);
+    expect(request.byteLength).toBe(40);
+    expect([view.getUint32(4, true), view.getUint32(8, true), view.getUint32(12, true)]).toEqual([
+        37, 1, 0,
+    ]);
+    const result = decode_bundled_trust(bundled_admission());
+    expect(result.session_id).toBe(17);
+    expect(result.admitted_sha256).toBe("aa".repeat(32));
+    expect(result.rejected_sha256).toEqual(["01".repeat(32), "02".repeat(32)]);
+    const bytes = bundled_admission();
+    for (let length = 0; length < bytes.byteLength; length += 1) {
+        expect(() => decode_bundled_trust(bytes.subarray(0, length))).toThrow();
+    }
+    const extended = new Uint8Array(bytes.byteLength + 32);
+    extended.set(bytes);
+    expect(() => decode_bundled_trust(extended)).toThrow();
+    for (const [offset, value] of [
+        [8, 257],
+        [8, 4],
+        [16, 1],
+        [20, 0],
+        [20, 16_385],
+    ] as const) {
+        const changed = bytes.slice();
+        new DataView(changed.buffer).setUint32(offset, value, true);
+        expect(() => decode_bundled_trust(changed)).toThrow();
+    }
 });
 
 function snapshot(handle = 0): Uint8Array {

@@ -93,6 +93,7 @@ comptime {
     if (rtc_abi.request_bytes_max > base_request_bytes_max or
         rtc_abi.snapshot_bytes > output_bytes_max)
         @compileError("RtcRequestExceedsEngineCapacity");
+    if (trust_abi.output_bytes_max > output_bytes_max) @compileError("TrustExceedsOutputCapacity");
     if (alerts_abi.output_bytes_max > output_bytes_max)
         @compileError("AlertOutputExceedsEngineCapacity");
     if (piece_abi.output_bytes_max > output_bytes_max or
@@ -122,6 +123,7 @@ const Request = struct {
     init_options: engine_module.InitOptions = .{},
     storage_request: ?storage_abi.Request = null,
     trust_source: []const u8 = &.{},
+    trust_bundled: bool = false,
     rate_limits: ?transfer_rates.Limits = null,
     torrent_limits: ?torrent_limits.Values = null,
     creation_request: ?creation_abi.Request = null,
@@ -1030,11 +1032,17 @@ const State = struct {
     }
 
     fn execute_trust(self: *State, request: Request) !void {
-        const encoded = try trust_abi.encode(self.session, request.trust_source, &self.output);
+        const source = request.trust_source;
+        const encoded = try trust_abi.encode(self.session, source, &self.output);
         self.output_length = encoded.len;
         var parts: [trust_abi.roots_max]trust_store.Part = undefined;
         const accepted = trust_abi.accepted(encoded, &parts);
-        self.engine.admit_default_trust(request.trust_source, accepted);
+        if (!request.trust_bundled) return self.engine.admit_default_trust(source, accepted);
+        const digests = try trust_abi.append_digests(source, encoded, self.output[encoded.len..]);
+        self.output_length += digests.len;
+        const complete = accepted.len == trust_abi.record_count(encoded);
+        if (complete) return self.engine.use_default_trust(source);
+        self.engine.admit_default_trust(source, accepted);
     }
 
     fn valid(self: *const State, lease: u32) bool {
@@ -1550,6 +1558,7 @@ fn decode_trust_request(bytes: []const u8) !Request {
         .session = command.session,
         .options = .{ .magnet = "", .output_path = "" },
         .trust_source = command.source,
+        .trust_bundled = command.bundled,
     };
 }
 
@@ -2190,6 +2199,19 @@ test "native trust: engine admission is session scoped and failures cannot publi
     try std.testing.expectEqual(@as(u32, 0), read_u32(&shared_state().output, 24));
     try std.testing.expectEqualSlices(u8, root, shared_state().engine.trust_default);
     try std.testing.expectEqual(@as(u32, 0), zt_engine_release(admitted));
+    var bundled: [40]u8 = @splat(0);
+    @memcpy(bundled[0..4], "ZTE1");
+    write_u32(&bundled, 4, 37);
+    write_u32(&bundled, 8, 1);
+    write_u32(&bundled, 36, session);
+    const embedded = zt_engine_begin(&bundled, bundled.len);
+    try std.testing.expectEqual(@as(u32, 0), zt_engine_status(embedded));
+    const count = read_u32(&shared_state().output, 8);
+    const embedded_length = 16 + trust_abi.record_bytes * count + trust_abi.digest_bytes;
+    try std.testing.expectEqual(embedded_length, zt_engine_result_len(embedded));
+    const trust_default = shared_state().engine.trust_default;
+    try std.testing.expectEqual(trust_abi.bundled_roots.ptr, trust_default.ptr);
+    try std.testing.expectEqual(@as(u32, 0), zt_engine_release(embedded));
     write_u32(&request, 36, session + 1);
     const stale = zt_engine_begin(&request, request.len);
     try std.testing.expectEqual(@as(u32, 1), zt_engine_status(stale));

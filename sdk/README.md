@@ -61,9 +61,9 @@ before start, or use deferred storage admission and set local limits before
 `admit_storage(handle)`. Already requested or transmitted bytes cannot be retracted.
 See [control tests and qualification boundaries](../docs/native-transfer-rates.md).
 
-Native Bun/Node factories now load runtime-bundled public roots at startup.
+Native Bun/Node factories admit the public roots embedded in the addon at startup.
 Their result exposes `tls_trust` admission counts, bundle hash and per-root rejection
-diagnostics; Bun's P-521 root remains unsupported. Explicit `tls_root_der` replaces
+diagnostics. Explicit `tls_root_der` replaces
 the default trust set. Neither OS roots nor `NODE_EXTRA_CA_CERTS` are inherited.
 See [default trust and validation boundaries](../docs/native-default-tls-trust.md).
 The current worktree accepts concatenated DER certificates, with a262144-byte total and256-root limit.

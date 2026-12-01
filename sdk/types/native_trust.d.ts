@@ -2,7 +2,7 @@ import type { ErrorCode } from "./result.d.ts";
 import type { Engine } from "./types.d.ts";
 
 export type NativeTlsTrust = Readonly<{
-    source: "runtime-bundled";
+    source: "addon-bundled";
     certificate_count: number;
     admitted_count: number;
     bundle_sha256: string;

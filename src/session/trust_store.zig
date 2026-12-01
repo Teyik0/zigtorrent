@@ -54,7 +54,7 @@ pub const Store = struct {
     }
 
     pub fn share(self: *Store, bytes: []const u8) []const u8 {
-        if (bytes.len == 0) return bytes;
+        if (bytes.len == 0 or !self.holds(bytes)) return bytes;
         const index = self.index_of(bytes);
         std.debug.assert(self.users[index] != 0);
         self.users[index] += 1;
@@ -62,16 +62,19 @@ pub const Store = struct {
     }
 
     pub fn release(self: *Store, bytes: []const u8) void {
-        if (bytes.len == 0 or self.memory.len == 0) return;
-        const base = @intFromPtr(self.memory.ptr);
-        const address = @intFromPtr(bytes.ptr);
-        if (address < base or address >= base + self.memory.len) return;
-        const index = (address - base) / bytes_max;
+        if (bytes.len == 0 or !self.holds(bytes)) return;
+        const index = self.index_of(bytes);
         std.debug.assert(self.users[index] != 0);
         self.users[index] -= 1;
         if (self.users[index] != 0) return;
         self.lengths[index] = 0;
         lazy_memory.discard(self.region(index));
+    }
+
+    fn holds(self: *const Store, bytes: []const u8) bool {
+        const base = @intFromPtr(self.memory.ptr);
+        const address = @intFromPtr(bytes.ptr);
+        return address >= base and address < base + self.memory.len;
     }
 
     fn index_of(self: *const Store, bytes: []const u8) usize {
@@ -134,4 +137,9 @@ test "trust store: joined parts form one shared bundle without a caller buffer" 
     store.release(joined);
     try std.testing.expectEqualStrings("alphabeta", store.acquire("alphabeta").?);
     try std.testing.expect(store.acquire_joined(source, &.{}) == null);
+    const users_before = store.users;
+    const embedded: []const u8 = "embedded";
+    try std.testing.expectEqual(embedded.ptr, store.share(embedded).ptr);
+    store.release(embedded);
+    try std.testing.expectEqual(users_before, store.users);
 }

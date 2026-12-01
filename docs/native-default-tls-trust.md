@@ -86,6 +86,33 @@ P-521, OS/user trust policy, production Tofu migration, WSS/WebRTC and reliable
 final-event delivery across the observed public-network conditions remain open.
 No new performance result is claimed.
 
+## Roots embedded in the addon
+
+The default roots now ship inside the addon as `src/crypto/roots/bundled.der`.
+The SDK no longer imports `node:tls`, and Bun and Node therefore share one
+root set. Under Bun, importing `node:tls` kept about 2 MB of JavaScript heap
+alive for the life of the process. The startup command sends operation37 with
+flag1 and no payload. The engine runs the same per-certificate admission over
+the embedded bytes. When every root is admitted, it uses the read-only embedded
+slice directly, with no copy into the trust store. A partial admission falls
+back to the existing joined copy of the admitted roots. The result appends the
+SHA-256 of the admitted roots, then one digest per rejected root, so `tls_trust`
+keeps its counts, bundle hash and rejection list. `source` is now
+`addon-bundled`.
+
+The current file holds the 150 roots of Node 24.4.0's `tls.rootCertificates`
+(159591 bytes, SHA-256
+2119e1ecc52a7d716fbd0b00e0f2c771568e455cb967ef8ca7faa96f2d9ef0e2). The native
+parser admits all 150. To regenerate it from a PEM bundle:
+
+```sh
+node -e "process.stdout.write(require('tls').rootCertificates.join('\n'))" > roots.pem
+bun sdk/scripts/generate_trust_roots.ts zig-out/lib/zigtorrent.node roots.pem
+```
+
+The script writes only the roots that the addon admits. Updating the roots
+therefore requires a new addon release, not a runtime update.
+
 ## Frozen SDK qualification boundary
 
 The first943-file frozen source completes with60/103 successful build steps and

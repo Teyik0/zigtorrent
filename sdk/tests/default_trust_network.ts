@@ -3,14 +3,14 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { rootCertificates } from "node:tls";
 import type { NativeEngine } from "../src/native_trust.ts";
 import type { TransferSnapshot } from "../src/types.ts";
 import { data, Origin } from "./auto_seed_fixture.ts";
 import { fixture } from "./tls_profile_fixture.ts";
 import { unwrap } from "./unwrap.ts";
 
-const hash_pattern = /^[0-9a-f]{64}$/u;
+const bundled_roots_count = 150;
+const bundled_roots_sha256 = "2119e1ecc52a7d716fbd0b00e0f2c771568e455cb967ef8ca7faa96f2d9ef0e2";
 const public_base = "https://httpbingo.org/base64";
 
 async function terminal(engine: NativeEngine, handle: number): Promise<TransferSnapshot> {
@@ -125,15 +125,11 @@ async function main(): Promise<void> {
     const directory = await mkdtemp(join(tmpdir(), "zt-default-trust-"));
     try {
         const trust = engine.tls_trust;
-        assert.equal(trust.source, "runtime-bundled");
-        assert.equal(trust.certificate_count, rootCertificates.length);
-        assert.equal(trust.admitted_count + trust.rejected.length, trust.certificate_count);
-        assert(trust.admitted_count > 0);
-        assert.match(trust.bundle_sha256, hash_pattern);
-        for (const rejected of trust.rejected) {
-            assert.match(rejected.sha256, hash_pattern);
-            assert.equal(rejected.error, "UnsupportedCertificateAlgorithm");
-        }
+        assert.equal(trust.source, "addon-bundled");
+        assert.equal(trust.certificate_count, bundled_roots_count);
+        assert.equal(trust.admitted_count, bundled_roots_count);
+        assert.deepEqual(trust.rejected, []);
+        assert.equal(trust.bundle_sha256, bundled_roots_sha256);
         console.log("NativeTlsTrust", JSON.stringify(trust));
         await public_download(engine, directory);
         console.log(

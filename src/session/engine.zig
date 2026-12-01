@@ -2396,6 +2396,11 @@ pub const Engine = struct {
         self.trust_default = self.trust.acquire_joined(source, parts) orelse &.{};
     }
 
+    pub fn use_default_trust(self: *Engine, roots: []const u8) void {
+        self.trust.release(self.trust_default);
+        self.trust_default = roots;
+    }
+
     fn set_trust(self: *Engine, slot: *Slot, bytes: []const u8) void {
         self.trust.release(slot.tls_roots);
         slot.tls_roots = &.{};
