@@ -196,7 +196,8 @@ test "engine settings: uTP tracker webseed and upload queue keys apply to the se
     const slot = &engine.slots[0];
     try std.testing.expectEqual(@as(u32, 40), slot.options.swarm_tuning.upload_requests_max);
     try std.testing.expectEqual(&engine.utp_tuning, slot.options.utp_tuning.?);
-    try std.testing.expectEqual(@as(u32, 9000), slot.webseeds.timeout_ms);
+    try std.testing.expect(!slot.webseeds_ready);
+    try std.testing.expectEqual(@as(u32, 9000), engine.slot_webseeds(slot).timeout_ms);
     const limits = slot.tracker_policy.network.limits;
     try std.testing.expectEqualStrings("Agent/1.", limits.agent());
     try std.testing.expectEqual(@as(u32, 4096), limits.response_bytes_max);
@@ -267,8 +268,9 @@ test "engine settings: peer, socket, tracker client and identity keys reach new 
     try std.testing.expectEqual(@as(u32, 500), tracker.backoff_pct);
     try std.testing.expectEqual(@as(u32, 90_000), tracker.udp_timing.token_expiry_ms);
     try std.testing.expectEqual(@as(u32, 5000), tracker.udp_timing.retry_base_ms);
-    try std.testing.expectEqual(@as(u32, 0), slot.webseeds.connections_max);
-    try std.testing.expect(!slot.webseeds.catalog.ban_corrupt);
+    const sources = engine.slot_webseeds(slot);
+    try std.testing.expectEqual(@as(u32, 0), sources.connections_max);
+    try std.testing.expect(!sources.catalog.ban_corrupt);
     const saved = try saved_settings(engine);
     try std.testing.expectEqualStrings("-AG2000-", saved.identity.fingerprint_text());
     try std.testing.expectEqual(@as(u32, 40), saved.connections.peer_timeout_s);

@@ -596,10 +596,12 @@ const ColdSlot = struct {
 
 const Slot = struct {
     cold: ColdSlot align(cold_alignment) = .{},
-    webseeds: webseed_sources.Sources align(cold_alignment) = .{},
+    webseeds: webseed_sources.Sources align(cold_alignment) = undefined,
+    webseeds_ready: bool = false,
     mirror_board: tracker_status.Board = .{},
     tracker_board: tracker_status.Board = .{},
-    file_paths: file_paths.Mapping align(cold_alignment) = .{},
+    file_paths: file_paths.Mapping align(cold_alignment) = undefined,
+    file_paths_mapped: bool = false,
     memory: engine_memory.SlotMemory = .{},
     storage_memory: files_module.Memory = .{},
     storage_tuning: files_module.Tuning = .{},
@@ -746,6 +748,13 @@ const Slot = struct {
         self.peers.attach(memory.peer_entries);
     }
 
+    fn close_webseeds(self: *Slot) void {
+        if (!self.webseeds_ready) return;
+        self.webseeds.close();
+        lazy_memory.discard(std.mem.asBytes(&self.webseeds));
+        self.webseeds_ready = false;
+    }
+
     fn trim_scratch(self: *Slot) void {
         if (self.scratch_trimmed) return;
         self.scratch_trimmed = true;
@@ -880,7 +889,8 @@ const Slot = struct {
     }
 
     fn attach_webseeds(self: *Slot) void {
-        self.options.webseeds = self.webseeds.view(self.tls_roots);
+        const ready = self.webseeds_ready;
+        self.options.webseeds = if (ready) self.webseeds.view(self.tls_roots) else null;
         if (self.v2) self.v2_options.webseeds = self.options.webseeds;
     }
 
@@ -980,14 +990,30 @@ const Slot = struct {
 
     fn copy_file_paths(self: *Slot, mapping: ?*const file_paths.Mapping) !void {
         const source = mapping orelse {
-            self.file_paths.mask = 0;
-            self.file_paths.length = 0;
+            self.file_paths_mapped = false;
             return;
         };
         if (source.length > file_paths.paths_bytes_max) return error.InvalidPath;
         if (source.count > file_paths.entries_max) return error.TooManyFiles;
         for (source.indices[0..source.count]) |index| _ = try source.get(index);
-        self.file_paths.copy_from(source);
+        self.file_mapping_mut().copy_from(source);
+    }
+
+    fn file_mapping(self: *const Slot) ?*const file_paths.Mapping {
+        return if (self.file_paths_mapped) &self.file_paths else null;
+    }
+
+    fn file_mapping_mut(self: *Slot) *file_paths.Mapping {
+        if (!self.file_paths_mapped) {
+            lazy_memory.reset_defaults(file_paths.Mapping, &self.file_paths);
+            self.file_paths_mapped = true;
+        }
+        return &self.file_paths;
+    }
+
+    fn validate_file_layout(self: *const Slot, torrent: torrent_module.Torrent) !void {
+        const mapped = self.file_mapping() orelse return file_paths.validate_file_count(torrent);
+        try mapped.validate_layout(torrent);
     }
 
     fn run(self: *Slot, io: Io) void {
@@ -1109,7 +1135,7 @@ const Slot = struct {
                 else
                     magnet.info_hash_v1.?,
                 .output_path = self.v2_options.output_path,
-                .file_paths = &self.file_paths,
+                .file_paths = self.file_mapping(),
                 .timeout_ms = self.v2_options.timeout_ms,
                 .source_timeout_ms = source.source_timeout_ms,
                 .peer_timeout_ms = self.v2_options.peer_timeout_ms orelse 3000,
@@ -1287,7 +1313,7 @@ const Slot = struct {
         const result = try full_check.scan(io, .{
             .torrent = torrent,
             .root_path = self.path[0..self.path_length],
-            .file_paths = &self.file_paths,
+            .file_paths = self.file_mapping(),
             .verified = &self.verified_bits,
             .scratch = workspace.scratch[0..full_check.block_bytes_max],
             .observer = .{ .context = self, .piece_verified = full_check_piece },
@@ -1317,7 +1343,7 @@ const Slot = struct {
             .torrent = torrent,
             .view = try v2_storage.file_view(torrent, self.storage_memory.translated),
             .root_path = self.path[0..self.path_length],
-            .file_paths = &self.file_paths,
+            .file_paths = self.file_mapping(),
             .verified = &self.verified_bits,
             .scratch = workspace.scratch[0..full_check.block_bytes_max],
             .observer = .{ .context = self, .piece_verified = full_check_piece },
@@ -1354,7 +1380,7 @@ const Slot = struct {
         const selected = self.live.selected_files.load(.acquire);
         const options = self.storage_tuning.apply(true, .{
             .path = self.path[0..self.path_length],
-            .file_paths = &self.file_paths,
+            .file_paths = self.file_mapping(),
             .read_only = true,
             .selected_files = if (torrent.files.len <= 64 and selected != std.math.maxInt(u64))
                 selected
@@ -1374,7 +1400,7 @@ const Slot = struct {
         if (self.mode == .download) return self.reopen_auto_seed_storage(io);
         const options = self.storage_tuning.apply(false, .{
             .path = self.path[0..self.path_length],
-            .file_paths = &self.file_paths,
+            .file_paths = self.file_mapping(),
             .read_only = true,
             .virtual_padding = !self.v2,
         });
@@ -1404,7 +1430,7 @@ const Slot = struct {
             .transport = self.seed_transport,
             .address = self.seed_address,
             .source_path = self.path[0..self.path_length],
-            .file_paths = &self.file_paths,
+            .file_paths = self.file_mapping(),
             .persistent = true,
             .pex = !self.resume_controls.disable_pex,
             .mirror_board = &self.mirror_board,
@@ -1486,7 +1512,7 @@ const Slot = struct {
         if (!std.mem.eql(u8, &torrent.info_hash, &(magnet.info_hash_v1 orelse
             return error.UnsupportedFormat))) return error.InfoHashMismatch;
         _ = try tcp.layout_for(torrent);
-        try self.file_paths.validate_layout(torrent);
+        try self.validate_file_layout(torrent);
         const bootstrap: ?discovery.Dht = if (self.options.dht_bootstrap) |address| .{
             .bootstrap = address,
             .workspace = &workspace.dht,
@@ -1593,7 +1619,7 @@ const Slot = struct {
         const input = try self.torrent_input(source);
         const torrent = try torrent_module.parse(input, self.memory.v1_buffers());
         _ = try tcp.layout_for(torrent);
-        try self.file_paths.validate_layout(torrent);
+        try self.validate_file_layout(torrent);
         self.export_catalog = try tracker_tiers.Catalog.init(torrent, self.memory.nodes());
         self.seed_torrent = torrent;
         self.v2 = false;
@@ -1830,7 +1856,7 @@ fn v1_download_options(slot: *Slot, options: Start, dynamic: bool) download.Opti
         .policy = if (dynamic) &slot.file_policy else null,
         .global_progress = if (dynamic) &slot.global_progress else null,
         .output_path = slot.path[0..slot.path_length],
-        .file_paths = &slot.file_paths,
+        .file_paths = slot.file_mapping(),
         .timeout_ms = options.timeout_ms,
         .peer_timeout_ms = options.peer_timeout_ms,
         .source_timeout_ms = options.source_timeout_ms,
@@ -2311,7 +2337,7 @@ pub const Engine = struct {
                 if (close_failure == null) close_failure = err;
             };
             slot.live.close(self.runtime.io());
-            slot.webseeds.close();
+            slot.close_webseeds();
             slot.state = .empty;
         }
         self.dht.close(self.runtime.io());
@@ -3817,9 +3843,10 @@ pub const Engine = struct {
             try resume_session.verify_identity(data, restore.info_hash_v1, restore.info_hash_v2);
             try self.restore_before_launch(slot, data);
         }
-        try slot.webseeds.prepare(self.runtime.io(), restore.webseeds);
-        errdefer slot.webseeds.close();
-        try self.address_web_seeds(slot);
+        if (restore.webseeds.len != 0)
+            try self.slot_webseeds(slot).prepare(self.runtime.io(), restore.webseeds);
+        errdefer slot.close_webseeds();
+        if (slot.webseeds_ready) try self.address_web_seeds(slot);
         slot.web_seeds_deferred = !restore.metadata_known;
         if (restore.metadata_known) {
             try self.automatic_web_seeds(slot, restore.torrent_source);
@@ -3845,7 +3872,7 @@ pub const Engine = struct {
             .transport_fallback = options.transport_fallback,
             .address = .{ .ip4 = .loopback(0) },
             .output_path = slot.path[0..slot.path_length],
-            .file_paths = &slot.file_paths,
+            .file_paths = slot.file_mapping(),
             .timeout_ms = options.timeout_ms,
             .peer_timeout_ms = options.peer_timeout_ms,
             .resume_existing = options.resume_existing,
@@ -3898,7 +3925,7 @@ pub const Engine = struct {
             .transport = options.transport,
             .transport_fallback = options.transport_fallback,
             .output_path = slot.path[0..slot.path_length],
-            .file_paths = &slot.file_paths,
+            .file_paths = slot.file_mapping(),
             .seed_after_download = options.seed_after_download,
             .dht_bootstrap = options.dht_bootstrap,
             .source_timeout_ms = options.source_timeout_ms,
@@ -3964,7 +3991,7 @@ pub const Engine = struct {
             .transport = options.transport,
             .transport_fallback = options.transport_fallback,
             .output_path = slot.path[0..slot.path_length],
-            .file_paths = &slot.file_paths,
+            .file_paths = slot.file_mapping(),
             .seed_after_download = options.seed_after_download,
             .dht_bootstrap = options.dht_bootstrap,
         };
@@ -4046,7 +4073,7 @@ pub const Engine = struct {
             .transport_fallback = options.transport_fallback,
             .address = options.address,
             .output_path = slot.path[0..slot.path_length],
-            .file_paths = &slot.file_paths,
+            .file_paths = slot.file_mapping(),
             .timeout_ms = options.timeout_ms,
             .peer_timeout_ms = 3000,
             .peers_max = self.v2_peers_max,
@@ -4165,7 +4192,7 @@ pub const Engine = struct {
             slot.seed_torrent,
             .{
                 .path = slot.path[0..slot.path_length],
-                .file_paths = &slot.file_paths,
+                .file_paths = slot.file_mapping(),
                 .memory = self.stamp_memory,
             },
             &self.stamp_files,
@@ -4190,7 +4217,7 @@ pub const Engine = struct {
             torrent,
             .{
                 .path = slot.path[0..slot.path_length],
-                .file_paths = &slot.file_paths,
+                .file_paths = slot.file_mapping(),
                 .memory = self.stamp_memory,
             },
             &self.stamp_files,
@@ -4470,12 +4497,14 @@ pub const Engine = struct {
             &self.webseed_snapshot
         else
             &self.resume_workspace.http_snapshot;
-        slot.webseeds.table.snapshot(self.runtime.io(), listing);
         var length: usize = 0;
-        for (listing.slice()) |*entry| {
-            if (entry.kind != kind or length == output.len) continue;
-            output[length] = entry.url_bytes();
-            length += 1;
+        if (slot.webseeds_ready) {
+            slot.webseeds.table.snapshot(self.runtime.io(), listing);
+            for (listing.slice()) |*entry| {
+                if (entry.kind != kind or length == output.len) continue;
+                output[length] = entry.url_bytes();
+                length += 1;
+            }
         }
         if (length != 0) return output[0..length];
         const value = previous orelse return &.{};
@@ -4483,7 +4512,7 @@ pub const Engine = struct {
     }
 
     fn saved_mapped_files(self: *Engine, slot: *Slot) []const []const u8 {
-        const mapping = &slot.file_paths;
+        const mapping = slot.file_mapping() orelse return &.{};
         const output = self.resume_workspace.mapped_files_buffer();
         var length: usize = 0;
         for (mapping.indices[0..mapping.mapped_count()]) |index| {
@@ -4998,15 +5027,29 @@ pub const Engine = struct {
         return error.TransportDisabled;
     }
 
+    pub fn slot_webseeds(self: *const Engine, slot: *Slot) *webseed_sources.Sources {
+        if (!slot.webseeds_ready) {
+            lazy_memory.reset_defaults(webseed_sources.Sources, &slot.webseeds);
+            slot.webseeds_ready = true;
+            self.apply_webseed_settings(&slot.webseeds);
+        }
+        return &slot.webseeds;
+    }
+
+    fn apply_webseed_settings(self: *const Engine, sources: *webseed_sources.Sources) void {
+        const peer = &self.network.peer;
+        sources.timeout_ms = peer.webseed_timeout_ms();
+        sources.connections_max = peer.webseed_connections();
+        sources.catalog.ban_corrupt = peer.ban_web_seeds;
+        sources.catalog.set_wait_retry(peer.urlseed_wait_retry_s);
+        sources.catalog.name_lookup_retry_sec = peer.web_seed_name_lookup_retry_s;
+    }
+
     fn apply_webseed_timeout(self: *const Engine, slot: *Slot) void {
         const peer = &self.network.peer;
         const timeout_ms = peer.webseed_timeout_ms();
         const connections_max = peer.webseed_connections();
-        slot.webseeds.timeout_ms = timeout_ms;
-        slot.webseeds.connections_max = connections_max;
-        slot.webseeds.catalog.ban_corrupt = peer.ban_web_seeds;
-        slot.webseeds.catalog.set_wait_retry(peer.urlseed_wait_retry_s);
-        slot.webseeds.catalog.name_lookup_retry_sec = peer.web_seed_name_lookup_retry_s;
+        if (slot.webseeds_ready) self.apply_webseed_settings(&slot.webseeds);
         if (slot.options.webseeds) |*sources| {
             sources.timeout_ms = timeout_ms;
             sources.connections_max = connections_max;
@@ -5942,7 +5985,7 @@ pub const Engine = struct {
         if (slot.state == .running) slot.cancel(self.runtime.io());
         const incoming_result = slot.incoming.stop(self.runtime.io());
         slot.live.close(self.runtime.io());
-        slot.webseeds.close();
+        slot.close_webseeds();
         slot.state = .empty;
         slot.waiting_active = false;
         slot.queued_at_add = false;
@@ -6010,7 +6053,7 @@ pub const Engine = struct {
         };
         return storage_move.move_storage(io, .{
             .torrent = torrent,
-            .file_paths = &slot.file_paths,
+            .file_paths = slot.file_mapping(),
             .source_path = slot.path[0..slot.path_length],
             .target_path = path,
             .flags = storage_flags,
@@ -6059,7 +6102,7 @@ pub const Engine = struct {
         if (was_running) _ = try self.pause(slot.handle);
         slot.live.close(io);
         files_module.rename_single(io, .{
-            .mapping = &slot.file_paths,
+            .mapping = slot.file_mapping_mut(),
             .path = slot.path[0..slot.path_length],
             .new_path = name,
         }) catch |err| {
@@ -6079,7 +6122,7 @@ pub const Engine = struct {
         const io = self.runtime.io();
         const rename: files_module.RenameOptions = .{
             .torrent = torrent,
-            .mapping = &slot.file_paths,
+            .mapping = slot.file_mapping_mut(),
             .index = index,
             .new_path = name,
         };
@@ -6087,13 +6130,13 @@ pub const Engine = struct {
             return files_module.rename_file(io, slot.live.storage.multi, rename);
         const storage = files_module.open(io, torrent, .{
             .path = slot.path[0..slot.path_length],
-            .file_paths = &slot.file_paths,
+            .file_paths = slot.file_mapping(),
             .resume_existing = true,
             .memory = self.stamp_memory,
         }, &self.stamp_files) catch |err| {
             if (err != error.FileNotFound) return err;
-            try slot.file_paths.validate_candidate(torrent, index, name);
-            return slot.file_paths.set(index, name);
+            try slot.file_mapping_mut().validate_candidate(torrent, index, name);
+            return slot.file_mapping_mut().set(index, name);
         };
         defer storage.close(io);
         try files_module.rename_file(io, &self.stamp_files, rename);
@@ -6105,7 +6148,7 @@ pub const Engine = struct {
         if (slot.mode != .download) return error.InvalidEngineOperation;
         if (self.owns(request.url)) return error.OverlappingBuffers;
         _ = slot.live.metadata_format() catch return error.MetadataNotReady;
-        const inserted = try slot.webseeds.table.add(io, .{
+        const inserted = try self.slot_webseeds(slot).table.add(io, .{
             .bytes = request.url,
             .kind = request.kind,
             .address = request.address,
@@ -6123,13 +6166,13 @@ pub const Engine = struct {
     ) !void {
         const slot = try self.find(handle);
         if (slot.mode != .download) return error.InvalidEngineOperation;
-        try slot.webseeds.table.remove(self.runtime.io(), url, kind);
+        try self.slot_webseeds(slot).table.remove(self.runtime.io(), url, kind);
         try self.publish_web_seeds(slot);
     }
 
     pub fn web_seeds(self: *Engine, handle: u32) !*const webseed_table.Snapshot {
         const slot = try self.find(handle);
-        slot.webseeds.table.snapshot(self.runtime.io(), &self.webseed_snapshot);
+        self.slot_webseeds(slot).table.snapshot(self.runtime.io(), &self.webseed_snapshot);
         return &self.webseed_snapshot;
     }
 
@@ -6143,14 +6186,15 @@ pub const Engine = struct {
 
     fn address_web_seeds(self: *Engine, slot: *Slot) !void {
         const io = self.runtime.io();
-        const table = &slot.webseeds.table;
+        const sources = self.slot_webseeds(slot);
+        const table = &sources.table;
         table.snapshot(io, &self.webseed_snapshot);
         for (self.webseed_snapshot.slice()) |*entry| {
             if (entry.address != null) continue;
             const address = try self.web_seed_address(entry.url_bytes()) orelse continue;
             try table.set_address(io, entry.url_bytes(), entry.kind, address);
         }
-        _ = try slot.webseeds.sync(io);
+        _ = try sources.sync(io);
     }
 
     fn publish_web_seeds(self: *Engine, slot: *Slot) !void {
@@ -6160,7 +6204,7 @@ pub const Engine = struct {
         slot.reap(io);
         const was_running = slot.state == .running;
         if (was_running) _ = try self.pause(slot.handle);
-        _ = try slot.webseeds.sync(io);
+        _ = try self.slot_webseeds(slot).sync(io);
         slot.attach_webseeds();
         if (was_running) _ = try self.resume_transfer(slot.handle);
     }
@@ -6171,10 +6215,10 @@ pub const Engine = struct {
             const urls = if (kind == .url_list) data.url_seeds else data.http_seeds;
             for (urls) |url| {
                 const source: webseed_table.Source = .{ .bytes = url, .kind = kind };
-                _ = slot.webseeds.table.add(io, source) catch continue;
+                _ = self.slot_webseeds(slot).table.add(io, source) catch continue;
             }
         }
-        try self.address_web_seeds(slot);
+        if (slot.webseeds_ready) try self.address_web_seeds(slot);
     }
 
     fn adopt_deferred_web_seeds(self: *Engine, slot: *Slot) void {
@@ -6189,7 +6233,7 @@ pub const Engine = struct {
         const torrent = if (format == .v1) slot.live.metadata() catch null else null;
         const source = if (torrent) |value| value.source else null;
         self.automatic_web_seeds(slot, source) catch return;
-        if (slot.webseeds.catalog.count == 0) return;
+        if (!slot.webseeds_ready or slot.webseeds.catalog.count == 0) return;
         if (!waiting) return self.publish_web_seeds(slot) catch {};
         slot.attach_webseeds();
         self.relaunch_waiting(slot) catch |err| {
@@ -6200,12 +6244,13 @@ pub const Engine = struct {
 
     fn automatic_web_seeds(self: *Engine, slot: *Slot, source: ?[]const u8) !void {
         const io = self.runtime.io();
-        const table = &slot.webseeds.table;
-        if (source) |bytes| _ = table.add_from_metainfo(
-            io,
-            bytes,
-            self.resume_workspace.nodes(),
-        ) catch 0;
+        const nodes = self.resume_workspace.nodes();
+        const listed = if (source) |bytes| webseed_table.metainfo_lists(bytes, nodes) else false;
+        const link = slot.cached_magnet;
+        const linked = if (link) |magnet| webseed_table.magnet_lists(magnet) else false;
+        if (!listed and !linked and !slot.webseeds_ready) return;
+        const table = &self.slot_webseeds(slot).table;
+        if (source) |bytes| _ = table.add_from_metainfo(io, bytes, nodes) catch 0;
         if (slot.cached_magnet) |magnet| _ = table.add_from_magnet(io, magnet) catch 0;
         try self.address_web_seeds(slot);
     }
@@ -7762,13 +7807,15 @@ fn share_ratio_ppm(uploaded_bytes: u64, downloaded_bytes: u64) u64 {
 fn validate_v2_file_paths(slot: *Slot, torrent: v2_metainfo.Torrent) !void {
     const translated = slot.storage_memory.translated;
     if (torrent.files.len > translated.len) return error.TooManyFiles;
-    try slot.file_paths.validate_layout(try v2_storage.file_view(torrent, translated));
+    const view = try v2_storage.file_view(torrent, translated);
+    const mapped = slot.file_mapping() orelse return file_paths.validate_file_count(view);
+    try mapped.validate_layout(view);
 }
 
 fn restore_mapped_files(slot: *Slot, data: resume_data.ResumeData) !void {
     for (data.mapped_files, 0..) |path, index| {
         if (path.len == 0) continue;
-        try slot.file_paths.set(index, path);
+        try slot.file_mapping_mut().set(index, path);
     }
 }
 

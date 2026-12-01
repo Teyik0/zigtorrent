@@ -164,6 +164,20 @@ pub const Table = struct {
     }
 };
 
+pub fn metainfo_lists(source: []const u8, nodes: []bencode.Node) bool {
+    var parsed: [metadata.urls_max]metadata.Source = undefined;
+    const listed = metadata.parse(source, nodes, &parsed) catch &.{};
+    if (listed.len != 0) return true;
+    const seeds = metadata.parse_httpseeds(source, nodes, &parsed) catch &.{};
+    return seeds.len != 0;
+}
+
+pub fn magnet_lists(link: magnet.Magnet) bool {
+    for (link.parameters) |parameter|
+        if (std.mem.eql(u8, link.text(parameter.key), "ws")) return true;
+    return false;
+}
+
 pub fn validate_source(source: Source) !void {
     if (source.bytes.len == 0 or source.bytes.len > url_bytes_max) return error.WebseedUrlTooLarge;
     const parsed = try url.parse(source.bytes);
@@ -285,6 +299,9 @@ test "webseed table: metainfo url-list httpseeds and magnet ws seed the table" {
     @import("../io/in_place.zig").assign_defaults(Table, table);
     var nodes: [64]bencode.Node = undefined;
     const source = "d9:httpseedsl10:http://b/xe8:url-listl10:http://a/x9:ftp://a/xee";
+    try std.testing.expect(metainfo_lists(source, &nodes));
+    try std.testing.expect(!metainfo_lists("d4:name1:xe", &nodes));
+    try std.testing.expect(!metainfo_lists("d8:url-listi1ee", &nodes));
     try std.testing.expectEqual(@as(u32, 2), try table.add_from_metainfo(io, source, &nodes));
     var parameters: [16]magnet.Parameter = undefined;
     var decoded: [512]u8 = undefined;
@@ -293,6 +310,7 @@ test "webseed table: metainfo url-list httpseeds and magnet ws seed the table" {
             "&ws=http%3A%2F%2Fc%2Fy&ws=http://a/x&ws=ftp://d/z",
         .{ .parameters = &parameters, .decoded = &decoded },
     );
+    try std.testing.expect(magnet_lists(link));
     try std.testing.expectEqual(@as(u32, 1), try table.add_from_magnet(io, link));
     var snapshot: Snapshot = .{};
     table.snapshot(io, &snapshot);

@@ -160,8 +160,7 @@ pub const Mapping = struct {
     }
 
     pub fn validate_layout(self: *const Mapping, torrent: metainfo.Torrent) !void {
-        if (torrent.files.len == 0 or torrent.files.len > file_index_bound)
-            return error.TooManyFiles;
+        try validate_file_count(torrent);
         const count = self.mapped_count();
         if (count == 0) return;
         for (self.indices[0..count]) |index| {
@@ -198,6 +197,11 @@ pub const Mapping = struct {
 
 fn mask_bit(index: usize) u64 {
     return @as(u64, 1) << @intCast(@min(index, 63));
+}
+
+pub fn validate_file_count(torrent: metainfo.Torrent) !void {
+    if (torrent.files.len == 0 or torrent.files.len > file_index_bound)
+        return error.TooManyFiles;
 }
 
 pub fn resolve(
