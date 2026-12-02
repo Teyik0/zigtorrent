@@ -46,7 +46,8 @@ pub const Snapshot = struct {
 
 pub const Table = struct {
     mutex: Io.Mutex = .init,
-    entries: [entries_max]Entry = @splat(.{}),
+    entries: [entries_max]Entry = undefined,
+    entries_used: u16 = 0,
     generation: u32 = 0,
     counters: Snapshot = .{},
 
@@ -68,13 +69,14 @@ pub const Table = struct {
             .origin = origin,
             .generation = self.generation,
         };
+        self.entries_used = @max(self.entries_used, @as(u16, @intCast(index + 1)));
         self.counters.published +|= 1;
         return .{ .owner = self, .index = @intCast(index), .generation = self.generation };
     }
 
     pub fn retract(self: *Table, io: Io, ticket: Ticket) void {
         std.debug.assert(ticket.owner == self);
-        if (ticket.index >= entries_max) return;
+        if (ticket.index >= self.entries_used) return;
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         const entry = &self.entries[ticket.index];
@@ -96,7 +98,7 @@ pub const Table = struct {
         defer self.mutex.unlock(io);
         var result = self.counters;
         result.active = 0;
-        for (self.entries) |entry| result.active += @intFromBool(entry.loopback != null);
+        for (self.used()) |entry| result.active += @intFromBool(entry.loopback != null);
         return result;
     }
 
@@ -106,8 +108,12 @@ pub const Table = struct {
         self.counters.refused +|= 1;
     }
 
+    fn used(self: *const Table) []const Entry {
+        return self.entries[0..self.entries_used];
+    }
+
     fn find_locked(self: *const Table, loopback: Io.net.IpAddress) ?usize {
-        for (self.entries, 0..) |entry, index| {
+        for (self.used(), 0..) |entry, index| {
             const key = entry.loopback orelse continue;
             if (key.eql(&loopback)) return index;
         }
@@ -115,8 +121,9 @@ pub const Table = struct {
     }
 
     fn vacant_locked(self: *const Table) ?usize {
-        for (self.entries, 0..) |entry, index| if (entry.loopback == null) return index;
-        return null;
+        for (self.used(), 0..) |entry, index| if (entry.loopback == null) return index;
+        if (self.entries_used == entries_max) return null;
+        return self.entries_used;
     }
 };
 
@@ -177,6 +184,14 @@ test "relay origins: publish lookup retract and stale tickets are keyed by loopb
     try std.testing.expectEqual(Transport.i2p, table.lookup(io, source).?.transport);
     table.retract(io, replacement);
     try std.testing.expect(table.lookup(io, source) == null);
+    try std.testing.expectEqual(@as(u16, 1), table.entries_used);
+    const again = try table.publish(io, .{ .ip4 = .loopback(40003) }, .{
+        .address = real,
+        .transport = .utp,
+    });
+    try std.testing.expectEqual(@as(u16, 0), again.index);
+    try std.testing.expectEqual(@as(u16, 1), table.entries_used);
+    table.retract(io, again);
     try std.testing.expectError(
         error.InvalidRelayOrigin,
         table.publish(io, remote, .{ .address = real, .transport = .ssl }),
