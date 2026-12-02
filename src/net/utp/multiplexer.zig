@@ -347,6 +347,7 @@ const Router = struct {
     endpoints_free: []u16 = &.{},
     lookup: []u16 = &.{},
     endpoints_free_len: u16 = 0,
+    entries_fresh: u16 = 0,
     datagram_free: u16 = index_none,
     datagrams_free_len: u16 = 0,
     lookup_seed: u64 = 0,
@@ -364,7 +365,6 @@ const Router = struct {
         self.endpoints_free = region.endpoints_free;
         self.lookup = region.lookup;
         self.lookup_seed = lookup_seed;
-        for (self.entries) |*entry| entry.* = .{};
         for (self.pending) |*entry| entry.* = .{};
         for (self.tombstones) |*entry| entry.* = .{};
         self.clear();
@@ -560,10 +560,20 @@ const Router = struct {
         std.debug.assert(entry.head == index_none and entry.tail == index_none);
     }
 
+    fn endpoint_available(self: *const Router) bool {
+        return self.endpoints_free_len != 0 or self.entries_fresh < self.entries.len;
+    }
+
     fn take_endpoint(self: *Router) ?u16 {
-        if (self.endpoints_free_len == 0) return null;
-        self.endpoints_free_len -= 1;
-        return self.endpoints_free[self.endpoints_free_len];
+        if (self.endpoints_free_len != 0) {
+            self.endpoints_free_len -= 1;
+            return self.endpoints_free[self.endpoints_free_len];
+        }
+        if (self.entries_fresh == self.entries.len) return null;
+        const index = self.entries_fresh;
+        self.entries[index] = .{};
+        self.entries_fresh += 1;
+        return index;
     }
 
     fn reserve_outgoing(self: *Router, options: OutgoingOptions, current_us: u64) !Token {
@@ -603,7 +613,7 @@ const Router = struct {
     }
 
     fn accept(self: *Router) ?Token {
-        if (self.endpoints_free_len == 0) return null;
+        if (!self.endpoint_available()) return null;
         var selected: ?u16 = null;
         for (self.pending, 0..) |*entry, offset| {
             if (!entry.active) continue;
@@ -630,7 +640,7 @@ const Router = struct {
     }
 
     fn checked(self: *Router, token: Token) !*Endpoint {
-        if (token.index >= self.entries.len) return error.StaleUtpHandle;
+        if (token.index >= self.entries_fresh) return error.StaleUtpHandle;
         const entry = &self.entries[token.index];
         if (entry.state != .accepted or entry.generation != token.generation)
             return error.StaleUtpHandle;
@@ -661,7 +671,7 @@ const Router = struct {
         for (self.tombstones) |entry| result.tombstones += @intFromBool(entry.active);
         for (self.pending) |*entry| result.pending += @intFromBool(entry.active);
         result.endpoints_capacity = @intCast(self.entries.len);
-        result.active = @intCast(self.entries.len - self.endpoints_free_len);
+        result.active = self.entries_fresh - self.endpoints_free_len;
         result.queued = @intCast(self.datagrams.len - self.datagrams_free_len);
         return result;
     }
@@ -669,18 +679,9 @@ const Router = struct {
     fn clear(self: *Router) void {
         for (self.pending) |*entry| entry.active = false;
         for (self.tombstones) |*entry| entry.active = false;
-        for (self.entries) |*entry| {
-            entry.state = .free;
-            entry.count = 0;
-            entry.head = index_none;
-            entry.tail = index_none;
-        }
         @memset(self.lookup, index_none);
-        const endpoints_len: u16 = @intCast(self.entries.len);
-        for (self.endpoints_free, 0..) |*slot, offset| {
-            slot.* = endpoints_len - 1 - @as(u16, @intCast(offset));
-        }
-        self.endpoints_free_len = endpoints_len;
+        self.entries_fresh = 0;
+        self.endpoints_free_len = 0;
         const datagrams_len: u16 = @intCast(self.datagrams.len);
         for (self.datagram_links, 0..) |*link, offset| {
             const next: u16 = @intCast(offset + 1);
@@ -1340,7 +1341,8 @@ pub const Multiplexer = struct {
     fn wake(self: *Multiplexer, io: Io) void {
         self.idle.broadcast(io);
         self.accepted.broadcast(io);
-        for (self.router.entries) |*entry| entry.readable.broadcast(io);
+        const fresh = self.router.entries[0..self.router.entries_fresh];
+        for (fresh) |*entry| entry.readable.broadcast(io);
     }
 
     fn run(self: *Multiplexer, io: Io, socket: Io.net.Socket) void {
@@ -1781,6 +1783,27 @@ test "uTP multiplexer: pending expiry stale handles and generation exhaustion ar
     }));
 }
 
+test "uTP multiplexer: endpoints are prepared on first use and clear forgets them" {
+    const fixture = try TestRouter.create();
+    defer fixture.destroy();
+    const router = &fixture.router;
+    try std.testing.expectEqual(@as(u16, 0), router.entries_fresh);
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(1000) };
+    const first = try test_add(router, address, 20, 1);
+    const second = try test_add(router, address, 40, 2);
+    try std.testing.expectEqual(@as(u16, 2), router.entries_fresh);
+    try std.testing.expect(router.release(first));
+    const third = try test_add(router, address, 60, 3);
+    try std.testing.expectEqual(first.index, third.index);
+    try std.testing.expectEqual(@as(u16, 2), router.entries_fresh);
+    try std.testing.expectEqual(@as(u16, 2), router.snapshot().active);
+    router.clear();
+    try std.testing.expectEqual(@as(u16, 0), router.entries_fresh);
+    try std.testing.expectError(error.StaleUtpHandle, router.checked(second));
+    try std.testing.expect(!router.release(third));
+    try std.testing.expectEqual(@as(u16, 0), router.snapshot().active);
+}
+
 test "uTP multiplexer: malformed and repeated pending SYN cannot extend admission lifetime" {
     const fixture = try TestRouter.create();
     defer fixture.destroy();
@@ -2137,7 +2160,7 @@ fn fuzz_router(context: FuzzRouters, smith: *std.testing.Smith) !void {
 fn fuzz_dequeue(router: *Router, smith: *std.testing.Smith, time_us: u64) !void {
     try router.advance(time_us);
     var output: [packet.packet_bytes_max]u8 = undefined;
-    for (router.entries) |*entry| {
+    for (router.entries[0..router.entries_fresh]) |*entry| {
         if (entry.count != 0 and smith.value(bool)) {
             const received = try router.dequeue(entry, &output);
             try std.testing.expect(received.len >= packet.header_bytes);
@@ -2181,7 +2204,7 @@ fn fuzz_invariants(router: *const Router) !void {
     for (router.tombstones, 0..) |record, index| {
         try std.testing.expect(record.replies <= tombstone_replies_max);
         if (!record.active) continue;
-        for (router.entries) |*entry| {
+        for (router.entries[0..router.entries_fresh]) |*entry| {
             if (entry.state != .free and record.address.eql(&entry.address))
                 try std.testing.expect(!ids_overlap(record.syn_id, entry.syn_id));
         }
@@ -2196,7 +2219,8 @@ fn fuzz_invariants(router: *const Router) !void {
 fn fuzz_entry_invariants(router: *const Router) !void {
     var queued: usize = 0;
     var active: usize = 0;
-    for (router.entries, 0..) |*entry, index| {
+    const fresh = router.entries[0..router.entries_fresh];
+    for (fresh, 0..) |*entry, index| {
         try std.testing.expect(entry.count <= queue_packets_max);
         queued += entry.count;
         if (entry.state == .free) {
@@ -2207,13 +2231,13 @@ fn fuzz_entry_invariants(router: *const Router) !void {
         const receive = receive_id(entry.syn_id, entry.direction);
         const found = router.find(entry.address, receive);
         try std.testing.expectEqual(@as(?u16, @intCast(index)), found);
-        for (router.entries[index + 1 ..]) |*other| {
+        for (fresh[index + 1 ..]) |*other| {
             if (other.state != .free and entry.address.eql(&other.address))
                 try std.testing.expect(!ids_overlap(entry.syn_id, other.syn_id));
         }
     }
     try std.testing.expectEqual(router.datagrams.len - router.datagrams_free_len, queued);
-    try std.testing.expectEqual(router.entries.len - router.endpoints_free_len, active);
+    try std.testing.expectEqual(router.entries_fresh - router.endpoints_free_len, active);
     var indexed: usize = 0;
     for (router.lookup) |index| indexed += @intFromBool(index != index_none);
     try std.testing.expectEqual(active, indexed);
@@ -2226,7 +2250,7 @@ fn fuzz_pending_invariants(router: *const Router) !void {
     for (router.pending, 0..) |*pending, index| {
         if (!pending.active) continue;
         try std.testing.expect(pending.generation != 0);
-        for (router.entries) |*entry| {
+        for (router.entries[0..router.entries_fresh]) |*entry| {
             if (entry.state != .free and pending.address.eql(&entry.address))
                 try std.testing.expect(!ids_overlap(pending.syn_id, entry.syn_id));
         }
