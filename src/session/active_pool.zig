@@ -71,7 +71,6 @@ pub fn Pool(comptime Work: type) type {
             auto_seed: auto_seed.Workspace,
             seed_arena: ?seed_peers.Arena align(entry_head_alignment),
             download_arena: ?download_peers.Arena align(entry_head_alignment),
-            owner: u32 align(entry_head_alignment),
             idle_ticks: u8 align(entry_head_alignment) = 0,
             host: seed_host.Host = .{},
 
@@ -88,13 +87,14 @@ pub fn Pool(comptime Work: type) type {
             }
         };
 
-        pub const Arenas = struct {
+        pub const Lease = struct {
             seed_arena: ?seed_peers.Arena = null,
             download_arena: ?download_peers.Arena = null,
+            owner: u32 = free_owner,
         };
 
         entries: []Entry = &.{},
-        arenas: []Arenas = &.{},
+        leases: []Lease = &.{},
         entries_ready: u32 = 0,
         used: u32 = 0,
         used_max: u32 = 0,
@@ -103,64 +103,73 @@ pub fn Pool(comptime Work: type) type {
             if (options.count == 0) return error.InvalidEngineRequest;
             var result: Self = .{};
             errdefer result.deinit(allocator);
-            result.arenas = try lazy_memory.alloc(allocator, Arenas, options.count);
-            for (result.arenas) |*arenas| arenas.* = .{};
+            result.leases = try lazy_memory.alloc(allocator, Lease, options.count);
+            for (result.leases) |*lease| lease.* = .{};
             result.entries = try lazy_memory.alloc(allocator, Entry, options.count);
-            if (options.download_peers_max != 0) for (result.arenas) |*arenas| {
-                arenas.download_arena = try download_peers.Arena.init(
+            if (options.download_peers_max != 0) for (result.leases) |*lease| {
+                lease.download_arena = try download_peers.Arena.init(
                     allocator,
                     options.download_peers_max,
                 );
             };
             if (!options.arena_required()) return result;
-            for (result.arenas) |*arenas| {
-                arenas.seed_arena = try seed_peers.Arena.init(allocator, options.seed_peers_max);
+            for (result.leases) |*lease| {
+                lease.seed_arena = try seed_peers.Arena.init(allocator, options.seed_peers_max);
             }
             return result;
         }
 
         pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
-            for (self.arenas) |*arenas| {
-                if (arenas.seed_arena) |*arena| arena.deinit(allocator);
-                if (arenas.download_arena) |*arena| arena.deinit(allocator);
+            for (self.leases) |*lease| {
+                if (lease.seed_arena) |*arena| arena.deinit(allocator);
+                if (lease.download_arena) |*arena| arena.deinit(allocator);
             }
-            lazy_memory.free(allocator, self.arenas);
+            lazy_memory.free(allocator, self.leases);
             lazy_memory.free(allocator, self.entries);
             self.* = .{};
         }
 
         pub fn acquire(self: *Self, owner: u32) ?*Entry {
             std.debug.assert(owner != free_owner);
-            const entry = self.free_entry() orelse return null;
-            entry.owner = owner;
+            const index = self.free_index() orelse return null;
+            const lease = &self.leases[index];
+            lease.owner = owner;
+            const entry = &self.entries[index];
+            entry.seed_arena = lease.seed_arena;
+            entry.download_arena = lease.download_arena;
             entry.idle_ticks = 0;
+            entry.host.reset(null);
             self.used += 1;
             self.used_max = @max(self.used_max, self.used);
             return entry;
         }
 
-        fn free_entry(self: *Self) ?*Entry {
-            for (self.entries[0..self.entries_ready]) |*entry| {
-                if (entry.owner == free_owner) return entry;
+        fn free_index(self: *Self) ?usize {
+            for (self.leases[0..self.entries_ready], 0..) |lease, index| {
+                if (lease.owner == free_owner) return index;
             }
             if (self.entries_ready == self.entries.len) return null;
-            const entry = &self.entries[self.entries_ready];
-            const arenas = self.arenas[self.entries_ready];
-            entry.seed_arena = arenas.seed_arena;
-            entry.download_arena = arenas.download_arena;
-            entry.owner = free_owner;
-            entry.idle_ticks = 0;
-            entry.host.reset(null);
             self.entries_ready += 1;
-            return entry;
+            return self.entries_ready - 1;
+        }
+
+        fn index_of(self: *const Self, entry: *const Entry) usize {
+            const offset = @intFromPtr(entry) - @intFromPtr(self.entries.ptr);
+            std.debug.assert(offset % @sizeOf(Entry) == 0);
+            const index = offset / @sizeOf(Entry);
+            std.debug.assert(index < self.entries_ready);
+            return index;
         }
 
         pub fn release(self: *Self, entry: *Entry) void {
-            std.debug.assert(entry.owner != free_owner);
+            const lease = &self.leases[self.index_of(entry)];
+            std.debug.assert(lease.owner != free_owner);
             std.debug.assert(self.used > 0);
-            entry.owner = free_owner;
+            lease.owner = free_owner;
             self.used -= 1;
-            entry.discard_except(&.{});
+            if (lease.seed_arena) |arena| lazy_memory.discard(arena.bytes);
+            if (lease.download_arena) |arena| lazy_memory.discard(arena.bytes);
+            lazy_memory.discard(std.mem.asBytes(entry));
         }
 
         pub fn available(self: *const Self) u32 {

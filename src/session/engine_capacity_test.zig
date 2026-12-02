@@ -622,8 +622,8 @@ test "engine capacity: download peers size one startup arena per active workspac
     defer engine.deinit();
     try std.testing.expectEqual(@as(u8, 255), engine.download_peers_max);
     try std.testing.expectEqual(@as(u8, 200), engine.v2_peers_max);
-    for (engine.active_pool.arenas) |*arenas| {
-        const arena = arenas.download_arena orelse return error.TestUnexpectedResult;
+    for (engine.active_pool.leases) |*lease| {
+        const arena = lease.download_arena orelse return error.TestUnexpectedResult;
         try std.testing.expectEqual(@as(u8, 255), arena.peers_count);
         try std.testing.expectEqual(download_peers.Arena.bytes_required(255), arena.bytes.len);
     }
