@@ -47,6 +47,38 @@ pub const Mode = struct {
 
 const PeerSet = std.bit_set.Static(peers_max);
 
+pub const Begin = struct {
+    enabled: bool,
+    piece_count: u32,
+    available: ?[]const u8,
+};
+
+pub const Start = struct {
+    mutex: Io.Mutex = .init,
+    piece_count: u32 = 0,
+    ready: std.atomic.Value(bool) = .init(false),
+
+    pub fn begin(self: *Start, target: *Controller, request: Begin) !void {
+        if (request.piece_count > availability.pieces_max) return error.TooManyPieces;
+        self.mutex = .init;
+        self.piece_count = request.piece_count;
+        self.ready.store(false, .release);
+        if (!request.enabled) return;
+        try target.prepare(request.piece_count, request.available);
+        self.ready.store(true, .release);
+    }
+
+    pub fn controller(self: *Start, io: Io, target: *Controller) !*Controller {
+        if (self.ready.load(.acquire)) return target;
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        if (self.ready.load(.acquire)) return target;
+        try target.init(self.piece_count);
+        self.ready.store(true, .release);
+        return target;
+    }
+};
+
 const head_alignment = 64;
 
 pub const Controller = struct {
@@ -276,6 +308,29 @@ pub const Controller = struct {
         return count;
     }
 };
+
+test "super seed: a disabled start leaves the controller untouched until first use" {
+    const io = std.testing.io;
+    var controller: Controller = .{};
+    controller.piece_count = 99;
+    var start: Start = .{};
+    try start.begin(&controller, .{ .enabled = false, .piece_count = 4, .available = null });
+    try std.testing.expectEqual(@as(u32, 99), controller.piece_count);
+    try std.testing.expect(!start.ready.load(.acquire));
+    const first = try start.controller(io, &controller);
+    try std.testing.expectEqual(@as(u32, 4), first.piece_count);
+    first.piece_count = 7;
+    _ = try start.controller(io, &controller);
+    try std.testing.expectEqual(@as(u32, 7), controller.piece_count);
+    try start.begin(&controller, .{ .enabled = true, .piece_count = 1, .available = &.{0x80} });
+    try std.testing.expect(start.ready.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), controller.piece_count);
+    try std.testing.expectError(error.TooManyPieces, start.begin(&controller, .{
+        .enabled = false,
+        .piece_count = availability.pieces_max + 1,
+        .available = null,
+    }));
+}
 
 test "super seed: one unique offer waits for evidence from a different peer" {
     const io = std.testing.io;

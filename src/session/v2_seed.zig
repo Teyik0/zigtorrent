@@ -111,6 +111,7 @@ pub const Workspace = struct {
     phase: enum { startup, peers } align(seed.hot_alignment),
     arena: ?seed_peers.Arena,
     lazy: @import("seed_mode.zig").Shared align(seed.hot_alignment),
+    super_seed_start: @import("super_seed.zig").Start align(seed.hot_alignment),
     choker: @import("choker.zig").Shared,
     relay: seed_relay.Relay,
     legacy: LegacyAnnounce,
@@ -274,10 +275,11 @@ pub fn prepare_existing(
         .available = existing.available,
     }, &workspace.available);
     @memset(workspace.available[available.len..], 0);
-    if (seed.super_seed_enabled(options))
-        try workspace.super_seed.prepare(layout.piece_count, available)
-    else
-        try workspace.super_seed.init(layout.piece_count);
+    try workspace.super_seed_start.begin(&workspace.super_seed, .{
+        .enabled = seed.super_seed_enabled(options),
+        .piece_count = layout.piece_count,
+        .available = available,
+    });
     workspace.phase = .startup;
     try seed.prepare_upload_policy(io, options, layout.piece_count, workspace);
     workspace.tracker.catalog = existing.catalog;
@@ -363,10 +365,11 @@ fn serve_session(
     const layout = try upload_layout_native(torrent);
     const available = try startup_available(torrent, options, &workspace.available);
     const trusted = if (options.verified_pieces != null) available else null;
-    if (seed.super_seed_enabled(options))
-        try workspace.super_seed.prepare(layout.piece_count, trusted)
-    else
-        try workspace.super_seed.init(layout.piece_count);
+    try workspace.super_seed_start.begin(&workspace.super_seed, .{
+        .enabled = seed.super_seed_enabled(options),
+        .piece_count = layout.piece_count,
+        .available = trusted,
+    });
     workspace.phase = .startup;
     try seed.prepare_upload_policy(io, options, layout.piece_count, workspace);
     workspace.tracker.catalog = if (options.announce_trackers)
@@ -901,7 +904,10 @@ fn peer_source(session: Session, index: u8, timeout: Io.Timeout) !Source {
         .super_seed_mode = mode,
         .mode_revision = revision,
         .super_seed = if (enabled and session.layout.piece_count > 1)
-            &session.workspace.super_seed
+            try session.workspace.super_seed_start.controller(
+                session.io,
+                &session.workspace.super_seed,
+            )
         else
             null,
         .super_seed_index = index,

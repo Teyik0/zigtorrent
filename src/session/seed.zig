@@ -95,6 +95,7 @@ pub const Workspace = struct {
     phase: enum { startup, peers } align(hot_alignment),
     arena: ?seed_peers.Arena,
     lazy: seed_mode.Shared align(hot_alignment),
+    super_seed_start: super_seed.Start align(hot_alignment),
     choker: choker_module.Shared,
     relay: seed_relay.Relay,
     registry: pex_publish.Registry,
@@ -346,10 +347,11 @@ pub fn prepare_existing(
         &workspace.available,
     );
     @memset(workspace.available[available.len..], 0);
-    if (super_seed_enabled(options))
-        try workspace.super_seed.prepare(layout.piece_count, available)
-    else
-        try workspace.super_seed.init(layout.piece_count);
+    try workspace.super_seed_start.begin(&workspace.super_seed, .{
+        .enabled = super_seed_enabled(options),
+        .piece_count = layout.piece_count,
+        .available = available,
+    });
     workspace.phase = .startup;
     try prepare_upload_policy(io, options, layout.piece_count, workspace);
     workspace.tracker.catalog = existing.catalog;
@@ -427,10 +429,11 @@ fn serve_session(
     const trusted = try trusted_available(torrent, options, &workspace.available);
     workspace.phase = .startup;
     try prepare_upload_policy(io, options, layout.piece_count, workspace);
-    if (super_seed_enabled(options))
-        try workspace.super_seed.prepare(layout.piece_count, trusted)
-    else
-        try workspace.super_seed.init(layout.piece_count);
+    try workspace.super_seed_start.begin(&workspace.super_seed, .{
+        .enabled = super_seed_enabled(options),
+        .piece_count = layout.piece_count,
+        .available = trusted,
+    });
     workspace.tracker.catalog = if (options.announce_trackers)
         try tracker_tiers.Catalog.init(
             torrent,
@@ -1001,7 +1004,10 @@ fn peer_source(session: Session, index: u8, timeout: Io.Timeout) !Source {
         .super_seed_mode = mode,
         .mode_revision = revision,
         .super_seed = if (enabled and session.layout.piece_count > 1)
-            &session.workspace.super_seed
+            try session.workspace.super_seed_start.controller(
+                session.io,
+                &session.workspace.super_seed,
+            )
         else
             null,
         .super_seed_index = index,
