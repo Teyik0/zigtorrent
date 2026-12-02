@@ -83,6 +83,8 @@ const PeerWorkspaces = struct {
 const scratch_bytes_max = @max(@sizeOf(StartupNodes), @sizeOf(PeerWorkspaces));
 const scratch_alignment = @max(@alignOf(StartupNodes), @alignOf(PeerWorkspaces));
 
+pub const hot_alignment = 64;
+
 pub const Workspace = struct {
     super_seed: super_seed.Controller,
     tracker: announcer.Workspace,
@@ -90,9 +92,9 @@ pub const Workspace = struct {
     scratch: [scratch_bytes_max]u8 align(scratch_alignment),
     storage: files_module.Workspace,
     available: [8192]u8,
-    phase: enum { startup, peers },
+    phase: enum { startup, peers } align(hot_alignment),
     arena: ?seed_peers.Arena,
-    lazy: seed_mode.Shared,
+    lazy: seed_mode.Shared align(hot_alignment),
     choker: choker_module.Shared,
     relay: seed_relay.Relay,
     registry: pex_publish.Registry,
