@@ -26,6 +26,10 @@ pub fn torrent_capacity(options: Options) usize {
     return @import("torrent_envelope.zig").bytes_for(options.metadata_bytes_max);
 }
 
+pub fn torrent_stride(options: Options) usize {
+    return std.mem.alignForward(usize, torrent_capacity(options), std.heap.page_size_max);
+}
+
 pub fn peer_records_capacity(options: Options) usize {
     const download: usize = options.download_peers_max;
     const wanted = @as(usize, options.seed_peers_max) + 2 * download;
@@ -89,10 +93,25 @@ pub const SlotMemory = struct {
     catalog_bytes: []u8 = &.{},
     peer_entries: []peer_stats.Entry = &.{},
     pieces: piece_controls.Memory = .{},
+    torrent_bytes_owned: bool = false,
 
     pub fn init(allocator: std.mem.Allocator, options: Options) !SlotMemory {
         try options.validate();
-        var result: SlotMemory = .{};
+        const torrent_bytes = try lazy_memory.alloc(allocator, u8, torrent_capacity(options));
+        errdefer free_slice(allocator, torrent_bytes);
+        var result = try init_borrowing(allocator, options, torrent_bytes);
+        result.torrent_bytes_owned = true;
+        return result;
+    }
+
+    pub fn init_borrowing(
+        allocator: std.mem.Allocator,
+        options: Options,
+        torrent_bytes: []u8,
+    ) !SlotMemory {
+        try options.validate();
+        std.debug.assert(torrent_bytes.len == torrent_capacity(options));
+        var result: SlotMemory = .{ .torrent_bytes = torrent_bytes };
         errdefer result.deinit(allocator);
         const words = file_policy.word_count(options.files_capacity);
         const files_capacity = options.files_capacity;
@@ -114,7 +133,6 @@ pub const SlotMemory = struct {
         result.hybrid_paths = try lazy_memory.alloc(allocator, bencode.Span, hybrid_paths_max);
         result.root_order = try lazy_memory.alloc(allocator, u16, options.parse_files());
         result.resume_bytes = try lazy_memory.alloc(allocator, u8, resume_capacity(options));
-        result.torrent_bytes = try lazy_memory.alloc(allocator, u8, torrent_capacity(options));
         result.catalog_bytes = try lazy_memory.alloc(allocator, u8, catalog_bytes_max);
         result.peer_entries = try lazy_memory.alloc(
             allocator,
@@ -134,7 +152,11 @@ pub const SlotMemory = struct {
         free_slice(allocator, self.hybrid_paths);
         free_slice(allocator, self.root_order);
         free_slice(allocator, self.resume_bytes);
-        free_slice(allocator, self.torrent_bytes);
+        if (self.torrent_bytes_owned) {
+            free_slice(allocator, self.torrent_bytes);
+        } else {
+            lazy_memory.discard(self.torrent_bytes);
+        }
         free_slice(allocator, self.catalog_bytes);
         free_slice(allocator, self.peer_entries);
         self.pieces.deinit(allocator);
@@ -305,4 +327,18 @@ test "engine memory: hostile capacities are rejected before any allocation" {
         .files_capacity = 4,
         .seed_peers_max = 0,
     }));
+}
+
+test "engine memory: borrowed torrent bytes stay with their owner" {
+    const allocator = std.testing.allocator;
+    const options: Options = .{ .files_capacity = 16 };
+    const torrent_bytes = try lazy_memory.alloc(allocator, u8, torrent_capacity(options));
+    defer free_slice(allocator, torrent_bytes);
+    var memory = try SlotMemory.init_borrowing(allocator, options, torrent_bytes);
+    try std.testing.expectEqual(torrent_bytes.ptr, memory.torrent_bytes.ptr);
+    try std.testing.expect(!memory.torrent_bytes_owned);
+    memory.torrent_bytes[0] = 'd';
+    memory.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 0), memory.torrent_bytes.len);
+    try std.testing.expectEqual(@as(u8, 0), torrent_bytes[0]);
 }

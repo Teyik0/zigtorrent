@@ -1342,7 +1342,8 @@ const Slot = struct {
             return false;
         }
         const count = torrent.piece_count();
-        options.verified_pieces = self.cold.verified_bits[0 .. count / 8 + @intFromBool(count % 8 != 0)];
+        const verified_len = count / 8 + @intFromBool(count % 8 != 0);
+        options.verified_pieces = self.cold.verified_bits[0..verified_len];
         return true;
     }
 
@@ -1372,7 +1373,8 @@ const Slot = struct {
             return false;
         }
         const count = torrent.piece_count;
-        options.verified_pieces = self.cold.verified_bits[0 .. count / 8 + @intFromBool(count % 8 != 0)];
+        const verified_len = count / 8 + @intFromBool(count % 8 != 0);
+        options.verified_pieces = self.cold.verified_bits[0..verified_len];
         return true;
     }
 
@@ -2060,6 +2062,7 @@ pub const Engine = struct {
     ip_rules_workspace: ip_filter_rules.Workspace = .{},
     resume_workspace: resume_session.Workspace = .{},
     resume_output: []u8 = &.{},
+    torrent_region: []u8 = &.{},
     resume_directory: [path_bytes_max]u8 align(cold_alignment) = undefined,
     resume_directory_length: usize = 0,
     stamp_files: files_module.Workspace = .{},
@@ -2446,6 +2449,11 @@ pub const Engine = struct {
             engine_memory.resume_capacity(options.slot_memory()),
         );
         self.slot_memory_options = options.slot_memory();
+        self.torrent_region = try lazy_memory.alloc(
+            allocator,
+            u8,
+            engine_memory.torrent_stride(options.slot_memory()) * options.slot_count(),
+        );
         self.transfers_limit = options.transfers_limit;
         self.utp_region = try utp_ingress.Region.init(allocator, utp_ingress.engine_bridges(
             @as(u32, options.seed_connections_max) + options.download_peers_max,
@@ -2462,7 +2470,15 @@ pub const Engine = struct {
         const slot = &self.slots_reserved[self.slots.len];
         var storage = try files_module.Memory.init(allocator, self.storage_memory_options);
         errdefer storage.deinit(allocator);
-        var memory = try engine_memory.SlotMemory.init(allocator, self.slot_memory_options);
+        const torrent_capacity = engine_memory.torrent_capacity(self.slot_memory_options);
+        const torrent_start = self.slots.len *
+            engine_memory.torrent_stride(self.slot_memory_options);
+        const torrent_bytes = self.torrent_region[torrent_start..][0..torrent_capacity];
+        var memory = try engine_memory.SlotMemory.init_borrowing(
+            allocator,
+            self.slot_memory_options,
+            torrent_bytes,
+        );
         errdefer memory.deinit(allocator);
         slot.prepare_zeroed();
         errdefer lazy_memory.discard(std.mem.asBytes(slot));
@@ -2555,6 +2571,8 @@ pub const Engine = struct {
         self.resume_memory.deinit(allocator);
         if (self.resume_output.len != 0) lazy_memory.free(allocator, self.resume_output);
         self.resume_output = &.{};
+        if (self.torrent_region.len != 0) lazy_memory.free(allocator, self.torrent_region);
+        self.torrent_region = &.{};
         self.resume_workspace.attach(.{});
         self.trust.deinit(allocator);
         self.trust_default = &.{};
