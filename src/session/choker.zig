@@ -79,7 +79,8 @@ pub const Choker = struct {
     config: Config,
     base: Config = .{},
     uploads_cap: ?u16 = null,
-    peers: [peers_max]Peer = @splat(.{}),
+    peers: [peers_max]Peer = undefined,
+    peers_used: u16 = 0,
     random_state: u64,
     clock_ms: u64 = 0,
     round_start_ms: u64 = 0,
@@ -95,6 +96,21 @@ pub const Choker = struct {
             .random_state = seed,
             .slots = initial_slots(config),
         };
+    }
+
+    pub fn reset(self: *Choker, config: Config, seed: u64) Error!void {
+        const fresh = try init(config, seed);
+        inline for (@typeInfo(Choker).@"struct".field_names) |name| {
+            if (comptime !std.mem.eql(u8, name, "peers")) @field(self, name) = @field(fresh, name);
+        }
+    }
+
+    fn used(self: *const Choker) []const Peer {
+        return self.peers[0..self.peers_used];
+    }
+
+    fn used_mut(self: *Choker) []Peer {
+        return self.peers[0..self.peers_used];
     }
 
     pub fn reconfigure(self: *Choker, config: Config) Error!void {
@@ -177,7 +193,7 @@ pub const Choker = struct {
     }
 
     pub fn connected(self: *const Choker, slot: usize) bool {
-        return slot < peers_max and self.peers[slot].connected;
+        return slot < self.peers_used and self.peers[slot].connected;
     }
 
     pub fn is_interested(self: *const Choker, slot: usize) bool {
@@ -185,19 +201,19 @@ pub const Choker = struct {
     }
 
     pub fn unchoked(self: *const Choker, slot: usize) bool {
-        if (slot >= peers_max) return false;
+        if (slot >= self.peers_used) return false;
         const peer = self.peers[slot];
         return peer.connected and !peer.choked;
     }
 
     pub fn optimistic(self: *const Choker, slot: usize) bool {
-        if (slot >= peers_max) return false;
+        if (slot >= self.peers_used) return false;
         return self.peers[slot].connected and self.peers[slot].optimistic;
     }
 
     pub fn unchoked_count(self: *const Choker) u32 {
         var count: u32 = 0;
-        for (self.peers) |peer| count += @intFromBool(peer.connected and !peer.choked);
+        for (self.used()) |peer| count += @intFromBool(peer.connected and !peer.choked);
         return count;
     }
 
@@ -224,11 +240,17 @@ pub const Choker = struct {
 
     fn slot_peer(self: *Choker, slot: usize) Error!*Peer {
         if (slot >= peers_max) return error.InvalidPeerSlot;
+        if (slot >= self.peers_used) {
+            @memset(self.peers[self.peers_used .. slot + 1], .{});
+            self.peers_used = @intCast(slot + 1);
+        }
         return &self.peers[slot];
     }
 
     fn connected_peer(self: *Choker, slot: usize) Error!*Peer {
-        const peer = try self.slot_peer(slot);
+        if (slot >= peers_max) return error.InvalidPeerSlot;
+        if (slot >= self.peers_used) return error.PeerSlotIdle;
+        const peer = &self.peers[slot];
         if (!peer.connected) return error.PeerSlotIdle;
         return peer;
     }
@@ -243,7 +265,7 @@ pub const Choker = struct {
                 unchoke(peer, round.now_ms);
             } else choke(peer);
         }
-        for (&self.peers) |*peer| {
+        for (self.used_mut()) |*peer| {
             peer.uploaded_round_bytes = 0;
             peer.downloaded_round_bytes = 0;
         }
@@ -251,7 +273,7 @@ pub const Choker = struct {
     }
 
     fn rotate_optimistic(self: *Choker, round: Round) void {
-        for (&self.peers) |*peer| {
+        for (self.used_mut()) |*peer| {
             if (!peer.optimistic) continue;
             peer.optimistic = false;
             choke(peer);
@@ -268,10 +290,10 @@ pub const Choker = struct {
 
     fn pick_optimistic(self: *Choker) ?usize {
         var total_weight: u64 = 0;
-        for (self.peers) |peer| total_weight += optimistic_weight(peer);
+        for (self.used()) |peer| total_weight += optimistic_weight(peer);
         if (total_weight == 0) return null;
         var target = self.random() % total_weight;
-        for (self.peers, 0..) |peer, slot| {
+        for (self.used(), 0..) |peer, slot| {
             const weight = optimistic_weight(peer);
             if (target < weight) return slot;
             target -= weight;
@@ -295,7 +317,7 @@ pub const Choker = struct {
 
     fn rank(self: *const Choker, round: Round, output: *[peers_max]u8) []u8 {
         var count: usize = 0;
-        for (self.peers, 0..) |peer, slot| {
+        for (self.used(), 0..) |peer, slot| {
             if (!peer.connected or !peer.interested or peer.optimistic) continue;
             output[count] = @intCast(slot);
             count += 1;
@@ -310,7 +332,7 @@ pub const Choker = struct {
         var rates: [peers_max]u64 = undefined;
         var count: usize = 0;
         const elapsed_ms = @max(round.now_ms -| self.round_start_ms, 1);
-        for (self.peers) |peer| {
+        for (self.used()) |peer| {
             if (!peer.connected or !peer.interested) continue;
             rates[count] = peer.uploaded_round_bytes * 1000 / elapsed_ms;
             count += 1;
@@ -448,7 +470,10 @@ pub const Shared = struct {
     limits: ?*const torrent_limits.Limits = null,
 
     pub fn reset(self: *Shared, config: Config, seed: u64) Error!void {
-        self.* = .{ .choker = try Choker.init(config, seed) };
+        try self.choker.reset(config, seed);
+        self.mutex = .init;
+        self.settings_live = null;
+        self.limits = null;
     }
 
     fn apply_live(self: *Shared, io: Io) Error!void {
@@ -744,7 +769,7 @@ test "choker: seeded simulation keeps unchoked peers within configured slots" {
         const action = (random_state >> 20) % 5;
         now_ms += (random_state >> 40) % 4000;
         const round = downloading(now_ms);
-        if (!choker.peers[slot].connected) {
+        if (!choker.connected(slot)) {
             try choker.connect(slot, now_ms);
         } else switch (action) {
             0 => try choker.disconnect(slot, round),
@@ -753,10 +778,27 @@ test "choker: seeded simulation keeps unchoked peers within configured slots" {
             else => _ = try choker.tick(round),
         }
         try std.testing.expect(choker.unchoked_count() <= 4);
-        for (choker.peers) |peer| {
+        for (choker.used()) |peer| {
             if (peer.connected and !peer.choked) try std.testing.expect(peer.interested);
         }
     }
+}
+
+test "choker: peer records are claimed in slot order and reset keeps them unclaimed" {
+    var choker = try Choker.init(.{ .unchoke_slots_limit = 2 }, 7);
+    try std.testing.expectEqual(@as(u16, 0), choker.peers_used);
+    try std.testing.expect(!choker.connected(5));
+    try std.testing.expectError(error.PeerSlotIdle, choker.record_upload(5, 1));
+    try std.testing.expectEqual(@as(u16, 0), choker.peers_used);
+    try choker.connect(5, 0);
+    try std.testing.expectEqual(@as(u16, 6), choker.peers_used);
+    for (choker.used()[0..5]) |peer| try std.testing.expect(!peer.connected and peer.choked);
+    try std.testing.expect(choker.connected(5));
+    try std.testing.expectError(error.InvalidPeerSlot, choker.connect(peers_max, 0));
+    try choker.reset(.{ .unchoke_slots_limit = 3 }, 9);
+    try std.testing.expectEqual(@as(u16, 0), choker.peers_used);
+    try std.testing.expect(!choker.connected(5));
+    try std.testing.expectEqual(@as(u64, 9), choker.random_state);
 }
 
 test "choker shared: concurrent connections decide under one clock and release slots" {

@@ -289,6 +289,7 @@ pub fn prepare_existing(
     );
     if (!options.pex) service.pex_id = 0;
     workspace.enter_peers(options.peer_arena);
+    seed.release_startup_nodes(options);
     if (existing.verify_existing) {
         if (existing.available == null) try storage.validate_lengths(io);
         try verify_file(io, storage, torrent, .{
@@ -383,6 +384,7 @@ fn serve_session(
     );
     if (!options.pex) service.pex_id = 0;
     workspace.enter_peers(options.peer_arena);
+    seed.release_startup_nodes(options);
     if (options.live) |live| live.publish_metadata_v2(torrent);
     if (options.progress) |progress| {
         progress.metadata(torrent.length_bytes, torrent.piece_count);

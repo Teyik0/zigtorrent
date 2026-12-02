@@ -215,6 +215,10 @@ pub fn tracker_filter(options: Options) ?*@import("../net/ip_filter_controller.z
     return if (options.apply_ip_filter_to_trackers) options.peer_filter else null;
 }
 
+pub fn release_startup_nodes(options: Options) void {
+    lazy_memory.discard(options.startup_nodes);
+}
+
 pub fn startup_buffer(options: Options, workspace_nodes: []bencode.Node) []bencode.Node {
     if (options.startup_nodes.len > workspace_nodes.len) return options.startup_nodes;
     return workspace_nodes;
@@ -356,6 +360,7 @@ pub fn prepare_existing(
     );
     service.client_version = options.client_version;
     workspace.enter_peers(options.peer_arena);
+    release_startup_nodes(options);
     if (existing.verify_existing) {
         if (existing.available == null) try storage.validate_lengths(io);
         try verify_file(io, storage, torrent, .{
@@ -440,6 +445,7 @@ fn serve_session(
     );
     service.client_version = options.client_version;
     workspace.enter_peers(options.peer_arena);
+    release_startup_nodes(options);
     if (options.live) |live| live.publish_metadata(torrent);
     if (options.progress) |progress| {
         progress.metadata(torrent.length_bytes, torrent.piece_count());
