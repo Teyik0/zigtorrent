@@ -1,0 +1,69 @@
+sdk/types/result.d.ts
+  s_ecfa0ac8022887::t_cdfa7a64c2a129 1,7
+sdk/tests/engine_codec.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 4,297
+sdk/tests/file_policy_codec.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 4,143
+sdk/src/rtc_codec.ts
+  s_ecfa0ac8022887::t_cdfa7a64c2a129 2,165
+sdk/tests/creation.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 13,41,72,183
+sdk/tests/alerts_codec.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 19,49,524
+sdk/tests/seed_codec.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 277,287
+sdk/src/trackers_codec.ts
+  s_ecfa0ac8022887::t_cdfa7a64c2a129 2,160
+sdk/src/proxy_association_codec.ts
+  s_ecfa0ac8022887::t_cdfa7a64c2a129 1,15
+sdk/src/result.ts
+  s_ecfa0ac8022887::t_cdfa7a64c2a129 1,7,23,26,44,58
+sdk/tests/native_trust.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 5,27
+sdk/tests/stream_reservation_codec.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 3,303,312
+sdk/tests/tcp_listener_codec.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 3,26
+sdk/tests/lsd_codec.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 2,118
+sdk/src/alerts_codec.ts
+  s_ecfa0ac8022887::t_cdfa7a64c2a129 23,387
+sdk/tests/port_mapping_codec.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 2,62,72
+sdk/tests/natpmp_codec.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 3,39
+sdk/types/error_codes.d.ts
+  s_ecfa0ac8022887::t_e71d386d123429 1-2513
+sdk/tests/node.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 11,204
+sdk/tests/dht_codec.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 3,20,24,31
+sdk/tests/utp_codec.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 5,122
+sdk/src/error_codes.ts
+  s_ecfa0ac8022887::t_e71d386d123429 1-5032
+sdk/src/i2p_codec.ts
+  s_ecfa0ac8022887::t_cdfa7a64c2a129 2,50
+sdk/tests/session_controls_codec.test.ts
+  s_ecfa0ac8022887::t_162e60318ee838 716,742
+sdk/scripts/generate_errors.ts
+  s_ecfa0ac8022887::t_e1d928867ca939 113-140,142-143
+sdk/tests/session_engine_network.ts
+  s_ecfa0ac8022887::t_162e60318ee838 7,111-112
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1cbb9288c535c4fa568f2e5279b5a92191c70339",
+  "prompts": {},
+  "sessions": {
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
