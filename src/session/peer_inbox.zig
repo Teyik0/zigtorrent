@@ -3,31 +3,43 @@ const Io = std.Io;
 
 pub const peers_max = 128;
 pub const Signal = struct { context: *anyopaque, notify: *const fn (*anyopaque, Io) void };
-const Record = struct { address: Io.net.IpAddress, revision: u64 };
+pub const Record = struct { address: Io.net.IpAddress, revision: u64 };
+pub const Records = [peers_max]Record;
 
 pub const Inbox = struct {
     mutex: Io.Mutex = .init,
-    records: [peers_max]Record = undefined,
+    records: ?*Records = null,
     length: usize = 0,
     revision: u64 = 0,
     signal: ?Signal = null,
     wake_queued: bool = false,
+
+    pub fn bind(self: *Inbox, records: *Records) void {
+        std.debug.assert(self.records == null or self.records == records);
+        self.records = records;
+    }
+
+    fn stored(self: *const Inbox) []const Record {
+        if (self.length == 0) return &.{};
+        return self.records.?[0..self.length];
+    }
 
     pub fn push(self: *Inbox, io: Io, address: Io.net.IpAddress) !void {
         if (address.getPort() == 0) return error.InvalidPort;
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
         if (self.revision == std.math.maxInt(u64)) return error.GenerationExhausted;
+        const records = self.records orelse return error.TooManyPeers;
         var index: usize = 0;
         while (index < self.length) : (index += 1) {
-            if (self.records[index].address.eql(&address)) break;
+            if (records[index].address.eql(&address)) break;
         }
         if (index == self.length) {
             if (self.length == peers_max) return error.TooManyPeers;
             self.length += 1;
         }
         self.revision += 1;
-        self.records[index] = .{ .address = address, .revision = self.revision };
+        records[index] = .{ .address = address, .revision = self.revision };
         self.notify(io);
     }
 
@@ -41,12 +53,12 @@ pub const Inbox = struct {
         defer self.mutex.unlock(io);
         if (revision.* > self.revision) return error.InvalidDiscoveryState;
         var count: usize = 0;
-        for (self.records[0..self.length]) |record| {
+        for (self.stored()) |record| {
             if (record.revision > revision.*) count += 1;
         }
         if (count > output.len) return error.BufferTooSmall;
         var index: usize = 0;
-        for (self.records[0..self.length]) |record| {
+        for (self.stored()) |record| {
             if (record.revision <= revision.*) continue;
             output[index] = record.address;
             index += 1;
@@ -60,7 +72,7 @@ pub const Inbox = struct {
         defer self.mutex.unlock(io);
         if (revision.* > self.revision) return error.InvalidDiscoveryState;
         var next: ?Record = null;
-        for (self.records[0..self.length]) |record| {
+        for (self.stored()) |record| {
             if (record.revision <= revision.*) continue;
             if (next == null or record.revision < next.?.revision) next = record;
         }
@@ -124,7 +136,8 @@ const SignalCounter = struct {
 
 test "peer inbox: pending updates coalesce and new consumers replay retained contacts" {
     const io = std.testing.io;
-    var inbox: Inbox = .{};
+    var inbox_records: Records = undefined;
+    var inbox: Inbox = .{ .records = &inbox_records };
     var counter: SignalCounter = .{};
     var other: SignalCounter = .{};
     const signal: Signal = .{ .context = &counter, .notify = SignalCounter.notify };
@@ -158,7 +171,8 @@ test "peer inbox: pending updates coalesce and new consumers replay retained con
 
 test "peer inbox: exhaustion invalid cursors and undersized copies leave state unchanged" {
     const io = std.testing.io;
-    var inbox: Inbox = .{};
+    var inbox_records: Records = undefined;
+    var inbox: Inbox = .{ .records = &inbox_records };
     try std.testing.expectError(error.InvalidPort, inbox.push(io, .{ .ip4 = .loopback(0) }));
     for (0..peers_max) |index| try inbox.push(io, .{ .ip4 = .loopback(@intCast(index + 1)) });
     const before = inbox.revision;
@@ -207,7 +221,8 @@ fn push_one(inbox: *Inbox, io: Io) !void {
 
 test "peer inbox: detach waits for borrowed signal completion" {
     const io = std.testing.io;
-    var inbox: Inbox = .{};
+    var inbox_records: Records = undefined;
+    var inbox: Inbox = .{ .records = &inbox_records };
     var probe: SignalProbe = .{ .blocked = true };
     const signal: Signal = .{ .context = &probe, .notify = SignalProbe.notify };
     try inbox.attach(io, signal);
@@ -240,7 +255,8 @@ test "peer inbox: detach waits for borrowed signal completion" {
 
 test "peer inbox: unseen updates renew one consumed notice without duplicate wakes" {
     const io = std.testing.io;
-    var inbox: Inbox = .{};
+    var inbox_records: Records = undefined;
+    var inbox: Inbox = .{ .records = &inbox_records };
     var counter: SignalCounter = .{};
     try inbox.attach(io, .{ .context = &counter, .notify = SignalCounter.notify });
     try inbox.push(io, .{ .ip4 = .loopback(1234) });
@@ -262,7 +278,8 @@ test "peer inbox: unseen updates renew one consumed notice without duplicate wak
 
 test "peer inbox: individual delivery retains revisions and coalesced replacements" {
     const io = std.testing.io;
-    var inbox: Inbox = .{};
+    var inbox_records: Records = undefined;
+    var inbox: Inbox = .{ .records = &inbox_records };
     var counter: SignalCounter = .{};
     try inbox.attach(io, .{ .context = &counter, .notify = SignalCounter.notify });
     const first: Io.net.IpAddress = .{ .ip4 = .loopback(5001) };

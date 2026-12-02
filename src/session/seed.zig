@@ -2198,6 +2198,7 @@ const PersistentFixture = struct {
     path: [files_module.path_bytes_max]u8 = undefined,
     monitor: monitor_module.Monitor = .{},
     live: stream_module.Live = .{},
+    live_inboxes: stream_module.InboxRecords = .{},
     progress: progress_module.Progress = .{},
     peer_filter: ?*@import("../net/ip_filter_controller.zig").Controller = null,
     peer_timeout_ms: u32 = 300,
@@ -2217,6 +2218,7 @@ const PersistentFixture = struct {
 
     fn start(self: *PersistentFixture, transport: tcp.Transport) !torrent_module.Torrent {
         const io = std.testing.io;
+        self.live.bind_inboxes(&self.live_inboxes);
         self.workspace = try std.testing.allocator.create(Workspace);
         errdefer std.testing.allocator.destroy(self.workspace);
         self.temporary = std.testing.tmpDir(.{});

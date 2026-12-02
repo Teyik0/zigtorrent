@@ -4462,7 +4462,8 @@ fn test_filtered_tcp_seed(hybrid: bool) !void {
     );
     defer std.testing.allocator.destroy(filter);
     in_place.assign_defaults(@TypeOf(filter.*), filter);
-    var inbox: @import("peer_inbox.zig").Inbox = .{};
+    var inbox_records: @import("peer_inbox.zig").Records = undefined;
+    var inbox: @import("peer_inbox.zig").Inbox = .{ .records = &inbox_records };
     var fixture: PartialSeedFixture = .{ .peer_filter = filter, .peer_inbox = &inbox };
     const address_value = try fixture.start(hybrid, .tcp);
     defer fixture.deinit();

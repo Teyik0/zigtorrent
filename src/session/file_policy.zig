@@ -19,6 +19,8 @@ pub const StorageReport = struct {
 };
 pub const Signal = struct { context: *anyopaque, notify: *const fn (*anyopaque, Io) void };
 
+pub const StreamStorage = stream_control.Control;
+
 pub const FilePolicyMemory = struct {
     region: []u64 = &.{},
     spare: []u64 = &.{},
@@ -184,7 +186,8 @@ pub const Controller = struct {
     signal: ?Signal = null,
     wake_queued: bool = false,
     waiting: bool = false,
-    streams: ?stream_control.Control = null,
+    streams_storage: ?*stream_control.Control = null,
+    streams: ?*stream_control.Control = null,
     external_failure: ?anyerror = null,
     deferred: ?Deferred = null,
 
@@ -219,8 +222,15 @@ pub const Controller = struct {
 
     pub fn reset(self: *Controller) void {
         const memory = self.memory;
+        const streams_storage = self.streams_storage;
         in_place.assign_defaults(Controller, self);
         self.memory = memory;
+        self.streams_storage = streams_storage;
+    }
+
+    pub fn attach_streams(self: *Controller, storage: *StreamStorage) void {
+        std.debug.assert(self.streams == null or self.streams_storage == storage);
+        self.streams_storage = storage;
     }
 
     pub fn capacity(self: *const Controller) usize {
@@ -398,7 +408,7 @@ pub const Controller = struct {
         if (self.pending or self.applying) return error.FilePolicyBusy;
         if (self.requested_generation == std.math.maxInt(u64))
             return error.FilePolicyGenerationExhausted;
-        if (self.streams) |*control| try control.touch();
+        if (self.streams) |control| try control.touch();
         self.requested_generation += 1;
         @memcpy(self.requested_table(), priorities);
         derive_words(priorities, self.requested_set());
@@ -467,14 +477,16 @@ pub const Controller = struct {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         if (!self.configured) return error.FilePolicyNotReady;
-        if (self.streams) |*control| {
+        if (self.streams) |control| {
             if (control.piece_count != piece_count) return error.InvalidPieceCount;
             return;
         }
-        self.streams = try stream_control.Control.init(.{
+        const storage = self.streams_storage orelse return error.StreamStorageUnavailable;
+        storage.* = try stream_control.Control.init(.{
             .file_count = self.file_count,
             .piece_count = piece_count,
         });
+        self.streams = storage;
     }
 
     pub fn reserve_range(
@@ -484,7 +496,7 @@ pub const Controller = struct {
     ) !stream_reservations.Snapshot {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         const result = try control.reserve(admission);
         self.notify(io);
         return result;
@@ -498,7 +510,7 @@ pub const Controller = struct {
     ) !stream_reservations.Snapshot {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         if (try control.expire(now_ms) != 0) self.notify(io);
         return control.reservations.snapshot(token, now_ms);
     }
@@ -508,7 +520,7 @@ pub const Controller = struct {
         defer self.mutex.unlock(io);
         if (!self.configured) return error.FilePolicyNotReady;
         if (self.applying) return error.FilePolicyBusy;
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         var work = try control.take_work(now_ms);
         if (work == null and self.pending) {
             try control.touch();
@@ -523,21 +535,21 @@ pub const Controller = struct {
     pub fn stream_applied(self: *Controller, io: Io, revision: u64) !void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         try control.applied(revision);
     }
 
     pub fn stream_failed(self: *Controller, io: Io, revision: u64, failure: anyerror) !void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         try control.failed(revision, failure);
     }
 
     pub fn stream_view(self: *Controller, io: Io) !stream_reservations.Pool {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         return control.view();
     }
 
@@ -550,7 +562,7 @@ pub const Controller = struct {
     ) !void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         try control.progress(revision, remaining_pieces, verified);
         if (control.needs_barrier()) self.notify(io);
     }
@@ -558,7 +570,7 @@ pub const Controller = struct {
     pub fn release_range(self: *Controller, io: Io, token: u64) !bool {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         const changed = try control.release(token);
         if (changed) self.notify(io);
         return changed;
@@ -572,7 +584,7 @@ pub const Controller = struct {
     ) !stream_fences.Snapshot {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         const result = try control.request_fence(token, now_ms);
         self.notify(io);
         return result;
@@ -586,7 +598,7 @@ pub const Controller = struct {
     ) !stream_fences.Snapshot {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         if (try control.expire(now_ms) != 0) self.notify(io);
         return control.fence(ticket);
     }
@@ -599,7 +611,7 @@ pub const Controller = struct {
     ) !stream_fences.Capture {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         return control.prepare_flush(now_ms, verified);
     }
 
@@ -611,7 +623,7 @@ pub const Controller = struct {
     ) !void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         try control.complete_flush(captured, now_ms);
         if (control.needs_barrier()) self.notify(io);
     }
@@ -624,7 +636,7 @@ pub const Controller = struct {
     ) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        if (self.streams) |*control| control.fail_flush(captured, failure);
+        if (self.streams) |control| control.fail_flush(captured, failure);
     }
 
     pub fn validate_reserved_read(
@@ -634,26 +646,26 @@ pub const Controller = struct {
     ) !u32 {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         return control.validate_read(access);
     }
 
     pub fn invalidate_streams(self: *Controller, io: Io) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        if (self.streams) |*control| control.invalidate();
+        if (self.streams) |control| control.invalidate();
     }
 
     pub fn revoke_streams(self: *Controller, io: Io) !void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        if (self.streams) |*control| if (try control.release_all()) self.notify(io);
+        if (self.streams) |control| if (try control.release_all()) self.notify(io);
     }
 
     pub fn stream_state(self: *Controller, io: Io) StreamState {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        if (self.streams) |*control| return .{
+        if (self.streams) |control| return .{
             .enabled = true,
             .requested_revision = control.requested_revision,
             .processed_revision = control.processed_revision,
@@ -668,7 +680,7 @@ pub const Controller = struct {
     pub fn wait_stream_change(self: *Controller, io: Io, revision: u64) !void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const control = if (self.streams) |*value| value else return error.StreamNotReady;
+        const control = if (self.streams) |value| value else return error.StreamNotReady;
         if (revision > control.requested_revision) return error.InvalidStreamReservationRevision;
         if (self.waiting) return error.FilePolicyBusy;
         self.waiting = true;
@@ -754,7 +766,7 @@ pub const Controller = struct {
         const failure = self.failure orelse return;
         if (failure != error.Canceled or self.requested_generation <= self.applied_generation)
             return;
-        if (self.streams) |*control| try control.touch();
+        if (self.streams) |control| try control.touch();
         self.pending = true;
         self.applying = false;
         self.failure = null;
@@ -801,7 +813,7 @@ pub const Controller = struct {
             self.counters.target_pieces == self.counters.verified_pieces and
             self.requested_generation == self.applied_generation)
             self.completed_generation = self.applied_generation;
-        if (self.streams) |*control| try settle_streams(control, whole);
+        if (self.streams) |control| try settle_streams(control, whole);
         self.notify(io);
         const value = update orelse return null;
         return .{ .files = value.selected_files, .set = self.selected_set() };
@@ -842,7 +854,7 @@ pub const Controller = struct {
         self.signal = signal;
         self.wake_queued = false;
         if (self.external_failure != null or self.pending or
-            (if (self.streams) |*control| control.needs_barrier() else false))
+            (if (self.streams) |control| control.needs_barrier() else false))
             self.notify_signal(io);
     }
 
@@ -885,7 +897,7 @@ pub const Controller = struct {
     }
 
     fn request_completion_flush(self: *Controller, io: Io) void {
-        if (self.streams) |*control| {
+        if (self.streams) |control| {
             if (!self.counters_ready or self.pending or self.applying or self.failure != null or
                 self.requested_generation != self.applied_generation or
                 self.completed_generation == self.applied_generation or
@@ -1008,7 +1020,8 @@ test "file policy streams: spurious interrupted waits retain pending cancellatio
     vtable.futexWait = InterruptedWait.wait;
     vtable.checkCancel = InterruptedWait.check;
     const io: Io = .{ .userdata = &interrupted, .vtable = &vtable };
-    var controller: Controller = .{};
+    var controller_streams: StreamStorage = undefined;
+    var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 1, 0);
     try controller.enable_streams(io, 1);
     try std.testing.expectError(error.Canceled, controller.wait_stream_change(io, 1));
@@ -1017,7 +1030,8 @@ test "file policy streams: spurious interrupted waits retain pending cancellatio
 
 test "file policy: external failures wake idle streams and survive policy requests" {
     const io = std.testing.io;
-    var controller: Controller = .{};
+    var controller_streams: StreamStorage = undefined;
+    var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 1, 0);
     try controller.enable_streams(io, 1);
     controller.report_external_failure(io, error.NoSpaceLeft);
@@ -1054,7 +1068,8 @@ fn test_stream_admission() stream_control.Admission {
 
 test "file policy streams: reservations preserve file intent and coalesce epoch notifications" {
     const io = std.testing.io;
-    var policy: Controller = .{};
+    var policy_streams: StreamStorage = undefined;
+    var policy: Controller = .{ .streams_storage = &policy_streams };
     try policy.configure(io, 2, 0);
     try policy.enable_streams(io, 4);
     var counter: StreamSignalCounter = .{};
@@ -1120,7 +1135,8 @@ test "file policy streams: idle reservation expiry wakes without another SDK com
     vtable.futexWait = StreamExpiryClock.wait;
     vtable.futexWake = StreamExpiryClock.wake;
     const io: Io = .{ .userdata = &clock, .vtable = &vtable };
-    var policy: Controller = .{};
+    var policy_streams: StreamStorage = undefined;
+    var policy: Controller = .{ .streams_storage = &policy_streams };
     try policy.configure(io, 2, 0);
     try policy.enable_streams(io, 4);
     var admission = test_stream_admission();
@@ -1141,7 +1157,8 @@ test "file policy streams: idle reservation expiry wakes without another SDK com
 
 test "file policy controller: transactions and failures cannot complete obsolete generations" {
     const io = std.testing.io;
-    var controller: Controller = .{};
+    var controller_streams: StreamStorage = undefined;
+    var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 2, 1);
     try std.testing.expect(!try controller.mark_complete(io, 1));
     const complete: Counters = .{
@@ -1197,7 +1214,8 @@ test "file policy controller: transactions and failures cannot complete obsolete
 
 test "file policy controller: validation exhaustion and resume preserve intents" {
     const io = std.testing.io;
-    var controller: Controller = .{};
+    var controller_streams: StreamStorage = undefined;
+    var controller: Controller = .{ .streams_storage = &controller_streams };
     try std.testing.expectError(error.FilePolicyNotReady, controller.request(io, &.{4}, false));
     try std.testing.expectError(error.FilePriorityCountMismatch, controller.configure(io, 0, 0));
     try std.testing.expectError(error.TooManyFiles, controller.configure(io, 65, 0));
@@ -1240,7 +1258,8 @@ test "file policy controller: validation exhaustion and resume preserve intents"
 
 test "file policy controller: canceled transaction retains its generation and storage report" {
     const io = std.testing.io;
-    var controller: Controller = .{};
+    var controller_streams: StreamStorage = undefined;
+    var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 2, 1);
     const generation = try controller.request(io, &.{ 0, 7 }, false);
     _ = try controller.take_update(io);
@@ -1289,7 +1308,8 @@ fn wait_for_waiter(controller: *Controller, io: Io) !void {
 
 test "file policy controller: idle waiter wakes and cancellation joins safely" {
     const io = std.testing.io;
-    var controller: Controller = .{};
+    var controller_streams: StreamStorage = undefined;
+    var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 1, 1);
     var future = try io.concurrent(WaitProbe.run, .{ WaitProbe{
         .controller = &controller,
@@ -1347,7 +1367,8 @@ fn request_one(controller: *Controller, io: Io) !u64 {
 
 test "file policy controller: detach waits for borrowed signal completion" {
     const io = std.testing.io;
-    var controller: Controller = .{};
+    var controller_streams: StreamStorage = undefined;
+    var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 1, 1);
     var probe: SignalProbe = .{ .blocked = true };
     const signal: Signal = .{ .context = &probe, .notify = SignalProbe.notify };
@@ -1405,7 +1426,8 @@ test "file policy controller: seeded transaction model preserves rejected and ob
 
 fn fuzz_controller(_: void, smith: *std.testing.Smith) !void {
     const io = std.testing.io;
-    var controller: Controller = .{};
+    var controller_streams: StreamStorage = undefined;
+    var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 4, 15);
     try controller.update_counts(io, 1, .{});
     var model: Model = .{};
@@ -1499,7 +1521,8 @@ fn model_request(controller: *Controller, model: *Model, smith: *std.testing.Smi
 
 test "file policy: a resume scan invalidation withdraws an earlier completion" {
     const io = std.testing.io;
-    var controller: Controller = .{};
+    var controller_streams: StreamStorage = undefined;
+    var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 1, 1);
     try controller.update_counts(io, 1, .{
         .target_bytes = 1,
@@ -1515,7 +1538,8 @@ test "file policy: a resume scan invalidation withdraws an earlier completion" {
 
 test "file policy: resume invalidates empty completion without changing its intent" {
     const io = std.testing.io;
-    var controller: Controller = .{};
+    var controller_streams: StreamStorage = undefined;
+    var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 1, 0);
     try controller.update_counts(io, 1, .{});
     try std.testing.expect(try controller.mark_complete(io, 1));

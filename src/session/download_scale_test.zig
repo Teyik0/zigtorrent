@@ -253,9 +253,11 @@ test "seed bans: incoming uTP from a banned address is refused before any upload
     const parent_len = try temporary.dir.realPath(io, &parent);
     var source_path: [4096]u8 = undefined;
     const source = try std.fmt.bufPrint(&source_path, "{s}/source", .{parent[0..parent_len]});
+    const ban_records = try allocator.create(resume_controls.BanRecords);
+    defer allocator.destroy(ban_records);
     const bans = try allocator.create(resume_controls.Bans);
     defer allocator.destroy(bans);
-    bans.* = .{};
+    bans.* = .{ .records = ban_records };
     _ = try bans.ban(io, .{ .ip4 = .loopback(0) });
     var seeds = try Seeds.init(allocator, 1);
     defer seeds.deinit(allocator, io);

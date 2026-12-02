@@ -358,6 +358,7 @@ const Run = struct {
     scratch: *download.Workspace,
     temporary: std.testing.TmpDir,
     live: stream_module.Live = .{},
+    live_inboxes: stream_module.InboxRecords = .{},
     peer_memory: ?download_peers.Arena = null,
 
     fn init(hybrid: bool) !Run {
@@ -398,6 +399,7 @@ const Run = struct {
 
     fn fetch(self: *Run, swarm: *Swarm, peers_max: u8) !void {
         const io = std.testing.io;
+        self.live.bind_inboxes(&self.live_inboxes);
         for (1..swarm.count) |index| try self.live.peers.push(io, swarm.address(index));
         var parent: [4096]u8 = undefined;
         const length = try self.temporary.dir.realPath(io, &parent);
@@ -1072,6 +1074,7 @@ test "v2 swarm hybrid: separate v1 and v2 tracker announces each feed one downlo
     const workspace = try std.testing.allocator.create(v2_magnet.Workspace);
     defer std.testing.allocator.destroy(workspace);
     defer run.live.close(io);
+    run.live.bind_inboxes(&run.live_inboxes);
     var catalogue = torrent;
     var address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var cache: v2_magnet.Cache = .{ .resolved = true };

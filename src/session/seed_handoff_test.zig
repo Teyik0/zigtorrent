@@ -305,6 +305,7 @@ const Downloader = struct {
     monitor: monitor_module.Monitor = .{},
     stash: *seed_handoff.Stash,
     table: *peer_stats.Table,
+    table_storage: *peer_stats.Storage,
     swarm_workspace: *swarm.Workspace,
     seed_workspace: *seed.Workspace,
 
@@ -314,14 +315,19 @@ const Downloader = struct {
         errdefer allocator.destroy(stash);
         const table = try allocator.create(peer_stats.Table);
         errdefer allocator.destroy(table);
+        const table_storage = try allocator.create(peer_stats.Storage);
+        errdefer allocator.destroy(table_storage);
         const swarm_workspace = try allocator.create(swarm.Workspace);
         errdefer allocator.destroy(swarm_workspace);
         const seed_workspace = try allocator.create(seed.Workspace);
         stash.reset();
         in_place.assign_defaults(peer_stats.Table, table);
+        in_place.assign_defaults(peer_stats.Storage, table_storage);
+        table.bind(table_storage);
         var result: Downloader = .{
             .stash = stash,
             .table = table,
+            .table_storage = table_storage,
             .swarm_workspace = swarm_workspace,
             .seed_workspace = seed_workspace,
         };
@@ -333,6 +339,7 @@ const Downloader = struct {
         const allocator = std.testing.allocator;
         allocator.destroy(self.seed_workspace);
         allocator.destroy(self.swarm_workspace);
+        allocator.destroy(self.table_storage);
         allocator.destroy(self.table);
         allocator.destroy(self.stash);
     }
@@ -397,7 +404,7 @@ const Downloader = struct {
 fn leecher_lease(table: *peer_stats.Table, io: Io) ?u32 {
     table.mutex.lockUncancelable(io);
     defer table.mutex.unlock(io);
-    for (table.inline_entries[0..table.entries_used_max]) |entry| {
+    for (table.entries()[0..table.entries_used_max]) |entry| {
         if (!entry.used) continue;
         if (std.mem.eql(u8, &entry.info.peer_id, &leecher_id)) return entry.generation;
     }
@@ -549,6 +556,7 @@ test "seed handoff v1: a super-seed adopts the leecher instead of closing it" {
 const EngineCase = struct {
     engine: *engine_module.Engine,
     table: *peer_stats.Table,
+    table_storage: *peer_stats.Storage,
     temporary: std.testing.TmpDir,
     parent: [files_module.path_bytes_max]u8 = undefined,
     parent_len: usize = 0,
@@ -560,7 +568,11 @@ const EngineCase = struct {
         errdefer self.temporary.cleanup();
         self.table = try allocator.create(peer_stats.Table);
         errdefer allocator.destroy(self.table);
+        self.table_storage = try allocator.create(peer_stats.Storage);
+        errdefer allocator.destroy(self.table_storage);
         in_place.assign_defaults(peer_stats.Table, self.table);
+        in_place.assign_defaults(peer_stats.Storage, self.table_storage);
+        self.table.bind(self.table_storage);
         self.engine = try allocator.create(engine_module.Engine);
         errdefer allocator.destroy(self.engine);
         self.engine.prepare();
@@ -576,6 +588,7 @@ const EngineCase = struct {
     fn deinit(self: *EngineCase) void {
         self.engine.deinit();
         std.testing.allocator.destroy(self.engine);
+        std.testing.allocator.destroy(self.table_storage);
         std.testing.allocator.destroy(self.table);
         self.temporary.cleanup();
     }
@@ -733,6 +746,7 @@ const V2Downloader = struct {
     scratch: *v2_download.Workspace,
     seed_workspace: *v2_seed.Workspace,
     live: *stream_module.Live,
+    live_inboxes: *stream_module.InboxRecords,
     output: [files_module.path_bytes_max]u8 = undefined,
     output_len: usize = 0,
 
@@ -744,13 +758,17 @@ const V2Downloader = struct {
         errdefer allocator.destroy(scratch);
         const seed_workspace = try allocator.create(v2_seed.Workspace);
         errdefer allocator.destroy(seed_workspace);
+        const live_inboxes = try allocator.create(stream_module.InboxRecords);
+        errdefer allocator.destroy(live_inboxes);
         const live = try allocator.create(stream_module.Live);
         in_place.assign_defaults(stream_module.Live, live);
+        live.bind_inboxes(live_inboxes);
         return .{
             .base = base,
             .scratch = scratch,
             .seed_workspace = seed_workspace,
             .live = live,
+            .live_inboxes = live_inboxes,
         };
     }
 
@@ -758,6 +776,7 @@ const V2Downloader = struct {
         const allocator = std.testing.allocator;
         if (self.live.storage_ready.load(.acquire)) self.live.storage.close(std.testing.io);
         allocator.destroy(self.live);
+        allocator.destroy(self.live_inboxes);
         allocator.destroy(self.seed_workspace);
         allocator.destroy(self.scratch);
         self.base.destroy();

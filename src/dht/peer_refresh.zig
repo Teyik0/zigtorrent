@@ -177,7 +177,8 @@ test "DHT peer refresh: manual readonly rounds coalesce and forward repeated con
     var server = try io.concurrent(TestResponder.serve, .{ &responder, io });
     defer _ = server.cancel(io) catch {};
     var monitor: monitor_module.Monitor = .{};
-    var inbox: inbox_module.Inbox = .{};
+    var inbox_records: inbox_module.Records = undefined;
+    var inbox: inbox_module.Inbox = .{ .records = &inbox_records };
     var mutex: Io.Mutex = .init;
     const task: Task = .{
         .bootstrap = responder.socket.address,
@@ -218,7 +219,8 @@ test "DHT peer refresh: cancel while workspace is borrowed joins before teardown
     const workspace = try std.testing.allocator.create(lookup.Workspace);
     defer std.testing.allocator.destroy(workspace);
     var monitor: monitor_module.Monitor = .{};
-    var inbox: inbox_module.Inbox = .{};
+    var inbox_records: inbox_module.Records = undefined;
+    var inbox: inbox_module.Inbox = .{ .records = &inbox_records };
     var mutex: Io.Mutex = .init;
     try mutex.lock(io);
     defer mutex.unlock(io);
@@ -247,7 +249,8 @@ test "DHT peer refresh: invalid startup and absolute expiry issue no queries" {
     const workspace = try std.testing.allocator.create(lookup.Workspace);
     defer std.testing.allocator.destroy(workspace);
     var monitor: monitor_module.Monitor = .{};
-    var inbox: inbox_module.Inbox = .{};
+    var inbox_records: inbox_module.Records = undefined;
+    var inbox: inbox_module.Inbox = .{ .records = &inbox_records };
     var mutex: Io.Mutex = .init;
     var task: Task = .{
         .bootstrap = .{ .ip4 = .loopback(1234) },
@@ -292,7 +295,8 @@ test "DHT peer refresh: idle policy preserves queued discovery for a new epoch" 
     var server = try io.concurrent(TestResponder.serve, .{ &responder, io });
     defer _ = server.cancel(io) catch {};
     var monitor: monitor_module.Monitor = .{};
-    var inbox: inbox_module.Inbox = .{};
+    var inbox_records: inbox_module.Records = undefined;
+    var inbox: inbox_module.Inbox = .{ .records = &inbox_records };
     var mutex: Io.Mutex = .init;
     var policy: std.atomic.Value(i64) = .init(0);
     var future = try (Task{

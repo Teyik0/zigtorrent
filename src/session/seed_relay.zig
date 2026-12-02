@@ -283,7 +283,11 @@ test "seed relay: a uTP seed publishes holepunch PEX and relays a rendezvous to 
     const peer_stats = @import("peer_stats.zig");
     const table = try std.testing.allocator.create(peer_stats.Table);
     defer std.testing.allocator.destroy(table);
+    const table_storage = try std.testing.allocator.create(peer_stats.Storage);
+    defer std.testing.allocator.destroy(table_storage);
     @import("../io/in_place.zig").assign_defaults(peer_stats.Table, table);
+    @import("../io/in_place.zig").assign_defaults(peer_stats.Storage, table_storage);
+    table.bind(table_storage);
     table.reset(.{});
     const torrent = try fixture.torrent(io);
     var task = try io.concurrent(seed.serve_with_workspace, .{ io, torrent, seed.Options{

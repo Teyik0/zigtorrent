@@ -222,12 +222,14 @@ const Test = struct {
     seed_workspace: *@import("auto_seed.zig").Workspace = undefined,
     live: @import("stream.zig").Live = .{},
     controller: @import("file_policy.zig").Controller = .{},
+    controller_streams: @import("file_policy.zig").StreamStorage = undefined,
     monitor: monitor_module.Monitor = .{},
     progress: progress_module.Progress = .{},
     global_progress: progress_module.Progress = .{},
     manager: incoming_seed.Manager = .{},
 
     fn init(self: *Test) !void {
+        self.controller.attach_streams(&self.controller_streams);
         self.workspace = try std.testing.allocator.create(@import("v2_magnet.zig").Workspace);
         errdefer std.testing.allocator.destroy(self.workspace);
         self.seed_workspace = try std.testing.allocator.create(@import("auto_seed.zig").Workspace);

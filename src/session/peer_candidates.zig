@@ -1095,7 +1095,8 @@ test "peer candidates: extension handshake yourip yields the BEP 40 local addres
 
 test "peer candidates: the torrent ban table refuses tracker, PEX and incoming peers" {
     const io = std.testing.io;
-    var bans: resume_controls.Bans = .{};
+    var ban_records: resume_controls.BanRecords = .{};
+    var bans: resume_controls.Bans = .{ .records = &ban_records };
     const tracker: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 7 }, .port = 6881 } };
     const source: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 1 }, .port = 6881 } };
     var pool = try Pool.init(&.{ tracker, source }, 0);

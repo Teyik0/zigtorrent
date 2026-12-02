@@ -278,6 +278,7 @@ const TestFixture = struct {
     },
     storage_workspace: files.Workspace = .{},
     controller: controller_module.Controller = .{},
+    controller_streams: controller_module.StreamStorage = undefined,
     state: State = .{},
     scheduler: scheduler_module.SwarmScheduler = undefined,
     verified: [1]u8 = .{0xc0},
@@ -291,6 +292,7 @@ const TestFixture = struct {
     live: live_module.Live = .{},
 
     fn torrent(self: *TestFixture) metainfo.Torrent {
+        self.controller.attach_streams(&self.controller_streams);
         std.crypto.hash.Sha1.hash("abc", self.source[0..20], .{});
         std.crypto.hash.Sha1.hash("de", self.source[20..40], .{});
         @memcpy(self.source[40..], "ac");

@@ -5013,7 +5013,8 @@ test "v2 download streams: a captured range mutation renews an active operation 
     try fixture.init(false);
     defer fixture.deinit();
     var path: [4096]u8 = undefined;
-    var policy: file_policy.Controller = .{};
+    var policy_streams: file_policy.StreamStorage = undefined;
+    var policy: file_policy.Controller = .{ .streams_storage = &policy_streams };
     const storage = try storage_module.open_native(io, fixture.torrent, .{
         .path = try fixture.output_path(&path),
         .dynamic_selection = true,
@@ -5410,7 +5411,8 @@ test "v2 download: disable_pex withholds ut_pex and ignores PEX peers from the s
 }
 
 test "v2 download: banned peers learned through PEX are never admitted or dialed" {
-    var bans: @import("resume_controls.zig").Bans = .{};
+    var ban_records: @import("resume_controls.zig").BanRecords = .{};
+    var bans: @import("resume_controls.zig").Bans = .{ .records = &ban_records };
     _ = try bans.ban(std.testing.io, .{ .ip4 = .loopback(1) });
     const outcome = try relay_outcome(.{
         .pex = true,
@@ -5424,7 +5426,8 @@ test "v2 download: banned peers learned through PEX are never admitted or dialed
 
 test "v2 download: a banned direct peer is refused before any connection" {
     const io = std.testing.io;
-    var bans: @import("resume_controls.zig").Bans = .{};
+    var ban_records: @import("resume_controls.zig").BanRecords = .{};
+    var bans: @import("resume_controls.zig").Bans = .{ .records = &ban_records };
     _ = try bans.ban(io, .{ .ip4 = .loopback(1) });
     const scratch = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(scratch);
@@ -5991,6 +5994,8 @@ test "v2 dynamic candidates: live inbox drains during data wait without renewing
         .global_finish_ms = 2500,
     });
     var live: stream_module.Live = .{};
+    var live_inboxes: stream_module.InboxRecords = .{};
+    live.bind_inboxes(&live_inboxes);
     defer live.close(io);
     transfer.live = &live;
     const first: Io.net.IpAddress = .{ .ip4 = .loopback(1) };
@@ -6043,6 +6048,8 @@ test "v2 dynamic candidates: failed inbox admission preserves the revision and p
         _ = try pool.admit_direct(.{ .ip4 = .loopback(@intCast(index + 1)) });
     }
     var live: stream_module.Live = .{};
+    var live_inboxes: stream_module.InboxRecords = .{};
+    live.bind_inboxes(&live_inboxes);
     defer live.close(io);
     try live.peers.push(io, .{ .ip6 = .loopback(1) });
     var revision: u64 = 0;
@@ -6252,6 +6259,8 @@ test "v2 dynamic handshake: late contact reserves time and cancels the stalled s
     fixture.scratch.candidates = .{};
     var live: stream_module.Live = undefined;
     in_place.assign_defaults(stream_module.Live, &live);
+    var live_inboxes: stream_module.InboxRecords = .{};
+    live.bind_inboxes(&live_inboxes);
     defer live.close(io);
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
@@ -6302,6 +6311,8 @@ test "v2 dynamic handshake: caller cancellation joins the opener and closes its 
     fixture.scratch.candidates = .{};
     var live: stream_module.Live = undefined;
     in_place.assign_defaults(stream_module.Live, &live);
+    var live_inboxes: stream_module.InboxRecords = .{};
+    live.bind_inboxes(&live_inboxes);
     defer live.close(io);
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
@@ -6459,6 +6470,8 @@ test "v2 download: an initial word set configures more than sixty four files" {
     var memory = try file_policy.FilePolicyMemory.init(allocator, 256);
     defer memory.deinit(allocator);
     var policy = try file_policy.Controller.init_with_memory(memory);
+    var policy_streams: file_policy.StreamStorage = undefined;
+    policy.attach_streams(&policy_streams);
     var options: Options = .{
         .address = .{ .ip4 = .loopback(1) },
         .output_path = "unused",

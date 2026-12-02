@@ -595,15 +595,27 @@ const ColdSlot = struct {
     obfuscated: [obfuscated_trackers.bytes_max]u8 = undefined,
     tracker_dns: dns_policy_module.Resolver = undefined,
     pex: @import("v2_pex_publish.zig").Registry = undefined,
+    peer_table: peer_stats.Storage = .{},
+    bans: resume_controls.BanRecords = .{},
+    streams: @import("stream_control.zig").Control = undefined,
+    inboxes: stream_module.InboxRecords = .{},
+    webseeds: webseed_sources.Sources align(slot_page_alignment) = undefined,
+    file_paths: file_paths.Mapping = undefined,
+    parameters: [magnet_module.parameters_max]magnet_module.Parameter = undefined,
+    verified_bits: [stream_module.pieces_max / 8]u8 = undefined,
 };
 
+test "engine slot: cold bodies fill whole pages ahead of the hot fields" {
+    try std.testing.expectEqual(@as(usize, 0), @offsetOf(Slot, "cold"));
+    try std.testing.expectEqual(@as(usize, 0), @sizeOf(ColdSlot) % slot_page_alignment);
+    try std.testing.expectEqual(@sizeOf(ColdSlot), @offsetOf(Slot, "incoming"));
+}
+
 const Slot = struct {
-    cold: ColdSlot align(cold_alignment) = .{},
-    webseeds: webseed_sources.Sources align(slot_page_alignment) = undefined,
+    cold: ColdSlot align(slot_page_alignment) = .{},
     webseeds_ready: bool = false,
     mirror_board: tracker_status.Board = .{},
     tracker_board: tracker_status.Board = .{},
-    file_paths: file_paths.Mapping align(cold_alignment) = undefined,
     file_paths_mapped: bool = false,
     memory: engine_memory.SlotMemory = .{},
     storage_memory: files_module.Memory = .{},
@@ -654,8 +666,6 @@ const Slot = struct {
     tls_roots: []const u8 = &.{},
     uri_length: usize = 0,
     path_length: usize = 0,
-    parameters: [magnet_module.parameters_max]magnet_module.Parameter align(cold_alignment) =
-        undefined,
     select_only_v1_indices: ?bool = null,
     cached_magnet: ?magnet_module.Magnet = null,
     export_catalog: tracker_tiers.Catalog = .{},
@@ -720,7 +730,6 @@ const Slot = struct {
     route_listener: ?*incoming_listener.Listener = null,
     download_route: ?incoming_listener.Route = null,
     ssl_route: ?ssl_torrents.PeerRoute = null,
-    verified_bits: [stream_module.pieces_max / 8]u8 align(cold_alignment) = undefined,
     path: [path_bytes_max]u8 = undefined,
     seen_bits: alerts.SeenBits = undefined,
     uri: [magnet_module.source_bytes_max]u8 = undefined,
@@ -743,6 +752,7 @@ const Slot = struct {
         self.memory = memory;
         self.storage_memory = storage;
         try self.file_policy.attach_memory(memory.policy);
+        self.file_policy.attach_streams(&self.cold.streams);
         self.mirror_board.attach(&self.cold.mirror_board);
         self.tracker_board.attach(&self.cold.tracker_board);
         self.watch.seen_bits = &self.seen_bits;
@@ -750,13 +760,16 @@ const Slot = struct {
         self.pex_dirty = false;
         self.obfuscated.bytes = &self.cold.obfuscated;
         self.live.pieces.attach(memory.pieces);
+        self.live.bind_inboxes(&self.cold.inboxes);
+        self.peers.bind(&self.cold.peer_table);
         self.peers.attach(memory.peer_entries);
+        self.resume_controls.bans.bind(&self.cold.bans);
     }
 
     fn close_webseeds(self: *Slot) void {
         if (!self.webseeds_ready) return;
-        self.webseeds.close();
-        lazy_memory.discard(std.mem.asBytes(&self.webseeds));
+        self.cold.webseeds.close();
+        lazy_memory.discard(std.mem.asBytes(&self.cold.webseeds));
         self.webseeds_ready = false;
     }
 
@@ -895,7 +908,7 @@ const Slot = struct {
 
     fn attach_webseeds(self: *Slot) void {
         const ready = self.webseeds_ready;
-        self.options.webseeds = if (ready) self.webseeds.view(self.tls_roots) else null;
+        self.options.webseeds = if (ready) self.cold.webseeds.view(self.tls_roots) else null;
         if (self.v2) self.v2_options.webseeds = self.options.webseeds;
     }
 
@@ -925,11 +938,11 @@ const Slot = struct {
         var length: usize = 0;
         for (magnet.parameters) |parameter| {
             if (std.mem.eql(u8, magnet.text(parameter.key), "so")) continue;
-            self.parameters[length] = parameter;
+            self.cold.parameters[length] = parameter;
             length += 1;
         }
         var result = magnet;
-        result.parameters = self.parameters[0..length];
+        result.parameters = self.cold.parameters[0..length];
         return result;
     }
 
@@ -1005,15 +1018,15 @@ const Slot = struct {
     }
 
     fn file_mapping(self: *const Slot) ?*const file_paths.Mapping {
-        return if (self.file_paths_mapped) &self.file_paths else null;
+        return if (self.file_paths_mapped) &self.cold.file_paths else null;
     }
 
     fn file_mapping_mut(self: *Slot) *file_paths.Mapping {
         if (!self.file_paths_mapped) {
-            lazy_memory.reset_defaults(file_paths.Mapping, &self.file_paths);
+            lazy_memory.reset_defaults(file_paths.Mapping, &self.cold.file_paths);
             self.file_paths_mapped = true;
         }
-        return &self.file_paths;
+        return &self.cold.file_paths;
     }
 
     fn validate_file_layout(self: *const Slot, torrent: torrent_module.Torrent) !void {
@@ -1319,7 +1332,7 @@ const Slot = struct {
             .torrent = torrent,
             .root_path = self.path[0..self.path_length],
             .file_paths = self.file_mapping(),
-            .verified = &self.verified_bits,
+            .verified = &self.cold.verified_bits,
             .scratch = workspace.scratch[0..full_check.block_bytes_max],
             .observer = .{ .context = self, .piece_verified = full_check_piece },
         });
@@ -1329,7 +1342,7 @@ const Slot = struct {
             return false;
         }
         const count = torrent.piece_count();
-        options.verified_pieces = self.verified_bits[0 .. count / 8 + @intFromBool(count % 8 != 0)];
+        options.verified_pieces = self.cold.verified_bits[0 .. count / 8 + @intFromBool(count % 8 != 0)];
         return true;
     }
 
@@ -1349,7 +1362,7 @@ const Slot = struct {
             .view = try v2_storage.file_view(torrent, self.storage_memory.translated),
             .root_path = self.path[0..self.path_length],
             .file_paths = self.file_mapping(),
-            .verified = &self.verified_bits,
+            .verified = &self.cold.verified_bits,
             .scratch = workspace.scratch[0..full_check.block_bytes_max],
             .observer = .{ .context = self, .piece_verified = full_check_piece },
         });
@@ -1359,7 +1372,7 @@ const Slot = struct {
             return false;
         }
         const count = torrent.piece_count;
-        options.verified_pieces = self.verified_bits[0 .. count / 8 + @intFromBool(count % 8 != 0)];
+        options.verified_pieces = self.cold.verified_bits[0 .. count / 8 + @intFromBool(count % 8 != 0)];
         return true;
     }
 
@@ -3792,7 +3805,7 @@ pub const Engine = struct {
         @memcpy(slot.uri[0..options.magnet.len], options.magnet);
         const magnet = try slot.select_only(try magnet_module.parse(
             slot.uri[0..options.magnet.len],
-            .{ .parameters = &slot.parameters, .decoded = &slot.decoded },
+            .{ .parameters = &slot.cold.parameters, .decoded = &slot.decoded },
         ));
         if (options.torrent) |source| {
             if (try imported_v2(slot, source)) return self.start_v2_magnet(slot, magnet, options);
@@ -4268,7 +4281,7 @@ pub const Engine = struct {
             &self.stamp_files,
             self.resume_workspace.stamps_buffer(),
         ) catch return null;
-        return resume_session.trusted_pieces(data, piece_count, stamps, &slot.verified_bits);
+        return resume_session.trusted_pieces(data, piece_count, stamps, &slot.cold.verified_bits);
     }
 
     fn load_resume(self: *Engine, slot: *Slot, bytes: []const u8) !?resume_data.ResumeData {
@@ -4544,7 +4557,7 @@ pub const Engine = struct {
             &self.resume_workspace.http_snapshot;
         var length: usize = 0;
         if (slot.webseeds_ready) {
-            slot.webseeds.table.snapshot(self.runtime.io(), listing);
+            slot.cold.webseeds.table.snapshot(self.runtime.io(), listing);
             for (listing.slice()) |*entry| {
                 if (entry.kind != kind or length == output.len) continue;
                 output[length] = entry.url_bytes();
@@ -5074,11 +5087,11 @@ pub const Engine = struct {
 
     pub fn slot_webseeds(self: *const Engine, slot: *Slot) *webseed_sources.Sources {
         if (!slot.webseeds_ready) {
-            lazy_memory.reset_defaults(webseed_sources.Sources, &slot.webseeds);
+            lazy_memory.reset_defaults(webseed_sources.Sources, &slot.cold.webseeds);
             slot.webseeds_ready = true;
-            self.apply_webseed_settings(&slot.webseeds);
+            self.apply_webseed_settings(&slot.cold.webseeds);
         }
-        return &slot.webseeds;
+        return &slot.cold.webseeds;
     }
 
     fn apply_webseed_settings(self: *const Engine, sources: *webseed_sources.Sources) void {
@@ -5094,7 +5107,7 @@ pub const Engine = struct {
         const peer = &self.network.peer;
         const timeout_ms = peer.webseed_timeout_ms();
         const connections_max = peer.webseed_connections();
-        if (slot.webseeds_ready) self.apply_webseed_settings(&slot.webseeds);
+        if (slot.webseeds_ready) self.apply_webseed_settings(&slot.cold.webseeds);
         if (slot.options.webseeds) |*sources| {
             sources.timeout_ms = timeout_ms;
             sources.connections_max = connections_max;
@@ -6278,7 +6291,7 @@ pub const Engine = struct {
         const torrent = if (format == .v1) slot.live.metadata() catch null else null;
         const source = if (torrent) |value| value.source else null;
         self.automatic_web_seeds(slot, source) catch return;
-        if (!slot.webseeds_ready or slot.webseeds.catalog.count == 0) return;
+        if (!slot.webseeds_ready or slot.cold.webseeds.catalog.count == 0) return;
         if (!waiting) return self.publish_web_seeds(slot) catch {};
         slot.attach_webseeds();
         self.relaunch_waiting(slot) catch |err| {
@@ -12136,7 +12149,7 @@ test "engine file mapping: owned seed paths survive caller reuse and pause resum
         .announce_trackers = false,
     });
     try mapping.prepare(&.{.{ .file_index = 0, .path = "wrong" }});
-    try std.testing.expectEqualStrings("renamed", (try fixture.engine.slots[0].file_paths.get(0)).?);
+    try std.testing.expectEqualStrings("renamed", (try fixture.engine.slots[0].cold.file_paths.get(0)).?);
     for (0..2) |cycle| {
         const ready = try wait_seed_ready(fixture.engine, handle);
         const torrent = try fixture.engine.metadata_v2(handle);

@@ -1298,7 +1298,8 @@ test "magnet policy: authenticated cached metadata resumes an empty target witho
     var parent: [4096]u8 = undefined;
     var path: [4096]u8 = undefined;
     const length = try temporary.dir.realPath(io, &parent);
-    var policy: file_policy.Controller = .{};
+    var policy_streams: file_policy.StreamStorage = undefined;
+    var policy: file_policy.Controller = .{ .streams_storage = &policy_streams };
     try policy.configure(io, 1, 0);
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
@@ -1374,7 +1375,8 @@ test "magnet policy: metadata publication enables streams before storage and wor
         "d6:lengthi3e4:name1:x12:piece lengthi3e6:pieces20:01234567890123456789e",
         .{ .nodes = &nodes, .files = &files, .path_components = &paths },
     );
-    var policy: file_policy.Controller = .{};
+    var policy_streams: file_policy.StreamStorage = undefined;
+    var policy: file_policy.Controller = .{ .streams_storage = &policy_streams };
     var live: stream_module.Live = .{};
     var source: discovery.Source = .{ .workspace = undefined };
     const workspace = try std.testing.allocator.create(Workspace);

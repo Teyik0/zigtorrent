@@ -132,19 +132,24 @@ pub const Relay = struct {
 
 const head_alignment = @alignOf(u64);
 
+pub const Storage = struct {
+    entries: [peers_max]Entry = undefined,
+    known: [known_max]Io.net.IpAddress = undefined,
+    relays: [relays_max]?Relay = undefined,
+};
+
 pub const Table = struct {
     external: []Entry = &.{},
+    storage: ?*Storage = null,
     sink: alerts.Sink = .{},
     swarm: Swarm align(head_alignment) = .{},
     mutex: Io.Mutex align(head_alignment) = .init,
     generation: u32 align(head_alignment) = 0,
-    inline_entries: [peers_max]Entry = undefined,
-    known: [known_max]Io.net.IpAddress = undefined,
-    relays: [relays_max]?Relay = @splat(null),
     entries_used_max: u16 = 0,
     known_len: u16 = 0,
     known_next: u16 = 0,
     relays_next: u8 = 0,
+    relays_used: u8 = 0,
 
     pub fn reset(self: *Table, sink: alerts.Sink) void {
         self.mutex = .init;
@@ -154,7 +159,7 @@ pub const Table = struct {
         self.swarm = .{};
         self.known_len = 0;
         self.known_next = 0;
-        self.relays = @splat(null);
+        self.relays_used = 0;
         self.relays_next = 0;
     }
 
@@ -166,14 +171,15 @@ pub const Table = struct {
             self.relays_next = @intCast((@as(usize, next) + 1) % relays_max);
             break :index next;
         };
-        self.relays[index] = relay;
+        self.cold().relays[index] = relay;
+        self.relays_used = @max(self.relays_used, @as(u8, @intCast(index + 1)));
     }
 
     pub fn forget_relay(self: *Table, io: Io, loopback: Io.net.IpAddress) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         const index = self.relay_index_locked(loopback) orelse return;
-        self.relays[index] = null;
+        self.cold().relays[index] = null;
     }
 
     pub fn relay_expected(self: *Table, io: Io, loopback: Io.net.IpAddress) bool {
@@ -183,7 +189,8 @@ pub const Table = struct {
     }
 
     fn relay_index_locked(self: *const Table, loopback: Io.net.IpAddress) ?usize {
-        for (self.relays, 0..) |slot, index| {
+        if (self.relays_used == 0) return null;
+        for (self.cold().relays[0..self.relays_used], 0..) |slot, index| {
             const relay = slot orelse continue;
             if (relay.loopback.eql(&loopback)) return index;
         }
@@ -192,12 +199,21 @@ pub const Table = struct {
 
     fn relayed_locked(self: *Table, connection: Connect) Connect {
         const index = self.relay_index_locked(connection.endpoint) orelse return connection;
-        const relay = self.relays[index].?;
-        self.relays[index] = null;
+        const relays = &self.cold().relays;
+        const relay = relays[index].?;
+        relays[index] = null;
         var result = connection;
         result.endpoint = relay.remote orelse connection.endpoint;
         result.connection = relay.connection;
         return result;
+    }
+
+    pub fn bind(self: *Table, storage: *Storage) void {
+        self.storage = storage;
+    }
+
+    fn cold(self: *const Table) *Storage {
+        return self.storage.?;
     }
 
     pub fn attach(self: *Table, external: []Entry) void {
@@ -210,8 +226,8 @@ pub const Table = struct {
         return if (self.external.len != 0) self.external.len else peers_max;
     }
 
-    fn entries(self: *Table) []Entry {
-        return if (self.external.len != 0) self.external else &self.inline_entries;
+    pub fn entries(self: *Table) []Entry {
+        return if (self.external.len != 0) self.external else &self.cold().entries;
     }
 
     pub fn remember(self: *Table, io: Io, endpoint: Io.net.IpAddress) void {
@@ -222,8 +238,9 @@ pub const Table = struct {
 
     fn remember_locked(self: *Table, endpoint: Io.net.IpAddress) void {
         if (endpoint.getPort() == 0) return;
-        for (self.known[0..self.known_len]) |known| if (known.eql(&endpoint)) return;
-        self.known[self.known_next] = endpoint;
+        const known_entries = &self.cold().known;
+        for (known_entries[0..self.known_len]) |known| if (known.eql(&endpoint)) return;
+        known_entries[self.known_next] = endpoint;
         self.known_next = (self.known_next + 1) % known_max;
         if (self.known_len < known_max) self.known_len += 1;
     }
@@ -233,7 +250,7 @@ pub const Table = struct {
         defer self.mutex.unlock(io);
         var length4: usize = 0;
         var length6: usize = 0;
-        for (self.known[0..self.known_len]) |endpoint| switch (endpoint) {
+        for (self.cold().known[0..self.known_len]) |endpoint| switch (endpoint) {
             .ip4 => |value| {
                 if (output4.len - length4 < compact4_bytes) continue;
                 @memcpy(output4[length4..][0..4], &value.bytes);
@@ -515,7 +532,8 @@ test "peer stats: connect update and disconnect publish snapshots counts and ale
     defer std.testing.allocator.destroy(queue);
     queue.reset();
     try queue.configure(io, 64, alerts.mask_all);
-    var table: Table = .{};
+    var storage: Storage = .{};
+    var table: Table = .{ .storage = &storage };
     table.reset(.{ .queue = queue, .handle = 3 });
     const endpoint: Io.net.IpAddress = .{ .ip4 = .loopback(6881) };
     const lease = try table.connect(io, .{
@@ -583,7 +601,8 @@ test "peer stats: connect update and disconnect publish snapshots counts and ale
 
 test "peer stats: relayed WebRTC bridges report the remote origin as rtc once" {
     const io = std.testing.io;
-    var table: Table = .{};
+    var storage: Storage = .{};
+    var table: Table = .{ .storage = &storage };
     table.reset(.{});
     const bridge: Io.net.IpAddress = .{ .ip4 = .loopback(40001) };
     const remote: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 198, 51, 100, 7 }, .port = 5555 } };
@@ -622,7 +641,8 @@ test "peer stats: relayed WebRTC bridges report the remote origin as rtc once" {
 
 test "peer stats: table capacity is bounded and extension version wins over peer id" {
     const io = std.testing.io;
-    var table: Table = .{};
+    var storage: Storage = .{};
+    var table: Table = .{ .storage = &storage };
     table.reset(.{});
     var first: ?Lease = null;
     for (0..peers_max) |index| {
@@ -657,7 +677,8 @@ test "peer stats: an attached table lists every connection up to its startup cap
     const io = std.testing.io;
     const external = try std.testing.allocator.alloc(Entry, peers_max * 4);
     defer std.testing.allocator.free(external);
-    var table: Table = .{};
+    var storage: Storage = .{};
+    var table: Table = .{ .storage = &storage };
     table.attach(external);
     table.reset(.{});
     for (0..external.len) |index| _ = try table.connect(io, .{
@@ -680,7 +701,11 @@ test "peer stats: known connectable peers export as bounded compact peers and pe
     const io = std.testing.io;
     const table = try std.testing.allocator.create(Table);
     defer std.testing.allocator.destroy(table);
+    const storage = try std.testing.allocator.create(Storage);
+    defer std.testing.allocator.destroy(storage);
     @import("../io/in_place.zig").assign_defaults(Table, table);
+    @import("../io/in_place.zig").assign_defaults(Storage, storage);
+    table.bind(storage);
     const first: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 1 }, .port = 6881 } };
     const second: Io.net.IpAddress = .{ .ip6 = .{ .bytes = @splat(1), .port = 6882 } };
     const lease = try table.connect(io, .{
@@ -706,4 +731,15 @@ test "peer stats: known connectable peers export as bounded compact peers and pe
     } });
     try std.testing.expectEqual(@as(u16, known_max), table.known_len);
     try std.testing.expectEqual(@as(usize, 12), table.compact(io, &bytes4, &bytes6).peers.len);
+}
+
+test "peer stats: the table header stays small and its arrays live in bound storage" {
+    try std.testing.expect(@sizeOf(Table) <= 512);
+    var storage: Storage = .{};
+    var table: Table = .{};
+    table.bind(&storage);
+    table.reset(.{});
+    table.remember(std.testing.io, .{ .ip4 = .loopback(6881) });
+    try std.testing.expectEqual(@as(u16, 1), table.known_len);
+    try std.testing.expect(storage.known[0].eql(&.{ .ip4 = .loopback(6881) }));
 }

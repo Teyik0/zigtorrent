@@ -45,6 +45,7 @@ const Fixture = struct {
     },
     storage_workspace: storage_module.Workspace = .{},
     policy: controller.Controller = .{},
+    policy_streams: controller.StreamStorage = undefined,
     live: stream.Live = .{},
     progress: progress_module.Progress = .{},
     global_progress: progress_module.Progress = .{},
@@ -55,6 +56,7 @@ const Fixture = struct {
     piece: [65536]u8 = undefined,
 
     fn torrent(self: *Fixture) !metainfo.Torrent {
+        self.policy.attach_streams(&self.policy_streams);
         self.source[0..32].* = try merkle.root("abc");
         self.source[32..64].* = try merkle.root("de");
         @memcpy(self.source[64..], "aemptyc");

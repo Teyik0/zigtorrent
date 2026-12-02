@@ -4953,7 +4953,8 @@ test "swarm policy: idle survives its work deadline and reopens an empty file be
         .selected_files = 0,
     }, &workspace.storage);
     defer storage.close(io);
-    var policy: file_policy.Controller = .{};
+    var policy_streams: file_policy.StreamStorage = undefined;
+    var policy: file_policy.Controller = .{ .streams_storage = &policy_streams };
     const options: Options = .{
         .policy = &policy,
         .policy_timeout_ms = 100,
@@ -5010,7 +5011,8 @@ test "swarm policy: a requested update joins both leased workers before schedule
     defer std.testing.allocator.destroy(workspace);
     workspace.picker.reset();
     @memset(&workspace.verified, 0);
-    var policy: file_policy.Controller = .{};
+    var policy_streams: file_policy.StreamStorage = undefined;
+    var policy: file_policy.Controller = .{ .streams_storage = &policy_streams };
     try policy.configure(io, 1, 1);
     const peers = [_]Io.net.IpAddress{ .{ .ip4 = .loopback(1) }, .{ .ip4 = .loopback(2) } };
     workspace.candidates = try candidates.Pool.init(&peers, 0);
@@ -5080,7 +5082,8 @@ test "swarm streams: one expiry timer cancels and joins a blocked leased worker"
     workspace.picker.reset();
     @memset(&workspace.verified, 0);
     @memset(&workspace.wanted, 0);
-    var policy: file_policy.Controller = .{};
+    var policy_streams: file_policy.StreamStorage = undefined;
+    var policy: file_policy.Controller = .{ .streams_storage = &policy_streams };
     try policy.configure(io, 1, 0);
     try policy.enable_streams(io, 1);
     const owner = try policy.reserve_range(io, .{
@@ -5191,7 +5194,8 @@ test "swarm streams: failed work settles pending owners and preserves older acti
     workspace.picker.reset();
     @memset(&workspace.verified, 0);
     @memset(&workspace.wanted, 0);
-    var policy: file_policy.Controller = .{};
+    var policy_streams: file_policy.StreamStorage = undefined;
+    var policy: file_policy.Controller = .{ .streams_storage = &policy_streams };
     try policy.configure(io, 2, 0);
     try policy.enable_streams(io, 2);
     const old_owner = try test_reserve_piece(&policy, 0);
@@ -7012,6 +7016,8 @@ test "swarm: an initial word set selects files past sixty four with and without 
     var memory = try file_policy.FilePolicyMemory.init(allocator, 256);
     defer memory.deinit(allocator);
     var policy = try file_policy.Controller.init_with_memory(memory);
+    var policy_streams: file_policy.StreamStorage = undefined;
+    policy.attach_streams(&policy_streams);
     options.policy = &policy;
     try prepare_stream_controller(io, torrent, options);
     try std.testing.expect(try initial_wanted(torrent, options, workspace) == null);

@@ -512,6 +512,7 @@ const StreamFixture = struct {
     },
     workspace: @import("../storage/v2.zig").Workspace = .{},
     policy: controller.Controller = .{},
+    policy_streams: controller.StreamStorage = undefined,
     live: stream.Live = .{},
     state: State = .{},
     verified: [1]u8 = .{0},
@@ -523,6 +524,7 @@ const StreamFixture = struct {
     plan: stream_plan.Plan = undefined,
 
     fn torrent(self: *StreamFixture) !metainfo.Torrent {
+        self.policy.attach_streams(&self.policy_streams);
         self.source[0..32].* = try @import("../torrent/merkle.zig").root("abc");
         self.source[32..64].* = try @import("../torrent/merkle.zig").root("de");
         @memcpy(self.source[64..], "ac");

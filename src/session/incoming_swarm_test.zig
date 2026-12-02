@@ -628,7 +628,8 @@ test "swarm bans: tracker and incoming peers from a banned address are refused" 
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    var bans: resume_controls.Bans = .{};
+    var ban_records: resume_controls.BanRecords = .{};
+    var bans: resume_controls.Bans = .{ .records = &ban_records };
     _ = try bans.ban(io, .{ .ip4 = .loopback(1) });
     var banned_server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer banned_server.deinit(io);

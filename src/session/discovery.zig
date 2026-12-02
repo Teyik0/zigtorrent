@@ -1565,7 +1565,8 @@ test "torrent envelope: announcement only replay feeds tracker peers to the live
     });
     var source = try Source.init_v2_with_trust(magnet, workspace, null, &.{});
     defer source.deinit(io);
-    var inbox: peer_inbox_module.Inbox = .{};
+    var inbox_records: peer_inbox_module.Records = undefined;
+    var inbox: peer_inbox_module.Inbox = .{ .records = &inbox_records };
     source.peer_inbox = &inbox;
     try source.replay_trackers(io, context, 1);
     try future.await(io);
@@ -1846,7 +1847,8 @@ test "discovery: injected metadata peers retry known endpoints and prioritize ne
     const io = std.testing.io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
-    var inbox: @import("peer_inbox.zig").Inbox = .{};
+    var inbox_records: @import("peer_inbox.zig").Records = undefined;
+    var inbox: @import("peer_inbox.zig").Inbox = .{ .records = &inbox_records };
     var source: Source = .{ .workspace = workspace, .peer_inbox = &inbox };
     const first: Io.net.IpAddress = .{ .ip4 = .loopback(5001) };
     const second: Io.net.IpAddress = .{ .ip4 = .loopback(5002) };
@@ -1878,7 +1880,8 @@ test "discovery: managed waiting accepts late contacts preserves deadline and ca
     const io = std.testing.io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
-    var inbox: @import("peer_inbox.zig").Inbox = .{};
+    var inbox_records: @import("peer_inbox.zig").Records = undefined;
+    var inbox: @import("peer_inbox.zig").Inbox = .{ .records = &inbox_records };
     var source: Source = .{
         .workspace = workspace,
         .peer_inbox = &inbox,
@@ -2384,7 +2387,8 @@ test "discovery: shared session DHT node delivers torrent peers through the inbo
     _ = try fixture.nodes[1].add_torrent(io, .{ .info_hash = info_hash, .port = 7001 });
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
-    var inbox: peer_inbox_module.Inbox = .{};
+    var inbox_records: peer_inbox_module.Records = undefined;
+    var inbox: peer_inbox_module.Inbox = .{ .records = &inbox_records };
     var source: Source = .{ .workspace = workspace, .peer_inbox = &inbox };
     defer source.deinit(io);
     try source.attach_shared_dht(io, .{

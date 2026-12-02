@@ -584,7 +584,8 @@ test "DHT announcer: forwarding retains peers once and excludes its own listener
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var monitor: monitor_module.Monitor = .{};
-    var inbox: @import("../session/peer_inbox.zig").Inbox = .{};
+    var inbox_records: @import("../session/peer_inbox.zig").Records = undefined;
+    var inbox: @import("../session/peer_inbox.zig").Inbox = .{ .records = &inbox_records };
     const own: Io.net.IpAddress = .{ .ip4 = .loopback(6881) };
     const peer: Io.net.IpAddress = .{ .ip4 = .loopback(6882) };
     const task: Task = .{

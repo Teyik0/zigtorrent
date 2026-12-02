@@ -524,7 +524,8 @@ test {
 }
 
 test "rtc swarm: banned remote origins are refused before the local relay opens" {
-    var bans: resume_controls.Bans = .{};
+    var ban_records: resume_controls.BanRecords = .{};
+    var bans: resume_controls.Bans = .{ .records = &ban_records };
     const banned: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 198, 51, 100, 4 }, .port = 9 } };
     const other: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 198, 51, 100, 5 }, .port = 9 } };
     _ = try bans.ban(std.testing.io, banned);

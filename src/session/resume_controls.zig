@@ -9,12 +9,21 @@ pub const unlimited: i64 = -1;
 const ip4_record_bytes = 6;
 const ip6_record_bytes = 18;
 
+pub const BanRecords = struct {
+    banned4: [banned_max * ip4_record_bytes]u8 = undefined,
+    banned6: [banned_max * ip6_record_bytes]u8 = undefined,
+};
+
 pub const Bans = struct {
     mutex: Io.Mutex = .init,
-    banned4: [banned_max * ip4_record_bytes]u8 = undefined,
+    records: ?*BanRecords = null,
     banned4_len: std.atomic.Value(u16) = .init(0),
-    banned6: [banned_max * ip6_record_bytes]u8 = undefined,
     banned6_len: std.atomic.Value(u16) = .init(0),
+
+    pub fn bind(self: *Bans, records: *BanRecords) void {
+        std.debug.assert(self.records == null or self.records == records);
+        self.records = records;
+    }
 
     pub fn reset(self: *Bans) void {
         self.banned4_len.store(0, .release);
@@ -24,20 +33,26 @@ pub const Bans = struct {
     pub fn load(self: *Bans, records4: []const u8, records6: []const u8) !void {
         if (records4.len % ip4_record_bytes != 0 or records6.len % ip6_record_bytes != 0)
             return error.InvalidResumeData;
-        if (records4.len > self.banned4.len or records6.len > self.banned6.len)
+        if (records4.len == 0 and records6.len == 0) return self.reset();
+        const records = self.records orelse return error.TooManyResumeEntries;
+        if (records4.len > records.banned4.len or records6.len > records.banned6.len)
             return error.TooManyResumeEntries;
-        @memcpy(self.banned4[0..records4.len], records4);
-        @memcpy(self.banned6[0..records6.len], records6);
+        @memcpy(records.banned4[0..records4.len], records4);
+        @memcpy(records.banned6[0..records6.len], records6);
         self.banned4_len.store(@intCast(records4.len), .release);
         self.banned6_len.store(@intCast(records6.len), .release);
     }
 
     pub fn peers4(self: *const Bans) []const u8 {
-        return self.banned4[0..self.banned4_len.load(.acquire)];
+        const length = self.banned4_len.load(.acquire);
+        if (length == 0) return &.{};
+        return self.records.?.banned4[0..length];
     }
 
     pub fn peers6(self: *const Bans) []const u8 {
-        return self.banned6[0..self.banned6_len.load(.acquire)];
+        const length = self.banned6_len.load(.acquire);
+        if (length == 0) return &.{};
+        return self.records.?.banned6[0..length];
     }
 
     pub fn count(self: *const Bans) usize {
@@ -68,19 +83,20 @@ pub const Bans = struct {
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
         if (self.banned(address)) return false;
+        const records = self.records orelse return error.TooManyBannedPeers;
         switch (ip_filter.peer_address(address)) {
             .ip4 => |value| {
                 const length = self.banned4_len.load(.acquire);
-                if (length == self.banned4.len) return error.TooManyBannedPeers;
-                const record = self.banned4[length..][0..ip4_record_bytes];
+                if (length == records.banned4.len) return error.TooManyBannedPeers;
+                const record = records.banned4[length..][0..ip4_record_bytes];
                 record[0..4].* = value.bytes;
                 std.mem.writeInt(u16, record[4..6], value.port, .big);
                 self.banned4_len.store(length + ip4_record_bytes, .release);
             },
             .ip6 => |value| {
                 const length = self.banned6_len.load(.acquire);
-                if (length == self.banned6.len) return error.TooManyBannedPeers;
-                const record = self.banned6[length..][0..ip6_record_bytes];
+                if (length == records.banned6.len) return error.TooManyBannedPeers;
+                const record = records.banned6[length..][0..ip6_record_bytes];
                 record[0..16].* = value.bytes;
                 std.mem.writeInt(u16, record[16..18], value.port, .big);
                 self.banned6_len.store(length + ip6_record_bytes, .release);
@@ -110,8 +126,8 @@ pub const Controls = struct {
     pub fn load(self: *Controls, data: resume_data.ResumeData) !void {
         if (data.banned_peers.len % ip4_record_bytes != 0 or
             data.banned_peers6.len % ip6_record_bytes != 0) return error.InvalidResumeData;
-        if (data.banned_peers.len > self.bans.banned4.len or
-            data.banned_peers6.len > self.bans.banned6.len)
+        if (data.banned_peers.len > banned_max * ip4_record_bytes or
+            data.banned_peers6.len > banned_max * ip6_record_bytes)
             return error.TooManyResumeEntries;
         self.reset();
         self.max_connections = limit_of(data.max_connections);
@@ -163,7 +179,8 @@ fn limit_of(value: i64) i64 {
 }
 
 test "resume controls: limits, flags and banned peers load from libtorrent fields" {
-    var controls: Controls = .{};
+    var ban_records: BanRecords = .{};
+    var controls: Controls = .{ .bans = .{ .records = &ban_records } };
     try controls.load(.{
         .max_connections = 5,
         .max_uploads = 2,
@@ -196,7 +213,8 @@ test "resume controls: limits, flags and banned peers load from libtorrent field
 }
 
 test "resume controls: bans match mapped addresses and stay readable while appending" {
-    var bans: Bans = .{};
+    var ban_records: BanRecords = .{};
+    var bans: Bans = .{ .records = &ban_records };
     const io = std.testing.io;
     const address: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 192, 0, 2, 7 }, .port = 6881 } };
     var mapped: Io.net.IpAddress = .{ .ip6 = .{ .bytes = @splat(0), .port = 51413 } };
@@ -221,4 +239,18 @@ test "resume controls: bans match mapped addresses and stay readable while appen
     try std.testing.expect(!bans.banned(overflow));
     bans.reset();
     try std.testing.expect(!bans.banned(address));
+}
+
+test "resume controls: the bans header stays inline and records live in bound storage" {
+    try std.testing.expect(@sizeOf(Bans) <= 24);
+    var controls: Controls = .{};
+    const address: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 7 }, .port = 1 } };
+    try std.testing.expectError(error.TooManyBannedPeers, controls.ban(std.testing.io, address));
+    try std.testing.expectEqual(@as(usize, 0), controls.banned_peers().len);
+    var ban_records: BanRecords = .{};
+    controls.bans.bind(&ban_records);
+    try std.testing.expect(try controls.ban(std.testing.io, address));
+    try std.testing.expect(controls.banned(address));
+    controls.reset();
+    try std.testing.expect(!controls.banned(address));
 }

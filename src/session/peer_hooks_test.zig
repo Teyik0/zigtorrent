@@ -122,6 +122,7 @@ const HookTorrent = struct {
 const Fixture = struct {
     queue: *alerts.Queue,
     table: *peer_stats.Table,
+    table_storage: *peer_stats.Storage,
     workspace: *swarm.Workspace,
     sink: alerts.Sink = .{},
 
@@ -130,16 +131,21 @@ const Fixture = struct {
         errdefer std.testing.allocator.destroy(self.queue);
         self.table = try std.testing.allocator.create(peer_stats.Table);
         errdefer std.testing.allocator.destroy(self.table);
+        self.table_storage = try std.testing.allocator.create(peer_stats.Storage);
+        errdefer std.testing.allocator.destroy(self.table_storage);
         self.workspace = try std.testing.allocator.create(swarm.Workspace);
         self.queue.reset();
         try self.queue.configure(io, 256, alerts.mask_all);
         self.sink = .{ .queue = self.queue, .handle = 5 };
         in_place.assign_defaults(peer_stats.Table, self.table);
+        in_place.assign_defaults(peer_stats.Storage, self.table_storage);
+        self.table.bind(self.table_storage);
         self.table.reset(self.sink);
     }
 
     fn deinit(self: *Fixture) void {
         std.testing.allocator.destroy(self.workspace);
+        std.testing.allocator.destroy(self.table_storage);
         std.testing.allocator.destroy(self.table);
         std.testing.allocator.destroy(self.queue);
     }

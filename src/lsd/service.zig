@@ -414,12 +414,14 @@ fn timeout_ms(milliseconds: u32) Io.Timeout {
 
 const Inbox = @import("../session/peer_inbox.zig").Inbox;
 const TestSink = struct {
+    inbox_records: @import("../session/peer_inbox.zig").Records = undefined,
     inbox: Inbox = .{},
     reads: std.atomic.Value(u32) = .init(0),
     privacy: std.atomic.Value(u8) = .init(@backingInt(policy.Privacy.public)),
     failed_peer: std.atomic.Value(bool) = .init(false),
 
     fn subscription(self: *TestSink, handle: u32) Subscription {
+        self.inbox.bind(&self.inbox_records);
         return .{ .handle = handle, .context = self, .read = read, .peer = peer };
     }
 

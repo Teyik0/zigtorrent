@@ -214,7 +214,11 @@ test "peer hooks: lifecycle without a table is inert and with a table publishes 
     inert.disconnect(io, null);
     const table = try std.testing.allocator.create(peer_stats.Table);
     defer std.testing.allocator.destroy(table);
+    const table_storage = try std.testing.allocator.create(peer_stats.Storage);
+    defer std.testing.allocator.destroy(table_storage);
     in_place.assign_defaults(peer_stats.Table, table);
+    in_place.assign_defaults(peer_stats.Storage, table_storage);
+    table.bind(table_storage);
     table.reset(.{});
     var available = [_]u8{0xc0};
     var pending: [1]?peer_state.Pending = .{null};
@@ -253,7 +257,8 @@ test {
 }
 
 test "peer hooks: a smart ban records the endpoint in the torrent ban table" {
-    var bans: resume_controls.Bans = .{};
+    var ban_records: resume_controls.BanRecords = .{};
+    var bans: resume_controls.Bans = .{ .records = &ban_records };
     const hooks: Hooks = .{ .bans = &bans };
     const address: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 203, 0, 113, 5 }, .port = 6881 } };
     hooks.banned(std.testing.io, address);

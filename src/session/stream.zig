@@ -19,6 +19,11 @@ fn clamp_piece(value: u64) u32 {
     return @intCast(@min(value, std.math.maxInt(u32)));
 }
 
+pub const InboxRecords = struct {
+    peers: @import("peer_inbox.zig").Records = undefined,
+    seed_peers: @import("peer_inbox.zig").Records = undefined,
+};
+
 pub const Live = struct {
     super_seed_mode: @import("super_seed.zig").Mode = .{},
     rate_scope: ?transfer_rates.Scope = null,
@@ -46,11 +51,20 @@ pub const Live = struct {
     verified_publications: std.atomic.Value(u32) = .init(0),
     limits: @import("torrent_limits.zig").Limits = .{},
 
+    pub fn bind_inboxes(self: *Live, records: *InboxRecords) void {
+        self.peers.bind(&records.peers);
+        self.seed_peers.bind(&records.seed_peers);
+    }
+
     pub fn reset(self: *Live) void {
         const memory = self.pieces.memory;
         const sink = self.alert_sink;
         const limits = self.limits;
+        const peer_records = self.peers.records;
+        const seed_peer_records = self.seed_peers.records;
         self.* = .{};
+        self.peers.records = peer_records;
+        self.seed_peers.records = seed_peer_records;
         self.limits = limits;
         self.pieces.attach(memory);
         self.alert_sink = sink;
@@ -551,6 +565,8 @@ test "stream: format and catalogue publish once before ready and remain immutabl
 test "live stream: resume preserves admitted peers and storage permission without metadata" {
     const io = std.testing.io;
     var live: Live = .{ .admission_required = true };
+    var live_inboxes: InboxRecords = .{};
+    live.bind_inboxes(&live_inboxes);
     live.admission.set(io);
     try live.peers.push(io, .{ .ip4 = .loopback(1234) });
     try live.seed_peers.push(io, .{ .ip4 = .loopback(4321) });

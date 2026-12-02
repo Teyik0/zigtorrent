@@ -790,6 +790,8 @@ test "seed server cancellation: completion racing with cancellation keeps the re
         var server = try Server.bind(io, .tcp, .{ .ip4 = .loopback(0) });
         defer server.stop(io) catch {};
         var live: @import("stream.zig").Live = .{};
+        var live_inboxes: @import("stream.zig").InboxRecords = .{};
+        live.bind_inboxes(&live_inboxes);
         var ready: Io.Event = .unset;
         var future = try io.concurrent(wake_cancel_serve, .{ WakeCancelSession{
             .io = io,

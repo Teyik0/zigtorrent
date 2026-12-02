@@ -96,6 +96,7 @@ const Harness = struct {
     monitor: monitor_module.Monitor,
     progress: progress_module.Progress,
     inbox: peer_inbox.Inbox,
+    inbox_records: peer_inbox.Records,
     queue: alerts.Queue,
     sink: alerts.Sink,
     statuses: [lifecycle.records_max]lifecycle.Status,
@@ -105,7 +106,7 @@ const Harness = struct {
         in_place.assign_defaults(lifecycle.Workspace, &harness.workspace);
         harness.monitor = .{};
         harness.progress = .{};
-        harness.inbox = .{};
+        harness.inbox = .{ .records = &harness.inbox_records };
         harness.queue.reset();
         try harness.queue.configure(io, 64, alerts.mask_all);
         harness.sink = .{ .queue = &harness.queue, .handle = 9 };
