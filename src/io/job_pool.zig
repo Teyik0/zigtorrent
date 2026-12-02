@@ -73,7 +73,7 @@ pub const Entry = struct {
 pub const Pool = struct {
     mutex: Io.Mutex = .init,
     changes: std.atomic.Value(u32) = .init(0),
-    entries: [jobs_max]Entry = @splat(.{}),
+    entries: [jobs_max]Entry = undefined,
     used: usize = 0,
     active: usize = 0,
     scheduler: ?Io.Future(void) = null,
@@ -81,16 +81,22 @@ pub const Pool = struct {
     pub fn add(self: *Pool, io: Io, job: Job) !*Entry {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const entry = for (&self.entries) |*entry| {
-            if (entry.state == .free) break entry;
-        } else return error.ConcurrencyUnavailable;
+        const index = self.free_index() orelse return error.ConcurrencyUnavailable;
         if (self.scheduler == null) self.scheduler = try io.concurrent(schedule, .{ self, io });
+        const entry = &self.entries[index];
         entry.* = .{ .pool = self, .job = job, .state = .ready };
-        const index = (@intFromPtr(entry) - @intFromPtr(&self.entries)) / @sizeOf(Entry);
         self.used = @max(self.used, index + 1);
         self.active += 1;
         self.signal(io);
         return entry;
+    }
+
+    fn free_index(self: *const Pool) ?usize {
+        for (self.entries[0..self.used], 0..) |*entry, index| {
+            if (entry.state == .free) return index;
+        }
+        if (self.used == jobs_max) return null;
+        return self.used;
     }
 
     pub fn close(self: *Pool, io: Io) void {
