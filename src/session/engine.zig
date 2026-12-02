@@ -127,6 +127,7 @@ const legacy_seed_peers_max = 32;
 pub const tick_interval_ms_default = 1000;
 pub const tick_interval_ms_max = 60_000;
 const tick_retry_ms = 5;
+const tick_parked_interval_ms = tick_interval_ms_max;
 const idle_ticks_before_trim = 2;
 const magnet_peers_grace_ms = 5000;
 const rtc_listener_polls_max = 40;
@@ -2075,6 +2076,8 @@ pub const Engine = struct {
     ticker: ?Io.Future(void) = null,
     tick_interval_ms: u32 = 0,
     ticks: std.atomic.Value(u64) = .init(0),
+    tick_signal: std.atomic.Value(u32) = .init(0),
+    ticker_parked: std.atomic.Value(bool) = .init(false),
     queue_dirty: bool = false,
     queue_next_ms: i64 = 0,
     queue_signature: u64 = 0,
@@ -2239,7 +2242,28 @@ pub const Engine = struct {
     }
 
     pub fn unlock_calls(self: *Engine) void {
+        self.wake_parked_ticker();
         self.call_mutex.unlock(Io.Threaded.global_single_threaded.io());
+    }
+
+    pub fn ticker_parked_now(self: *const Engine) bool {
+        return self.ticker_parked.load(.acquire);
+    }
+
+    fn wake_parked_ticker(self: *Engine) void {
+        if (!self.ticker_parked.load(.acquire)) return;
+        if (self.tick_idle()) return;
+        self.ticker_parked.store(false, .release);
+        _ = self.tick_signal.fetchAdd(1, .acq_rel);
+        self.runtime.io().futexWake(u32, &self.tick_signal.raw, 1);
+    }
+
+    fn tick_idle(self: *const Engine) bool {
+        if (self.queue_dirty or self.queue_starved) return false;
+        if (self.check_queue.len != 0) return false;
+        if (self.network.tracker.local_tracker_discovery) return false;
+        for (self.slots) |*slot| if (!slot_idle(slot)) return false;
+        return true;
     }
 
     pub fn start_ticker(self: *Engine, interval_ms: u32) !void {
@@ -2267,17 +2291,24 @@ pub const Engine = struct {
 
     fn run_ticker(self: *Engine) void {
         const io = self.runtime.io();
-        const interval: Io.Duration = .fromMilliseconds(self.tick_interval_ms);
+        var turn: TickTurn = .{ .signal = self.tick_signal.load(.acquire), .parked = false };
         while (true) {
-            io.sleep(interval, .awake) catch return;
-            self.locked_tick(io) catch return;
+            const interval_ms = if (turn.parked) tick_parked_interval_ms else self.tick_interval_ms;
+            io.futexWaitTimeout(u32, &self.tick_signal.raw, turn.signal, .{ .duration = .{
+                .raw = .fromMilliseconds(interval_ms),
+                .clock = .awake,
+            } }) catch return;
+            turn = self.locked_tick(io) catch return;
         }
     }
 
-    fn locked_tick(self: *Engine, io: Io) Io.Cancelable!void {
+    fn locked_tick(self: *Engine, io: Io) Io.Cancelable!TickTurn {
         while (!self.call_mutex.tryLock()) try io.sleep(.fromMilliseconds(tick_retry_ms), .awake);
         defer self.call_mutex.unlock(io);
         self.tick();
+        const parked = self.tick_idle();
+        self.ticker_parked.store(parked, .release);
+        return .{ .signal = self.tick_signal.load(.acquire), .parked = parked };
     }
 
     pub fn tick(self: *Engine) void {
@@ -2290,7 +2321,7 @@ pub const Engine = struct {
     }
 
     fn observe_on_call(self: *Engine) void {
-        if (self.ticker != null) return;
+        if (self.ticker != null and !self.ticker_parked.load(.acquire)) return;
         self.pump_checks();
         self.observe();
     }
@@ -7893,6 +7924,19 @@ fn memory_overlaps(memory: files_module.Memory, bytes: []const u8) bool {
         overlaps(std.mem.sliceAsBytes(memory.part_slots), bytes) or
         overlaps(std.mem.sliceAsBytes(memory.part_used), bytes) or
         overlaps(std.mem.sliceAsBytes(memory.translated), bytes);
+}
+
+const TickTurn = struct {
+    signal: u32,
+    parked: bool,
+};
+
+fn slot_idle(slot: *const Slot) bool {
+    if (slot.active != null) return false;
+    if (slot.state == .empty) return true;
+    if (slot.state == .running or slot.auto_managed) return false;
+    if (slot.future != null or slot.incoming.future != null) return false;
+    return slot.scratch_trimmed;
 }
 
 fn slot_memory_overlaps(memory: *const engine_memory.SlotMemory, bytes: []const u8) bool {

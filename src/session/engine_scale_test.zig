@@ -441,6 +441,40 @@ test "engine scale: the background tick drives the auto-managed queue without ca
     try std.testing.expect(engine.tick_count() > ticks_before);
 }
 
+test "engine scale: an idle ticker parks until a call adds running work" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    const io = engine.runtime.io();
+    try engine.start_ticker(20);
+    for (0..500) |_| {
+        if (engine.ticker_parked_now()) break;
+        try io.sleep(.fromMilliseconds(10), .awake);
+    }
+    try std.testing.expect(engine.ticker_parked_now());
+    const ticks_parked = engine.tick_count();
+    try io.sleep(.fromMilliseconds(200), .awake);
+    try std.testing.expectEqual(ticks_parked, engine.tick_count());
+    {
+        engine.lock_calls();
+        defer engine.unlock_calls();
+        var source: [source_bytes_max]u8 = undefined;
+        _ = try engine.start_seed(.{
+            .torrent = try tiny_source(&source, 0),
+            .source_path = fixture.source_path(),
+            .announce_trackers = false,
+        });
+    }
+    try std.testing.expect(!engine.ticker_parked_now());
+    for (0..500) |_| {
+        if (engine.tick_count() > ticks_parked) break;
+        try io.sleep(.fromMilliseconds(10), .awake);
+    }
+    try std.testing.expect(engine.tick_count() > ticks_parked);
+    try std.testing.expect(!engine.ticker_parked_now());
+}
+
 fn running_slots_unlocked(engine: *Engine) u32 {
     var running: u32 = 0;
     for (engine.slots) |*slot| running += @intFromBool(slot.state == .running);
