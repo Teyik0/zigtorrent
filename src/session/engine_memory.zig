@@ -182,6 +182,41 @@ pub const SlotMemory = struct {
         };
     }
 
+    pub fn compact_v1(
+        self: *const SlotMemory,
+        torrent: torrent_module.Torrent,
+    ) torrent_module.Torrent {
+        if (torrent.source.ptr != self.torrent_bytes.ptr) return torrent;
+        if (torrent.files.ptr != self.files.ptr) return torrent;
+        if (torrent.path_components.ptr != self.paths.ptr) return torrent;
+        const File = torrent_module.File;
+        const files_start = std.mem.alignForward(usize, torrent.source.len, @alignOf(File));
+        const files_bytes = torrent.files.len * @sizeOf(File);
+        const paths_start = std.mem.alignForward(
+            usize,
+            files_start + files_bytes,
+            @alignOf(bencode.Span),
+        );
+        const paths_bytes = torrent.path_components.len * @sizeOf(bencode.Span);
+        if (paths_start + paths_bytes > self.torrent_bytes.len) return torrent;
+        const files: []File = @alignCast(std.mem.bytesAsSlice(
+            File,
+            self.torrent_bytes[files_start..][0..files_bytes],
+        ));
+        const paths: []bencode.Span = @alignCast(std.mem.bytesAsSlice(
+            bencode.Span,
+            self.torrent_bytes[paths_start..][0..paths_bytes],
+        ));
+        @memcpy(files, torrent.files);
+        @memcpy(paths, torrent.path_components);
+        lazy_memory.discard(self.files);
+        lazy_memory.discard(self.paths);
+        var compacted = torrent;
+        compacted.files = files;
+        compacted.path_components = paths;
+        return compacted;
+    }
+
     pub fn v2_buffers(self: *const SlotMemory) v2_metainfo.Buffers {
         return .{
             .nodes = self.metadata.nodes,
@@ -220,6 +255,41 @@ test "engine memory: startup regions scale with capacity and release without lea
     try std.testing.expectEqual(@as(usize, inline_files_max), small.files.len);
     try std.testing.expect(SlotMemory.bytes_required(.{ .files_capacity = 16 }) >
         metadata_bytes_default);
+}
+
+test "engine memory: a parsed v1 torrent compacts its files and paths behind its bytes" {
+    const allocator = std.testing.allocator;
+    var memory = try SlotMemory.init(allocator, .{ .files_capacity = 16 });
+    defer memory.deinit(allocator);
+    const source = "d4:infod5:filesld6:lengthi3e4:pathl1:a1:beed6:lengthi4e4:pathl1:ceee" ++
+        "4:name1:n12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
+    const input = memory.torrent_bytes[0..source.len];
+    @memcpy(input, source);
+    const parsed = try torrent_module.parse(input, memory.v1_buffers());
+    const compacted = memory.compact_v1(parsed);
+    const region = @intFromPtr(memory.torrent_bytes.ptr);
+    try std.testing.expect(@intFromPtr(compacted.files.ptr) >= region + source.len);
+    try std.testing.expect(@intFromPtr(compacted.path_components.ptr) <
+        region + std.heap.pageSize());
+    try std.testing.expectEqual(@as(usize, 2), compacted.files.len);
+    try std.testing.expectEqual(@as(u64, 4), compacted.files[1].length_bytes);
+    try std.testing.expectEqual(@as(usize, 3), compacted.path_components.len);
+    const last = compacted.path_components[compacted.files[1].path_components_start];
+    try std.testing.expectEqualStrings("c", input[last.start..last.end]);
+    try std.testing.expectEqual(@as(u64, 0), memory.files[0].length_bytes);
+    const foreign = memory.compact_v1(.{
+        .source = source,
+        .files = compacted.files,
+        .path_components = compacted.path_components,
+        .announce = .{},
+        .info = .{},
+        .name = .{},
+        .pieces = .{},
+        .length_bytes = 0,
+        .piece_length_bytes = 0,
+        .info_hash = @splat(0),
+    });
+    try std.testing.expectEqual(compacted.files.ptr, foreign.files.ptr);
 }
 
 test "engine memory: hostile capacities are rejected before any allocation" {

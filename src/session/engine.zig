@@ -1624,7 +1624,7 @@ const Slot = struct {
         _ = try tcp.layout_for(torrent);
         try self.validate_file_layout(torrent);
         self.export_catalog = try tracker_tiers.Catalog.init(torrent, self.memory.nodes());
-        self.seed_torrent = torrent;
+        self.seed_torrent = self.memory.compact_v1(torrent);
         self.v2 = false;
     }
 
