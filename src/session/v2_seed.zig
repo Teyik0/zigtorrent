@@ -109,7 +109,7 @@ pub const Workspace = struct {
     storage: storage_module.Workspace,
     available: [availability.bytes_max]u8,
     phase: enum { startup, peers } align(seed.hot_alignment),
-    arena: ?seed_peers.Arena,
+    arena: ?seed_peers.Arena align(seed.hot_alignment),
     lazy: @import("seed_mode.zig").Shared align(seed.hot_alignment),
     super_seed_start: @import("super_seed.zig").Start align(seed.hot_alignment),
     choker: @import("choker.zig").Shared,
