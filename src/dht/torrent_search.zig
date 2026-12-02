@@ -76,7 +76,8 @@ const Search = struct {
 };
 
 pub const Searches = struct {
-    slots: [searches_max]Search = @splat(.{}),
+    slots: [searches_max]Search = undefined,
+    slots_used: u8 = 0,
     nodes: [message.packet_bytes_max / 2 + 1]bencode.Node = undefined,
     contacts: [nodes_max]message.Contact = undefined,
     peers: [candidates_module.peers_max]Io.net.IpAddress = undefined,
@@ -87,7 +88,7 @@ pub const Searches = struct {
     counters: Snapshot = .{},
 
     pub fn init(self: *Searches, options: Init) void {
-        for (&self.slots) |*slot| slot.phase = .idle;
+        self.slots_used = 0;
         self.node_id = options.node_id;
         self.ipv6 = options.ipv6;
         self.read_only = options.read_only;
@@ -95,21 +96,29 @@ pub const Searches = struct {
     }
 
     pub fn has_free_slot(self: *const Searches) bool {
-        for (&self.slots) |*slot| if (slot.phase == .idle) return true;
+        if (self.slots_used < searches_max) return true;
+        for (self.slots[0..self.slots_used]) |*slot| if (slot.phase == .idle) return true;
         return false;
+    }
+
+    fn free_slot(self: *Searches) ?*Search {
+        for (self.slots[0..self.slots_used]) |*slot| {
+            if (slot.phase == .idle) return slot;
+        }
+        if (self.slots_used == searches_max) return null;
+        self.slots_used += 1;
+        return &self.slots[self.slots_used - 1];
     }
 
     pub fn active_count(self: *const Searches) u8 {
         var count: u8 = 0;
-        for (&self.slots) |*slot| count += @intFromBool(slot.phase != .idle);
+        for (self.slots[0..self.slots_used]) |*slot| count += @intFromBool(slot.phase != .idle);
         return count;
     }
 
     pub fn start(self: *Searches, options: Start) !void {
         if (options.seeds.len == 0) return error.DhtBootstrapRequired;
-        const slot = for (&self.slots) |*slot| {
-            if (slot.phase == .idle) break slot;
-        } else return error.TooManyDhtSearches;
+        const slot = self.free_slot() orelse return error.TooManyDhtSearches;
         slot.* = .{
             .phase = .lookup,
             .claim = options.claim,
@@ -128,7 +137,7 @@ pub const Searches = struct {
     }
 
     pub fn abandon(self: *Searches, io: Io, registry: *torrents.Registry, now_ms: u64) void {
-        for (&self.slots) |*slot| {
+        for (self.slots[0..self.slots_used]) |*slot| {
             if (slot.phase == .idle) continue;
             registry.defer_claim(io, self.family(), slot.claim.handle, now_ms);
             slot.phase = .idle;
@@ -142,7 +151,7 @@ pub const Searches = struct {
             .timeout_ms = query_timeout_ms,
             .transaction_seed = 0,
         };
-        for (&self.slots) |*slot| {
+        for (self.slots[0..self.slots_used]) |*slot| {
             switch (slot.phase) {
                 .idle => {},
                 .lookup => {
@@ -207,7 +216,7 @@ pub const Searches = struct {
     }
 
     pub fn send_failed(self: *Searches, address: Io.net.IpAddress) void {
-        for (&self.slots) |*slot| {
+        for (self.slots[0..self.slots_used]) |*slot| {
             switch (slot.phase) {
                 .idle => {},
                 .lookup => for (slot.candidates.records[0..slot.candidates.len], 0..) |r, i| {
@@ -224,7 +233,7 @@ pub const Searches = struct {
     }
 
     pub fn expected_source(self: *const Searches, address: Io.net.IpAddress) bool {
-        for (&self.slots) |*slot| {
+        for (self.slots[0..self.slots_used]) |*slot| {
             switch (slot.phase) {
                 .idle => {},
                 .lookup => if (slot.candidates.expected_source(address)) return true,
@@ -241,7 +250,7 @@ pub const Searches = struct {
         if (options.packet.len > message.packet_bytes_max) return null;
         if (!self.expected_source(options.source)) return null;
         const parsed = message.envelope(options.packet, &self.nodes) catch return null;
-        for (&self.slots) |*slot| {
+        for (self.slots[0..self.slots_used]) |*slot| {
             switch (slot.phase) {
                 .idle => {},
                 .lookup => {
@@ -354,7 +363,7 @@ pub const Searches = struct {
 
     pub fn advance(self: *Searches, io: Io, options: Advance) !void {
         const now_signed = try signed_ms(options.now_ms);
-        for (&self.slots) |*slot| {
+        for (self.slots[0..self.slots_used]) |*slot| {
             switch (slot.phase) {
                 .idle => {},
                 .lookup => {
@@ -408,7 +417,7 @@ pub const Searches = struct {
 
     pub fn next_deadline(self: *const Searches, global_ms: u64) u64 {
         var result = global_ms;
-        for (&self.slots) |*slot| {
+        for (self.slots[0..self.slots_used]) |*slot| {
             switch (slot.phase) {
                 .idle => {},
                 .lookup => {

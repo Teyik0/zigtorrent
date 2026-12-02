@@ -66,7 +66,7 @@ pub const Store = struct {
             .node_id = table.node_id,
             .ipv6 = table.ipv6,
         });
-        for (&table.entries) |*entry| {
+        for (table.used_entries()) |*entry| {
             if (entry.active and entry.health(now_ms) == .good) try encoder.append(entry.contact);
         }
         self.output_len = (try encoder.finish()).len;

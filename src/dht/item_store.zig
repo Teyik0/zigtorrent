@@ -57,13 +57,14 @@ pub const Mutable = struct {
 };
 
 pub const Store = struct {
-    items: [items_max]Item = @splat(.{}),
+    items: [items_max]Item = undefined,
+    items_used: u8 = 0,
     last_now_ms: ?u64 = null,
     items_limit: u16 = items_max,
     lifetime_ms: u64 = item_ttl_ms,
 
     pub fn reset(self: *Store) void {
-        for (&self.items) |*item| item.active = false;
+        self.items_used = 0;
         self.last_now_ms = null;
     }
 
@@ -119,25 +120,32 @@ pub const Store = struct {
         return target;
     }
 
+    fn used_items(self: *const Store) []const Item {
+        return self.items[0..self.items_used];
+    }
+
     pub fn live_count(self: *const Store, now_ms: u64) usize {
         var count: usize = 0;
-        for (&self.items) |*item| count += @intFromBool(item.live(now_ms));
+        for (self.used_items()) |*item| count += @intFromBool(item.live(now_ms));
         return count;
     }
 
     fn find(self: *const Store, target: [20]u8, now_ms: u64) ?usize {
-        for (&self.items, 0..) |*item, index| {
+        for (self.used_items(), 0..) |*item, index| {
             if (item.live(now_ms) and std.mem.eql(u8, &item.target, &target)) return index;
         }
         return null;
     }
 
-    fn free(self: *const Store, now_ms: u64) ?usize {
+    fn free(self: *Store, now_ms: u64) ?usize {
         if (self.live_count(now_ms) >= self.items_limit) return null;
-        for (&self.items, 0..) |*item, index| {
+        for (self.used_items(), 0..) |*item, index| {
             if (!item.live(now_ms)) return index;
         }
-        return null;
+        if (self.items_used == items_max) return null;
+        self.items[self.items_used].active = false;
+        self.items_used += 1;
+        return self.items_used - 1;
     }
 
     fn check_clock(self: *const Store, now_ms: u64) Error!void {
@@ -148,7 +156,7 @@ pub const Store = struct {
 
     fn advance(self: *Store, now_ms: u64) Error!void {
         try self.check_clock(now_ms);
-        for (&self.items) |*item| {
+        for (self.items[0..self.items_used]) |*item| {
             if (item.active and item.expires_ms <= now_ms) item.active = false;
         }
         self.last_now_ms = now_ms;
@@ -257,6 +265,20 @@ test "BEP44 item store: capacity is fixed and refuses without eviction" {
     _ = try store.put_immutable(.{ .value = "i0e", .now_ms = 0 });
     _ = try store.put_immutable(.{ .value = "4:full", .now_ms = item_ttl_ms });
     try std.testing.expectEqual(@as(usize, 1), store.live_count(item_ttl_ms));
+}
+
+test "BEP44 item store: reset forgets items and slots grow only on demand" {
+    var store: Store = undefined;
+    in_place.assign_defaults(Store, &store);
+    _ = try store.put_immutable(.{ .value = "1:a", .now_ms = 0 });
+    _ = try store.put_immutable(.{ .value = "1:b", .now_ms = 0 });
+    try std.testing.expectEqual(@as(u8, 2), store.items_used);
+    store.reset();
+    try std.testing.expectEqual(@as(u8, 0), store.items_used);
+    try std.testing.expectEqual(@as(usize, 0), store.live_count(0));
+    const target = try store.put_immutable(.{ .value = "1:c", .now_ms = 0 });
+    try std.testing.expectEqual(@as(u8, 1), store.items_used);
+    try std.testing.expect((try store.get(target, 0)) != null);
 }
 
 test "BEP44 item store: configured lifetime expires items and zero never expires" {

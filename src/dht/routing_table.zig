@@ -58,6 +58,7 @@ pub const Table = struct {
     buckets: [buckets_max]Bucket,
     bucket_count: u16,
     node_count: u16,
+    entries_used: u16,
     last_now_ms: u64,
     policy: Policy,
 
@@ -67,8 +68,8 @@ pub const Table = struct {
         self.ipv6 = options.ipv6;
         self.last_now_ms = options.now_ms;
         self.node_count = 0;
+        self.entries_used = 0;
         self.bucket_count = 1;
-        for (&self.entries) |*entry| entry.active = false;
         self.buckets[0] = .{
             .prefix = @splat(0),
             .depth = 0,
@@ -117,13 +118,17 @@ pub const Table = struct {
         return error.DhtRoutingCapacity;
     }
 
+    pub fn used_entries(self: *const Table) []const Node {
+        return self.entries[0..self.entries_used];
+    }
+
     pub fn nearest(self: *const Table, options: Nearest) ![]const message.Contact {
         try self.check_clock(options.now_ms);
         const output = options.output[0..@min(options.output.len, bucket_nodes_max)];
         if (overlap(std.mem.asBytes(self), std.mem.sliceAsBytes(output)))
             return error.BufferOverlap;
         var count: usize = 0;
-        for (&self.entries) |*node| {
+        for (self.used_entries()) |*node| {
             if (!node.active or node.health(options.now_ms) != .good) continue;
             var position: usize = 0;
             while (position < count and
@@ -141,21 +146,22 @@ pub const Table = struct {
     pub fn good_count(self: *const Table, now_ms: u64) !u16 {
         try self.check_clock(now_ms);
         var count: u16 = 0;
-        for (&self.entries) |*node| {
+        for (self.used_entries()) |*node| {
             if (node.active and node.health(now_ms) == .good) count += 1;
         }
         return count;
     }
 
     pub fn contact_at(self: *const Table, index: u16) !message.Contact {
-        if (index >= nodes_max or !self.entries[index].active) return error.InvalidDhtNodeIndex;
+        if (index >= self.entries_used or !self.entries[index].active)
+            return error.InvalidDhtNodeIndex;
         return self.entries[index].contact;
     }
 
     pub fn find(self: *const Table, address: IpAddress) !?u16 {
         try message.validate_address(address);
         if ((address == .ip6) != self.ipv6) return error.DhtWrongAddressFamily;
-        for (&self.entries, 0..) |*node, index| {
+        for (self.used_entries(), 0..) |*node, index| {
             if (node.active and node.contact.address.eql(&address)) return @intCast(index);
         }
         return null;
@@ -235,14 +241,14 @@ pub const Table = struct {
 
     fn shares_ip(self: *const Table, address: IpAddress) bool {
         if (identity.exempt(address)) return false;
-        for (&self.entries) |*node| {
+        for (self.used_entries()) |*node| {
             if (node.active and same_ip(node.contact.address, address)) return true;
         }
         return false;
     }
 
     fn existing(self: *const Table, contact: message.Contact) !?u16 {
-        for (&self.entries, 0..) |*node, index| {
+        for (self.used_entries(), 0..) |*node, index| {
             if (!node.active) continue;
             const same_id = std.mem.eql(u8, &contact.id, &node.contact.id);
             const same_address = node.contact.address.eql(&contact.address);
@@ -265,18 +271,24 @@ pub const Table = struct {
     }
 
     fn add(self: *Table, bucket_index: u16, options: Options) !Admission {
-        for (&self.entries, 0..) |*node, index| {
-            if (node.active) continue;
-            self.assign(@intCast(index), options);
-            const bucket = &self.buckets[bucket_index];
-            bucket.nodes[bucket.count] = @intCast(index);
-            bucket.count += 1;
-            bucket.last_changed_ms = options.now_ms;
-            self.node_count += 1;
-            self.last_now_ms = options.now_ms;
-            return .{ .added = @intCast(index) };
+        const index = self.free_index() orelse return error.DhtRoutingCapacity;
+        self.assign(index, options);
+        const bucket = &self.buckets[bucket_index];
+        bucket.nodes[bucket.count] = index;
+        bucket.count += 1;
+        bucket.last_changed_ms = options.now_ms;
+        self.node_count += 1;
+        self.last_now_ms = options.now_ms;
+        return .{ .added = index };
+    }
+
+    fn free_index(self: *Table) ?u16 {
+        for (self.used_entries(), 0..) |*node, index| {
+            if (!node.active) return @intCast(index);
         }
-        return error.DhtRoutingCapacity;
+        if (self.entries_used == nodes_max) return null;
+        self.entries_used += 1;
+        return self.entries_used - 1;
     }
 
     fn replace(self: *Table, index: u16, bucket_index: u16, options: Options) Admission {
@@ -396,7 +408,7 @@ fn invariant(table: *const Table) !void {
     for (table.buckets[0..table.bucket_count]) |bucket| {
         try std.testing.expect(bucket.count <= bucket_nodes_max and bucket.depth <= 160);
         for (bucket.nodes[0..bucket.count]) |index| {
-            try std.testing.expect(index < nodes_max and !seen[index]);
+            try std.testing.expect(index < table.entries_used and !seen[index]);
             seen[index] = true;
             try std.testing.expect(table.entries[index].active);
             try std.testing.expect(prefix_matches(
@@ -407,7 +419,7 @@ fn invariant(table: *const Table) !void {
             total += 1;
         }
     }
-    for (&table.entries, 0..) |*node, index| {
+    for (table.used_entries(), 0..) |*node, index| {
         try std.testing.expectEqual(node.active, seen[index]);
     }
     try std.testing.expectEqual(table.node_count, total);
@@ -467,6 +479,21 @@ test "DHT routing table: a single bucket splits iteratively only along our prefi
         @as(u16, 9),
         try table.good_count(0),
     );
+    try invariant(&table);
+}
+
+test "DHT routing table: slots grow on demand and removed slots are reused first" {
+    var table: Table = undefined;
+    table.init(.{ .node_id = @splat(0), .ipv6 = false, .now_ms = 0 });
+    try std.testing.expectEqual(@as(u16, 0), table.entries_used);
+    const absent = contact_for(1, true, false).address;
+    try std.testing.expectEqual(@as(?u16, null), try table.find(absent));
+    try std.testing.expectError(error.InvalidDhtNodeIndex, table.contact_at(0));
+    for (1..4) |value| _ = try add_test(&table, contact_for(@intCast(value), true, false), 0);
+    try std.testing.expectEqual(@as(u16, 3), table.entries_used);
+    try table.remove(contact_for(2, true, false));
+    try std.testing.expectEqual(@as(u16, 1), try add_test(&table, contact_for(4, true, false), 0));
+    try std.testing.expectEqual(@as(u16, 3), table.entries_used);
     try invariant(&table);
 }
 

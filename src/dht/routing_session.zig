@@ -578,13 +578,13 @@ pub const Session = struct {
 
 fn clear_bad_conflicts(table: *routing.Table, contact: message.Contact, now_ms: u64) !bool {
     var found = false;
-    for (&table.entries) |*entry| {
+    for (table.used_entries()) |*entry| {
         if (!entry.active or !conflicting(entry.contact, contact)) continue;
         if (entry.health(now_ms) != .bad) return false;
         found = true;
     }
     if (!found) return false;
-    for (&table.entries) |*entry| {
+    for (table.used_entries()) |*entry| {
         if (!entry.active or !conflicting(entry.contact, contact)) continue;
         try table.remove(entry.contact);
     }
