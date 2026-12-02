@@ -56,13 +56,16 @@ pub const peer_frame_bytes_max = @max(
     @max(wire.block_bytes_max + 13, tcp.pieces_max / 8 + 5),
 );
 
+const peer_nodes_alignment = 64;
+const peer_bytes_alignment = 32;
+
 pub const PeerWorkspace = struct {
-    bytes: [tcp.piece_bytes_max]u8,
+    bytes: [tcp.piece_bytes_max]u8 align(peer_bytes_alignment),
     frame: [peer_frame_bytes_max]u8,
     receive: [peer_frame_bytes_max]u8,
     available: [tcp.pieces_max / 8]u8,
     advertised: [tcp.pieces_max / 8]u8,
-    nodes: [peer_nodes_max]bencode.Node,
+    nodes: [peer_nodes_max]bencode.Node align(peer_nodes_alignment),
     metadata_output: [metadata_service.output_bytes_max]u8,
     stage_workspace: piece_stage.Workspace,
     stage_cache: ?piece_stage.Stage,
@@ -4250,4 +4253,12 @@ test "seed workspace: startup fields share the first page and the registry abuts
     try std.testing.expect(start_end <= page_bytes);
     try std.testing.expect(@offsetOf(Workspace, "relay") + 64 <= page_bytes);
     try std.testing.expectEqual(@offsetOf(Workspace, "available"), registry_end);
+}
+
+test "seed peer workspace: the piece buffer covers whole pages after the nodes" {
+    const page_bytes = 16 * 1024;
+    const bytes_offset = @offsetOf(PeerWorkspace, "bytes");
+    try std.testing.expectEqual(@as(usize, 0), @offsetOf(PeerWorkspace, "nodes"));
+    try std.testing.expectEqual(@as(usize, 0), bytes_offset % page_bytes);
+    try std.testing.expectEqual(@as(usize, 0), tcp.piece_bytes_max % page_bytes);
 }
