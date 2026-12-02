@@ -14,10 +14,10 @@ const Driver = holepunch.driver.Driver;
 const Action = holepunch.driver.Action;
 
 pub const Relay = struct {
-    mutex: Io.Mutex = .init,
+    pending_len: usize = 0,
+    mutex: Io.Mutex align(@alignOf(usize)) = .init,
     driver: Driver = .{},
     pending: [holepunch.driver.actions_max]Action = undefined,
-    pending_len: usize = 0,
 
     pub fn init(self: *Relay) void {
         self.mutex = .init;

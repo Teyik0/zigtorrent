@@ -12,13 +12,15 @@ pub const Reclaim = struct {
     run: *const fn (context: *anyopaque, io: Io, stash: ?*seed_handoff.Stash) void,
 };
 
+const head_alignment = 64;
+
 pub const Host = struct {
-    phase: enum(u8) { empty, adopted, serving } = .empty,
-    version: enum(u8) { v1, v2 } = .v1,
+    phase: enum(u8) { empty, adopted, serving } align(head_alignment) = .empty,
+    version: enum(u8) { v1, v2 } align(head_alignment) = .v1,
     v1: seed.Hosted = undefined,
     v2: v2_seed.Hosted = undefined,
-    completing: ?*progress_module.Progress = null,
-    reclaim: ?Reclaim = null,
+    completing: ?*progress_module.Progress align(head_alignment) = null,
+    reclaim: ?Reclaim align(head_alignment) = null,
 
     pub fn reset(self: *Host, reclaim: ?Reclaim) void {
         self.phase = .empty;

@@ -59,17 +59,20 @@ fn discard_around(bytes: []u8, kept: []const u8) void {
     lazy_memory.discard(bytes[kept_last - first ..]);
 }
 
+const entry_page_alignment = 16 * 1024;
+const entry_head_alignment = 64;
+
 pub fn Pool(comptime Work: type) type {
     return struct {
         const Self = @This();
 
         pub const Entry = struct {
-            work: Work,
+            work: Work align(entry_page_alignment),
             auto_seed: auto_seed.Workspace,
-            seed_arena: ?seed_peers.Arena,
-            download_arena: ?download_peers.Arena,
-            owner: u32,
-            idle_ticks: u8 = 0,
+            seed_arena: ?seed_peers.Arena align(entry_head_alignment),
+            download_arena: ?download_peers.Arena align(entry_head_alignment),
+            owner: u32 align(entry_head_alignment),
+            idle_ticks: u8 align(entry_head_alignment) = 0,
             host: seed_host.Host = .{},
 
             pub fn discard_download(self: *Entry, kept: *const Kept) void {

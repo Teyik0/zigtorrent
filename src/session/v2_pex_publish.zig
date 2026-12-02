@@ -46,8 +46,8 @@ const Peer = struct {
 };
 
 pub const Registry = struct {
-    mutex: Io.Mutex = .init,
     peers: [connections_max]?Peer = @splat(null),
+    mutex: Io.Mutex = .init,
     listener: ?Io.net.IpAddress = null,
 
     pub fn set_listener(self: *Registry, io: Io, address: Io.net.IpAddress) !void {
