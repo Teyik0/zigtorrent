@@ -1,0 +1,20 @@
+src/io/job_pool.zig
+  s_ecfa0ac8022887::t_52ac9eb0fa4bb3 76,84,86,94-99
+  s_ecfa0ac8022887::t_ceb182da35ca95 100-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "398a598d1c750dfe0e912ce824a71940d111c572",
+  "prompts": {},
+  "sessions": {
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
