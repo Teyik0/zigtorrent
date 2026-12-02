@@ -585,11 +585,11 @@ fn slot_peer_filter(slot: *const Slot) ?*ip_filter_module.Controller {
 }
 
 const cold_alignment = 64;
+const slot_page_alignment = 16 * 1024;
 
 const ColdSlot = struct {
     mirror_board: tracker_status.Board.Storage = .{},
     tracker_board: tracker_status.Board.Storage = .{},
-    seen_bits: alerts.SeenBits = undefined,
     obfuscated: [obfuscated_trackers.bytes_max]u8 = undefined,
     tracker_dns: dns_policy_module.Resolver = undefined,
     pex: @import("v2_pex_publish.zig").Registry = undefined,
@@ -597,7 +597,7 @@ const ColdSlot = struct {
 
 const Slot = struct {
     cold: ColdSlot align(cold_alignment) = .{},
-    webseeds: webseed_sources.Sources align(cold_alignment) = undefined,
+    webseeds: webseed_sources.Sources align(slot_page_alignment) = undefined,
     webseeds_ready: bool = false,
     mirror_board: tracker_status.Board = .{},
     tracker_board: tracker_status.Board = .{},
@@ -652,7 +652,8 @@ const Slot = struct {
     tls_roots: []const u8 = &.{},
     uri_length: usize = 0,
     path_length: usize = 0,
-    parameters: [magnet_module.parameters_max]magnet_module.Parameter = undefined,
+    parameters: [magnet_module.parameters_max]magnet_module.Parameter align(cold_alignment) =
+        undefined,
     select_only_v1_indices: ?bool = null,
     cached_magnet: ?magnet_module.Magnet = null,
     export_catalog: tracker_tiers.Catalog = .{},
@@ -717,8 +718,9 @@ const Slot = struct {
     route_listener: ?*incoming_listener.Listener = null,
     download_route: ?incoming_listener.Route = null,
     ssl_route: ?ssl_torrents.PeerRoute = null,
-    verified_bits: [stream_module.pieces_max / 8]u8 = undefined,
+    verified_bits: [stream_module.pieces_max / 8]u8 align(cold_alignment) = undefined,
     path: [path_bytes_max]u8 = undefined,
+    seen_bits: alerts.SeenBits = undefined,
     uri: [magnet_module.source_bytes_max]u8 = undefined,
     decoded: [magnet_module.source_bytes_max]u8 = undefined,
     tls_root: [tls_root_bytes_max]u8 = undefined,
@@ -741,7 +743,7 @@ const Slot = struct {
         try self.file_policy.attach_memory(memory.policy);
         self.mirror_board.attach(&self.cold.mirror_board);
         self.tracker_board.attach(&self.cold.tracker_board);
-        self.watch.seen_bits = &self.cold.seen_bits;
+        self.watch.seen_bits = &self.seen_bits;
         self.watch.seen_dirty = false;
         self.pex_dirty = false;
         self.obfuscated.bytes = &self.cold.obfuscated;
