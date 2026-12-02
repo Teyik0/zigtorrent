@@ -133,7 +133,8 @@ pub const Job = struct {
     listener: ?*listener_module.Listener = null,
     value: [value_bytes_max]u8 = undefined,
     salt: [salt_bytes_max]u8 = undefined,
-    workspace: Workspace = .{},
+    workspace_ready: bool = false,
+    workspace: Workspace = undefined,
 
     pub fn start(
         self: *Job,
@@ -152,6 +153,7 @@ pub const Job = struct {
         self.failure = null;
         self.outcome = null;
         self.done.store(false, .release);
+        self.prepare_workspace();
         if (owned.operation == .sample_infohashes and owned.operation.sample_infohashes.reset)
             self.workspace.crawl.forget();
         self.future = try io.concurrent(run, .{ self, io });
@@ -159,6 +161,12 @@ pub const Job = struct {
         self.active = true;
         self.reported = false;
         return self.generation;
+    }
+
+    fn prepare_workspace(self: *Job) void {
+        if (self.workspace_ready) return;
+        in_place.assign_defaults(Workspace, &self.workspace);
+        self.workspace_ready = true;
     }
 
     pub fn start_on_node(self: *Job, io: Io, node: *node_module.Node, request: Request) !u32 {
@@ -551,10 +559,12 @@ test "dht operations: put requests own value and salt bytes after start" {
     var listener: listener_module.Listener = undefined;
     in_place.assign_defaults(listener_module.Listener, &listener);
     var value: [5]u8 = "3:abc".*;
+    try std.testing.expect(!job.workspace_ready);
     const id = try job.start(io, &listener, .{
         .timing = .{ .timeout_ms = 1000, .bootstrap = .{ .ip4 = .loopback(9) } },
         .operation = .{ .put_item = .{ .value = &value } },
     });
+    try std.testing.expect(job.workspace_ready);
     @memset(&value, 0);
     const owned = job.request.?.operation.put_item.value;
     try std.testing.expectEqualStrings("3:abc", owned);
