@@ -124,7 +124,7 @@ pub const Searches = struct {
             .claim = options.claim,
             .deadline_ms = options.now_ms +| search_timeout_ms,
             .transaction_seed = options.transaction_seed,
-            .candidates = .{ .in_flight_max = self.branching },
+            .candidates = .{ .branching = self.branching },
         };
         for (options.seeds) |seed| {
             if ((seed.address == .ip6) != self.ipv6) continue;

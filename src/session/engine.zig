@@ -792,16 +792,16 @@ const Slot = struct {
 
     fn seed_arena(self: *const Slot) ?@import("seed_peers.zig").Arena {
         const entry = self.active orelse return null;
-        return entry.seed_arena;
+        return entry.head.seed_arena;
     }
 
     fn download_arena(self: *const Slot) ?download_peers.Arena {
         const entry = self.active orelse return null;
-        return entry.download_arena;
+        return entry.head.download_arena;
     }
 
     fn host(self: *Slot) *seed_host.Host {
-        return &self.active.?.host;
+        return &self.active.?.head.host;
     }
 
     fn reclaim_download(
@@ -7519,7 +7519,7 @@ pub const Engine = struct {
 
     fn ensure_active(self: *Engine, slot: *Slot) !void {
         if (slot.active) |entry| {
-            entry.idle_ticks = 0;
+            entry.head.idle_ticks = 0;
             return;
         }
         const owner = self.slot_owner(slot);
@@ -7539,12 +7539,12 @@ pub const Engine = struct {
                 slot.scratch_trimmed = false;
             const entry = slot.active orelse continue;
             if (!slot.active_releasable()) {
-                entry.idle_ticks = 0;
+                entry.head.idle_ticks = 0;
                 continue;
             }
-            if (entry.idle_ticks > idle_ticks_before_trim) continue;
-            entry.idle_ticks += 1;
-            if (entry.idle_ticks <= idle_ticks_before_trim) continue;
+            if (entry.head.idle_ticks > idle_ticks_before_trim) continue;
+            entry.head.idle_ticks += 1;
+            if (entry.head.idle_ticks <= idle_ticks_before_trim) continue;
             if (!storage_in_entry(slot)) {
                 self.release_active(slot);
                 continue;

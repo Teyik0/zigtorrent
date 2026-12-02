@@ -110,10 +110,10 @@ pub const Workspace = struct {
     available: [availability.bytes_max]u8,
     phase: enum { startup, peers } align(seed.hot_alignment),
     arena: ?seed_peers.Arena align(seed.hot_alignment),
-    lazy: @import("seed_mode.zig").Shared align(seed.hot_alignment),
+    lazy: @import("seed_mode.zig").Shared align(@alignOf(u64)),
     super_seed_start: @import("super_seed.zig").Start align(seed.hot_alignment),
-    choker: @import("choker.zig").Shared,
-    relay: seed_relay.Relay,
+    choker: @import("choker.zig").Shared align(seed.choker_alignment),
+    relay: seed_relay.Relay align(seed.relay_alignment),
     legacy: LegacyAnnounce,
 
     pub fn begin_startup(self: *Workspace) *StartupNodes {

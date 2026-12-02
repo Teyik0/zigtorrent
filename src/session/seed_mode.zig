@@ -12,38 +12,40 @@ pub const Outcome = enum { serve, drop };
 
 pub const Lazy = struct {
     piece_count: u32 = 0,
-    checked: [pieces_max / 8]u8 = @splat(0),
-    failed: [pieces_max / 8]u8 = @splat(0),
+    bitmaps: [pieces_max / 4]u8 = undefined,
     checked_count: u32 = 0,
     failed_count: u32 = 0,
 
     pub fn reset(self: *Lazy, piece_count: u32) Error!void {
         if (piece_count > pieces_max) return error.TooManyPieces;
         self.piece_count = piece_count;
-        @memset(&self.checked, 0);
-        @memset(&self.failed, 0);
+        @memset(self.bitmaps[0 .. 2 * self.failed_offset()], 0);
         self.checked_count = 0;
         self.failed_count = 0;
     }
 
+    fn failed_offset(self: *const Lazy) usize {
+        return (@as(usize, self.piece_count) + 7) / 8;
+    }
+
     pub fn needs_check(self: *const Lazy, index: u32) Error!bool {
         if (index >= self.piece_count) return error.InvalidPieceIndex;
-        return !has_bit(&self.checked, index);
+        return !has_bit(&self.bitmaps, 0, index);
     }
 
     pub fn servable(self: *const Lazy, index: u32) Error!bool {
         if (index >= self.piece_count) return error.InvalidPieceIndex;
-        return !has_bit(&self.failed, index);
+        return !has_bit(&self.bitmaps, self.failed_offset(), index);
     }
 
     pub fn record(self: *Lazy, index: u32, passed: bool) Error!Outcome {
         if (try self.needs_check(index)) {
-            set_bit(&self.checked, index);
+            set_bit(&self.bitmaps, 0, index);
             self.checked_count += 1;
         }
         if (!try self.servable(index)) return .drop;
         if (passed) return .serve;
-        set_bit(&self.failed, index);
+        set_bit(&self.bitmaps, self.failed_offset(), index);
         self.failed_count += 1;
         return .drop;
     }
@@ -60,10 +62,11 @@ pub const Lazy = struct {
 pub const Shared = struct {
     mutex: Io.Mutex = .init,
     lazy: Lazy = .{},
-    recheck: std.atomic.Value(bool) = .init(false),
+    recheck: std.atomic.Value(bool) align(@alignOf(u32)) = .init(false),
 
     pub fn reset(self: *Shared, piece_count: u32) Error!void {
         try self.lazy.reset(piece_count);
+        self.mutex = .init;
         self.recheck.store(false, .release);
     }
 
@@ -92,12 +95,12 @@ pub const Shared = struct {
     }
 };
 
-fn has_bit(bits: []const u8, index: u32) bool {
-    return bits[index / 8] & (@as(u8, 0x80) >> @intCast(index % 8)) != 0;
+fn has_bit(bits: []const u8, offset: usize, index: u32) bool {
+    return bits[offset + index / 8] & (@as(u8, 0x80) >> @intCast(index % 8)) != 0;
 }
 
-fn set_bit(bits: []u8, index: u32) void {
-    bits[index / 8] |= @as(u8, 0x80) >> @intCast(index % 8);
+fn set_bit(bits: []u8, offset: usize, index: u32) void {
+    bits[offset + index / 8] |= @as(u8, 0x80) >> @intCast(index % 8);
 }
 
 test "seed mode: pieces are checked once and a failure drops only that piece" {
@@ -132,4 +135,18 @@ test "seed mode: shared ledger drops a piece whose later read no longer verifies
     try std.testing.expect(!try shared.servable(io, 1));
     try std.testing.expect(try shared.servable(io, 0));
     try std.testing.expectEqual(@as(u32, 1), shared.lazy.failed_count);
+}
+
+test "seed mode: reset clears only the bitmap bytes its pieces use" {
+    var lazy: Lazy = .{};
+    @memset(&lazy.bitmaps, 0xff);
+    try lazy.reset(9);
+    try std.testing.expect(try lazy.needs_check(8));
+    try std.testing.expect(try lazy.servable(8));
+    try std.testing.expectEqual(@as(u8, 0), lazy.bitmaps[3]);
+    try std.testing.expectEqual(@as(u8, 0xff), lazy.bitmaps[4]);
+    try std.testing.expectEqual(Outcome.drop, try lazy.record(8, false));
+    try std.testing.expect(try lazy.needs_check(7));
+    try std.testing.expect(!try lazy.servable(8));
+    try std.testing.expect(try lazy.servable(7));
 }

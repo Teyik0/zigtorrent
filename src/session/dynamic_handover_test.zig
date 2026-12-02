@@ -213,7 +213,7 @@ fn expect_download_released(swarm: *Swarm) !void {
 }
 
 fn wait_peer_memory_discarded(swarm: *Swarm) !void {
-    const arena = ((try swarm.slot()).active orelse return error.TestUnexpectedResult).download_arena orelse
+    const arena = ((try swarm.slot()).active orelse return error.TestUnexpectedResult).head.download_arena orelse
         return error.TestUnexpectedResult;
     const page = std.heap.pageSize();
     for (0..poll_rounds_max) |_| {

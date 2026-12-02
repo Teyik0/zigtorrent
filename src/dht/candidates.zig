@@ -22,7 +22,7 @@ pub const Candidates = struct {
     peers_len: u8 = 0,
     active: u8 = 0,
     sequence: u32 = 0,
-    in_flight_max: u8 = queries_in_flight_max,
+    branching: u8 = 0,
 
     pub fn add(self: *Candidates, address: Io.net.IpAddress, id: ?[20]u8) !void {
         try message.validate_address(address);
@@ -85,8 +85,12 @@ pub const Candidates = struct {
         self.peers_len += 1;
     }
 
+    fn in_flight_max(self: *const Candidates) u8 {
+        return if (self.branching == 0) queries_in_flight_max else self.branching;
+    }
+
     pub fn take(self: *Candidates, target: [20]u8, timing: Timing) !?u8 {
-        if (self.active >= self.in_flight_max) return null;
+        if (self.active >= self.in_flight_max()) return null;
         var selected: ?u8 = null;
         for (self.records[0..self.len], 0..) |record, index| {
             if (record.status != .queued) continue;
@@ -286,4 +290,15 @@ test "DHT candidates: full admission evicts only farther unsent records and requ
     try std.testing.expectEqual(@as(u8, 0), candidates.active);
     try std.testing.expectEqual(.queued, candidates.records[sent].status);
     try std.testing.expectEqual(@as(u8, 1), candidates.records[sent].attempts);
+}
+
+test "DHT candidates: an explicit branching bounds queries and the zero default needs no write" {
+    var candidates: Candidates = .{ .branching = 1 };
+    try candidates.add(.{ .ip4 = .loopback(1000) }, @splat(1));
+    try candidates.add(.{ .ip4 = .loopback(1001) }, @splat(2));
+    const timing = Timing{ .now_ms = 0, .timeout_ms = 1000, .transaction_seed = 7 };
+    try std.testing.expect((try candidates.take(@splat(0), timing)) != null);
+    try std.testing.expect((try candidates.take(@splat(0), timing)) == null);
+    const defaults: Candidates = .{};
+    try std.testing.expectEqual(@as(u8, 0), defaults.branching);
 }

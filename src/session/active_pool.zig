@@ -60,30 +60,34 @@ fn discard_around(bytes: []u8, kept: []const u8) void {
 }
 
 const entry_page_alignment = 16 * 1024;
-const entry_head_alignment = 64;
+const entry_head_alignment = 128;
 
 pub fn Pool(comptime Work: type) type {
     return struct {
         const Self = @This();
 
-        pub const Entry = struct {
-            work: Work align(entry_page_alignment),
-            auto_seed: auto_seed.Workspace,
+        pub const Head = struct {
             seed_arena: ?seed_peers.Arena align(entry_head_alignment),
             download_arena: ?download_peers.Arena align(entry_head_alignment),
             idle_ticks: u8 align(entry_head_alignment) = 0,
             host: seed_host.Host = .{},
+        };
+
+        pub const Entry = struct {
+            head: Head align(entry_page_alignment),
+            work: Work align(entry_page_alignment),
+            auto_seed: auto_seed.Workspace,
 
             pub fn discard_download(self: *Entry, kept: *const Kept) void {
                 kept.discard_outside(std.mem.asBytes(&self.work));
-                if (self.download_arena) |arena| kept.discard_outside(arena.bytes);
+                if (self.head.download_arena) |arena| kept.discard_outside(arena.bytes);
             }
 
             pub fn discard_except(self: *Entry, kept: []const u8) void {
                 discard_around(std.mem.asBytes(&self.work), kept);
                 discard_around(std.mem.asBytes(&self.auto_seed), kept);
-                if (self.seed_arena) |arena| lazy_memory.discard(arena.bytes);
-                if (self.download_arena) |arena| lazy_memory.discard(arena.bytes);
+                if (self.head.seed_arena) |arena| lazy_memory.discard(arena.bytes);
+                if (self.head.download_arena) |arena| lazy_memory.discard(arena.bytes);
             }
         };
 
@@ -135,10 +139,10 @@ pub fn Pool(comptime Work: type) type {
             const lease = &self.leases[index];
             lease.owner = owner;
             const entry = &self.entries[index];
-            entry.seed_arena = lease.seed_arena;
-            entry.download_arena = lease.download_arena;
-            entry.idle_ticks = 0;
-            entry.host.reset(null);
+            entry.head.seed_arena = lease.seed_arena;
+            entry.head.download_arena = lease.download_arena;
+            entry.head.idle_ticks = 0;
+            entry.head.host.reset(null);
             self.used += 1;
             self.used_max = @max(self.used_max, self.used);
             return entry;
@@ -199,7 +203,7 @@ test "active pool: entries are lent once and returned without leaks" {
     const second = pool.acquire(2).?;
     try std.testing.expect(first != second);
     try std.testing.expect(pool.acquire(3) == null);
-    try std.testing.expectEqual(@as(u8, 8), first.seed_arena.?.peers_count);
+    try std.testing.expectEqual(@as(u8, 8), first.head.seed_arena.?.peers_count);
     try std.testing.expectEqual(@as(u32, 2), pool.entries_ready);
     pool.release(first);
     try std.testing.expectEqual(@as(u32, 1), pool.available());
@@ -221,7 +225,7 @@ test "active pool: discarding a download keeps only the ranges still in use" {
     });
     defer pool.deinit(allocator);
     const entry = pool.acquire(1).?;
-    const arena = entry.download_arena.?.bytes;
+    const arena = entry.head.download_arena.?.bytes;
     @memset(&entry.work.bytes, 7);
     @memset(arena, 7);
     var kept: Kept = .{};
@@ -250,12 +254,23 @@ test "active pool: every entry owns a download peer arena sized at startup" {
     defer pool.deinit(allocator);
     const first = pool.acquire(1).?;
     const second = pool.acquire(2).?;
-    try std.testing.expectEqual(@as(u8, 40), first.download_arena.?.peers_count);
-    try std.testing.expect(first.download_arena.?.bytes.ptr != second.download_arena.?.bytes.ptr);
+    try std.testing.expectEqual(@as(u8, 40), first.head.download_arena.?.peers_count);
+    const first_bytes = first.head.download_arena.?.bytes;
+    try std.testing.expect(first_bytes.ptr != second.head.download_arena.?.bytes.ptr);
     const required = Small.bytes_required(.{
         .count = 2,
         .seed_peers_max = 2,
         .download_peers_max = 40,
     });
     try std.testing.expect(required >= 2 * download_peers.Arena.bytes_required(40));
+}
+
+test "active pool: the entry head starts a page and keeps its small fields before the host" {
+    const Small = Pool(struct { value: u8 });
+    const Head = Small.Head;
+    try std.testing.expectEqual(@as(usize, 0), @offsetOf(Small.Entry, "head") % entry_page_alignment);
+    try std.testing.expect(@offsetOf(Head, "seed_arena") < @offsetOf(Head, "host"));
+    try std.testing.expect(@offsetOf(Head, "download_arena") < @offsetOf(Head, "host"));
+    try std.testing.expect(@offsetOf(Head, "idle_ticks") < @offsetOf(Head, "host"));
+    try std.testing.expect(@offsetOf(Head, "host") <= 4 * entry_head_alignment);
 }

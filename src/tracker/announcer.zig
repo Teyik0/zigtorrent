@@ -95,12 +95,14 @@ pub const Running = struct {
     }
 };
 
+const head_alignment = 16;
+
 pub const Workspace = struct {
     running: Running = undefined,
     root_cache: trust_bundle.Cache = .{},
     catalog: tiers.Catalog = .{},
     records: [tiers.trackers_max]Record = undefined,
-    records_used: u8 = 0,
+    records_used: u8 align(head_alignment) = 0,
     resolver: discovery.Workspace = undefined,
     scrape_stats: [1]udp.Scrape = undefined,
     scrape_files: [scrape_files_max]http_scrape.File = undefined,
@@ -1395,4 +1397,8 @@ test "tracker announcer: IP filtered seed tracker is skipped until the filter al
     defer _ = future.cancel(io) catch {};
     try std.testing.expectEqual(@as(?u32, 60), try task.round(&resolver));
     try std.testing.expectEqual(@as(usize, 1), remote.served);
+}
+
+test "tracker announcer: the record count sits at the head of the workspace" {
+    try std.testing.expectEqual(@as(usize, 0), @offsetOf(Workspace, "records_used"));
 }

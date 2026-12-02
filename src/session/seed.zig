@@ -83,7 +83,10 @@ const PeerWorkspaces = struct {
 const scratch_bytes_max = @max(@sizeOf(StartupNodes), @sizeOf(PeerWorkspaces));
 const scratch_alignment = @max(@alignOf(StartupNodes), @alignOf(PeerWorkspaces));
 
-pub const hot_alignment = 64;
+pub const choker_alignment = 2048;
+pub const hot_alignment = 1024;
+pub const relay_alignment = 512;
+const lazy_alignment = @alignOf(u64);
 
 pub const Workspace = struct {
     super_seed: super_seed.Controller,
@@ -94,10 +97,10 @@ pub const Workspace = struct {
     available: [8192]u8,
     phase: enum { startup, peers } align(hot_alignment),
     arena: ?seed_peers.Arena align(hot_alignment),
-    lazy: seed_mode.Shared align(hot_alignment),
+    lazy: seed_mode.Shared align(lazy_alignment),
     super_seed_start: super_seed.Start align(hot_alignment),
-    choker: choker_module.Shared,
-    relay: seed_relay.Relay,
+    choker: choker_module.Shared align(choker_alignment),
+    relay: seed_relay.Relay align(relay_alignment),
     registry: pex_publish.Registry,
 
     pub fn begin_startup(self: *Workspace) *StartupNodes {
@@ -546,8 +549,7 @@ pub fn prepare_upload_policy(
     piece_count: u32,
     workspace: anytype,
 ) !void {
-    workspace.lazy = .{};
-    try workspace.lazy.reset(piece_count);
+    if (options.seed_mode) try workspace.lazy.reset(piece_count);
     var seed_bytes: [8]u8 = undefined;
     io.random(&seed_bytes);
     try workspace.choker.reset(
@@ -4235,4 +4237,17 @@ test "seed SSL admission: only TLS relayed peers of the same torrent reach an SS
     accepted.remote_override = .{ .address = null, .transport = .utp };
     try std.testing.expect(!incoming_admitted(options, .{ .routed_tcp = accepted }));
     try std.testing.expect(incoming_admitted(options, .{ .outgoing = .{ .ip4 = .loopback(1) } }));
+}
+
+test "seed workspace: startup fields share the first page and the registry abuts availability" {
+    const page_bytes = 16 * 1024;
+    const choker_end = @offsetOf(Workspace, "choker") + @sizeOf(choker_module.Shared);
+    const start_end = @offsetOf(Workspace, "super_seed_start") + @sizeOf(super_seed.Start);
+    const registry_end = @offsetOf(Workspace, "registry") + @sizeOf(pex_publish.Registry);
+    try std.testing.expect(choker_end <= page_bytes);
+    try std.testing.expect(@offsetOf(Workspace, "phase") < page_bytes);
+    try std.testing.expect(@offsetOf(Workspace, "arena") < page_bytes);
+    try std.testing.expect(start_end <= page_bytes);
+    try std.testing.expect(@offsetOf(Workspace, "relay") + 64 <= page_bytes);
+    try std.testing.expectEqual(@offsetOf(Workspace, "available"), registry_end);
 }
