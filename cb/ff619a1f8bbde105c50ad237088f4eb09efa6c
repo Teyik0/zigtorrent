@@ -1,0 +1,21 @@
+src/session/dht_operations.zig
+  s_ecfa0ac8022887::t_ed804e0d356f03 136-137,156,166-169
+  s_ecfa0ac8022887::t_e584bbb3885d64 562,567
+  s_ecfa0ac8022887::t_c27cd14f1b0b83 170-171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cbff619a1f8bbde105c50ad237088f4eb09efa6c",
+  "prompts": {},
+  "sessions": {
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
