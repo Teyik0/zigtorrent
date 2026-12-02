@@ -316,7 +316,7 @@ pub const Options = struct {
 
 pub const Dialing = struct {
     control: *dial_control.Control,
-    peer_list: ?*candidates.Pool = null,
+    peer_list: ?candidates.Retained = null,
     connect_boost: u32 = 0,
 };
 
@@ -638,7 +638,8 @@ const Shared = struct {
 
     fn load_candidates(self: *Shared) !void {
         const pool = &self.workspace.candidates;
-        const kept = if (self.options.dialing) |dialing| dialing.peer_list else null;
+        const retained = if (self.options.dialing) |dialing| dialing.peer_list else null;
+        const kept = if (retained) |list| list.load() else null;
         if (kept) |list| {
             pool.* = list.*;
             try pool.refill(self.options.peers, self.options.start_index);
@@ -659,7 +660,7 @@ const Shared = struct {
         retained.reset_epoch();
         retained.bans = null;
         retained.priority_local = null;
-        list.* = retained;
+        list.store(&retained);
     }
 
     fn admit_pex(self: *Shared, worker: u8, message: pex.Message) !void {

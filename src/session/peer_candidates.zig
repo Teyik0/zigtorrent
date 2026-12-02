@@ -35,6 +35,21 @@ const AnyAddress = struct {
     }
 };
 
+pub const Retained = struct {
+    ready: *bool,
+    pool: *Pool,
+
+    pub fn load(self: Retained) ?*const Pool {
+        if (!self.ready.*) return null;
+        return self.pool;
+    }
+
+    pub fn store(self: Retained, pool: *const Pool) void {
+        self.pool.* = pool.*;
+        self.ready.* = true;
+    }
+};
+
 pub const Pool = struct {
     records: [peers_max]Record = undefined,
     len: u8 = 0,
@@ -502,6 +517,18 @@ fn test_message(added: []const u8, dropped: []const u8) pex.Message {
         .added = .{ .{ .bytes = added }, .{ .ipv6 = true } },
         .dropped = .{ .{ .bytes = dropped }, .{ .ipv6 = true } },
     };
+}
+
+test "retained candidates: an unset list loads nothing until a pool is stored" {
+    var ready = false;
+    var storage: Pool = undefined;
+    const retained: Retained = .{ .ready = &ready, .pool = &storage };
+    try std.testing.expect(retained.load() == null);
+    const pool = try Pool.init(&.{.{ .ip4 = .loopback(5000) }}, 0);
+    retained.store(&pool);
+    const loaded = retained.load() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u8, 1), loaded.len);
+    try std.testing.expect(ready);
 }
 
 test "incoming candidates: accepted endpoints are active, never redialed and refused when banned" {

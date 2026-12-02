@@ -603,6 +603,7 @@ const ColdSlot = struct {
     file_paths: file_paths.Mapping = undefined,
     parameters: [magnet_module.parameters_max]magnet_module.Parameter = undefined,
     verified_bits: [stream_module.pieces_max / 8]u8 = undefined,
+    peer_list: peer_candidates.Pool = undefined,
 };
 
 test "engine slot: cold bodies fill whole pages ahead of the hot fields" {
@@ -717,7 +718,7 @@ const Slot = struct {
     resume_after_relisten: bool = false,
     magnet_peers_due_ms: i64 = 0,
     manual_peers: manual_peers.Book = .{},
-    peer_list: peer_candidates.Pool = .{},
+    peer_list_ready: bool = false,
     announces: torrent_queue.Announces = .{},
     tracker_admitted: std.atomic.Value(bool) = .init(true),
     finished_seen: bool = false,
@@ -764,6 +765,11 @@ const Slot = struct {
         self.peers.bind(&self.cold.peer_table);
         self.peers.attach(memory.peer_entries);
         self.resume_controls.bans.bind(&self.cold.bans);
+    }
+
+    fn forget_peer_list(self: *Slot) void {
+        if (self.peer_list_ready) lazy_memory.discard(std.mem.asBytes(&self.cold.peer_list));
+        self.peer_list_ready = false;
     }
 
     fn close_webseeds(self: *Slot) void {
@@ -4944,7 +4950,7 @@ pub const Engine = struct {
         self.apply_tracker_settings(slot);
         slot.options.swarm_tuning.dialing = .{
             .control = &self.dial_control,
-            .peer_list = &slot.peer_list,
+            .peer_list = .{ .ready = &slot.peer_list_ready, .pool = &slot.cold.peer_list },
             .connect_boost = settings.dialing.torrent_connect_boost,
         };
         const utp_listener = slot.shared_incoming != null and self.listener_utp_only;
@@ -5684,7 +5690,7 @@ pub const Engine = struct {
         slot.observed_uploaded_bytes = 0;
         slot.observed_received_bytes = 0;
         slot.manual_peers.clear();
-        in_place.assign_defaults(peer_candidates.Pool, &slot.peer_list);
+        slot.forget_peer_list();
         slot.announces = .{};
         slot.tracker_admitted.store(true, .release);
         slot.finished_seen = false;
@@ -5798,7 +5804,8 @@ pub const Engine = struct {
         retain_seed_port(slot);
         const was_running = slot.state == .running;
         if (was_running) slot.cancel(self.runtime.io());
-        slot.peer_list.trim(self.network.dialing.max_paused_peerlist_size);
+        const paused_peers_max = self.network.dialing.max_paused_peerlist_size;
+        if (slot.peer_list_ready) slot.cold.peer_list.trim(paused_peers_max);
         slot.waiting_active = false;
         self.park_incoming(slot);
         self.release_active(slot);
