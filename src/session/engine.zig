@@ -128,6 +128,7 @@ pub const tick_interval_ms_default = 1000;
 pub const tick_interval_ms_max = 60_000;
 const tick_retry_ms = 5;
 const tick_parked_interval_ms = tick_interval_ms_max;
+const pool_trim_interval_ticks = 60;
 const idle_ticks_before_trim = 2;
 const magnet_peers_grace_ms = 5000;
 const rtc_listener_polls_max = 40;
@@ -2080,6 +2081,7 @@ pub const Engine = struct {
     ticks: std.atomic.Value(u64) = .init(0),
     tick_signal: std.atomic.Value(u32) = .init(0),
     ticker_parked: std.atomic.Value(bool) = .init(false),
+    pool_trim_ticks: u8 = 0,
     queue_dirty: bool = false,
     queue_next_ms: i64 = 0,
     queue_signature: u64 = 0,
@@ -2309,8 +2311,17 @@ pub const Engine = struct {
         defer self.call_mutex.unlock(io);
         self.tick();
         const parked = self.tick_idle();
+        self.trim_runtime_pool(parked);
         self.ticker_parked.store(parked, .release);
         return .{ .signal = self.tick_signal.load(.acquire), .parked = parked };
+    }
+
+    fn trim_runtime_pool(self: *Engine, parked: bool) void {
+        const parking = parked and !self.ticker_parked.load(.acquire);
+        self.pool_trim_ticks +|= 1;
+        if (!parking and self.pool_trim_ticks < pool_trim_interval_ticks) return;
+        self.pool_trim_ticks = 0;
+        self.runtime.pool.trim();
     }
 
     pub fn tick(self: *Engine) void {

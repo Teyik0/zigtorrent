@@ -61,6 +61,8 @@ pub const Pool = struct {
     denied: std.atomic.Value(usize) = .init(0),
     used_max: std.atomic.Value(u32) = .init(0),
     requested_bytes_max: std.atomic.Value(usize) = .init(0),
+    touched_len: std.atomic.Value(u32) = .init(0),
+    released_since_trim: std.atomic.Value(bool) = .init(false),
 
     pub fn attach(self: *Pool, storage: Storage) void {
         std.debug.assert(self.used.load(.acquire) == 0);
@@ -107,7 +109,10 @@ pub const Pool = struct {
                 if (self.claim(word)) |bit| {
                     const used = self.used.fetchAdd(1, .acq_rel) + 1;
                     _ = self.used_max.fetchMax(used, .monotonic);
-                    return &self.blocks()[word_index * word_bits + bit];
+                    const index: u32 = @intCast(word_index * word_bits + bit);
+                    if (index >= self.touched_len.load(.monotonic))
+                        _ = self.touched_len.fetchMax(index + 1, .monotonic);
+                    return &self.blocks()[index];
                 }
             }
         }
@@ -142,8 +147,73 @@ pub const Pool = struct {
         std.debug.assert(previous & mask != 0);
         _ = self.used.fetchSub(1, .acq_rel);
         _ = self.releases.fetchAdd(1, .monotonic);
+        if (!self.released_since_trim.load(.monotonic))
+            self.released_since_trim.store(true, .release);
+    }
+
+    pub fn trim(self: *Pool) void {
+        if (!self.released_since_trim.swap(false, .acq_rel)) return;
+        const group_len = trim_group_len();
+        const touched_len = self.touched_len.load(.acquire);
+        const words_touched = (touched_len + word_bits - 1) / word_bits;
+        for (self.occupied()[0..words_touched], 0..) |*word, word_index| {
+            var bit: usize = 0;
+            while (bit < word_bits) : (bit += group_len) {
+                if (word_index * word_bits + bit >= touched_len) return;
+                self.trim_group(word, word_index * word_bits + bit, group_len);
+            }
+        }
+    }
+
+    fn trim_group(self: *Pool, word: *std.atomic.Value(u64), first: usize, group_len: usize) void {
+        const shift: u6 = @intCast(first % word_bits);
+        const mask = std.math.shl(u64, low_bits(group_len), shift);
+        const taken = word.load(.acquire);
+        if (taken & mask != 0) return;
+        if (word.cmpxchgStrong(taken, taken | mask, .acq_rel, .acquire) != null) return;
+        lazy_memory.discard(std.mem.sliceAsBytes(self.blocks()[first..][0..group_len]));
+        _ = word.fetchAnd(~mask, .acq_rel);
     }
 };
+
+fn trim_group_len() usize {
+    return std.math.clamp(std.heap.pageSize() / slot_bytes, 1, word_bits);
+}
+
+fn low_bits(count: usize) u64 {
+    std.debug.assert(count >= 1 and count <= word_bits);
+    if (count == word_bits) return std.math.maxInt(u64);
+    return (@as(u64, 1) << @as(u6, @intCast(count))) - 1;
+}
+
+test "I/O pool: trim zeroes free blocks and keeps blocks in use" {
+    const storage = try Storage.init(std.heap.page_allocator, 256);
+    var owned = storage;
+    defer owned.deinit(std.heap.page_allocator);
+    const pool = try std.testing.allocator.create(Pool);
+    defer std.testing.allocator.destroy(pool);
+    in_place.assign_defaults(Pool, pool);
+    pool.attach(storage);
+    const allocator = pool.allocator();
+    var blocks: [24][]align(alignment_bytes) u8 = undefined;
+    for (&blocks) |*block| {
+        block.* = try allocator.alignedAlloc(u8, .@"64", slot_bytes);
+        @memset(block.*, 7);
+    }
+    try std.testing.expectEqual(@as(u32, 24), pool.touched_len.load(.acquire));
+    pool.trim();
+    for (blocks) |block| try std.testing.expectEqual(@as(u8, 7), block[slot_bytes - 1]);
+    for (blocks[0..20]) |block| allocator.free(block);
+    pool.trim();
+    for (storage.blocks[0..20]) |*block| try std.testing.expectEqual(@as(u8, 0), block[0]);
+    for (blocks[20..]) |block| try std.testing.expectEqual(@as(u8, 7), block[0]);
+    try std.testing.expect(!pool.released_since_trim.load(.acquire));
+    const again = try allocator.alignedAlloc(u8, .@"64", slot_bytes);
+    try std.testing.expectEqual(@intFromPtr(storage.blocks[0][0..].ptr), @intFromPtr(again.ptr));
+    allocator.free(again);
+    for (blocks[20..]) |block| allocator.free(block);
+    try std.testing.expectEqual(@as(u32, 0), pool.snapshot().used);
+}
 
 test "I/O pool: capacity, alignment, reuse and rejected growth" {
     const pool = try std.testing.allocator.create(Pool);
