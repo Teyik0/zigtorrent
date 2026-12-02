@@ -130,18 +130,20 @@ pub const Relay = struct {
     connection: Connection = .rtc,
 };
 
+const head_alignment = @alignOf(u64);
+
 pub const Table = struct {
-    mutex: Io.Mutex = .init,
-    inline_entries: [peers_max]Entry = undefined,
     external: []Entry = &.{},
-    entries_used_max: u16 = 0,
     sink: alerts.Sink = .{},
-    swarm: Swarm = .{},
-    generation: u32 = 0,
+    swarm: Swarm align(head_alignment) = .{},
+    mutex: Io.Mutex align(head_alignment) = .init,
+    generation: u32 align(head_alignment) = 0,
+    inline_entries: [peers_max]Entry = undefined,
     known: [known_max]Io.net.IpAddress = undefined,
+    relays: [relays_max]?Relay = @splat(null),
+    entries_used_max: u16 = 0,
     known_len: u16 = 0,
     known_next: u16 = 0,
-    relays: [relays_max]?Relay = @splat(null),
     relays_next: u8 = 0,
 
     pub fn reset(self: *Table, sink: alerts.Sink) void {
