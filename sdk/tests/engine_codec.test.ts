@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { create_engine_with, wrap_engine } from "../src/engine.ts";
 import { decode_snapshot, encode_command, encode_engine_open } from "../src/engine_codec.ts";
-import { error_codes } from "../src/error_codes.ts";
+import { error_code_names } from "../src/error_codes.ts";
 import { torrent_update_poll_interval_ms } from "../src/feeds.ts";
 import {
     decode_feed_subscription,
@@ -294,7 +294,7 @@ test("numeric ABI errors preserve storage failures without parsing their message
     const view = new DataView(bytes.buffer);
     view.setUint32(12, 4, true);
     view.setUint32(48, message.length, true);
-    view.setUint32(52, error_codes.indexOf("FileLengthMismatch") + 1, true);
+    view.setUint32(52, error_code_names().indexOf("FileLengthMismatch") + 1, true);
     const { snapshot } = decode_snapshot(bytes);
     expect(snapshot.state).toBe("failed");
     expect(snapshot.error).toMatchObject({

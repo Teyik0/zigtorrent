@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { create_engine_with, wrap_engine } from "../src/engine.ts";
-import { error_codes } from "../src/error_codes.ts";
+import { error_code_names } from "../src/error_codes.ts";
 import {
     decode_tcp_listener_snapshot,
     encode_tcp_listener_command,
@@ -23,7 +23,7 @@ function packet(present = true, failure?: "NetworkDown"): Uint8Array {
     view.setBigUint64(48, 0xff_ff_ff_ff_ff_ff_ff_fen, true);
     view.setBigUint64(56, 1n, true);
     if (failure !== undefined) {
-        view.setUint32(12, error_codes.indexOf(failure) + 1, true);
+        view.setUint32(12, error_code_names().indexOf(failure) + 1, true);
         view.setUint32(64, text.length, true);
         bytes.set(text, 80);
     }

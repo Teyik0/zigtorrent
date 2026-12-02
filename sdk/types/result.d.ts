@@ -1,10 +1,10 @@
-import type { error_codes } from "./error_codes.d.ts";
+import type { ErrorCode } from "./error_codes.d.ts";
 
 export type Result<T, E = SdkError> =
     | Readonly<{ data: T; error: null }>
     | Readonly<{ data: null; error: E }>;
 
-export type ErrorCode = (typeof error_codes)[number];
+export type { ErrorCode };
 export type SdkError<Code extends ErrorCode = ErrorCode> = Readonly<{
     code: Code;
     message: string;

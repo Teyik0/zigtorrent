@@ -8,7 +8,7 @@ import { Worker } from "node:worker_threads";
 import { create_engine, create_inspector } from "@zigtorrent/sdk";
 import { create_native_engine, create_native_inspector } from "@zigtorrent/sdk/node";
 import { create_wasm_inspector } from "@zigtorrent/sdk/wasm";
-import { error_codes } from "../src/error_codes.ts";
+import { error_code_names } from "../src/error_codes.ts";
 import { assert_inspector } from "./inspector_fixture.ts";
 import { unwrap } from "./unwrap.ts";
 
@@ -201,7 +201,7 @@ test("native queue owns submitted buffers and rejects requests beyond its capaci
         });
         const results = await Promise.all(replies);
         for (const result of results) {
-            assert.equal(result.status, error_codes.indexOf("InvalidTransferHandle") + 1);
+            assert.equal(result.status, error_code_names().indexOf("InvalidTransferHandle") + 1);
         }
     } finally {
         await Promise.allSettled(replies);

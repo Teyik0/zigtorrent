@@ -1,5 +1,5 @@
 import { ipv6_text_at, validate_bytes } from "./codec";
-import { error_codes } from "./error_codes";
+import { error_code_at } from "./error_codes";
 import type { ErrorCode } from "./result";
 import type {
     AnnounceEntry,
@@ -157,7 +157,7 @@ function error_of(code: number): ErrorCode | null {
     if (code === 0) {
         return null;
     }
-    const name = error_codes[code - 1];
+    const name = error_code_at(code);
     if (name === undefined) {
         throw new Error("InvalidTrackerListing");
     }

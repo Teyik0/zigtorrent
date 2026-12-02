@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { create_engine_with, wrap_engine } from "../src/engine";
-import { error_codes } from "../src/error_codes";
+import { error_code_names } from "../src/error_codes";
 import {
     decode_read_fence,
     decode_release,
@@ -300,7 +300,7 @@ test("reservation facade rejects stale session handle owner and read response co
 test("reservation terminal diagnostics survive release while fence sync errors stay explicit", () => {
     const bytes = reservation_reply();
     const view = new DataView(bytes.buffer);
-    view.setUint32(84, error_codes.indexOf("NoSpaceLeft") + 1, true);
+    view.setUint32(84, error_code_names().indexOf("NoSpaceLeft") + 1, true);
     view.setBigUint64(32, 0n, true);
     for (const status of [4, 2, 3]) {
         view.setUint32(80, status, true);
@@ -309,6 +309,6 @@ test("reservation terminal diagnostics survive release while fence sync errors s
     const fence = fence_reply();
     const fields = new DataView(fence.buffer);
     fields.setUint32(12, 3, true);
-    fields.setUint32(40, error_codes.indexOf("StorageFlushFailed") + 1, true);
+    fields.setUint32(40, error_code_names().indexOf("StorageFlushFailed") + 1, true);
     expect(decode_read_fence(fence).fence.error?.code).toBe("StorageFlushFailed");
 });

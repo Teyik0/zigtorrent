@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import assert from "node:assert/strict";
 import { create_engine_with } from "../src/engine.ts";
 import { encode_command } from "../src/engine_codec.ts";
-import { error_codes } from "../src/error_codes.ts";
+import { error_code_names } from "../src/error_codes.ts";
 import { encode_seed_command } from "../src/seed_codec.ts";
 import {
     decode_bundled_trust,
@@ -24,7 +24,7 @@ function admission(): Uint8Array {
         view.setUint32(20 + 16 * index, 1, true);
     }
     view.setUint32(40, 1, true);
-    view.setUint32(56, error_codes.indexOf("UnsupportedCertificateAlgorithm") + 1, true);
+    view.setUint32(56, error_code_names().indexOf("UnsupportedCertificateAlgorithm") + 1, true);
     return bytes;
 }
 

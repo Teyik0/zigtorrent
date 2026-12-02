@@ -16,7 +16,7 @@ import {
     peers_max,
     session_counters,
 } from "../src/alerts_codec.ts";
-import { error_codes } from "../src/error_codes.ts";
+import { error_code_names } from "../src/error_codes.ts";
 import type { Result } from "../src/result.ts";
 
 const encoder = new TextEncoder();
@@ -46,7 +46,7 @@ function record(kind: number, handle: number, fill: (view: DataView, bytes: Uint
 }
 
 test("alert codec decodes typed payloads endpoints errors and dropped types", () => {
-    const refused = error_codes.indexOf("ConnectionRefused") + 1;
+    const refused = error_code_names().indexOf("ConnectionRefused") + 1;
     const decoded = decode_alerts(
         alert_batch(
             [
@@ -521,7 +521,7 @@ test("alert codec decodes block, DHT item, connection and service alerts", () =>
 
 test("alert codec decodes proxy association sources for socks5 and udp_error alerts", () => {
     const kind = (type: string) => alert_types.indexOf(type as Alert["type"]) + 1;
-    const failed = error_codes.indexOf("ProxyUdpAssociateFailed") + 1;
+    const failed = error_code_names().indexOf("ProxyUdpAssociateFailed") + 1;
     const decoded = decode_alerts(
         alert_batch([
             record(kind("socks5"), 0, (view) => {

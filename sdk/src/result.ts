@@ -1,10 +1,10 @@
-import { error_codes } from "./error_codes";
+import { type ErrorCode, error_code_at, error_code_named } from "./error_codes";
 
 export type Result<T, E = SdkError> =
     | Readonly<{ data: T; error: null }>
     | Readonly<{ data: null; error: E }>;
 
-export type ErrorCode = (typeof error_codes)[number];
+export type { ErrorCode } from "./error_codes";
 export type SdkError<Code extends ErrorCode = ErrorCode> = Readonly<{
     code: Code;
     message: string;
@@ -20,10 +20,10 @@ export type ResumeError = SdkError;
 export type SeedError = SdkError;
 
 export function native_error(status: number, message: string): SdkError {
-    if (!Number.isInteger(status) || status < 1 || status > error_codes.length) {
+    if (!Number.isInteger(status) || status < 1) {
         throw new Error("InvalidNativeResult");
     }
-    const code = error_codes[status - 1];
+    const code = error_code_at(status);
     if (!code) {
         throw new Error("InvalidNativeResult");
     }
@@ -41,7 +41,7 @@ function read_error(cause: unknown): SdkError {
         const candidate: unknown = cause.code;
         const message: unknown = cause.message;
         const nested: unknown = cause.cause;
-        const code = error_codes.find((value) => value === candidate);
+        const code = error_code_named(candidate);
         if (code && typeof message === "string") {
             return { cause: nested, code, message };
         }
@@ -55,7 +55,7 @@ function read_error(cause: unknown): SdkError {
     } else if (typeof cause === "string") {
         message = cause;
     }
-    const code = error_codes.find((value) => value === message) ?? "NativeFailure";
+    const code = error_code_named(message) ?? "NativeFailure";
     return { cause, code, message };
 }
 

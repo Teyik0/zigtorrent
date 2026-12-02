@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { error_codes } from "../src/error_codes.ts";
+import { error_code_names } from "../src/error_codes.ts";
 import { decode_lsd_snapshot, encode_lsd_command } from "../src/lsd_codec.ts";
 import type { LsdOptions } from "../src/types.ts";
 
@@ -115,7 +115,7 @@ test("LSD snapshots retain three distinct typed errors and exact UTF8 boundaries
         if (name === undefined) {
             throw new Error("MissingErrorFixture");
         }
-        view.setUint32(16 + index * 4, error_codes.indexOf(name) + 1, true);
+        view.setUint32(16 + index * 4, error_code_names().indexOf(name) + 1, true);
         view.setUint32(88 + index * 4, text.length, true);
         bytes.set(text, cursor);
         cursor += text.length;

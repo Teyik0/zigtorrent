@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { create_engine_with, wrap_engine } from "../src/engine.ts";
-import { error_codes } from "../src/error_codes.ts";
+import { error_code_names } from "../src/error_codes.ts";
 import { decode_natpmp_snapshot, encode_natpmp_command } from "../src/natpmp_codec.ts";
 import type { NatPmpOptions, NatPmpSnapshot } from "../src/types.ts";
 
@@ -36,7 +36,7 @@ function packet(
     for (const [index, name] of failures.entries()) {
         const text = texts[index];
         if (name !== undefined && text !== undefined) {
-            view.setUint32(64 + index * 8, error_codes.indexOf(name) + 1, true);
+            view.setUint32(64 + index * 8, error_code_names().indexOf(name) + 1, true);
             view.setUint32(68 + index * 8, text.length, true);
             bytes.set(text, cursor);
             cursor += text.length;

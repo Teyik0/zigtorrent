@@ -274,7 +274,7 @@ test("seed facade captures admission errors and validates the returned transfer 
 });
 
 test("tracker snapshots preserve diagnostic errors and reject hostile ZTS4 records", async () => {
-    const { error_codes } = await import("../src/error_codes.ts");
+    const { error_code_names } = await import("../src/error_codes.ts");
     const message = encoder.encode("UnsupportedTrackerScheme");
     const bytes = new Uint8Array(136 + message.length);
     bytes.set(snapshot_packet());
@@ -284,7 +284,7 @@ test("tracker snapshots preserve diagnostic errors and reject hostile ZTS4 recor
     view.setUint32(112, 1, true);
     view.setUint32(116, 2, true);
     view.setUint32(120, 1, true);
-    view.setUint32(124, error_codes.indexOf("UnsupportedTrackerScheme") + 1, true);
+    view.setUint32(124, error_code_names().indexOf("UnsupportedTrackerScheme") + 1, true);
     view.setUint32(128, 2, true);
     view.setUint32(132, message.length, true);
     const { tracker } = decode_snapshot(bytes).snapshot;

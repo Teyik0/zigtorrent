@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { error_codes } from "../src/error_codes.ts";
+import { error_code_names } from "../src/error_codes.ts";
 import {
     decode_port_mapping_snapshot,
     encode_port_mapping_command,
@@ -59,7 +59,7 @@ function packet(options: { vote_error?: string; provider_error?: string } = {}):
     bytes[endpoints_offset + 48 + 23] = 1;
     let cursor = header_bytes;
     if (options.vote_error !== undefined) {
-        view.setUint32(48, error_codes.indexOf(options.vote_error as never) + 1, true);
+        view.setUint32(48, error_code_names().indexOf(options.vote_error as never) + 1, true);
         view.setUint32(52, options.vote_error.length, true);
         bytes.set(new TextEncoder().encode(options.vote_error), cursor);
         cursor += options.vote_error.length;
@@ -69,7 +69,7 @@ function packet(options: { vote_error?: string; provider_error?: string } = {}):
         view.setUint32(base, 1, true);
         view.setUint32(base + 4, 3, true);
         view.setUint32(base + 16, 718, true);
-        view.setUint32(base + 20, error_codes.indexOf(options.provider_error as never) + 1, true);
+        view.setUint32(base + 20, error_code_names().indexOf(options.provider_error as never) + 1, true);
         view.setUint32(base + 24, options.provider_error.length, true);
         bytes.set(new TextEncoder().encode(options.provider_error), cursor);
     }

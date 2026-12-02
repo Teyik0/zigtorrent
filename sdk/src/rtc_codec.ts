@@ -1,5 +1,5 @@
 import { validate_bytes } from "./codec";
-import { error_codes } from "./error_codes";
+import { error_code_at } from "./error_codes";
 import type { RtcOptions, RtcSnapshot, RtcTurnServer } from "./types";
 
 const header_bytes = 40;
@@ -162,7 +162,7 @@ export function decode_rtc_snapshot(bytes: Uint8Array): Readonly<{
     }
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const status = view.getUint32(16, true);
-    const failure = status === 0 ? null : error_codes[status - 1];
+    const failure = status === 0 ? null : error_code_at(status);
     if (failure === undefined || view.getUint32(20, true) !== 0) {
         throw new Error("InvalidRtcSnapshot");
     }

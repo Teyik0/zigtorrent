@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { error_codes } from "../src/error_codes.ts";
+import { error_code_names } from "../src/error_codes.ts";
 import type { Engine } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
 
@@ -108,8 +108,8 @@ async function lsd_and_errors(engine: Engine): Promise<void> {
     unwrap(await engine.apply_settings({ enable_lsd: true }));
     const lsd = unwrap(await engine.lsd_snapshot());
     assert.notEqual(lsd.phase, "stopped");
-    assert(error_codes.includes("TrackerBlocked"));
-    assert(error_codes.includes("SharedSocketUnavailable"));
+    assert(error_code_names().includes("TrackerBlocked"));
+    assert(error_code_names().includes("SharedSocketUnavailable"));
 }
 
 async function run(): Promise<void> {

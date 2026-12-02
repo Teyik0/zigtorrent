@@ -110,16 +110,37 @@ if (missing.length > 0) {
     await Bun.write(errors_url, append_codes(errors_source, existing, missing));
 }
 const codes = [...existing, ...missing];
-const entries = codes.map((code) => `    "${code}",`).join("\n");
+const union = codes.map((code) => `    | "${code}"`).join("\n");
+const lines = codes.join("\n");
+const runtime = `export type ErrorCode =
+${union};
+
+const names_text = \`${lines}\`;
+let names: readonly ErrorCode[] | null = null;
+
+export function error_code_names(): readonly ErrorCode[] {
+    names ??= Object.freeze(names_text.split("\\n") as ErrorCode[]);
+    return names;
+}
+
+export function error_code_at(status: number): ErrorCode | undefined {
+    return error_code_names()[status - 1];
+}
+
+export function error_code_named(value: unknown): ErrorCode | undefined {
+    return error_code_names().find((name) => name === value);
+}
+`;
+const declarations = `export type ErrorCode =
+${union};
+
+export declare function error_code_names(): readonly ErrorCode[];
+export declare function error_code_at(status: number): ErrorCode | undefined;
+export declare function error_code_named(value: unknown): ErrorCode | undefined;
+`;
 const outputs = [
-    {
-        path: new URL("../src/error_codes.ts", import.meta.url),
-        text: `export const error_codes = [\n${entries}\n] as const;\n`,
-    },
-    {
-        path: new URL("../types/error_codes.d.ts", import.meta.url),
-        text: `export declare const error_codes: readonly [\n${entries}\n];\n`,
-    },
+    { path: new URL("../src/error_codes.ts", import.meta.url), text: runtime },
+    { path: new URL("../types/error_codes.d.ts", import.meta.url), text: declarations },
 ];
 await Promise.all(
     outputs.map(async (output) => {

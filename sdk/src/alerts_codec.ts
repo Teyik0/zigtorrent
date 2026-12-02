@@ -20,7 +20,7 @@ import type {
     TorrentStatus,
 } from "./alert_types";
 import { ipv6_text_at, validate_bytes } from "./codec";
-import { error_codes } from "./error_codes";
+import { error_code_at } from "./error_codes";
 import { proxy_association_state } from "./proxy_association_codec";
 import type { ErrorCode } from "./result";
 import type { ProxyAssociationSource } from "./types";
@@ -384,7 +384,7 @@ function error_of(code: number, error: string): ErrorCode | null {
     if (code === 0) {
         return null;
     }
-    const name = error_codes[code - 1];
+    const name = error_code_at(code);
     if (name === undefined) {
         throw new Error(error);
     }

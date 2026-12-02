@@ -10,7 +10,7 @@ import { create_native_engine } from "../src/node/index.ts";
 import type { CreateTorrentOptions } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
 import type { EngineCommand } from "../src/engine_codec";
-import { error_codes } from "../src/error_codes";
+import { error_code_names } from "../src/error_codes";
 import { capture_async, native_error } from "../src/result";
 
 function response(phase: number, job = 3, payload = new Uint8Array()): Uint8Array {
@@ -38,7 +38,7 @@ test("creation retries transient queue pressure without parallel polls or stale 
                 throw new Error("QueueFull");
             }
             if (starts === 2) {
-                throw native_error(error_codes.indexOf("EngineBusy") + 1, "EngineBusy");
+                throw native_error(error_code_names().indexOf("EngineBusy") + 1, "EngineBusy");
             }
             return decode(response(0));
         }
@@ -69,7 +69,7 @@ test("creation failure releases its own job through queue pressure and preserves
         }
         expect(view.getUint32(8, true)).toBe(3);
         if (opcode === 39) {
-            throw native_error(error_codes.indexOf("SourceChanged") + 1, "SourceChanged");
+            throw native_error(error_code_names().indexOf("SourceChanged") + 1, "SourceChanged");
         }
         releases += 1;
         if (releases === 1) {
@@ -180,7 +180,7 @@ test("creation start waits for a busy job pool instead of failing", async () => 
         if (opcode === 38) {
             starts += 1;
             if (starts < 3) {
-                throw native_error(error_codes.indexOf("CreationBusy") + 1, "CreationBusy");
+                throw native_error(error_code_names().indexOf("CreationBusy") + 1, "CreationBusy");
             }
             return decode(response(0));
         }

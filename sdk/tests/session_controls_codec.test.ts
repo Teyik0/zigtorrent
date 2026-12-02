@@ -713,7 +713,7 @@ function tracker_listing(
 
 test("tracker codec frames requests and decodes announce entries", async () => {
     const codec = await import("../src/trackers_codec.ts");
-    const { error_codes } = await import("../src/error_codes.ts");
+    const { error_code_names } = await import("../src/error_codes.ts");
     const listed = new DataView(codec.encode_trackers(7, 3).buffer);
     expect(listed.getUint32(4, true)).toBe(95);
     const scrape_all = new DataView(codec.encode_scrape_tracker(7, 3).buffer);
@@ -739,7 +739,7 @@ test("tracker codec frames requests and decodes announce entries", async () => {
     expect(replaced_view.getUint32(48 + 9 + 4, true)).toBe(1);
     const too_many = Array.from({ length: 17 }, (_, index) => ({ url: `udp://a:${index + 1}` }));
     expect(() => codec.encode_replace_trackers(7, 3, too_many)).toThrow("TooManyTrackers");
-    const timeout = error_codes.indexOf("Timeout") + 1;
+    const timeout = error_code_names().indexOf("Timeout") + 1;
     const decoded = codec.decode_trackers(
         tracker_listing([
             {

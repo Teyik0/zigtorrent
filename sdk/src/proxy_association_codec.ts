@@ -1,4 +1,4 @@
-import { error_codes } from "./error_codes";
+import { error_code_at } from "./error_codes";
 import type { ErrorCode } from "./result";
 import type { ProxyAssociationSnapshot, ProxyAssociationState } from "./types";
 
@@ -12,7 +12,7 @@ export function proxy_error_name(status: number): ErrorCode | null | undefined {
     if (status === 0) {
         return null;
     }
-    return error_codes[status - 1];
+    return error_code_at(status);
 }
 
 export function decode_proxy_association(

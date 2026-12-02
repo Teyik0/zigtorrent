@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { encode_auto_seed_command } from "../src/auto_seed_codec.ts";
 import { create_engine_with, wrap_engine } from "../src/engine.ts";
 import { encode_command, transport_flag } from "../src/engine_codec.ts";
-import { error_codes } from "../src/error_codes.ts";
+import { error_code_names } from "../src/error_codes.ts";
 import { capture, native_error } from "../src/result.ts";
 import { encode_seed_command } from "../src/seed_codec.ts";
 import type { DownloadOptions, SeedOptions, StartV2Options } from "../src/types.ts";
@@ -119,7 +119,7 @@ test("uTP failures retain stable known error codes and frozen diagnostics", () =
         "ConnectionClosed",
         "InvalidHandshake",
     ] as const) {
-        const status = error_codes.indexOf(code) + 1;
+        const status = error_code_names().indexOf(code) + 1;
         const error = native_error(status, code);
         expect(error.code).toBe(code);
         expect(error.cause).toBeNull();

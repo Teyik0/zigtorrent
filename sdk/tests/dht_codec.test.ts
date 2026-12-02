@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { decode_snapshot } from "../src/engine_codec.ts";
-import { error_codes } from "../src/error_codes.ts";
+import { error_code_names } from "../src/error_codes.ts";
 import { encode_seed_command } from "../src/seed_codec.ts";
 import type { SeedOptions } from "../src/types.ts";
 
@@ -17,18 +17,18 @@ function packet(
     view.setUint32(8, 42, true);
     view.setUint32(12, 4, true);
     view.setUint32(48, encoded[0]?.length ?? 0, true);
-    view.setUint32(52, error_codes.indexOf("NoSpaceLeft") + 1, true);
+    view.setUint32(52, error_code_names().indexOf("NoSpaceLeft") + 1, true);
     view.setUint32(112, 1, true);
     view.setUint32(116, 2, true);
     view.setUint32(120, 3, true);
-    view.setUint32(124, error_codes.indexOf("TrackerFailure") + 1, true);
+    view.setUint32(124, error_code_names().indexOf("TrackerFailure") + 1, true);
     view.setUint32(128, 2, true);
     view.setUint32(132, encoded[1]?.length ?? 0, true);
     view.setUint32(136, 1, true);
     view.setUint32(140, 0xff_ff_ff_ff, true);
     view.setUint32(144, 7, true);
     view.setUint32(148, 9, true);
-    view.setUint32(152, error_codes.indexOf("Timeout") + 1, true);
+    view.setUint32(152, error_code_names().indexOf("Timeout") + 1, true);
     view.setUint32(156, 3, true);
     view.setUint32(160, encoded[2]?.length ?? 0, true);
     let offset = 164;

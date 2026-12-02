@@ -1,5 +1,5 @@
 import { validate_bytes } from "./codec";
-import { error_codes } from "./error_codes";
+import { error_code_at } from "./error_codes";
 import type { I2pSnapshot } from "./types";
 
 const header_bytes = 40;
@@ -47,7 +47,7 @@ function failure(view: DataView, offset: number): I2pSnapshot["failure"] {
     if (status === 0) {
         return null;
     }
-    const code = error_codes[status - 1];
+    const code = error_code_at(status);
     if (code === undefined) {
         throw new Error("InvalidI2pSnapshot");
     }

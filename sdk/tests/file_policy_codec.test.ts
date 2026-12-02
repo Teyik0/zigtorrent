@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { create_engine_with } from "../src/engine.ts";
 import { encode_command } from "../src/engine_codec.ts";
-import { error_codes } from "../src/error_codes.ts";
+import { error_code_names } from "../src/error_codes.ts";
 import { decode_file_policy, encode_file_policy_command } from "../src/file_policy_codec.ts";
 import type { DownloadOptions } from "../src/types.ts";
 
@@ -140,7 +140,7 @@ test("file policy codec preserves applied errors and full-width masks", () => {
     const view = new DataView(source.buffer);
     view.setUint32(12, 64, true);
     view.setUint32(80, 0, true);
-    view.setUint32(84, error_codes.indexOf("FileNotFound") + 1, true);
+    view.setUint32(84, error_code_names().indexOf("FileNotFound") + 1, true);
     const last = 2n ** 63n;
     view.setBigUint64(40, last, true);
     view.setBigUint64(48, last, true);
