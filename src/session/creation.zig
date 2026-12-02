@@ -130,29 +130,28 @@ pub const PoolOptions = struct {
 pub const Pool = struct {
     jobs: []Job = &.{},
     memories: []files.Memory = &.{},
+    jobs_ready: u32 = 0,
     next_id: u32 = 0,
 
     pub fn init(allocator: std.mem.Allocator, options: PoolOptions) !Pool {
         if (options.jobs == 0 or options.jobs > jobs_max) return error.InvalidCapacity;
         const jobs = try lazy_memory.alloc(allocator, Job, options.jobs);
         errdefer lazy_memory.free(allocator, jobs);
-        for (jobs) |*job| lazy_memory.assign_defaults(allocator, Job, job);
         const memory_options = options.memory orelse return .{ .jobs = jobs };
         const memories = try lazy_memory.alloc(allocator, files.Memory, options.jobs);
         errdefer lazy_memory.free(allocator, memories);
         var initialized: usize = 0;
         errdefer for (memories[0..initialized]) |*memory| memory.deinit(allocator);
-        for (memories, jobs) |*memory, *job| {
+        for (memories) |*memory| {
             memory.* = try files.Memory.init(allocator, memory_options);
             initialized += 1;
-            job.workspace.attach(memory.*);
         }
         return .{ .jobs = jobs, .memories = memories };
     }
 
     pub fn deinit(self: *Pool, allocator: std.mem.Allocator, io: Io) void {
         self.close(io);
-        for (self.jobs) |*job| job.workspace.memory = null;
+        for (self.ready_jobs()) |*job| job.workspace.memory = null;
         for (self.memories) |*memory| memory.deinit(allocator);
         if (self.memories.len != 0) lazy_memory.free(allocator, self.memories);
         if (self.jobs.len != 0) lazy_memory.free(allocator, self.jobs);
@@ -182,23 +181,32 @@ pub const Pool = struct {
     }
 
     pub fn close(self: *Pool, io: Io) void {
-        for (self.jobs) |*job| job.close(io);
+        for (self.ready_jobs()) |*job| job.close(io);
     }
 
     pub fn running(self: *const Pool) u32 {
         var count: u32 = 0;
-        for (self.jobs) |job| count += @intFromBool(job.active);
+        for (self.jobs[0..self.jobs_ready]) |job| count += @intFromBool(job.active);
         return count;
     }
 
-    fn idle(self: *Pool) ?*Job {
-        for (self.jobs) |*job| if (!job.active) return job;
-        return null;
+    pub fn idle(self: *Pool) ?*Job {
+        for (self.ready_jobs()) |*job| if (!job.active) return job;
+        if (self.jobs_ready == self.jobs.len) return null;
+        const job = &self.jobs[self.jobs_ready];
+        in_place.assign_defaults(Job, job);
+        if (self.memories.len != 0) job.workspace.attach(self.memories[self.jobs_ready]);
+        self.jobs_ready += 1;
+        return job;
+    }
+
+    fn ready_jobs(self: *Pool) []Job {
+        return self.jobs[0..self.jobs_ready];
     }
 
     fn find(self: *Pool, id: u32) !*Job {
         if (id == 0) return error.InvalidCreationJob;
-        for (self.jobs) |*job| if (job.active and job.generation == id) return job;
+        for (self.ready_jobs()) |*job| if (job.active and job.generation == id) return job;
         return error.InvalidCreationJob;
     }
 };
@@ -456,8 +464,10 @@ test "creation pool: concurrent jobs beyond one and busy admission without losin
     const io = fixture.runtime.runtime.io();
     var pool = try Pool.init(std.testing.allocator, .{ .jobs = jobs_default });
     defer pool.deinit(std.testing.allocator, io);
+    try std.testing.expectEqual(@as(u32, 0), pool.jobs_ready);
     var ids: [jobs_default]u32 = undefined;
     for (&ids) |*id| id.* = try pool.start(io, fixture.options());
+    try std.testing.expectEqual(@as(u32, jobs_default), pool.jobs_ready);
     try std.testing.expectEqual(@as(u32, jobs_default), pool.running());
     try std.testing.expectError(error.CreationBusy, pool.start(io, fixture.options()));
     for (ids, 0..) |id, index| {

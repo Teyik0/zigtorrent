@@ -3678,7 +3678,7 @@ test "native ABI creation: controls and close operate while source read is block
     try temporary.dir.writeFile(std.testing.io, .{ .sub_path = "sample", .data = "abc" });
     var path: [engine_module.path_bytes_max]u8 = undefined;
     const length = try temporary.dir.realPathFile(std.testing.io, "sample", &path);
-    const job = &gate.state.creation_jobs.jobs[0];
+    const job = gate.state.creation_jobs.idle() orelse return error.TestUnexpectedResult;
     _ = try job.start(.{
         .userdata = runtime_io.userdata,
         .vtable = &gate.vtable,
