@@ -586,6 +586,7 @@ fn slot_peer_filter(slot: *const Slot) ?*ip_filter_module.Controller {
 }
 
 const cold_alignment = 64;
+const ready_pieces_max = piece_controls.reads_max + piece_controls.deadlines_max;
 const slot_page_alignment = 16 * 1024;
 
 const ColdSlot = struct {
@@ -2018,12 +2019,12 @@ pub const Engine = struct {
     generation: u32 = 0,
     initialized: bool = false,
     opened_before: bool = false,
-    read_piece_bytes: [tcp.piece_bytes_max]u8 = undefined,
-    piece_scratch: [stream_module.pieces_max]u8 = undefined,
-    ready_pieces: [piece_controls.reads_max + piece_controls.deadlines_max]u32 = undefined,
+    read_piece_bytes: [tcp.piece_bytes_max]u8 align(cold_alignment) = undefined,
+    piece_scratch: [stream_module.pieces_max]u8 align(cold_alignment) = undefined,
+    ready_pieces: [ready_pieces_max]u32 align(cold_alignment) = undefined,
     dht: dht_node.Node = .{},
-    dht_state: [dht_node.state_bytes_max]u8 = undefined,
-    dht_state_scratch: [dht_node.state_bytes_max]u8 = undefined,
+    dht_state: [dht_node.state_bytes_max]u8 align(cold_alignment) = undefined,
+    dht_state_scratch: [dht_node.state_bytes_max]u8 align(cold_alignment) = undefined,
     dht_state_len: usize = 0,
     dht_external: [2]?Io.net.IpAddress = @splat(null),
     dht_relay: dht_relay_module.Service = .{},
@@ -2046,7 +2047,7 @@ pub const Engine = struct {
     ip_rules_workspace: ip_filter_rules.Workspace = .{},
     resume_workspace: resume_session.Workspace = .{},
     resume_output: []u8 = &.{},
-    resume_directory: [path_bytes_max]u8 = undefined,
+    resume_directory: [path_bytes_max]u8 align(cold_alignment) = undefined,
     resume_directory_length: usize = 0,
     stamp_files: files_module.Workspace = .{},
     webseed_snapshot: webseed_table.Snapshot = .{},
@@ -2072,7 +2073,7 @@ pub const Engine = struct {
     alert_queue: alerts.Queue = .{},
     session_watch: alerts.SessionWatch = .{},
     torrent_order: torrent_queue.Order = .{},
-    file_spans: [alerts.files_tracked_max]alerts.FileSpan = undefined,
+    file_spans: [alerts.files_tracked_max]alerts.FileSpan align(cold_alignment) = undefined,
     opened_ms: i64 = 0,
     local_trackers: local_tracker.Service = .{},
     call_mutex: Io.Mutex = .init,
