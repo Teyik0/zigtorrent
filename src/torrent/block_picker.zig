@@ -1,6 +1,5 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const in_place = @import("../io/in_place.zig");
 
 pub const pieces_max = 65536;
 pub const priority_max = 7;
@@ -105,7 +104,8 @@ pub fn Picker(comptime capacity: Capacity) type {
         };
 
         layout: Layout,
-        downloading: [capacity.downloading_max]?Downloading = @splat(null),
+        downloading: [capacity.downloading_max]Downloading = undefined,
+        occupied_slots: SlotSet = .empty,
         downloading_pieces: [pieces_max / 8]u8 = @splat(0),
         cursor: u32 = 0,
         slots_active: u32 = capacity.downloading_max,
@@ -130,20 +130,18 @@ pub fn Picker(comptime capacity: Capacity) type {
             return layout;
         }
 
-        fn occupied(slot: *const ?Downloading) bool {
-            if (slot.*) |*value| {
-                _ = value;
-                return true;
-            }
-            return false;
+        fn active_len(self: *const Self) usize {
+            return @min(self.slots_active, capacity.downloading_max);
         }
 
-        fn active_slots(self: *const Self) []const ?Downloading {
-            return self.downloading[0..@min(self.slots_active, capacity.downloading_max)];
+        fn occupied_at(self: *const Self, slot: usize) ?*const Downloading {
+            if (slot >= self.active_len() or !self.occupied_slots.isSet(slot)) return null;
+            return &self.downloading[slot];
         }
 
-        fn active_slots_mut(self: *Self) []?Downloading {
-            return self.downloading[0..@min(self.slots_active, capacity.downloading_max)];
+        fn occupied_at_mut(self: *Self, slot: usize) ?*Downloading {
+            if (slot >= self.active_len() or !self.occupied_slots.isSet(slot)) return null;
+            return &self.downloading[slot];
         }
 
         fn piece_active(self: *const Self, piece_index: u32) bool {
@@ -157,29 +155,32 @@ pub fn Picker(comptime capacity: Capacity) type {
             byte.* = if (active) byte.* | bit else byte.* & ~bit;
         }
 
-        fn vacate(self: *Self, slot: *?Downloading) void {
-            if (slot.*) |*active| self.set_piece_active(active.piece_index, false);
-            in_place.assign_null(?Downloading, slot);
+        fn vacate(self: *Self, slot: usize) void {
+            if (!self.occupied_slots.isSet(slot)) return;
+            self.set_piece_active(self.downloading[slot].piece_index, false);
+            self.occupied_slots.unset(slot);
         }
 
         pub fn entry(self: *const Self, piece_index: u32) ?*const Downloading {
             if (!self.piece_active(piece_index)) return null;
-            for (self.active_slots()) |*slot| {
-                if (slot.*) |*active| if (active.piece_index == piece_index) return active;
+            for (0..self.active_len()) |slot| {
+                const active = self.occupied_at(slot) orelse continue;
+                if (active.piece_index == piece_index) return active;
             }
             return null;
         }
 
         fn occupy(
             self: *Self,
-            slot: *?Downloading,
+            slot: usize,
             piece_index: u32,
             block_count: u32,
         ) *Downloading {
-            self.set_piece_active(piece_index, true);
+            std.debug.assert(!self.occupied_slots.isSet(slot));
             std.debug.assert(block_count <= capacity.blocks_max);
-            in_place.assign_some_payload_untouched(?Downloading, slot);
-            const active = &slot.*.?;
+            self.set_piece_active(piece_index, true);
+            self.occupied_slots.set(slot);
+            const active = &self.downloading[slot];
             active.piece_index = piece_index;
             active.block_count = block_count;
             @memset(active.states[0..block_count], .none);
@@ -188,7 +189,7 @@ pub fn Picker(comptime capacity: Capacity) type {
         }
 
         pub fn reset(self: *Self) void {
-            for (&self.downloading) |*slot| in_place.assign_null(?Downloading, slot);
+            self.occupied_slots = .empty;
             @memset(&self.downloading_pieces, 0);
             self.cursor = 0;
         }
@@ -202,8 +203,8 @@ pub fn Picker(comptime capacity: Capacity) type {
         pub fn limit_slots(self: *Self, slots_len: u32) Error!void {
             if (slots_len == 0 or slots_len > capacity.downloading_max)
                 return error.InvalidSlotIndex;
-            for (self.downloading[slots_len..]) |*slot| {
-                if (occupied(slot)) return error.SlotBusy;
+            for (slots_len..capacity.downloading_max) |slot| {
+                if (self.occupied_slots.isSet(slot)) return error.SlotBusy;
             }
             self.slots_active = slots_len;
         }
@@ -223,16 +224,16 @@ pub fn Picker(comptime capacity: Capacity) type {
 
         pub fn slot_piece(self: *const Self, slot: usize) ?u32 {
             if (slot >= self.slots_active) return null;
-            const active = if (self.downloading[slot]) |*value| value else return null;
+            const active = self.occupied_at(slot) orelse return null;
             return active.piece_index;
         }
 
         pub fn begin_piece(self: *Self, slot: usize, piece_index: u32) Error!void {
             if (slot >= self.slots_active) return error.InvalidSlotIndex;
             if (piece_index >= self.layout.piece_count) return error.InvalidPieceIndex;
-            if (occupied(&self.downloading[slot])) return error.SlotBusy;
+            if (self.occupied_slots.isSet(slot)) return error.SlotBusy;
             if (self.entry(piece_index) != null) return error.PieceAlreadyDownloading;
-            _ = self.occupy(&self.downloading[slot], piece_index, self.blocks_of(piece_index));
+            _ = self.occupy(slot, piece_index, self.blocks_of(piece_index));
         }
 
         pub fn idle(self: *const Self, piece_index: u32) bool {
@@ -248,7 +249,7 @@ pub fn Picker(comptime capacity: Capacity) type {
 
         pub fn downloading_count(self: *const Self) u32 {
             var total: u32 = 0;
-            for (self.active_slots()) |*slot| total += @intFromBool(occupied(slot));
+            for (0..self.active_len()) |slot| total += @intFromBool(self.occupied_at(slot) != null);
             return total;
         }
 
@@ -288,8 +289,8 @@ pub fn Picker(comptime capacity: Capacity) type {
 
         pub fn abort_peer(self: *Self, peer: u8) Error!void {
             if (peer >= peers_max) return error.InvalidPeerIndex;
-            for (self.active_slots_mut()) |*slot| {
-                const active = if (slot.*) |*value| value else continue;
+            for (0..self.active_len()) |slot| {
+                const active = self.occupied_at(slot) orelse continue;
                 for (0..active.block_count) |index| {
                     try self.abort(peer, .{
                         .piece_index = active.piece_index,
@@ -331,36 +332,36 @@ pub fn Picker(comptime capacity: Capacity) type {
 
         pub fn piece_passed(self: *Self, piece_index: u32) Error!void {
             const slot = try self.slot_of(piece_index);
-            const active = &self.downloading[slot].?;
+            const active = &self.downloading[slot];
             if (active.count(.finished) != active.block_count) return error.PieceIncomplete;
-            self.vacate(&self.downloading[slot]);
+            self.vacate(slot);
         }
 
         pub fn piece_failed(self: *Self, piece_index: u32) Error!void {
             const slot = try self.slot_of(piece_index);
-            const active = &self.downloading[slot].?;
+            const active = &self.downloading[slot];
             @memset(active.states[0..active.block_count], .none);
             @memset(active.requesters[0..active.block_count], 0);
         }
 
         pub fn drop(self: *Self, piece_index: u32) void {
             const slot = self.slot_of(piece_index) catch return;
-            self.vacate(&self.downloading[slot]);
+            self.vacate(slot);
         }
 
         fn slot_of(self: *const Self, piece_index: u32) Error!usize {
             if (piece_index >= self.layout.piece_count) return error.InvalidPieceIndex;
             if (!self.piece_active(piece_index)) return error.PieceNotDownloading;
-            for (self.active_slots(), 0..) |*slot, index| {
-                const active = if (slot.*) |*value| value else continue;
-                if (active.piece_index == piece_index) return index;
+            for (0..self.active_len()) |slot| {
+                const active = self.occupied_at(slot) orelse continue;
+                if (active.piece_index == piece_index) return slot;
             }
             return error.PieceNotDownloading;
         }
 
         fn mutable_block(self: *Self, block: Block) Error!*Downloading {
             const slot = try self.slot_of(block.piece_index);
-            const active = &self.downloading[slot].?;
+            const active = &self.downloading[slot];
             if (block.block_index >= active.block_count) return error.InvalidBlockIndex;
             return active;
         }
@@ -417,12 +418,12 @@ pub fn Picker(comptime capacity: Capacity) type {
                 const table_full = self.downloading_count() >= self.slots_active;
                 const fresh = if (table_full or !options.fresh) null else self.best_new(options);
                 if (partial) |slot| {
-                    const partial_index = self.downloading[slot].?.piece_index;
+                    const partial_index = self.downloading[slot].piece_index;
                     const partial_priority = priority_of(options, partial_index);
                     const fresh_priority = if (fresh) |index| priority_of(options, index) else 0;
                     if (fresh == null or partial_priority >= fresh_priority) {
                         used.set(slot);
-                        const active = &self.downloading[slot].?;
+                        const active = &self.downloading[slot];
                         picked = self.take_limited(active, options, picked, .free);
                         continue;
                     }
@@ -439,8 +440,8 @@ pub fn Picker(comptime capacity: Capacity) type {
         fn piece_budget(self: *const Self, options: Pick) u32 {
             if (options.pieces_max == std.math.maxInt(u32)) return options.pieces_max;
             var held: u32 = 0;
-            for (self.active_slots()) |*slot| {
-                const active = if (slot.*) |*value| value else continue;
+            for (0..self.active_len()) |slot| {
+                const active = self.occupied_at(slot) orelse continue;
                 held += @intFromBool(holds(active, options.peer));
             }
             return options.pieces_max -| held;
@@ -474,9 +475,9 @@ pub fn Picker(comptime capacity: Capacity) type {
             var best: ?usize = null;
             var best_priority: u8 = 0;
             var best_free: u32 = 0;
-            for (self.active_slots(), 0..) |*slot, index| {
+            for (0..self.active_len()) |index| {
                 if (used.isSet(index)) continue;
-                const active = if (slot.*) |*value| value else continue;
+                const active = self.occupied_at(index) orelse continue;
                 if (!self.wanted(options, active.piece_index)) continue;
                 const free = active.count(.none);
                 if (free == 0) continue;
@@ -516,8 +517,8 @@ pub fn Picker(comptime capacity: Capacity) type {
 
         fn in_endgame(self: *const Self, options: Pick) bool {
             var downloading_wanted: u32 = 0;
-            for (self.active_slots()) |*slot| {
-                const active = if (slot.*) |*value| value else continue;
+            for (0..self.active_len()) |slot| {
+                const active = self.occupied_at(slot) orelse continue;
                 if (active.count(.none) != 0) return false;
                 if (has_bit(options.have, active.piece_index)) continue;
                 downloading_wanted += @intFromBool(priority_of(options, active.piece_index) != 0);
@@ -536,8 +537,8 @@ pub fn Picker(comptime capacity: Capacity) type {
             var picked = start;
             const duplicates_max = @min(@as(usize, options.duplicates_max), peers_max - 1);
             for (1..duplicates_max + 1) |requesters_len| {
-                for (self.active_slots_mut()) |*slot| {
-                    const active = if (slot.*) |*value| value else continue;
+                for (0..self.active_len()) |slot| {
+                    const active = self.occupied_at_mut(slot) orelse continue;
                     if (!self.wanted(options, active.piece_index)) continue;
                     const mode: Take = .{ .shared = @intCast(requesters_len) };
                     picked = self.take_limited(active, options, picked, mode);
@@ -549,11 +550,12 @@ pub fn Picker(comptime capacity: Capacity) type {
         }
 
         fn ensure(self: *Self, index: u32) ?*Downloading {
-            if (self.piece_active(index)) for (self.active_slots_mut()) |*slot| {
-                if (slot.*) |*active| if (active.piece_index == index) return active;
+            if (self.piece_active(index)) for (0..self.active_len()) |slot| {
+                const active = self.occupied_at_mut(slot) orelse continue;
+                if (active.piece_index == index) return active;
             };
-            for (self.active_slots_mut()) |*slot| {
-                if (occupied(slot)) continue;
+            for (0..self.active_len()) |slot| {
+                if (self.occupied_slots.isSet(slot)) continue;
                 return self.occupy(slot, index, self.blocks_of(index));
             }
             return null;
@@ -987,8 +989,8 @@ fn simulate_pick(
         }
         const shared = @popCount(picker.requesters(block)) > 1;
         if (shared) {
-            for (picker.downloading) |entry_value| {
-                const active = entry_value orelse continue;
+            for (&picker.downloading, 0..) |*active, slot| {
+                if (!picker.occupied_slots.isSet(slot)) continue;
                 try std.testing.expectEqual(@as(u32, 0), active.count(.none));
             }
         }
@@ -1160,7 +1162,7 @@ fn modified_pages(bytes: []align(std.heap.page_size_min) const u8) !usize {
     return modified;
 }
 
-test "block picker: reset and begun pieces dirty only slot tags and used blocks" {
+test "block picker: reset and begun pieces dirty only used blocks" {
     if (comptime !builtin.os.tag.isDarwin()) return error.SkipZigTest;
     const LargePicker = Picker(.{ .downloading_max = 255, .blocks_max = 4096 });
     const lazy_memory = @import("../io/lazy_memory.zig");
@@ -1177,7 +1179,7 @@ test "block picker: reset and begun pieces dirty only slot tags and used blocks"
     });
     for (0..8) |slot| try picker.begin_piece(slot, @intCast(slot));
     const pages_total = bytes.len / std.heap.pageSize();
-    const pages_bound = 255 + 8 * 2 + 4;
+    const pages_bound = 8 * 2 + 4;
     try std.testing.expect(pages_total > 4 * pages_bound);
     try std.testing.expect(try modified_pages(bytes) <= pages_bound);
     picker.reset();
