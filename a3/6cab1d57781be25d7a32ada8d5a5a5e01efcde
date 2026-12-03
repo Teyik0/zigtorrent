@@ -1,0 +1,21 @@
+src/net/mse/cipher.zig
+  s_ecfa0ac8022887::t_900c7e0dfba110 3-4,28-35,37,43-50
+  s_ecfa0ac8022887::t_3b000073153a19 51,109-132
+  s_ecfa0ac8022887::t_80b130a2fe19eb 52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a36cab1d57781be25d7a32ada8d5a5a5e01efcde",
+  "prompts": {},
+  "sessions": {
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
