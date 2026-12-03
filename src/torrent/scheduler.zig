@@ -387,10 +387,14 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
         ) !?u32 {
             if (rarity == null and previous != null) return previous;
             var selected = previous;
+            var leased_buffer: [slots_max]u32 = undefined;
+            const leased = self.active_leases(&leased_buffer);
             var byte_index = range.first / 8;
             const bytes_end = (range.end + 7) / 8;
             while (byte_index < bytes_end) : (byte_index += 1) {
-                var eligible = self.eligible_byte(available, byte_index, range) & mask[byte_index];
+                if (mask[byte_index] == 0) continue;
+                var eligible = self.eligible_byte(available, byte_index, range, leased) &
+                    mask[byte_index];
                 while (eligible != 0) {
                     const index = byte_index * 8 + @as(u32, @clz(eligible));
                     if (rarity) |counts| {
@@ -405,13 +409,15 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
         }
 
         fn find(self: *const Self, available: []const u8, first: u32, end: u32) ?u32 {
+            var leased_buffer: [slots_max]u32 = undefined;
+            const leased = self.active_leases(&leased_buffer);
             var byte_index = first / 8;
             const bytes_end = (end + 7) / 8;
             while (byte_index < bytes_end) : (byte_index += 1) {
                 const eligible = self.eligible_byte(available, byte_index, .{
                     .first = first,
                     .end = end,
-                });
+                }, leased);
                 if (eligible != 0) return byte_index * 8 + @as(u32, @clz(eligible));
             }
             return null;
@@ -441,10 +447,12 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
         ) !?u32 {
             const priorities = self.priorities.?;
             var selected = previous;
+            var leased_buffer: [slots_max]u32 = undefined;
+            const leased = self.active_leases(&leased_buffer);
             var byte_index = range.first / 8;
             const bytes_end = (range.end + 7) / 8;
             while (byte_index < bytes_end) : (byte_index += 1) {
-                var eligible = self.eligible_byte(available, byte_index, range);
+                var eligible = self.eligible_byte(available, byte_index, range, leased);
                 while (eligible != 0) {
                     const index = byte_index * 8 + @as(u32, @clz(eligible));
                     const count = if (rarity) |counts| try count_of(counts, index) else 0;
@@ -472,10 +480,12 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
         ) ?u32 {
             var selected = previous;
             if (selected) |index| if (rarity[index] == 1) return index;
+            var leased_buffer: [slots_max]u32 = undefined;
+            const leased = self.active_leases(&leased_buffer);
             var byte_index = range.first / 8;
             const bytes_end = (range.end + 7) / 8;
             while (byte_index < bytes_end) : (byte_index += 1) {
-                var eligible = self.eligible_byte(available, byte_index, range);
+                var eligible = self.eligible_byte(available, byte_index, range, leased);
                 while (eligible != 0) {
                     const index = byte_index * 8 + @as(u32, @clz(eligible));
                     if (selected == null or rarity[index] < rarity[selected.?]) selected = index;
@@ -510,6 +520,7 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
             available: []const u8,
             byte_index: u32,
             range: Range,
+            leased: []const u32,
         ) u8 {
             var eligible = available[byte_index] & ~self.verified[byte_index];
             if (self.wanted) |wanted| eligible &= wanted[byte_index];
@@ -521,12 +532,20 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
                 const unused: u3 = @intCast(8 - (range.end - byte_index * 8));
                 eligible &= @as(u8, 0xff) << unused;
             }
-            for (self.leases[0..self.slots_len]) |lease| {
-                if (lease) |index| {
-                    if (index / 8 == byte_index) eligible &= ~piece_mask(index);
-                }
+            for (leased) |index| {
+                if (index / 8 == byte_index) eligible &= ~piece_mask(index);
             }
             return eligible;
+        }
+
+        fn active_leases(self: *const Self, buffer: *[slots_max]u32) []const u32 {
+            var count: usize = 0;
+            for (self.leases[0..self.slots_len]) |lease| {
+                const index = lease orelse continue;
+                buffer[count] = index;
+                count += 1;
+            }
+            return buffer[0..count];
         }
     };
 }
