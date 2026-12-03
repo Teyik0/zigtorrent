@@ -4,6 +4,7 @@ const Io = std.Io;
 const builtin = @import("builtin");
 const io_pool = @import("pool.zig");
 const thread_budget = @import("thread_budget.zig");
+const stack_trim = @import("stack_trim.zig");
 
 pub const workers_max = 96;
 pub const workers_capacity_max = io_pool.slots_capacity_max - io_pool.slots_max;
@@ -291,6 +292,7 @@ fn begin_task(runtime: *Runtime) void {
 }
 
 fn finish_task(runtime: *Runtime) void {
+    stack_trim.release_unused();
     runtime.enter();
     defer runtime.leave();
     _ = runtime.running.fetchSub(1, .acq_rel);

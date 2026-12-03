@@ -6,9 +6,9 @@ const Io = std.Io;
 const engine = @import("engine.zig");
 const errors = @import("errors.zig");
 const pool_module = @import("../io/pool.zig");
+const stack_trim = @import("../io/stack_trim.zig");
 
 pub const requests_max = 8;
-const slot_retained_bytes = 16 * 1024;
 const reserved = std.math.maxInt(u32);
 const Phase = enum(u8) { free, ready, complete };
 const Slot = struct {
@@ -20,8 +20,11 @@ const Slot = struct {
     message: [128]u8 = undefined,
     message_length: usize = 0,
     closes: bool = false,
-    input: [engine.request_bytes_max]u8 = undefined,
-    output: [engine.output_bytes_max]u8 = undefined,
+};
+
+const Buffers = struct {
+    input: [engine.request_bytes_max]u8 align(std.heap.page_size_max),
+    output: [engine.output_bytes_max]u8 align(std.heap.page_size_max),
 };
 
 const Notify = *const fn () callconv(.c) void;
@@ -54,16 +57,18 @@ const Bridge = struct {
         var head: usize = 0;
         while (!self.stopping.load(.acquire)) {
             const slot = &self.slots[head % requests_max];
+            const slot_buffers = &buffers[head % requests_max];
             if (slot.phase.load(.acquire) != .ready) {
+                stack_trim.release_unused();
                 io_event.rearm(&self.wake);
                 if (!self.stopping.load(.acquire) and slot.phase.load(.acquire) != .ready)
                     self.wake.wait(self.io()) catch return;
                 continue;
             }
-            execute(slot);
-            const operation = std.mem.readInt(u32, slot.input[4..8], .little);
+            execute(slot, slot_buffers);
+            const operation = std.mem.readInt(u32, slot_buffers.input[4..8], .little);
             if (slot.code == 0 and operation == 0 and slot.output_length >= 8)
-                self.owned_session = std.mem.readInt(u32, slot.output[4..8], .little);
+                self.owned_session = std.mem.readInt(u32, slot_buffers.output[4..8], .little);
             if (slot.code == 0 and operation == 6) self.owned_session = 0;
             const closes = slot.closes;
             slot.phase.store(.complete, .release);
@@ -117,8 +122,15 @@ const Bridge = struct {
     }
 };
 
-pub const storage_bytes = @sizeOf(Bridge);
+pub const storage_bytes = @sizeOf(Bridge) + @sizeOf(@TypeOf(buffers));
 var bridge: Bridge = .{};
+var buffers: [requests_max]Buffers = undefined;
+
+fn buffers_of(slot: *const Slot) *Buffers {
+    const index = (@intFromPtr(slot) - @intFromPtr(&bridge.slots)) / @sizeOf(Slot);
+    std.debug.assert(index < requests_max);
+    return &buffers[index];
+}
 
 fn code(err: anyerror) u32 {
     return @backingInt(errors.from_name(@errorName(err))) + 1;
@@ -162,21 +174,22 @@ fn submit(token: u32, id: u32, source: ?[*]const u8, length: usize) !void {
     if (source == null or length < 40 or id == 0) return error.InvalidEngineRequest;
     const slot = &bridge.slots[bridge.tail % requests_max];
     if (slot.phase.load(.acquire) != .free) return error.QueueFull;
-    @memcpy(slot.input[0..length], source.?[0..length]);
+    const input = &buffers[bridge.tail % requests_max].input;
+    @memcpy(input[0..length], source.?[0..length]);
     slot.input_length = length;
     slot.id = id;
-    slot.closes = std.mem.readInt(u32, slot.input[4..8], .little) == 6;
+    slot.closes = std.mem.readInt(u32, input[4..8], .little) == 6;
     bridge.closing = slot.closes;
     slot.phase.store(.ready, .release);
     bridge.tail += 1;
     bridge.wake.set(bridge.io());
 }
 
-fn execute(slot: *Slot) void {
+fn execute(slot: *Slot, slot_buffers: *Buffers) void {
     slot.code = 0;
     slot.message_length = 0;
     slot.output_length = 0;
-    const lease = engine.zt_engine_begin(&slot.input, slot.input_length);
+    const lease = engine.zt_engine_begin(&slot_buffers.input, slot.input_length);
     if (lease == 0) {
         slot.code = code(error.EngineBusy);
         return;
@@ -195,12 +208,12 @@ fn execute(slot: *Slot) void {
     }
     const pointer = engine.zt_engine_result_ptr(lease);
     const length = engine.zt_engine_result_len(lease);
-    if (pointer == 0 or length == 0 or length > slot.output.len) {
+    if (pointer == 0 or length == 0 or length > slot_buffers.output.len) {
         slot.code = code(error.InvalidNativeResult);
         return;
     }
     const output: [*]const u8 = @ptrFromInt(pointer);
-    @memcpy(slot.output[0..length], output[0..length]);
+    @memcpy(slot_buffers.output[0..length], output[0..length]);
     slot.output_length = length;
 }
 
@@ -249,7 +262,8 @@ pub export fn zt_async_status(token: u32, id: u32) callconv(.c) u32 {
 
 pub export fn zt_async_result_ptr(token: u32, id: u32) callconv(.c) usize {
     const slot = bridge.result(token, id) orelse return 0;
-    return if (slot.code == 0 and slot.output_length != 0) @intFromPtr(&slot.output) else 0;
+    if (slot.code != 0 or slot.output_length == 0) return 0;
+    return @intFromPtr(&buffers_of(slot).output);
 }
 
 pub export fn zt_async_result_len(token: u32, id: u32) callconv(.c) u32 {
@@ -273,16 +287,18 @@ pub export fn zt_async_release(token: u32, id: u32) callconv(.c) u32 {
     defer bridge.gate.store(false, .release);
     const slot = bridge.result(token, id) orelse return code(error.InvalidEngineRequest);
     if (slot.closes) bridge.finish(false) catch |err| return code(err);
-    trim(&slot.input, slot.input_length);
-    trim(&slot.output, slot.output_length);
+    const slot_buffers = buffers_of(slot);
+    trim(&slot_buffers.input, slot.input_length);
+    trim(&slot_buffers.output, slot.output_length);
     slot.phase.store(.free, .release);
     _ = bridge.received.fetchAdd(1, .release);
     return 0;
 }
 
 fn trim(bytes: []u8, used_bytes: usize) void {
-    if (used_bytes <= slot_retained_bytes) return;
-    lazy_memory.discard(bytes[slot_retained_bytes..used_bytes]);
+    if (used_bytes == 0) return;
+    const pages_bytes = std.mem.alignForward(usize, used_bytes, std.heap.pageSize());
+    lazy_memory.discard(bytes[0..@min(pages_bytes, bytes.len)]);
 }
 
 pub export fn zt_async_abort(token: u32) callconv(.c) u32 {
@@ -328,7 +344,7 @@ test "FFI actor: bounded queue copies input and leases output without new alloca
                 zt_async_submit(token, id, &source, source.len),
             );
             source[0] = 123;
-            try std.testing.expectEqual(@as(u8, 0), bridge.slots[index].input[0]);
+            try std.testing.expectEqual(@as(u8, 0), buffers[index].input[0]);
             source[0] = 0;
         }
         try std.testing.expectEqual(

@@ -132,6 +132,7 @@ pub const engine_tables = @import("session/engine_tables.zig");
 pub const active_pool = @import("session/active_pool.zig");
 pub const download_peers = @import("session/download_peers.zig");
 pub const lazy_memory = @import("io/lazy_memory.zig");
+pub const stack_trim = @import("io/stack_trim.zig");
 pub const torrent_creation = @import("session/creation.zig");
 pub const auto_seed = @import("session/auto_seed.zig");
 pub const transfer_deadline = @import("session/transfer_deadline.zig");
