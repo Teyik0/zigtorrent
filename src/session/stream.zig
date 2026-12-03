@@ -1,5 +1,6 @@
 const std = @import("std");
 const in_place = @import("../io/in_place.zig");
+const lazy_memory = @import("../io/lazy_memory.zig");
 const file_selection = @import("../torrent/selection.zig");
 const Io = std.Io;
 const torrent_module = @import("../torrent/metainfo.zig");
@@ -49,6 +50,8 @@ pub const Live = struct {
     files_alerted: [alerts.files_tracked_max / 8]std.atomic.Value(u8) =
         @splat(std.atomic.Value(u8).init(0)),
     verified_publications: std.atomic.Value(u32) = .init(0),
+    verified_bytes_used: std.atomic.Value(u32) = .init(0),
+    files_alerted_bytes_used: std.atomic.Value(u32) = .init(0),
     limits: @import("torrent_limits.zig").Limits = .{},
 
     pub fn bind_inboxes(self: *Live, records: *InboxRecords) void {
@@ -62,7 +65,7 @@ pub const Live = struct {
         const limits = self.limits;
         const peer_records = self.peers.records;
         const seed_peer_records = self.seed_peers.records;
-        self.* = .{};
+        lazy_memory.reset_defaults(Live, self);
         self.peers.records = peer_records;
         self.seed_peers.records = seed_peer_records;
         self.limits = limits;
@@ -192,22 +195,27 @@ pub const Live = struct {
 
     pub fn publish_verified(self: *Live, bits: []const u8) error{BufferTooSmall}!void {
         if (bits.len > self.verified.len) return error.BufferTooSmall;
-        for (&self.verified, 0..) |*byte, index| {
+        const verified_used = @max(bits.len, self.verified_bytes_used.load(.acquire));
+        for (self.verified[0..verified_used], 0..) |*byte, index| {
             byte.store(if (index < bits.len) bits[index] else 0, .release);
         }
-        for (&self.files_alerted) |*byte| byte.store(0, .release);
+        self.verified_bytes_used.store(@intCast(bits.len), .release);
+        const alerted_used = self.files_alerted_bytes_used.swap(0, .acq_rel);
+        for (self.files_alerted[0..alerted_used]) |*byte| byte.store(0, .release);
         _ = self.verified_publications.fetchAdd(1, .acq_rel);
     }
 
     pub fn mark_verified(self: *Live, index: u32) error{InvalidPieceIndex}!void {
         if (index >= pieces_max) return error.InvalidPieceIndex;
         const shift: u3 = @intCast(index % 8);
+        _ = self.verified_bytes_used.fetchMax(index / 8 + 1, .acq_rel);
         _ = self.verified[index / 8].fetchOr(@as(u8, 0x80) >> shift, .release);
     }
 
     pub fn mark_downloaded(self: *Live, io: Io, index: u32) error{InvalidPieceIndex}!void {
         if (index >= pieces_max) return error.InvalidPieceIndex;
         const mask = @as(u8, 0x80) >> @intCast(index % 8);
+        _ = self.verified_bytes_used.fetchMax(index / 8 + 1, .acq_rel);
         const previous = self.verified[index / 8].fetchOr(mask, .acq_rel);
         if (previous & mask != 0) return;
         const sink = self.alert_sink orelse return;
@@ -262,6 +270,7 @@ pub const Live = struct {
             if (self.verified[piece / 8].load(.acquire) & mask == 0) return;
         }
         const mask = @as(u8, 0x80) >> @intCast(file_index % 8);
+        _ = self.files_alerted_bytes_used.fetchMax(@intCast(file_index / 8 + 1), .acq_rel);
         const previous = self.files_alerted[file_index / 8].fetchOr(mask, .acq_rel);
         if (previous & mask != 0) return;
         sink.post(io, .file_completed, .{ .file = @intCast(file_index) });

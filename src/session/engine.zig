@@ -249,7 +249,7 @@ pub const MemoryReport = struct {
     download_peer_bytes: usize = 0,
     tables_bytes: usize = 0,
 };
-pub const path_bytes_max = 4096;
+pub const path_bytes_max = engine_memory.path_bytes_max;
 pub const read_bytes_max = 65536;
 pub const torrent_bytes_max = peer_metadata.metadata_bytes_max;
 pub const torrent_bytes_limit = torrent_envelope.bytes_max;
@@ -588,6 +588,10 @@ fn slot_peer_filter(slot: *const Slot) ?*ip_filter_module.Controller {
 const cold_alignment = 64;
 const ready_pieces_max = piece_controls.reads_max + piece_controls.deadlines_max;
 const slot_page_alignment = 16 * 1024;
+const slot_head_alignment = 32;
+const slot_live_alignment = 16;
+const SwarmSubscription = network_settings.swarm_settings.Subscription;
+const upload_requests_max = @import("upload_rates.zig").requests_max;
 
 const ColdSlot = struct {
     mirror_board: tracker_status.Board.Storage = .{},
@@ -609,130 +613,146 @@ const ColdSlot = struct {
 test "engine slot: cold bodies fill whole pages ahead of the hot fields" {
     try std.testing.expectEqual(@as(usize, 0), @offsetOf(Slot, "cold"));
     try std.testing.expectEqual(@as(usize, 0), @sizeOf(ColdSlot) % slot_page_alignment);
-    try std.testing.expectEqual(@sizeOf(ColdSlot), @offsetOf(Slot, "incoming"));
+}
+
+test "engine slot: head fields and the live head share the first hot page" {
+    @setEvalBranchQuota(100_000);
+    const info = @typeInfo(Slot).@"struct";
+    const live_start = @offsetOf(Slot, "live");
+    var head_end: usize = 0;
+    inline for (info.field_names, info.field_types, info.field_attrs) |name, Field, attrs| {
+        if (attrs.@"align" == slot_head_alignment) {
+            const start = @offsetOf(Slot, name);
+            try std.testing.expect(start >= @sizeOf(ColdSlot));
+            head_end = @max(head_end, start + @sizeOf(Field));
+        }
+    }
+    try std.testing.expect(head_end <= live_start);
+    const verified_start = live_start + @offsetOf(stream_module.Live, "verified");
+    try std.testing.expect(verified_start < @sizeOf(ColdSlot) + slot_page_alignment);
 }
 
 const Slot = struct {
     cold: ColdSlot align(slot_page_alignment) = .{},
-    webseeds_ready: bool = false,
-    mirror_board: tracker_status.Board = .{},
-    tracker_board: tracker_status.Board = .{},
-    file_paths_mapped: bool = false,
-    memory: engine_memory.SlotMemory = .{},
-    storage_memory: files_module.Memory = .{},
-    storage_tuning: files_module.Tuning = .{},
-    web_seeds_deferred: bool = false,
-    handle: u32 = 0,
-    handle_next: u32 = 0,
-    handle_indexed: bool = false,
-    state: State = .empty,
-    future: ?Io.Future(void) = null,
-    done: std.atomic.Value(bool) = .init(false),
-    done_after_flush: std.atomic.Value(bool) = .init(false),
-    failure: ?anyerror = null,
-    progress: progress_module.Progress = .{},
-    global_progress: progress_module.Progress = .{},
-    dynamic_selection: bool = false,
-    live: stream_module.Live = .{},
-    file_policy: file_policy_module.Controller = .{},
-    seed_monitor: seed_monitor_module.Monitor = .{},
-    mode: Mode = .download,
-    v2: bool = false,
-    v2_magnet: ?V2Magnet = null,
+    webseeds_ready: bool align(slot_head_alignment) = false,
+    mirror_board: tracker_status.Board align(slot_head_alignment) = .{},
+    tracker_board: tracker_status.Board align(slot_head_alignment) = .{},
+    file_paths_mapped: bool align(slot_head_alignment) = false,
+    memory: engine_memory.SlotMemory align(slot_head_alignment) = .{},
+    storage_memory: files_module.Memory align(slot_head_alignment) = .{},
+    storage_tuning: files_module.Tuning align(slot_head_alignment) = .{},
+    web_seeds_deferred: bool align(slot_head_alignment) = false,
+    handle: u32 align(slot_head_alignment) = 0,
+    handle_next: u32 align(slot_head_alignment) = 0,
+    handle_indexed: bool align(slot_head_alignment) = false,
+    state: State align(slot_head_alignment) = .empty,
+    future: ?Io.Future(void) align(slot_head_alignment) = null,
+    done: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
+    done_after_flush: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
+    failure: ?anyerror align(slot_head_alignment) = null,
+    progress: progress_module.Progress align(slot_head_alignment) = .{},
+    global_progress: progress_module.Progress align(slot_head_alignment) = .{},
+    dynamic_selection: bool align(slot_head_alignment) = false,
+    live: stream_module.Live align(slot_live_alignment) = .{},
+    file_policy: file_policy_module.Controller align(slot_head_alignment) = .{},
+    seed_monitor: seed_monitor_module.Monitor align(slot_head_alignment) = .{},
+    mode: Mode align(slot_head_alignment) = .download,
+    v2: bool align(slot_head_alignment) = false,
+    v2_magnet: ?V2Magnet align(slot_head_alignment) = null,
     hybrid_cache: hybrid_magnet.Cache = .{},
     v2_torrent: v2_metainfo.Torrent = undefined,
     v2_options: v2_download.Options = undefined,
-    seed_torrent: torrent_module.Torrent = undefined,
-    seed_address: Io.net.IpAddress = .{ .ip4 = .loopback(0) },
-    seed_timeout_ms: u32 = 30000,
-    seed_transport: tcp.Transport = .tcp,
-    seed_transport_auto: bool = false,
-    rtc_bridge_pending: bool = false,
-    relay_opened_seen: u64 = 0,
-    relay_origins: ?*relay_origins.Table = null,
-    transport_request: ?TransportRequest = null,
-    shared_incoming: ?incoming_listener.Binding = null,
-    seed_connections_limit: u16 = 0,
-    seed_announce_trackers: bool = true,
-    seed_tracker_timeout_ms: u32 = 3000,
-    seed_dht_bootstrap: ?Io.net.IpAddress = null,
-    seed_dht_timeout_ms: u32 = 3000,
-    tracker_policy: seed.TrackerPolicy = .{},
-    pex_dirty: bool = true,
-    active: ?*ActivePool.Entry = null,
-    waiting_active: bool = false,
-    scratch_trimmed: bool = false,
-    queued_at_add: bool = false,
-    incoming: incoming_module.Manager = .{},
-    tls_roots: []const u8 = &.{},
-    uri_length: usize = 0,
-    path_length: usize = 0,
-    select_only_v1_indices: ?bool = null,
+    seed_torrent: torrent_module.Torrent align(slot_head_alignment) = undefined,
+    seed_address: Io.net.IpAddress align(slot_head_alignment) = .{ .ip4 = .loopback(0) },
+    seed_timeout_ms: u32 align(slot_head_alignment) = 30000,
+    seed_transport: tcp.Transport align(slot_head_alignment) = .tcp,
+    seed_transport_auto: bool align(slot_head_alignment) = false,
+    rtc_bridge_pending: bool align(slot_head_alignment) = false,
+    relay_opened_seen: u64 align(slot_head_alignment) = 0,
+    relay_origins: ?*relay_origins.Table align(slot_head_alignment) = null,
+    transport_request: ?TransportRequest align(slot_head_alignment) = null,
+    shared_incoming: ?incoming_listener.Binding align(slot_head_alignment) = null,
+    seed_connections_limit: u16 align(slot_head_alignment) = 0,
+    seed_announce_trackers: bool align(slot_head_alignment) = true,
+    seed_tracker_timeout_ms: u32 align(slot_head_alignment) = 3000,
+    seed_dht_bootstrap: ?Io.net.IpAddress align(slot_head_alignment) = null,
+    seed_dht_timeout_ms: u32 align(slot_head_alignment) = 3000,
+    tracker_policy: seed.TrackerPolicy align(slot_head_alignment) = .{},
+    pex_dirty: bool align(slot_head_alignment) = true,
+    active: ?*ActivePool.Entry align(slot_head_alignment) = null,
+    waiting_active: bool align(slot_head_alignment) = false,
+    scratch_trimmed: bool align(slot_head_alignment) = false,
+    queued_at_add: bool align(slot_head_alignment) = false,
+    incoming: incoming_module.Manager align(slot_head_alignment) = .{},
+    tls_roots: []const u8 align(slot_head_alignment) = &.{},
+    uri_length: usize align(slot_head_alignment) = 0,
+    path_length: usize align(slot_head_alignment) = 0,
+    select_only_v1_indices: ?bool align(slot_head_alignment) = null,
     cached_magnet: ?magnet_module.Magnet = null,
-    export_catalog: tracker_tiers.Catalog = .{},
-    options: download.Options = .{ .output_path = "" },
-    seed_mode: bool = false,
-    seed_choking: ?choker.Config = null,
-    seed_settings_live: ?network_settings.swarm_settings.Subscription = null,
-    seed_upload_requests_max: u32 = @import("upload_rates.zig").requests_max,
-    seed_encryption: mse_policy.Settings = .{},
-    network_proxy: ?@import("../net/proxy/root.zig").Config = null,
-    obfuscated: obfuscated_trackers.Table = .{},
-    announce: announce_network.Network = .{},
-    seed_peer_filter: ?*ip_filter_module.Controller = null,
-    totals: resume_session.Totals = .{},
-    resume_controls: resume_controls.Controls = .{},
-    resume_length: usize = 0,
-    resume_priorities_len: u32 = 0,
-    start_selection: ?file_policy_module.Initial = null,
-    resume_priorities_pending: bool = false,
-    resume_trackers: bool = false,
-    observed_uploaded_bytes: u64 = 0,
-    observed_received_bytes: u64 = 0,
-    check_seen_verifying: bool = false,
-    class_limiter: ?*class_rates.Limiter = null,
-    seed_verified: ?[]const u8 = null,
-    alert_sink: alerts.Sink = .{},
-    failure_alerted: std.atomic.Value(bool) = .init(false),
-    posted_update: ?alerts.StatusUpdate = null,
-    tracker_tuning: @import("download.zig").TrackerTuning = .{},
-    peer_fingerprint: @import("../peer/peer_id.zig").Fingerprint = .{},
-    client_version: @import("../peer/extension.zig").ClientVersion = .{},
-    watch: alerts.Watch = .{},
-    peers: peer_stats.Table = .{},
-    auto_managed: bool = false,
-    seed_limit_reached: bool = false,
-    started_ms: i64 = 0,
-    active_remainder_ms: i64 = 0,
-    seeding_remainder_ms: i64 = 0,
-    dht_handle: ?dht_node.Handle = null,
-    dht_handle_v2: ?dht_node.Handle = null,
-    dht_eligible: bool = false,
-    dht_seed: bool = false,
-    dht_port: ?u16 = null,
-    local_tracker_generation: u32 = 0,
-    upload_mode: std.atomic.Value(bool) = .init(false),
-    apply_ip_filter_to_trackers: bool = true,
-    route_handle: u32 = 0,
-    host_entry: ?*job_pool.Entry = null,
-    resume_after_relisten: bool = false,
-    magnet_peers_due_ms: i64 = 0,
+    export_catalog: tracker_tiers.Catalog align(slot_head_alignment) = .{},
+    options: download.Options align(slot_head_alignment) = .{ .output_path = "" },
+    seed_mode: bool align(slot_head_alignment) = false,
+    seed_choking: ?choker.Config align(slot_head_alignment) = null,
+    seed_settings_live: ?SwarmSubscription align(slot_head_alignment) = null,
+    seed_upload_requests_max: u32 align(slot_head_alignment) = upload_requests_max,
+    seed_encryption: mse_policy.Settings align(slot_head_alignment) = .{},
+    network_proxy: ?@import("../net/proxy/root.zig").Config align(slot_head_alignment) = null,
+    obfuscated: obfuscated_trackers.Table align(slot_head_alignment) = .{},
+    announce: announce_network.Network align(slot_head_alignment) = .{},
+    seed_peer_filter: ?*ip_filter_module.Controller align(slot_head_alignment) = null,
+    totals: resume_session.Totals align(slot_head_alignment) = .{},
+    resume_controls: resume_controls.Controls align(slot_head_alignment) = .{},
+    resume_length: usize align(slot_head_alignment) = 0,
+    resume_priorities_len: u32 align(slot_head_alignment) = 0,
+    start_selection: ?file_policy_module.Initial align(slot_head_alignment) = null,
+    resume_priorities_pending: bool align(slot_head_alignment) = false,
+    resume_trackers: bool align(slot_head_alignment) = false,
+    observed_uploaded_bytes: u64 align(slot_head_alignment) = 0,
+    observed_received_bytes: u64 align(slot_head_alignment) = 0,
+    check_seen_verifying: bool align(slot_head_alignment) = false,
+    class_limiter: ?*class_rates.Limiter align(slot_head_alignment) = null,
+    seed_verified: ?[]const u8 align(slot_head_alignment) = null,
+    alert_sink: alerts.Sink align(slot_head_alignment) = .{},
+    failure_alerted: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
+    posted_update: ?alerts.StatusUpdate align(slot_head_alignment) = null,
+    tracker_tuning: @import("download.zig").TrackerTuning align(slot_head_alignment) = .{},
+    peer_fingerprint: @import("../peer/peer_id.zig").Fingerprint align(slot_head_alignment) = .{},
+    client_version: @import("../peer/extension.zig").ClientVersion align(slot_head_alignment) = .{},
+    watch: alerts.Watch align(slot_head_alignment) = .{},
+    peers: peer_stats.Table align(slot_head_alignment) = .{},
+    auto_managed: bool align(slot_head_alignment) = false,
+    seed_limit_reached: bool align(slot_head_alignment) = false,
+    started_ms: i64 align(slot_head_alignment) = 0,
+    active_remainder_ms: i64 align(slot_head_alignment) = 0,
+    seeding_remainder_ms: i64 align(slot_head_alignment) = 0,
+    dht_handle: ?dht_node.Handle align(slot_head_alignment) = null,
+    dht_handle_v2: ?dht_node.Handle align(slot_head_alignment) = null,
+    dht_eligible: bool align(slot_head_alignment) = false,
+    dht_seed: bool align(slot_head_alignment) = false,
+    dht_port: ?u16 align(slot_head_alignment) = null,
+    local_tracker_generation: u32 align(slot_head_alignment) = 0,
+    upload_mode: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
+    apply_ip_filter_to_trackers: bool align(slot_head_alignment) = true,
+    route_handle: u32 align(slot_head_alignment) = 0,
+    host_entry: ?*job_pool.Entry align(slot_head_alignment) = null,
+    resume_after_relisten: bool align(slot_head_alignment) = false,
+    magnet_peers_due_ms: i64 align(slot_head_alignment) = 0,
+    manual_peers_ready: bool align(slot_head_alignment) = false,
     manual_peers: manual_peers.Book = .{},
-    peer_list_ready: bool = false,
-    announces: torrent_queue.Announces = .{},
-    tracker_admitted: std.atomic.Value(bool) = .init(true),
-    finished_seen: bool = false,
-    awaiting_peers: std.atomic.Value(bool) = .init(false),
-    peer_retry_due_ms: i64 = 0,
-    peer_retries: u8 = 0,
-    check_full: bool = false,
-    check_then_pause: bool = false,
-    seed_partial: std.atomic.Value(bool) = .init(false),
-    route_listener: ?*incoming_listener.Listener = null,
-    download_route: ?incoming_listener.Route = null,
-    ssl_route: ?ssl_torrents.PeerRoute = null,
-    path: [path_bytes_max]u8 = undefined,
-    seen_bits: alerts.SeenBits = undefined,
+    peer_list_ready: bool align(slot_head_alignment) = false,
+    announces: torrent_queue.Announces align(slot_head_alignment) = .{},
+    tracker_admitted: std.atomic.Value(bool) align(slot_head_alignment) = .init(true),
+    finished_seen: bool align(slot_head_alignment) = false,
+    awaiting_peers: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
+    peer_retry_due_ms: i64 align(slot_head_alignment) = 0,
+    peer_retries: u8 align(slot_head_alignment) = 0,
+    check_full: bool align(slot_head_alignment) = false,
+    check_then_pause: bool align(slot_head_alignment) = false,
+    seed_partial: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
+    route_listener: ?*incoming_listener.Listener align(slot_head_alignment) = null,
+    download_route: ?incoming_listener.Route align(slot_head_alignment) = null,
+    ssl_route: ?ssl_torrents.PeerRoute align(slot_head_alignment) = null,
+    path: *[path_bytes_max]u8 align(slot_head_alignment) = undefined,
     uri: [magnet_module.source_bytes_max]u8 = undefined,
     decoded: [magnet_module.source_bytes_max]u8 = undefined,
     tls_root: [tls_root_bytes_max]u8 = undefined,
@@ -756,7 +776,8 @@ const Slot = struct {
         self.file_policy.attach_streams(&self.cold.streams);
         self.mirror_board.attach(&self.cold.mirror_board);
         self.tracker_board.attach(&self.cold.tracker_board);
-        self.watch.seen_bits = &self.seen_bits;
+        self.watch.seen_bits = memory.seen_bits();
+        self.path = memory.path_bytes();
         self.watch.seen_dirty = false;
         self.pex_dirty = false;
         self.obfuscated.bytes = &self.cold.obfuscated;
@@ -765,6 +786,14 @@ const Slot = struct {
         self.peers.bind(&self.cold.peer_table);
         self.peers.attach(memory.peer_entries);
         self.resume_controls.bans.bind(&self.cold.bans);
+    }
+
+    fn manual_book(self: *Slot) *manual_peers.Book {
+        if (!self.manual_peers_ready) {
+            self.manual_peers.clear();
+            self.manual_peers_ready = true;
+        }
+        return &self.manual_peers;
     }
 
     fn forget_peer_list(self: *Slot) void {
@@ -2458,7 +2487,7 @@ pub const Engine = struct {
         self.torrent_region = try lazy_memory.alloc(
             allocator,
             u8,
-            engine_memory.torrent_stride(options.slot_memory()) * options.slot_count(),
+            engine_memory.record_stride(options.slot_memory()) * options.slot_count(),
         );
         self.transfers_limit = options.transfers_limit;
         self.utp_region = try utp_ingress.Region.init(allocator, utp_ingress.engine_bridges(
@@ -2476,14 +2505,14 @@ pub const Engine = struct {
         const slot = &self.slots_reserved[self.slots.len];
         var storage = try files_module.Memory.init(allocator, self.storage_memory_options);
         errdefer storage.deinit(allocator);
-        const torrent_capacity = engine_memory.torrent_capacity(self.slot_memory_options);
-        const torrent_start = self.slots.len *
-            engine_memory.torrent_stride(self.slot_memory_options);
-        const torrent_bytes = self.torrent_region[torrent_start..][0..torrent_capacity];
+        const record_capacity = engine_memory.record_capacity(self.slot_memory_options);
+        const record_start = self.slots.len *
+            engine_memory.record_stride(self.slot_memory_options);
+        const record = self.torrent_region[record_start..][0..record_capacity];
         var memory = try engine_memory.SlotMemory.init_borrowing(
             allocator,
             self.slot_memory_options,
-            torrent_bytes,
+            record,
         );
         errdefer memory.deinit(allocator);
         slot.prepare_zeroed();
@@ -5486,7 +5515,7 @@ pub const Engine = struct {
         slot.route_handle = self.generation + 1;
         try self.prepare_incoming(slot);
         slot.done_after_flush.store(false, .release);
-        slot.hybrid_cache = .{};
+        lazy_memory.reset_defaults(hybrid_magnet.Cache, &slot.hybrid_cache);
         self.prepare_observers(slot, self.generation + 1);
         try self.replay_resume_trackers(slot);
         self.prepare_dht(slot);
@@ -5689,7 +5718,7 @@ pub const Engine = struct {
         slot.seeding_remainder_ms = 0;
         slot.observed_uploaded_bytes = 0;
         slot.observed_received_bytes = 0;
-        slot.manual_peers.clear();
+        slot.manual_peers_ready = false;
         slot.forget_peer_list();
         slot.announces = .{};
         slot.tracker_admitted.store(true, .release);
@@ -5827,7 +5856,7 @@ pub const Engine = struct {
         try slot.inject_peer(self.runtime.io(), try self.ssl_route(slot, address));
         if (slot.mode == .download) {
             const now_ms = Io.Clock.awake.now(self.runtime.io()).toMilliseconds();
-            _ = slot.manual_peers.remember(address, now_ms);
+            _ = slot.manual_book().remember(address, now_ms);
         }
         return self.read_snapshot(handle);
     }
@@ -5949,7 +5978,7 @@ pub const Engine = struct {
     }
 
     fn redial_manual_peers(self: *Engine, slot: *Slot, now_ms: i64) void {
-        if (slot.manual_peers.count == 0) return;
+        if (!slot.manual_peers_ready or slot.manual_peers.count == 0) return;
         if (slot.mode != .download or slot.state != .running) return;
         const io = self.runtime.io();
         const redial = self.manual_redial(slot, now_ms);
@@ -6021,7 +6050,7 @@ pub const Engine = struct {
         const relay = self.utp_relay.snapshot(self.runtime.io());
         if (relay.opened != slot.relay_opened_seen) {
             slot.relay_opened_seen = relay.opened;
-            if (relay.running) slot.manual_peers.recovered(now_ms);
+            if (relay.running and slot.manual_peers_ready) slot.manual_peers.recovered(now_ms);
         }
         return .{ .failcount_max = failcount_max, .counted = relay.running };
     }
@@ -6034,7 +6063,7 @@ pub const Engine = struct {
         const magnet = slot.cached_magnet orelse return;
         var buffer: [magnet_peers.peers_max]Io.net.IpAddress = undefined;
         const literal = magnet_peers.literal_peers(magnet, &buffer);
-        for (literal) |address| _ = slot.manual_peers.remember(address, now_ms);
+        for (literal) |address| _ = slot.manual_book().remember(address, now_ms);
         const value = slot.seed_monitor.snapshot();
         if (slot.peers.counts(io).peers != 0 or value.active_connections != 0) return;
         for (literal) |address| {
