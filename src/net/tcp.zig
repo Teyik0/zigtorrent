@@ -124,18 +124,36 @@ pub const Channel = struct {
     pub fn write_all(self: Channel, bytes: []const u8) !void {
         const duplex = self.encryption orelse return self.write_all_raw(bytes);
         try duplex.require_usable();
+        if (duplex.mode != .rc4) return self.write_sealed(duplex, bytes);
+        if (self.frame_owned(bytes)) |owned| {
+            duplex.send(owned);
+            return self.write_sealed(duplex, owned);
+        }
         var chunk: [mse_duplex.chunk_bytes_max]u8 = undefined;
         var offset: usize = 0;
         while (offset < bytes.len) {
             const count = @min(chunk.len, bytes.len - offset);
             @memcpy(chunk[0..count], bytes[offset..][0..count]);
             duplex.send(chunk[0..count]);
-            self.write_all_raw(chunk[0..count]) catch |err| {
-                duplex.failed = true;
-                return err;
-            };
+            try self.write_sealed(duplex, chunk[0..count]);
             offset += count;
         }
+    }
+
+    fn write_sealed(self: Channel, duplex: *mse_duplex.Duplex, bytes: []const u8) !void {
+        self.write_all_raw(bytes) catch |err| {
+            duplex.failed = true;
+            return err;
+        };
+    }
+
+    fn frame_owned(self: Channel, bytes: []const u8) ?[]u8 {
+        const start = @intFromPtr(bytes.ptr);
+        const frame_start = @intFromPtr(self.frame.ptr);
+        if (start < frame_start) return null;
+        const offset = start - frame_start;
+        if (offset > self.frame.len or bytes.len > self.frame.len - offset) return null;
+        return self.frame[offset..][0..bytes.len];
     }
 
     fn write_all_raw(self: Channel, bytes: []const u8) !void {
@@ -837,6 +855,54 @@ test "tcp: complete resume publishes verified bytes without counting them as wri
     try std.testing.expectEqual(@as(u64, 3), snapshot.verified_bytes);
     try std.testing.expectEqual(@as(u64, 0), snapshot.written_bytes);
     try std.testing.expect(resume_module.has_piece(&workspace.verified, 0));
+}
+
+test "tcp: encrypted frames sealed in place match the chunked keystream" {
+    const secret: [96]u8 = @splat(7);
+    const info_hash: [20]u8 = @splat(3);
+    var block: [wire.block_bytes_max]u8 = undefined;
+    for (&block, 0..) |*byte, index| byte.* = @truncate(index *% 31);
+    const message: wire.Message = .{ .piece = .{
+        .piece_index = 0,
+        .begin_bytes = 0,
+        .block = &block,
+    } };
+    const layout: wire.Layout = .{
+        .piece_count = 1,
+        .piece_length_bytes = wire.block_bytes_max,
+        .last_piece_length_bytes = wire.block_bytes_max,
+    };
+    var outputs: [3][wire.block_bytes_max + 13]u8 = undefined;
+    var plain: [wire.block_bytes_max + 13]u8 = undefined;
+    const encoded = try wire.encode(message, layout, &plain);
+    for (&outputs, 0..) |*output, mode_index| {
+        var duplex: mse_duplex.Duplex = .{
+            .mode = if (mode_index == 2) .plaintext else .rc4,
+            .info_hash = info_hash,
+            .ciphers = .init(secret, info_hash, true),
+        };
+        var writer: Io.Writer = .fixed(output);
+        var frame: [wire.block_bytes_max + 13]u8 = undefined;
+        const channel: Channel = .{
+            .writer = &writer,
+            .frame = &frame,
+            .layout = layout,
+            .encryption = &duplex,
+        };
+        if (mode_index == 0) try channel.send(message) else try channel.write_all(encoded);
+        try std.testing.expectEqual(encoded.len, writer.end);
+        try std.testing.expect(!duplex.failed);
+    }
+    try std.testing.expectEqualSlices(u8, &outputs[1], &outputs[0]);
+    try std.testing.expectEqualSlices(u8, encoded, &outputs[2]);
+    try std.testing.expect(!std.mem.eql(u8, encoded, &outputs[0]));
+    var decrypt = mse_duplex.Duplex{
+        .mode = .rc4,
+        .info_hash = info_hash,
+        .ciphers = .init(secret, info_hash, false),
+    };
+    decrypt.receive(&outputs[0]);
+    try std.testing.expectEqualSlices(u8, encoded, &outputs[0]);
 }
 
 test "tcp: bounded request batches encode exact frames before any write" {
