@@ -14,6 +14,7 @@ pub const Receiver = struct {
     buffer: []u8,
     layout: wire.Layout,
     options: Options,
+    start_bytes: usize = 0,
     buffered_bytes: usize = 0,
     target_bytes: usize = 4,
     ready: bool = false,
@@ -38,6 +39,8 @@ pub const Receiver = struct {
 
     pub fn poll_frame(self: *Receiver, io: Io, channel: tcp.Channel) !?[]const u8 {
         if (self.ready) return error.MessagePending;
+        if (try self.buffered_frame()) |frame| return frame;
+        self.compact();
         const current_ns = Io.Clock.awake.now(io).nanoseconds;
         const operation_finish_ns = try self.finish_ns(channel);
         if (current_ns < self.last_receive_ns) return error.ClockWentBackwards;
@@ -51,10 +54,9 @@ pub const Receiver = struct {
             .raw = .fromNanoseconds(poll_finish_ns),
         } };
         while (true) {
-            const count = channel.read_some(
-                self.buffer[self.buffered_bytes..self.target_bytes],
-                timeout,
-            ) catch |err| {
+            std.debug.assert(self.buffered_bytes < self.buffer.len);
+            const free = self.buffer[self.buffered_bytes..];
+            const count = channel.read_some(free, timeout) catch |err| {
                 if (err != error.Timeout) return err;
                 if (Io.Clock.awake.now(io).nanoseconds >= try self.finish_ns(channel))
                     return error.Timeout;
@@ -66,12 +68,7 @@ pub const Receiver = struct {
                 error.TruncatedFrame;
             self.buffered_bytes += count;
             self.last_receive_ns = Io.Clock.awake.now(io).nanoseconds;
-            if (self.target_bytes == 4 and self.buffered_bytes == 4)
-                try self.read_header();
-            if (self.buffered_bytes == self.target_bytes) {
-                self.ready = true;
-                return self.buffer[0..self.target_bytes];
-            }
+            if (try self.buffered_frame()) |frame| return frame;
             if (Io.Clock.awake.now(io).nanoseconds >= poll_finish_ns) return null;
         }
     }
@@ -89,13 +86,38 @@ pub const Receiver = struct {
     }
 
     pub fn release(self: *Receiver) void {
-        self.buffered_bytes = 0;
+        const pending = self.buffered_bytes - self.start_bytes;
+        self.start_bytes += if (self.ready) self.target_bytes else pending;
+        if (self.start_bytes == self.buffered_bytes) {
+            self.start_bytes = 0;
+            self.buffered_bytes = 0;
+        }
         self.target_bytes = 4;
         self.ready = false;
     }
 
+    fn buffered_frame(self: *Receiver) !?[]const u8 {
+        const pending = self.buffered_bytes - self.start_bytes;
+        if (self.target_bytes == 4 and pending >= 4) try self.read_header();
+        if (pending < self.target_bytes) return null;
+        self.ready = true;
+        return self.buffer[self.start_bytes..][0..self.target_bytes];
+    }
+
+    fn compact(self: *Receiver) void {
+        if (self.start_bytes == 0) return;
+        const pending = self.buffered_bytes - self.start_bytes;
+        std.mem.copyForwards(
+            u8,
+            self.buffer[0..pending],
+            self.buffer[self.start_bytes..self.buffered_bytes],
+        );
+        self.start_bytes = 0;
+        self.buffered_bytes = pending;
+    }
+
     fn read_header(self: *Receiver) !void {
-        const length = std.mem.readInt(u32, self.buffer[0..4], .big);
+        const length = std.mem.readInt(u32, self.buffer[self.start_bytes..][0..4], .big);
         if (length > @max(2 + wire.extension_bytes_max, 1 + self.layout.bitfield_bytes_len()))
             return error.MessageTooLarge;
         if (length > self.buffer.len - 4) return error.BufferTooSmall;
@@ -291,6 +313,41 @@ test "seed receive: fragmented frames survive poll timeout and outgoing HAVE" {
     try sender.send(.{ .request = .{ .piece_index = 1, .begin_bytes = 0, .length_bytes = 3 } });
     const request = (try receiver.poll(io, channel)).?.request;
     try std.testing.expectEqual(@as(u32, 1), request.piece_index);
+}
+
+test "seed receive: coalesced frames are served from one read without losing bytes" {
+    const io = std.testing.io;
+    var pair: TestPair = .{};
+    try pair.init();
+    defer pair.deinit();
+    var buffer: [64]u8 = undefined;
+    var receiver = try Receiver.init(io, pair.layout, &buffer, .{ .timeout_ms = 1000 });
+    const request: wire.Request = .{ .piece_index = 1, .begin_bytes = 0, .length_bytes = 3 };
+    var encoded: [64]u8 = undefined;
+    var length: usize = 0;
+    for (0..3) |_| {
+        length += (try wire.encode(.{ .request = request }, pair.layout, encoded[length..])).len;
+    }
+    length += (try wire.encode(.interested, pair.layout, encoded[length..])).len;
+    try pair.channel(true).write_all(encoded[0..length]);
+    try pair.channel(true).write_all(encoded[0..3]);
+    var received: usize = 0;
+    while (received < 4) {
+        const message = try receiver.poll(io, pair.channel(false)) orelse continue;
+        if (received < 3) {
+            try std.testing.expectEqualDeep(request, message.request);
+        } else try std.testing.expect(message == .interested);
+        receiver.release();
+        received += 1;
+    }
+    try std.testing.expect(try receiver.poll(io, pair.channel(false)) == null);
+    try pair.channel(true).write_all(encoded[3..17]);
+    const last = while (true) {
+        if (try receiver.poll(io, pair.channel(false))) |message| break message;
+    };
+    try std.testing.expectEqualDeep(request, last.request);
+    receiver.release();
+    try std.testing.expectEqual(@as(usize, 0), receiver.buffered_bytes);
 }
 
 test "seed receive: raw frames preserve BEP52 hash messages and reject hostile lengths" {
@@ -599,7 +656,13 @@ fn fuzz_frame(input: []const u8, smith: *std.testing.Smith) !void {
             try std.testing.expectEqualSlices(u8, input[0..bytes.len], bytes);
             try std.testing.expectError(error.MessagePending, receiver.poll_frame(io, channel));
             receiver.release();
-            try std.testing.expectEqual(@as(usize, 0), receiver.buffered_bytes);
+            const pending = receiver.buffered_bytes - receiver.start_bytes;
+            try std.testing.expect(pending <= input.len - bytes.len);
+            try std.testing.expectEqualSlices(
+                u8,
+                input[bytes.len..][0..pending],
+                buffer[receiver.start_bytes..receiver.buffered_bytes],
+            );
             try std.testing.expectEqual(@as(usize, 4), receiver.target_bytes);
             try std.testing.expect(!receiver.ready);
             return;
