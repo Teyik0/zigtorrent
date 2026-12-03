@@ -12,6 +12,7 @@ pub const reaper_stack_bytes = 256 * 1024;
 pub const idle_retire_ms_default = 5000;
 pub const idle_kept_max = 8;
 const idle_samples = 5;
+const quiet_samples_max = idle_samples * 3;
 const gate_retiring: u32 = 1 << 31;
 const envelope_bytes_max = io_pool.slot_bytes;
 const retire_supported = builtin.os.tag != .windows and !builtin.single_threaded;
@@ -160,14 +161,19 @@ pub const Runtime = struct {
         const runtime_io = self.threaded.io();
         const window_ms: u32 = @max(self.idle_retire_ms / idle_samples, 1);
         var samples: u32 = 0;
+        var quiet_samples: u32 = 0;
         while (self.reaper_wake.load(.acquire) == 0) {
             runtime_io.futexWaitTimeout(u32, &self.reaper_wake.raw, 0, .{ .duration = .{
                 .raw = .fromMilliseconds(window_ms),
                 .clock = .awake,
             } }) catch return;
-            samples = if (self.idle_threads() > idle_kept_max) samples + 1 else 0;
-            if (samples < idle_samples) continue;
-            if (self.retire_idle()) samples = 0;
+            const idle = self.idle_threads();
+            samples = if (idle > idle_kept_max) samples + 1 else 0;
+            quiet_samples = if (idle != 0) quiet_samples + 1 else 0;
+            if (samples < idle_samples and quiet_samples < quiet_samples_max) continue;
+            if (!self.retire_idle()) continue;
+            samples = 0;
+            quiet_samples = 0;
         }
     }
 
@@ -491,6 +497,27 @@ test "I/O runtime: idle workers exit and blocked tasks survive retirement" {
         try std.testing.expectEqual(@as(u32, 1), runtime.threads_live());
     }
     try std.testing.expectEqual(@as(u32, 1), blocked.count.load(.acquire));
+}
+
+test "I/O runtime: a few idle workers exit after a longer quiet period" {
+    if (!retire_supported) return error.SkipZigTest;
+    var runtime: Runtime = undefined;
+    try runtime.init_with(.{ .idle_retire_ms = 25 });
+    defer runtime.deinit();
+    const io = runtime.io();
+    var burst: Warm = .{ .target = 2 };
+    var group: Io.Group = .init;
+    defer group.cancel(io);
+    for (0..2) |_| try group.concurrent(io, warm_worker, .{ io, &burst });
+    try burst.ready.wait(io);
+    burst.release.set(io);
+    try group.await(io);
+    try std.testing.expect(runtime.threads_live() <= idle_kept_max);
+    for (0..400) |_| {
+        if (runtime.threads_live() == 0) break;
+        try io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try std.testing.expectEqual(@as(u32, 0), runtime.threads_live());
 }
 
 const Churn = struct {
