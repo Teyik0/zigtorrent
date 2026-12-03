@@ -1,0 +1,20 @@
+src/torrent/block_picker.zig
+  s_ecfa0ac8022887::t_a0c9caa960c0b3 292-293
+  s_ecfa0ac8022887::t_bd0304d2e73eb0 107-108,133-134,137-139,142-144,158-161,166-168,175,179,181-183,192,206-207,227,234,236,252,335,337,342,349,355-357,364,421,426,443-444,478,480,520-521,540-541,553-555,557-558,992-993,1165,1182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "041144f63c19f97784bca0e597c4db486f3e1038",
+  "prompts": {},
+  "sessions": {
+    "s_ecfa0ac8022887": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "adb50df8-a803-4659-85cc-7a731a58f965",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
