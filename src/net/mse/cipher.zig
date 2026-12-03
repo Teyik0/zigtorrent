@@ -1,5 +1,7 @@
 const std = @import("std");
 
+const word_bytes = 8;
+
 pub const Cipher = struct {
     permutation: [256]u8,
     i: u8 = 0,
@@ -23,18 +25,29 @@ pub const Cipher = struct {
         defer std.crypto.secureZero(u8, &state);
         var i = self.i;
         var j = self.j;
-        for (bytes) |*byte| {
-            i +%= 1;
-            const at_i = state[i];
-            j +%= at_i;
-            const at_j = state[j];
-            state[i] = at_j;
-            state[j] = at_i;
-            byte.* ^= state[at_i +% at_j];
+        var cursor: usize = 0;
+        while (cursor + word_bytes <= bytes.len) : (cursor += word_bytes) {
+            var keystream: [word_bytes]u8 = undefined;
+            inline for (&keystream) |*key| key.* = next_key(&state, &i, &j);
+            const word = bytes[cursor..][0..word_bytes];
+            const mixed = std.mem.readInt(u64, word, .little) ^
+                std.mem.readInt(u64, &keystream, .little);
+            std.mem.writeInt(u64, word, mixed, .little);
         }
+        for (bytes[cursor..]) |*byte| byte.* ^= next_key(&state, &i, &j);
         self.permutation = state;
         self.i = i;
         self.j = j;
+    }
+
+    inline fn next_key(state: *[256]u8, i: *u8, j: *u8) u8 {
+        i.* +%= 1;
+        const at_i = state[i.*];
+        j.* +%= at_i;
+        const at_j = state[j.*];
+        state[i.*] = at_j;
+        state[j.*] = at_i;
+        return state[at_i +% at_j];
     }
 
     pub fn clear(self: *Cipher) void {
@@ -92,4 +105,28 @@ test "RFC6229 offset1024 with equivalent repeated key schedule" {
         0x9f, 0x23, 0xee, 0x2d, 0x5f, 0x6b, 0xb7, 0xdf,
     };
     try std.testing.expectEqualSlices(u8, &expected, &bytes);
+}
+
+test "word batched keystream matches byte by byte keystream across odd splits" {
+    var whole = Cipher.init(@splat(3));
+    var split = Cipher.init(@splat(3));
+    var expected: [77]u8 = undefined;
+    for (&expected, 0..) |*byte, index| byte.* = @truncate(index * 31);
+    var actual = expected;
+    whole.apply(&expected);
+    var cursor: usize = 0;
+    var step: usize = 1;
+    while (cursor < actual.len) : (step += 2) {
+        const end = @min(actual.len, cursor + step);
+        split.apply(actual[cursor..end]);
+        cursor = end;
+    }
+    try std.testing.expectEqualSlices(u8, &expected, &actual);
+    for (&actual) |*byte| byte.* = 0;
+    var single = Cipher.init(@splat(3));
+    var reference: [77]u8 = @splat(0);
+    for (&reference) |*byte| single.apply(byte[0..1]);
+    whole = Cipher.init(@splat(3));
+    whole.apply(&actual);
+    try std.testing.expectEqualSlices(u8, &reference, &actual);
 }
