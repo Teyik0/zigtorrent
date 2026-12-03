@@ -382,6 +382,7 @@ const Shared = struct {
     published: Publication.View = .{},
     published_ready: [workers_max]bool = @splat(true),
     published_listening: [workers_max]bool = @splat(true),
+    published_generation: std.atomic.Value(u64) = .init(0),
     policy_state: swarm_policy.State = .{},
     streams: ?stream_plan_module.Plan = null,
     policy_interrupt: std.atomic.Value(bool) = .init(false),
@@ -724,6 +725,7 @@ const Shared = struct {
             const driver = &self.workspace.holepunch;
             driver.on_peer_connected(worker, address) catch {};
         }
+        _ = self.published_generation.fetchAdd(1, .release);
         if (self.torrent.private_torrent) return;
         self.published.entries[worker] = if (publication_address(address)) |canonical|
             .{ .address = canonical, .flags = pex_publish.link_flags(link) }
@@ -1499,6 +1501,7 @@ const Shared = struct {
         self.published.entries[worker] = null;
         self.published_ready[worker] = true;
         self.published_listening[worker] = true;
+        _ = self.published_generation.fetchAdd(1, .release);
         self.connected_addresses[worker] = null;
         self.choke_disconnect(worker);
         self.unchoke_bypass[worker] = false;
@@ -2015,6 +2018,7 @@ const Shared = struct {
         const canonical = publication_address(address) orelse return;
         if (self.published.entries[worker]) |*published| published.address = canonical;
         self.published_listening[worker] = self.published.entries[worker] != null;
+        _ = self.published_generation.fetchAdd(1, .release);
     }
 
     fn set_class(self: *Shared, worker: u8, bypass: bool) void {
@@ -2071,6 +2075,7 @@ const Shared = struct {
             value != 0,
         );
         self.published_ready[worker] = true;
+        _ = self.published_generation.fetchAdd(1, .release);
         if (!self.holepunch_enabled) return;
         self.workspace.holepunch.on_extension_handshake(worker, extension_id) catch {};
     }
@@ -3225,6 +3230,7 @@ const Worker = struct {
     remote_extensions: extension.State = .{},
     last_pex_ms: ?i64 = null,
     publisher: Publication.Publisher = .{},
+    pex_quiet_generation: ?u64 = null,
     suggested: ?u32 = null,
     rejected_piece: ?u32 = null,
     tex_sent: tracker_exchange.SentSet = .empty,
@@ -3719,17 +3725,23 @@ const Worker = struct {
         if (!self.shared.options.pex) return;
         const current_ms = now_ms(self.shared.io);
         if (!try self.publisher.due(current_ms)) return;
+        const generation = self.shared.published_generation.load(.acquire);
+        if (self.pex_quiet_generation == generation) return;
         var output: [pex_publish_bytes_max]u8 = undefined;
         const prepared = try self.publisher.prepare(
             try self.shared.publication(self.index),
             current_ms,
             &output,
-        ) orelse return;
+        ) orelse {
+            self.pex_quiet_generation = generation;
+            return;
+        };
         try self.channel.send(.{ .extended = .{
             .id = self.remote_extensions.pex_id,
             .payload = prepared.payload,
         } });
         self.publisher = try prepared.sent(now_ms(self.shared.io));
+        self.pex_quiet_generation = null;
     }
 
     fn flush_holepunch(self: *Worker) !void {
