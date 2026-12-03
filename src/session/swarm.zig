@@ -3717,10 +3717,12 @@ const Worker = struct {
     fn publish_pex(self: *Worker) !void {
         if (!self.peer.extensions_enabled or self.remote_extensions.pex_id == 0) return;
         if (!self.shared.options.pex) return;
+        const current_ms = now_ms(self.shared.io);
+        if (!try self.publisher.due(current_ms)) return;
         var output: [pex_publish_bytes_max]u8 = undefined;
         const prepared = try self.publisher.prepare(
             try self.shared.publication(self.index),
-            now_ms(self.shared.io),
+            current_ms,
             &output,
         ) orelse return;
         try self.channel.send(.{ .extended = .{

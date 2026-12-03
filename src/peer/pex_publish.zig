@@ -60,6 +60,10 @@ pub fn Publication(comptime contacts_capacity: usize) type {
             advertised: View = .{},
             last_sent_ms: ?i64 = null,
 
+            pub fn due(self: *const Publisher, now_ms: i64) !bool {
+                return publication_due(self.last_sent_ms, now_ms);
+            }
+
             pub fn prepare(
                 self: Publisher,
                 snapshot: View,
