@@ -6041,7 +6041,7 @@ test "v2 dynamic candidates: strict transport ignores unsupported PEX alternativ
     try std.testing.expectEqual(@as(?i64, 1350), transfer.initial_finish_ms);
 }
 
-test "v2 dynamic candidates: failed inbox admission preserves the revision and pool" {
+test "v2 dynamic candidates: inbox peers beyond a full pool are dropped and consumed" {
     const io = std.testing.io;
     var pool: candidates_module.Pool = .{};
     for (0..candidates_module.peers_max) |index| {
@@ -6054,16 +6054,13 @@ test "v2 dynamic candidates: failed inbox admission preserves the revision and p
     try live.peers.push(io, .{ .ip6 = .loopback(1) });
     var revision: u64 = 0;
     const before = pool;
-    try std.testing.expectError(
-        error.TooManyPeers,
-        receive_live_candidates(.{
-            .io = io,
-            .live = &live,
-            .revision = &revision,
-            .candidates = &pool,
-        }),
-    );
-    try std.testing.expectEqual(@as(u64, 0), revision);
+    try receive_live_candidates(.{
+        .io = io,
+        .live = &live,
+        .revision = &revision,
+        .candidates = &pool,
+    });
+    try std.testing.expectEqual(@as(u64, 1), revision);
     try std.testing.expectEqualDeep(before, pool);
 }
 

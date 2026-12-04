@@ -70,14 +70,19 @@ fn tracker(socket: *Io.net.Socket, mode: Mode) !void {
     std.mem.writeInt(u32, response[12..16], 2, .big);
     std.mem.writeInt(u32, response[16..20], 3, .big);
     const peer_len: usize = if (socket.address == .ip4) 6 else 18;
-    const peers_count: usize = if (mode == .capacity) 129 else if (mode == .oversized) 1000 else 1;
+    const peers_count: usize = switch (mode) {
+        .capacity => 129,
+        .oversized => 1000,
+        .bad_port => 2,
+        else => 1,
+    };
     for (0..peers_count) |index| {
         const entry = response[20 + index * peer_len ..][0..peer_len];
         if (peer_len == 6) @memcpy(entry[0..4], &[_]u8{ 127, 0, 0, 1 }) else entry[15] = 1;
         std.mem.writeInt(
             u16,
             entry[peer_len - 2 ..][0..2],
-            if (mode == .bad_port) 0 else 6881,
+            if (mode == .bad_port and index == 0) 0 else 6881,
             .big,
         );
     }
@@ -142,6 +147,7 @@ fn invoke(mode: Mode, expected: ?[]const u8, ipv6: bool) !void {
         );
         const peer = if (ipv6) "peer: [::1]:6881" else "peer: 127.0.0.1:6881";
         try std.testing.expect(std.mem.indexOf(u8, result.stdout, peer) != null);
+        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, result.stdout, "peer:"));
     } else try std.testing.expect(std.mem.indexOf(u8, result.stdout, "peer:") == null);
     try state.expect_file("data.torrent", state.data.torrent[0..state.data.torrent_len]);
 }
@@ -158,8 +164,8 @@ test "integration tracker UDP: test_spoofed_source_and_stale_transactions_are_ig
 test "integration tracker UDP: test_error_response" {
     try invoke(.failure, "TrackerFailure", false);
 }
-test "integration tracker UDP: test_invalid_port" {
-    try invoke(.bad_port, "InvalidPort", false);
+test "integration tracker UDP: test_port_zero_peer_is_skipped" {
+    try invoke(.bad_port, null, false);
 }
 test "integration tracker UDP: test_peer_capacity" {
     try invoke(.capacity, "BufferTooSmall", false);

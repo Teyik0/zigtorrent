@@ -383,8 +383,8 @@ test "integration magnet tracker: test_tracker_deadline_does_not_create_output" 
         .timeout = "100",
     });
 }
-test "integration magnet tracker: test_peer_capacity_is_explicit" {
-    _ = try transfer(.{ .peers = &.{}, .overflow = true, .expected = "TooManyPeers" });
+test "integration magnet tracker: test_peer_capacity_drops_excess_tracker_peers" {
+    _ = try transfer(.{ .peers = &.{}, .overflow = true, .expected = "ConnectionRefused" });
 }
 test "integration magnet tracker: test_tracker_hostname_uses_explicit_bounded_dns" {
     _ = try transfer(.{ .named = true });
