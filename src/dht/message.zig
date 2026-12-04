@@ -76,7 +76,7 @@ pub fn decode_announce(parsed: Envelope) !AnnounceResponse {
 
 pub fn envelope(source: []const u8, nodes: []bencode.Node) !Envelope {
     if (source.len > packet_bytes_max) return error.DhtPacketTooLarge;
-    const tree = try bencode.parse_with_buffer(source, nodes, .{});
+    const tree = try bencode.parse_with_buffer(source, nodes, .{ .key_order = .unordered });
     const root = tree.root() orelse return error.InvalidDhtResponse;
     if (root.data != .dict) return error.InvalidDhtResponse;
     const transaction = try string(tree, tree.root_index, "t");

@@ -222,3 +222,21 @@ test "DHT routing wire: read only queries signal BEP43 at top level" {
     const node = parsed.tree.get_node(index) orelse return error.MissingReadOnly;
     try std.testing.expectEqual(@as(i64, 1), node.data.integer);
 }
+
+test "DHT routing wire: libtorrent bootstrap replies with unsorted keys decode" {
+    const reply = "d2:ip6:\x05\x33\x06\xd2\xe0\x6f1:rd2:id20:abcdefghij0123456789" ++
+        "e1:t8:abcdefgh1:y1:r1:v4:LT\x01\x02e";
+    var nodes: [32]bencode.Node = undefined;
+    const parsed = try message.envelope(reply, &nodes);
+    try std.testing.expectEqualStrings("abcdefgh", parsed.transaction);
+    var contacts_output: [16]message.Contact = undefined;
+    const success = (try decode(parsed, .ping, &contacts_output)).success;
+    try std.testing.expectEqualStrings("abcdefghij0123456789", &success.id);
+    const observed = success.observed_address orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u16, 57455), observed.getPort());
+    var duplicate_nodes: [32]bencode.Node = undefined;
+    try std.testing.expectError(error.DuplicateKey, message.envelope(
+        "d1:t2:aa1:y1:r1:t2:bbe",
+        &duplicate_nodes,
+    ));
+}

@@ -21,9 +21,12 @@ pub const Diagnostic = struct {
 
 pub const dict_keys_limit: u32 = 65536;
 
+pub const KeyOrder = enum { sorted, unordered };
+
 pub const ParseOptions = struct {
     diagnostic: ?*?Diagnostic = null,
     dict_keys_max: u32 = dict_keys_max,
+    key_order: KeyOrder = .sorted,
 };
 
 pub const Node = struct {
@@ -275,7 +278,9 @@ pub const Parser = struct {
         const frame = &self.stack[self.stack_len - 1];
         const keys_max = @min(self.options.dict_keys_max, dict_keys_limit);
         if (frame.child_count >= keys_max) return self.fail(error.TooManyKeys, start);
-        if (frame.prev_key) |prev_key| {
+        if (self.options.key_order == .unordered) {
+            try self.reject_repeated_key(frame, key, start);
+        } else if (frame.prev_key) |prev_key| {
             switch (std.mem.order(
                 u8,
                 self.source[prev_key.start..prev_key.end],
@@ -289,6 +294,22 @@ pub const Parser = struct {
         frame.prev_key = key;
         frame.current_key = key;
         frame.expecting_value = true;
+    }
+
+    fn reject_repeated_key(
+        self: *Parser,
+        frame: *const StackFrame,
+        key: Span,
+        start: usize,
+    ) ParseError!void {
+        const text = self.source[key.start..key.end];
+        var child = self.nodes[@backingInt(frame.container_node_index)].first_child;
+        while (child != .null) {
+            const node = self.nodes[@backingInt(child)];
+            if (std.mem.eql(u8, self.source[node.key.start..node.key.end], text))
+                return self.fail(error.DuplicateKey, start);
+            child = node.next_sibling;
+        }
     }
 
     fn start_container(self: *Parser, is_dict: bool, start: usize) ParseError!void {
@@ -604,6 +625,26 @@ test "bencode: parse_alloc with leak detection" {
 
     const foo_idx = tree.get(tree.root_index, "foo").?;
     try std.testing.expectEqual(@as(i64, 42), tree.get_node(foo_idx).?.data.integer);
+}
+
+test "bencode: unordered key mode accepts any order and still rejects repeated keys" {
+    var nodes: [16]Node = undefined;
+    try std.testing.expectError(
+        error.UnsortedKeys,
+        parse_with_buffer("d1:bi1e1:ai2ee", &nodes, .{}),
+    );
+    const unordered: ParseOptions = .{ .key_order = .unordered };
+    const tree = try parse_with_buffer("d1:bi1e1:ad1:yi3e1:xi4eee", &nodes, unordered);
+    const inner = tree.get(tree.root_index, "a").?;
+    const inner_x = tree.get_node(tree.get(inner, "x").?).?;
+    try std.testing.expectEqual(@as(i64, 4), inner_x.data.integer);
+    const outer_b = tree.get_node(tree.get(tree.root_index, "b").?).?;
+    try std.testing.expectEqual(@as(i64, 1), outer_b.data.integer);
+    const repeated = [_][]const u8{ "d1:ai1e1:ai2ee", "d1:ai1e1:bi2e1:ai3ee", "d1:ad0:i1e0:i2eee" };
+    for (repeated) |input| {
+        const parsed = parse_with_buffer(input, &nodes, unordered);
+        try std.testing.expectError(error.DuplicateKey, parsed);
+    }
 }
 
 test "bencode: buffer too small" {
