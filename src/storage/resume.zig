@@ -5,6 +5,7 @@ const torrent_module = @import("../torrent/metainfo.zig");
 const piece_module = @import("../torrent/piece.zig");
 const files_module = @import("files.zig");
 const stage_module = @import("piece_stage.zig");
+const full_check = @import("full_check.zig");
 const block_bytes_max = 16384;
 
 pub fn has_piece(bits: []const u8, index: u32) bool {
@@ -19,7 +20,10 @@ pub const Buffers = struct {
     wanted: ?[]const u8 = null,
     deadline_ms: ?i64 = null,
     preserve_verified: bool = false,
+    observer: ?Observer = null,
 };
+
+pub const Observer = full_check.Observer;
 
 pub fn scan(io: Io, file: Io.File, torrent: torrent_module.Torrent, buffers: Buffers) !u32 {
     return scan_storage(io, .{ .single = file }, torrent, buffers);
@@ -65,6 +69,7 @@ pub fn scan_storage(
         @memset(buffers.verified[0..bitfield_length], 0);
     }
     var verified_count: u32 = 0;
+    var verified_bytes: u64 = 0;
     for (0..count) |index_usize| {
         const index: u32 = @intCast(index_usize);
         if (buffers.wanted) |wanted| if (!has_piece(wanted, index)) continue;
@@ -79,6 +84,9 @@ pub fn scan_storage(
         const shift: u3 = @intCast(index % 8);
         buffers.verified[index / 8] |= @as(u8, 0x80) >> shift;
         verified_count += 1;
+        verified_bytes += info.length_bytes;
+        if (buffers.observer) |observer|
+            observer.piece_verified(observer.context, index, verified_bytes);
     }
     if (buffers.preserve_verified) {
         verified_count = 0;
@@ -214,4 +222,56 @@ test "resume: partial and corrupt pieces are revalidated without writing" {
         .piece = piece[0..2],
         .verified = &bits,
     }));
+}
+
+const ObservedScan = struct {
+    indexes: [4]u32 = undefined,
+    verified_bytes: [4]u64 = undefined,
+    calls: u32 = 0,
+
+    fn piece_verified(context: *anyopaque, index: u32, verified_bytes: u64) void {
+        const self: *ObservedScan = @ptrCast(@alignCast(context));
+        self.indexes[self.calls] = index;
+        self.verified_bytes[self.calls] = verified_bytes;
+        self.calls += 1;
+    }
+};
+
+test "resume: the observer sees each verified piece with the running verified bytes" {
+    var hashes: [3][20]u8 = undefined;
+    for ([_][]const u8{ "abc", "def", "gh" }, 0..) |piece, index| {
+        std.crypto.hash.Sha1.hash(piece, &hashes[index], .{});
+    }
+    var metadata: [256]u8 = undefined;
+    const source = try std.fmt.bufPrint(
+        &metadata,
+        "d8:announce1:x4:infod6:lengthi8e4:name1:x12:piece lengthi3e" ++
+            "6:pieces60:{s}{s}{s}ee",
+        .{ hashes[0], hashes[1], hashes[2] },
+    );
+    var nodes: [32]@import("../bencode.zig").Node = undefined;
+    var files: [1]torrent_module.File = undefined;
+    var paths: [1]@import("../bencode.zig").Span = undefined;
+    const torrent = try torrent_module.parse(source, .{
+        .nodes = &nodes,
+        .files = &files,
+        .path_components = &paths,
+    });
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "observed", .{ .read = true });
+    defer file.close(io);
+    try file.writePositionalAll(io, "abcXefgh", 0);
+    var piece: [3]u8 = undefined;
+    var bits: [1]u8 = undefined;
+    var observed: ObservedScan = .{};
+    try std.testing.expectEqual(@as(u32, 2), try scan(io, file, torrent, .{
+        .piece = &piece,
+        .verified = &bits,
+        .observer = .{ .context = &observed, .piece_verified = ObservedScan.piece_verified },
+    }));
+    try std.testing.expectEqual(@as(u32, 2), observed.calls);
+    try std.testing.expectEqualSlices(u32, &.{ 0, 2 }, observed.indexes[0..2]);
+    try std.testing.expectEqualSlices(u64, &.{ 3, 5 }, observed.verified_bytes[0..2]);
 }

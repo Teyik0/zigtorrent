@@ -2341,13 +2341,26 @@ fn load_verified(
         @memcpy(workspace.verified[0..trusted.len], trusted);
         return;
     }
+    var publisher: ScanPublisher = .{ .live = options.live, .progress = options.progress };
     _ = try resume_module.scan_storage(io, options.storage, torrent, .{
         .piece = workspace.scratch_piece(),
         .deadline_ms = options.deadline_ms,
         .verified = &workspace.verified,
         .wanted = wanted,
+        .observer = .{ .context = &publisher, .piece_verified = ScanPublisher.piece_verified },
     });
 }
+
+const ScanPublisher = struct {
+    live: ?*stream_module.Live,
+    progress: ?*progress_module.Progress,
+
+    fn piece_verified(context: *anyopaque, index: u32, verified_bytes: u64) void {
+        const self: *ScanPublisher = @ptrCast(@alignCast(context));
+        if (self.live) |live| live.mark_verified(index) catch {};
+        if (self.progress) |progress| progress.set_verified_bytes(verified_bytes);
+    }
+};
 
 pub fn trusted_bitfield(piece_count: u32, bits: []const u8) ![]const u8 {
     if (piece_count > tcp.pieces_max) return error.InvalidResumeBitfield;
@@ -6881,6 +6894,35 @@ test "swarm live pieces: priority zero pieces are never claimed and idle partial
     try live.live.pieces.reset_priorities(io);
     try std.testing.expect(try test_pick_piece(&shared, 0) >= 4);
     try std.testing.expectEqual(@as(u32, 8), shared.scheduler.target_count);
+}
+
+test "swarm resume: storage rescan publishes each verified piece before it returns" {
+    const io = std.testing.io;
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "data", .{ .read = true });
+    defer file.close(io);
+    try file.writeStreamingAll(io, "abcXXXghijkl");
+    const live = try TestLive.create();
+    defer live.destroy();
+    var progress: progress_module.Progress = .{};
+    const torrent = fixture.shared.torrent;
+    progress.metadata(torrent.length_bytes, torrent.piece_count());
+    try load_verified(io, torrent, .{
+        .storage = .{ .single = file },
+        .peers = &.{},
+        .peer_id = @splat(1),
+        .deadline_ms = now_ms(io) + 1000,
+        .peer_timeout_ms = 1000,
+        .progress = &progress,
+        .live = &live.live,
+    }, fixture.workspace, null);
+    try std.testing.expectEqual(@as(u8, 0xb0), fixture.workspace.verified[0]);
+    try std.testing.expectEqual(@as(u64, 9), progress.snapshot().verified_bytes);
+    try std.testing.expectEqual(@as(u8, 0xb0), live.live.verified[0].load(.acquire));
 }
 
 test "swarm resume: unfinished blocks load from storage and are never requested again" {
