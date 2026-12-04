@@ -1,0 +1,19 @@
+release/zigtorrent-sdk-20261205-56041e1-6203843.HANDOFF.md
+  s_617c6f9c11ae68::t_5d19e9519b0ce9 1-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "99aff182cd47ed976dff65e2ce2339bb5f8d4e01",
+  "prompts": {},
+  "sessions": {
+    "s_617c6f9c11ae68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "579fbca2-3960-4fea-86c7-0565139db301",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
