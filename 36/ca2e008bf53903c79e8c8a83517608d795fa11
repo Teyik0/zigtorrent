@@ -1,0 +1,25 @@
+src/bencode.zig
+  s_7b21e0e7c05e62::t_11ab7676e4457d 24-25,29,281-283,299-312
+  s_7b21e0e7c05e62::t_0155322099fc82 645-646
+  s_7b21e0e7c05e62::t_d6be2123185ef6 313-314,630-644,647-649
+src/dht/message.zig
+  s_7b21e0e7c05e62::t_ecd117614cbbea 79
+src/dht/routing_wire.zig
+  s_7b21e0e7c05e62::t_6fa407e4d85538 225-242
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "36ca2e008bf53903c79e8c8a83517608d795fa11",
+  "prompts": {},
+  "sessions": {
+    "s_7b21e0e7c05e62": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a9a0cd9c-14d4-42f7-ab42-ee2640bd5d1b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
