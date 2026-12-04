@@ -1,0 +1,24 @@
+src/session/swarm.zig
+  s_617c6f9c11ae68::t_f2f6726a3f38b9 6899-6927
+  s_617c6f9c11ae68::t_aa7d6ad7f58ede 2344,2350,2354-2363
+  s_617c6f9c11ae68::t_d584a7890ed4c8 2364
+src/storage/resume.zig
+  s_617c6f9c11ae68::t_aa7d6ad7f58ede 8,23,26-27,72,87-89
+  s_617c6f9c11ae68::t_f2f6726a3f38b9 226-277
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "56041e12fa2893d807311648909ade66fe131169",
+  "prompts": {},
+  "sessions": {
+    "s_617c6f9c11ae68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "579fbca2-3960-4fea-86c7-0565139db301",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
