@@ -2506,7 +2506,8 @@ export type ErrorCode =
     | "JobCapacityExceeded"
     | "TestBufferTooSmall"
     | "TestPacingStall"
-    | "TestRetransmissionMissing";
+    | "TestRetransmissionMissing"
+    | "StreamStorageUnavailable";
 
 const names_text = `NativeFailure
 EngineClosed
@@ -5015,7 +5016,8 @@ TransferEndedEarly
 JobCapacityExceeded
 TestBufferTooSmall
 TestPacingStall
-TestRetransmissionMissing`;
+TestRetransmissionMissing
+StreamStorageUnavailable`;
 let names: readonly ErrorCode[] | null = null;
 
 export function error_code_names(): readonly ErrorCode[] {

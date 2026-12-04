@@ -2509,6 +2509,7 @@ pub const Code = enum(u32) {
     TestBufferTooSmall = 2505,
     TestPacingStall = 2506,
     TestRetransmissionMissing = 2507,
+    StreamStorageUnavailable = 2508,
 };
 
 pub fn from_name(name: []const u8) Code {

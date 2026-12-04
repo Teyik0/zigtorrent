@@ -2506,7 +2506,8 @@ export type ErrorCode =
     | "JobCapacityExceeded"
     | "TestBufferTooSmall"
     | "TestPacingStall"
-    | "TestRetransmissionMissing";
+    | "TestRetransmissionMissing"
+    | "StreamStorageUnavailable";
 
 export declare function error_code_names(): readonly ErrorCode[];
 export declare function error_code_at(status: number): ErrorCode | undefined;
