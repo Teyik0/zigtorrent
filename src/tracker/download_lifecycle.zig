@@ -10,6 +10,7 @@ const udp_options = @import("udp_options.zig");
 const schedule_module = @import("schedule.zig");
 const monitor_module = @import("monitor.zig");
 const progress_module = @import("../session/progress.zig");
+const peer_inbox_module = @import("../session/peer_inbox.zig");
 const accounting = @import("download_accounting.zig");
 const dns_policy = @import("dns_policy.zig");
 const external_address = @import("external_address.zig");
@@ -694,6 +695,7 @@ pub const Service = struct {
         const inbox = self.peer_inbox orelse return;
         for (response.success.peers) |peer| {
             inbox.push(self.io, client.peer_address(peer)) catch |err| {
+                if (err == error.InvalidPort) continue;
                 if (err == error.TooManyPeers) return;
                 if (err != error.Canceled) try self.failed(record, err);
                 return err;
@@ -2170,6 +2172,7 @@ test "download tracker: completed workers release synchronous ownership before r
 const CopyTracker = struct {
     socket: Io.net.Socket,
     announces: u16 = 0,
+    leading_zero_port: bool = false,
 
     fn serve(self: *CopyTracker, io: Io) !void {
         var bytes: [128]u8 = undefined;
@@ -2179,7 +2182,7 @@ const CopyTracker = struct {
             });
             try std.testing.expect(received.data.len == 16 or received.data.len == 98);
             const action = std.mem.readInt(u32, bytes[8..12], .big);
-            var response: [26]u8 = @splat(0);
+            var response: [32]u8 = @splat(0);
             @memcpy(response[4..8], bytes[12..16]);
             var length: usize = 16;
             if (action == 0) {
@@ -2189,9 +2192,14 @@ const CopyTracker = struct {
                 self.announces += 1;
                 std.mem.writeInt(u32, response[0..4], 1, .big);
                 std.mem.writeInt(u32, response[8..12], 3600, .big);
-                @memcpy(response[20..24], &[_]u8{ 127, 0, 0, 1 });
-                std.mem.writeInt(u16, response[24..26], 5000 + self.announces, .big);
-                length = 26;
+                length = 20;
+                if (self.leading_zero_port) {
+                    @memcpy(response[20..26], &[_]u8{ 10, 0, 0, 9, 0, 0 });
+                    length = 26;
+                }
+                @memcpy(response[length..][0..4], &[_]u8{ 127, 0, 0, 1 });
+                std.mem.writeInt(u16, response[length + 4 ..][0..2], 5000 + self.announces, .big);
+                length += 6;
             }
             try self.socket.sendTimeout(io, &received.from, response[0..length], .{
                 .duration = .{ .clock = .awake, .raw = .fromMilliseconds(1000) },
@@ -2248,6 +2256,53 @@ test "download tracker: copied discovery response survives reuse of periodic pee
         client.peer_address(first.success.peers[0]).getPort(),
     );
     try server.await(io);
+}
+
+test "download tracker: a refreshed peer with port zero is skipped without failing the tracker" {
+    const io = std.testing.io;
+    var remote: CopyTracker = .{
+        .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
+            .mode = .dgram,
+            .protocol = .udp,
+        }),
+        .leading_zero_port = true,
+    };
+    defer remote.socket.close(io);
+    var server = try io.concurrent(CopyTracker.serve, .{ &remote, io });
+    defer _ = server.cancel(io) catch {};
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    in_place.assign_defaults(@TypeOf(workspace.*), workspace);
+    defer for (&workspace.records) |*record| {
+        if (record.session) |*session| session.deinit(io);
+    };
+    var inbox_records: peer_inbox_module.Records = undefined;
+    var inbox: peer_inbox_module.Inbox = .{ .records = &inbox_records };
+    var monitor: monitor_module.Monitor = .{};
+    var progress: progress_module.Progress = .{};
+    const service: Service = .{
+        .io = io,
+        .workspace = workspace,
+        .monitor = &monitor,
+        .progress = &progress,
+        .info_hash = @splat(1),
+        .peer_id = @splat(2),
+        .key = 3,
+        .deadline_ms = now_ms(io) + 3000,
+        .timeout_ms = 1000,
+        .peer_inbox = &inbox,
+    };
+    workspace.records[0].query = .{
+        .address = remote.socket.address,
+        .port = 6881,
+        .left_bytes = 1,
+    };
+    try service.refresh(&workspace.records[0], now_ms(io) + 3000);
+    var revision: u64 = 0;
+    const delivered = (try inbox.next_since(io, &revision)) orelse return error.TestExpectedPeer;
+    try std.testing.expect(delivered.eql(&.{ .ip4 = .loopback(5001) }));
+    try std.testing.expectEqual(@as(?Io.net.IpAddress, null), try inbox.next_since(io, &revision));
+    try std.testing.expectEqual(@as(u32, 0), monitor.snapshot().failures);
 }
 
 test "download tracker: copied query deadline intersects policy without retaining bounds" {

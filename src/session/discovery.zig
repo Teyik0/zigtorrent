@@ -952,7 +952,12 @@ pub const Source = struct {
         context: Context,
     ) !void {
         if (!context.announce_only) {
-            for (announced) |peer| try self.add_peer(tracker.peer_address(peer));
+            for (announced) |peer| {
+                self.add_peer(tracker.peer_address(peer)) catch |err| switch (err) {
+                    error.TooManyPeers => return,
+                    error.InvalidPort => continue,
+                };
+            }
             return;
         }
         const inbox = self.peer_inbox orelse return;
@@ -1430,15 +1435,19 @@ const ReplayTracker = struct {
     messages_max: usize = 4,
     expected_port: ?u16 = null,
     expected_num_want: ?i32 = null,
+    announced_peers: []const [6]u8 = &.{.{ 127, 0, 0, 1, 0, 80 }},
+
+    const announced_peers_max = 8;
 
     fn serve(self: *ReplayTracker, io: Io) !void {
+        std.debug.assert(self.announced_peers.len <= announced_peers_max);
         var bytes: [256]u8 = undefined;
         for (0..self.messages_max) |_| {
             const message = try self.socket.receiveTimeout(io, &bytes, .{
                 .duration = .{ .clock = .awake, .raw = .fromMilliseconds(2000) },
             });
             try std.testing.expect(message.data.len >= 16);
-            var response: [26]u8 = @splat(0);
+            var response: [20 + 6 * announced_peers_max]u8 = @splat(0);
             @memcpy(response[4..8], bytes[12..16]);
             const action = std.mem.readInt(u32, bytes[8..12], .big);
             var length: usize = 16;
@@ -1459,8 +1468,10 @@ const ReplayTracker = struct {
                 );
                 std.mem.writeInt(u32, response[0..4], 1, .big);
                 std.mem.writeInt(u32, response[8..12], 1, .big);
-                @memcpy(response[20..26], &[_]u8{ 127, 0, 0, 1, 0, 80 });
-                length = 26;
+                for (self.announced_peers, 0..) |peer, index| {
+                    @memcpy(response[20 + 6 * index ..][0..6], &peer);
+                }
+                length = 20 + 6 * self.announced_peers.len;
                 self.announces += 1;
             }
             try self.socket.sendTimeout(io, &message.from, response[0..length], .{
@@ -1841,6 +1852,69 @@ test "discovery: a replayed tracker hands its peers to the walk without a second
     try std.testing.expectEqual(@as(u16, 80), source.peers()[batch.start].getPort());
     try std.testing.expect(try source.next_available_batch(io, context) == null);
     try std.testing.expectEqual(@as(u32, 1), remote.announces);
+}
+
+fn replay_announced_peers(
+    announced: []const [6]u8,
+    prefilled_len: usize,
+    admitted: *[peers_max]Io.net.IpAddress,
+) ![]const Io.net.IpAddress {
+    const io = std.testing.io;
+    var context = v2_context(io);
+    context.listening_address = .{ .ip4 = .loopback(6881) };
+    var remote: ReplayTracker = .{
+        .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(
+            io,
+            .{ .mode = .dgram, .protocol = .udp },
+        ),
+        .expected_hash = context.info_hash,
+        .messages_max = 2,
+        .announced_peers = announced,
+    };
+    defer remote.socket.close(io);
+    var future = try io.concurrent(ReplayTracker.serve, .{ &remote, io });
+    defer _ = future.cancel(io) catch {};
+    var url: [128]u8 = undefined;
+    var catalog: @import("../tracker/tiers.zig").Catalog = .{};
+    catalog.entries[0] = .{
+        .url = try std.fmt.bufPrint(&url, "udp://{f}", .{remote.socket.address}),
+        .tier = 0,
+    };
+    catalog.len = 1;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var source = try Source.init_catalog(catalog, workspace, &.{});
+    defer source.deinit(io);
+    for (0..prefilled_len) |index| {
+        try source.add_peer(.{ .ip4 = .loopback(@intCast(2000 + index)) });
+    }
+    try source.replay_trackers(io, context, 1);
+    try future.await(io);
+    try std.testing.expectEqual(@as(u32, 1), remote.announces);
+    const peers = source.peers();
+    @memcpy(admitted[0..peers.len], peers);
+    return admitted[0..peers.len];
+}
+
+test "discovery: a tracker peer with port zero is dropped and the walk continues" {
+    var admitted: [peers_max]Io.net.IpAddress = undefined;
+    const peers = try replay_announced_peers(&.{
+        .{ 146, 70, 197, 95, 0, 0 },
+        .{ 127, 0, 0, 1, 0, 80 },
+    }, 0, &admitted);
+    try std.testing.expectEqual(@as(usize, 1), peers.len);
+    try std.testing.expect(peers[0].eql(&.{ .ip4 = .loopback(80) }));
+}
+
+test "discovery: tracker peers beyond the discovery capacity are dropped without failing" {
+    var admitted: [peers_max]Io.net.IpAddress = undefined;
+    const peers = try replay_announced_peers(&.{
+        .{ 127, 0, 0, 1, 0, 80 },
+        .{ 127, 0, 0, 1, 0, 81 },
+        .{ 127, 0, 0, 1, 0, 82 },
+    }, peers_max - 1, &admitted);
+    try std.testing.expectEqual(@as(usize, peers_max), peers.len);
+    try std.testing.expect(peers[peers_max - 1].eql(&.{ .ip4 = .loopback(80) }));
 }
 
 test "discovery: injected metadata peers retry known endpoints and prioritize new contacts" {

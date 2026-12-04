@@ -115,23 +115,22 @@ pub fn announce_response(
     if (peers.len % stride != 0) return error.InvalidPeers;
     const count = peers.len / stride;
     if (count > output.len) return error.BufferTooSmall;
+    var admitted: usize = 0;
     for (0..count) |index| {
         const peer = peers[index * stride ..][0..stride];
-        if (get(u16, peer[stride - 2 ..]) == 0) return error.InvalidPort;
-    }
-    for (output[0..count], 0..) |*result, index| {
-        const peer = peers[index * stride ..][0..stride];
         const port = get(u16, peer[stride - 2 ..]);
-        result.* = switch (expected.family) {
+        if (port == 0) continue;
+        output[admitted] = switch (expected.family) {
             .ipv4 => .{ .ipv4 = .{ .address = peer[0..4].*, .port = port } },
             .ipv6 => .{ .ipv6 = .{ .address = peer[0..16].*, .port = port } },
         };
+        admitted += 1;
     }
     return .{ .success = .{
         .interval_seconds = get(u32, source[8..12]),
         .leechers = get(u32, source[12..16]),
         .seeders = get(u32, source[16..20]),
-        .peers = output[0..count],
+        .peers = output[0..admitted],
     } };
 }
 
@@ -382,8 +381,10 @@ test "tracker UDP: hostile fields and peer output remain bounded" {
         .transaction_id = test_options.transaction_id,
         .family = .ipv4,
     };
-    try std.testing.expectError(error.InvalidPort, announce_response(source, expected, &peers));
-    try std.testing.expectEqual(@as(u16, 123), peers[0].ipv4.port);
+    const decoded = try announce_response(source, expected, &peers);
+    try std.testing.expectEqual(@as(usize, 1), decoded.success.peers.len);
+    try std.testing.expectEqual(@as(u16, 6881), decoded.success.peers[0].ipv4.port);
+    try std.testing.expectEqual(@as(u16, 123), peers[1].ipv4.port);
     try std.testing.expectError(
         error.InvalidPeers,
         announce_response(source[0..21], expected, &peers),

@@ -5,6 +5,14 @@ const discovery = @import("discovery.zig");
 const lifecycle = @import("../tracker/download_lifecycle.zig");
 const tracker_monitor = @import("../tracker/monitor.zig");
 const tiers = @import("../tracker/tiers.zig");
+const peer_inbox = @import("peer_inbox.zig");
+
+fn forward_replayed(io: Io, inbox: *peer_inbox.Inbox, peers: []const Io.net.IpAddress) !void {
+    for (peers) |peer| inbox.push(io, peer) catch |err| switch (err) {
+        error.TooManyPeers => return,
+        else => return err,
+    };
+}
 
 pub const MirrorBuffers = struct {
     sources: *discovery.Workspace,
@@ -87,7 +95,7 @@ pub const Swarm = struct {
             const previous_len = self.source.peers_len;
             try self.source.replay_trackers(io, context, pending);
             if (self.source.peer_inbox) |inbox| {
-                for (self.source.peers()[previous_len..]) |peer| try inbox.push(io, peer);
+                try forward_replayed(io, inbox, self.source.peers()[previous_len..]);
             }
         }
         try self.start_tracking();
@@ -242,7 +250,7 @@ pub const Work = struct {
             const previous_len = self.source.peers_len;
             try self.source.replay_trackers(io, context, pending);
             if (self.source.peer_inbox) |inbox| {
-                for (self.source.peers()[previous_len..]) |peer| try inbox.push(io, peer);
+                try forward_replayed(io, inbox, self.source.peers()[previous_len..]);
             }
         }
         if (self.source.tracking) |tracking| self.future = try tracking.start();

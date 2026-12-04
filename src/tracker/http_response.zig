@@ -127,7 +127,7 @@ fn compact(bytes: []const u8, family: udp.Family, peers: []udp.Peer, count: *usi
     var offset: usize = 0;
     while (offset < bytes.len) : (offset += size) {
         const port = std.mem.readInt(u16, bytes[offset + size - 2 ..][0..2], .big);
-        if (port == 0) return error.HttpInvalidResponse;
+        if (port == 0) continue;
         peers[count.*] = if (family == .ipv4)
             .{ .ipv4 = .{ .address = bytes[offset..][0..4].*, .port = port } }
         else
@@ -144,8 +144,10 @@ fn dictionary(tree: bencode.Tree, list: bencode.Node, peers: []udp.Peer, count: 
         if (node.data != .dict) return error.HttpInvalidResponse;
         const ip = field(tree, current, "ip") orelse return error.HttpInvalidResponse;
         const port = field(tree, current, "port") orelse return error.HttpInvalidResponse;
-        if (ip.data != .string or port.data != .integer or port.data.integer <= 0 or
+        if (ip.data != .string or port.data != .integer or port.data.integer < 0 or
             port.data.integer > 65535) return error.HttpInvalidResponse;
+        current = node.next_sibling;
+        if (port.data.integer == 0) continue;
         const host = tree.bytes(ip.data.string) orelse return error.HttpInvalidResponse;
         const address = std.Io.net.IpAddress.parseIp4(host, @intCast(port.data.integer)) catch
             std.Io.net.IpAddress.parseIp6(host, @intCast(port.data.integer)) catch
@@ -155,8 +157,22 @@ fn dictionary(tree: bencode.Tree, list: bencode.Node, peers: []udp.Peer, count: 
             .ip6 => |value| .{ .ipv6 = .{ .address = value.bytes, .port = value.port } },
         };
         count.* += 1;
-        current = node.next_sibling;
     }
+}
+
+test "HTTP response: peers with port zero are skipped and the others are kept" {
+    var nodes: [32]bencode.Node = undefined;
+    var peers: [4]udp.Peer = undefined;
+    const compacted = try parse("d8:intervali60e5:peers12:\x0a\x00\x00\x09\x00\x00" ++
+        "\x7f\x00\x00\x01\x1a\xe1e", &nodes, &peers);
+    try std.testing.expectEqual(@as(usize, 1), compacted.success.peers.len);
+    try std.testing.expectEqual(@as(u16, 6881), compacted.success.peers[0].ipv4.port);
+    const listed = try parse("d8:intervali1e5:peersl" ++
+        "d2:ip8:10.0.0.94:porti0ee" ++
+        "d2:ip9:127.0.0.14:porti80ee" ++
+        "ee", &nodes, &peers);
+    try std.testing.expectEqual(@as(usize, 1), listed.success.peers.len);
+    try std.testing.expectEqual(@as(u16, 80), listed.success.peers[0].ipv4.port);
 }
 
 test "HTTP response: compact IPv4 IPv6 dictionary and borrowed failure" {
@@ -182,7 +198,6 @@ test "HTTP response: invalid fields peers capacities and truncation reject" {
         "d8:intervali0e5:peers0:e",
         "d8:intervali4294967296e5:peers0:e",
         "d8:intervali1e5:peers1:xe",
-        "d8:intervali1e5:peers6:\x7f\x00\x00\x01\x00\x00e",
         "d8:intervali1e6:peers61:xe",
         "d14:failure reasoni1ee",
     }) |source| {
