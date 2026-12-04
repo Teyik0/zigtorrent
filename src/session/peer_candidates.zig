@@ -263,7 +263,8 @@ pub const Pool = struct {
     }
 
     pub fn retry_direct(self: *Pool, address: Io.net.IpAddress) !void {
-        if (self.find_endpoint(address) == null and self.limited()) return;
+        if (self.find_endpoint(address) == null and (self.limited() or self.len == peers_max))
+            return;
         const index = try self.admit_direct(address);
         if (self.records[index].status == .done) self.records[index].status = .queued;
     }
@@ -1003,6 +1004,20 @@ test "PEX candidates: direct promotions preserve global lifetime and total capac
     try std.testing.expectError(error.TooManyPeers, exhausted);
     try std.testing.expectEqualDeep(full, pool);
     try std.testing.expectEqual(@as(u8, pex_peers_max), pool.pex_len);
+}
+
+test "peer candidates: retried discovery peers beyond a full pool are dropped" {
+    var pool = try Pool.init(&.{}, 0);
+    while (pool.len < peers_max) {
+        _ = try pool.admit_direct(.{ .ip4 = .loopback(40000 + @as(u16, pool.len)) });
+    }
+    const full = pool;
+    try pool.retry_direct(.{ .ip4 = .loopback(60000) });
+    try std.testing.expectEqualDeep(full, pool);
+    const first = pool.next().?;
+    pool.finish(first.index);
+    try pool.retry_direct(pool.records[first.index].address);
+    try std.testing.expectEqual(Status.queued, pool.records[first.index].status);
 }
 
 test "peer candidates: explicit retries preserve active owners and requeue finished peers" {
