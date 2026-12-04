@@ -171,6 +171,58 @@ test "engine autostart: LSD starts at open and the DHT shares the first listener
     try std.testing.expectEqual(listener.address.?.getPort(), bound.getPort());
 }
 
+test "engine autostart: the auto-started DHT resolves router names and yields to dht_start" {
+    const engine = try std.testing.allocator.create(Engine);
+    defer std.testing.allocator.destroy(engine);
+    engine.prepare();
+    try engine.init_with_options(.{ .network_autostart = true, .dht_system_resolver = true });
+    defer engine.deinit();
+    const io = engine.runtime.io();
+    var settings = engine.session_settings();
+    settings.transports.enable_lsd = false;
+    try settings.dht.set_bootstrap_text("router.invalid:6881");
+    try engine.apply_settings(settings);
+    const listener = try engine.listen_tcp(.{ .ip4 = .loopback(0) });
+    const port = listener.address.?.getPort();
+    try std.testing.expect((try engine.dht_snapshot()).ip4_enabled);
+    var resolvers: [4]Io.net.IpAddress = undefined;
+    const system = @import("../net/dns_client.zig").load_resolvers(io, &resolvers) catch &.{};
+    const configured = engine.dht.ip4.routers.resolver;
+    try std.testing.expectEqual(system.len != 0, configured != null);
+    const router_address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const router = try router_address.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer router.close(io);
+    const started = try engine.dht_start_listen(.{
+        .address_ip4 = .{ .ip4 = .unspecified(0) },
+        .bootstrap = router.address,
+    });
+    try std.testing.expectEqual(port, started.ip4.bound_address.?.getPort());
+    try std.testing.expect(engine.dht_shares_utp_socket());
+    var bytes: [512]u8 = undefined;
+    const query = try router.receiveTimeout(io, &bytes, .{ .duration = .{
+        .raw = .fromMilliseconds(5000),
+        .clock = .awake,
+    } });
+    try std.testing.expect(std.mem.startsWith(u8, query.data, "d"));
+    try std.testing.expectError(error.DhtListenerAlreadyRunning, engine.dht_start_listen(.{
+        .address_ip4 = .{ .ip4 = .unspecified(0) },
+        .bootstrap = router.address,
+    }));
+    try expect_dht_messages_out(engine);
+}
+
+fn expect_dht_messages_out(engine: *Engine) !void {
+    for (0..300) |_| {
+        const stats = try engine.session_stats();
+        if (stats.dht_messages_out != 0) {
+            try std.testing.expect(stats.dht_bytes_out != 0);
+            return;
+        }
+        try engine.runtime.io().sleep(.fromMilliseconds(20), .awake);
+    }
+    return error.DhtMessagesOutMissing;
+}
+
 test "engine autostart: test opens and disabled DHT keep listeners off the network" {
     var fixture: Fixture = undefined;
     try fixture.init();

@@ -147,6 +147,7 @@ pub const InitOptions = struct {
     metadata_bytes_max: u32 = engine_memory.metadata_bytes_default,
     dht_autostart: ?DhtListen = null,
     network_autostart: bool = network_autostart_default,
+    dht_system_resolver: bool = network_autostart_default,
 
     fn slot_count(self: InitOptions) u16 {
         return @max(self.transfers_limit, self.transfers_capacity);
@@ -2004,6 +2005,7 @@ const reopened_fields = [_][]const u8{
     "port_mapping",  "peer_classes",  "check_queue",        "alert_queue",      "session_watch",
     "torrent_order", "dht_state_len", "dht_external",       "local_trackers",   "connection_budget",
     "dht_share",     "dht_shared",    "dht_resume_pending", "network",          "listener_utp_only",
+    "dht_automatic",
 };
 
 pub const DhtListen = struct {
@@ -2087,6 +2089,7 @@ pub const Engine = struct {
     lsd_networks_failure: ?anyerror = null,
     lsd_autostart_failure: ?anyerror = null,
     network_autostart: bool = false,
+    dht_system_resolver: bool = false,
     external_address: external_address_module.ExternalAddress = .{},
     dht_job: dht_operations.Job = .{},
     port_mapping: port_mapping.Service = .{},
@@ -2144,6 +2147,7 @@ pub const Engine = struct {
     dht_share: udp_share.Channel = .{},
     dht_shared: bool = false,
     dht_resume_pending: bool = false,
+    dht_automatic: bool = false,
 
     pub fn super_seeding(self: *Engine, handle: u32) !bool {
         const slot = try self.find(handle);
@@ -2266,6 +2270,7 @@ pub const Engine = struct {
         self.set_connection_budget(self.network.swarm.connections_limit);
         self.initialized = true;
         self.network_autostart = options.network_autostart;
+        self.dht_system_resolver = options.dht_system_resolver;
         self.sync_local_trackers();
         if (options.dht_autostart) |listen| self.autostart_dht(listen);
         if (self.network_autostart and self.network.transports.enable_lsd) self.autostart_lsd();
@@ -2282,7 +2287,9 @@ pub const Engine = struct {
 
     fn autostart_dht(self: *Engine, listen: DhtListen) void {
         if (!self.network.dht.enabled or !self.dht_open()) return;
-        _ = self.dht_start_listen(listen) catch |err| self.alert_queue.post(self.runtime.io(), .{
+        if (self.start_dht_listen(listen)) |_| {
+            self.dht_automatic = true;
+        } else |err| self.alert_queue.post(self.runtime.io(), .{
             .kind = .listen_failed,
             .error_name = @errorName(err),
             .payload = .{ .listen = .{ .endpoint = listen.address_ip4, .socket = .utp } },
@@ -2439,6 +2446,7 @@ pub const Engine = struct {
         self.dht.close(self.runtime.io());
         self.dht_shared = false;
         self.dht_resume_pending = false;
+        self.dht_automatic = false;
         self.close_dht_relay();
         self.dht_share.detach(self.runtime.io());
         self.utp_ingress.stop(self.runtime.io());
@@ -3171,7 +3179,7 @@ pub const Engine = struct {
             if (utp == .ip4) if (listen.address_ip4) |*address| address.setPort(utp.getPort());
             if (utp == .ip6) if (listen.address_ip6) |*address| address.setPort(utp.getPort());
         }
-        _ = self.dht_start_listen(listen) catch |err| {
+        _ = self.start_dht_listen(listen) catch |err| {
             const endpoint = listen.address_ip4 orelse listen.address_ip6;
             self.alert_queue.post(self.runtime.io(), .{
                 .kind = .listen_failed,
@@ -3433,6 +3441,28 @@ pub const Engine = struct {
 
     pub fn dht_start_listen(self: *Engine, listen: DhtListen) !dht_node.Status {
         if (!self.initialized) return error.EngineClosed;
+        const replaced = self.release_automatic_dht();
+        return self.start_dht_listen(listen) catch |err| {
+            if (replaced) |previous| self.autostart_dht(previous);
+            return err;
+        };
+    }
+
+    fn release_automatic_dht(self: *Engine) ?DhtListen {
+        if (!self.dht_automatic) return null;
+        const previous = self.dht_listen;
+        _ = self.dht_state_bytes();
+        _ = self.dht_stop() catch {};
+        self.dht_automatic = false;
+        return previous;
+    }
+
+    fn dht_router_resolver(self: *Engine) ?Io.net.IpAddress {
+        if (!self.dht_system_resolver or self.network_proxy_configured()) return null;
+        return system_resolver(self.runtime.io());
+    }
+
+    fn start_dht_listen(self: *Engine, listen: DhtListen) !dht_node.Status {
         const settings = &self.network.dht;
         var routers: network_settings.dht_settings.Routers = undefined;
         var host: [64]u8 = undefined;
@@ -3450,7 +3480,13 @@ pub const Engine = struct {
                 .family = if (listen.address_ip4 != null) .ip4 else .ip6,
             }, &host, &resolver);
             break :listed routers[0..1];
-        } else try network_settings.dht_settings.parse_routers(settings.bootstrap_text(), &routers);
+        } else listed: {
+            resolver = resolver orelse self.dht_router_resolver();
+            break :listed try network_settings.dht_settings.parse_routers(
+                settings.bootstrap_text(),
+                &routers,
+            );
+        };
         const status = try self.dht_start(.{
             .address_ip4 = listen.address_ip4,
             .address_ip6 = listen.address_ip6,
@@ -3508,7 +3544,7 @@ pub const Engine = struct {
         };
         _ = self.dht_state_bytes();
         _ = self.dht.stop(io) catch {};
-        _ = self.dht_start_listen(listen) catch {};
+        _ = self.start_dht_listen(listen) catch {};
     }
 
     pub fn dht_snapshot(self: *Engine) !dht_node.Status {
@@ -3521,6 +3557,7 @@ pub const Engine = struct {
         const status = try self.dht.stop(self.runtime.io());
         self.dht_shared = false;
         self.dht_resume_pending = false;
+        self.dht_automatic = false;
         self.close_dht_relay();
         self.sync_port_mapping();
         return status;
@@ -5402,6 +5439,7 @@ pub const Engine = struct {
             _ = self.dht.stop(self.runtime.io()) catch {};
             self.dht_shared = false;
             self.dht_resume_pending = false;
+            self.dht_automatic = false;
             self.close_dht_relay();
         } else if (dht_changed) self.restart_dht();
         self.sync_local_trackers();
@@ -7802,9 +7840,10 @@ fn dht_stats_of(status: dht_node.Status) alerts.DhtStats {
         .searches_active = @as(u32, ip4.searches_active) + ip6.searches_active,
         .torrents = status.torrents,
         .messages_in = ip4.received +| ip6.received,
-        .messages_out = ip4.sent +| ip6.sent,
+        .messages_out = ip4.sent +| ip6.sent +| ip4.routing_sent +| ip6.routing_sent,
         .bytes_in = ip4.received_bytes +| ip6.received_bytes,
-        .bytes_out = ip4.sent_bytes +| ip6.sent_bytes,
+        .bytes_out = ip4.sent_bytes +| ip6.sent_bytes +|
+            ip4.routing_sent_bytes +| ip6.routing_sent_bytes,
     };
 }
 
