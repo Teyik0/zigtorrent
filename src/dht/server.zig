@@ -693,7 +693,7 @@ const Service = struct {
         const workspace = self.workspace;
         try self.take_external(current_ms);
         self.rebootstrap_on_reopen();
-        if (try workspace.table.good_count(current_ms) == 0) {
+        if (bootstrap_module.wanted(try workspace.table.good_count(current_ms))) {
             if (self.public_bootstrap) |config|
                 try self.bootstrap_state.refresh(self.io, config, &workspace.routes, current_ms);
             if (self.routers) |routers| try self.router_state.refresh(self.io, .{

@@ -5,6 +5,7 @@ const message = @import("message.zig");
 const routes = @import("routing_session.zig");
 
 pub const retry_interval_ms = 60000;
+pub const good_nodes_min = 64;
 pub const routers_max = 8;
 pub const host_bytes_max = 253;
 pub const router_timeout_ms_max = 5000;
@@ -160,6 +161,10 @@ pub const RouterState = struct {
     }
 };
 
+pub fn wanted(good_nodes: u16) bool {
+    return good_nodes < good_nodes_min;
+}
+
 pub fn validate_public(address: Io.net.IpAddress) !void {
     try message.validate_address(address);
     if (@import("identity.zig").exempt(address)) return error.NonPublicDhtAddress;
@@ -193,6 +198,13 @@ test "DHT public bootstrap tries every public router before the retry interval" 
     try std.testing.expectEqual(@as(u64, default_routers.len), state.failures);
     try state.refresh(std.testing.io, .{ .resolver = resolver, .timeout_ms = 1 }, &session, 1);
     try std.testing.expectEqual(@as(u8, 0), state.host_next);
+}
+
+test "DHT bootstrap continues until the table holds enough good nodes" {
+    try std.testing.expect(wanted(0));
+    try std.testing.expect(wanted(1));
+    try std.testing.expect(wanted(good_nodes_min - 1));
+    try std.testing.expect(!wanted(good_nodes_min));
 }
 
 test "DHT public bootstrap rejects local multicast shared and unspecified addresses" {
