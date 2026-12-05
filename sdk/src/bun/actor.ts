@@ -40,6 +40,18 @@ function load(path: string) {
 }
 
 type Library = ReturnType<typeof load>;
+
+const loaded_libraries = new Map<string, Library>();
+
+function process_library(path: string): Library {
+    const cached = loaded_libraries.get(path);
+    if (cached) {
+        return cached;
+    }
+    const library = load(path);
+    loaded_libraries.set(path, library);
+    return library;
+}
 type Waiter = { resume(): void; reject(cause: unknown): void };
 
 class Actor {
@@ -70,10 +82,9 @@ class Actor {
 
     constructor(path: string) {
         this.closed = false;
-        this.library = load(path);
+        this.library = process_library(path);
         const status = this.library.symbols.zt_async_open();
         if (status !== 0) {
-            this.library.close();
             throw native_error(status, "");
         }
         this.token = this.library.symbols.zt_async_token();
@@ -115,7 +126,6 @@ class Actor {
             this.timer = undefined;
         }
         process.removeListener("exit", this.exit);
-        this.library.close();
         this.notifier?.close();
         this.notifier = undefined;
     }

@@ -1117,6 +1117,7 @@ pub fn build(b: *std.Build) void {
         "sdk/tests/file_policy_codec.test.ts",
         "sdk/tests/piece_codec.test.ts",
         "sdk/tests/bun_ffi.test.ts",
+        "sdk/tests/bun_library_lifetime.test.ts",
         "--",
     });
     const node_tests = b.addSystemCommand(&.{ "node", "sdk/tests/node.test.ts" });
