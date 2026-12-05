@@ -7054,7 +7054,10 @@ pub const Engine = struct {
         const wanted = value.progress.total_bytes;
         return .{
             .handle = slot.handle,
-            .state = torrent_state(slot, value, ready),
+            .state = torrent_state(slot, value, .{
+                .ready = ready,
+                .check_queued = self.check_queue.position(slot.handle) != null,
+            }),
             .paused = value.state == .paused,
             .auto_managed = slot.auto_managed,
             .finished = finished,
@@ -7383,7 +7386,10 @@ pub const Engine = struct {
             .{};
         slot.watch.observe(io, &slot.alert_sink, .{
             .now_ms = now_ms,
-            .state = torrent_state(slot, value, ready),
+            .state = torrent_state(slot, value, .{
+                .ready = ready,
+                .check_queued = self.check_queue.position(slot.handle) != null,
+            }),
             .finished = finished,
             .failed = value.state == .failed,
             .error_name = value.error_name,
@@ -7911,10 +7917,17 @@ fn seed_checking(slot: *const Slot) bool {
     return phase == .verifying or phase == .discovering;
 }
 
-fn torrent_state(slot: *const Slot, value: Snapshot, ready: bool) alerts.TorrentState {
+const StateContext = struct {
+    ready: bool,
+    check_queued: bool,
+};
+
+fn torrent_state(slot: *const Slot, value: Snapshot, context: StateContext) alerts.TorrentState {
     const phase = value.progress.phase;
+    const ready = context.ready;
     if (slot.mode == .seed and slot.seed_partial.load(.acquire)) return .downloading;
-    if (phase == .verifying and slot.state == .running) return .checking_files;
+    const check_abandoned = slot.state == .paused and !context.check_queued;
+    if (phase == .verifying and !check_abandoned) return .checking_files;
     if (slot.mode == .seed and phase == .discovering and slot.state == .running)
         return .checking_files;
     if (slot.mode == .seed or phase == .seeding) return .seeding;
