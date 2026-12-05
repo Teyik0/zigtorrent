@@ -6,6 +6,7 @@ const io_pool = @import("pool.zig");
 const thread_budget = @import("thread_budget.zig");
 const stack_trim = @import("stack_trim.zig");
 const operation_deadline = @import("operation_deadline.zig");
+const socket_failure = @import("socket_failure.zig");
 
 pub const workers_max = 96;
 pub const tasks_max = workers_max * io_pool.tasks_per_worker;
@@ -21,6 +22,7 @@ const gate_retiring: u32 = 1 << 31;
 const envelope_bytes_max = io_pool.slot_bytes;
 const retire_supported = builtin.os.tag != .windows and !builtin.single_threaded;
 const network_deadlines_raced = builtin.os.tag == .windows;
+const socket_failures_contained = builtin.os.tag == .windows;
 
 comptime {
     std.debug.assert(workers_max * io_pool.tasks_per_worker < io_pool.slots_max);
@@ -86,6 +88,11 @@ pub const Runtime = struct {
         self.vtable.groupAwait = task_group_await;
         self.vtable.groupCancel = task_group_cancel;
         if (network_deadlines_raced) self.vtable.batchAwaitConcurrent = task_batch_await_concurrent;
+        if (socket_failures_contained) {
+            self.vtable.operate = task_operate;
+            self.vtable.netConnectIp = task_net_connect_ip;
+            self.vtable.netAccept = task_net_accept;
+        }
         var seed: [32]u8 = undefined;
         self.io().random(&seed);
         if (retire_supported) self.reaper = try std.Thread.spawn(
@@ -360,6 +367,33 @@ fn task_batch_await_concurrent(
     if (operation_deadline.network_submission(batch) == null)
         return runtime.threaded.io().vtable.batchAwaitConcurrent(userdata, batch, timeout);
     return operation_deadline.await_network(runtime.io(), batch, timeout);
+}
+
+fn task_operate(userdata: ?*anyopaque, operation: Io.Operation) Io.Cancelable!Io.Operation.Result {
+    const runtime = runtime_of(userdata);
+    const result = try runtime.threaded.io().vtable.operate(userdata, operation);
+    return socket_failure.contain(result);
+}
+
+fn task_net_connect_ip(
+    userdata: ?*anyopaque,
+    address: *const Io.net.IpAddress,
+    options: Io.net.IpAddress.ConnectOptions,
+) Io.net.IpAddress.ConnectError!Io.net.Socket {
+    const runtime = runtime_of(userdata);
+    const connect = runtime.threaded.io().vtable.netConnectIp;
+    return connect(userdata, address, options) catch |err| return socket_failure.reset(err);
+}
+
+fn task_net_accept(
+    userdata: ?*anyopaque,
+    server: Io.net.Socket.Handle,
+    options: Io.net.Server.AcceptOptions,
+) Io.net.Server.AcceptError!Io.net.Socket {
+    const runtime = runtime_of(userdata);
+    const accept = runtime.threaded.io().vtable.netAccept;
+    return accept(userdata, server, options) catch |err|
+        return socket_failure.replace_unexpected(err, error.ConnectionAborted);
 }
 
 fn task_async(
