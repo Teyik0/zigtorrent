@@ -1,0 +1,27 @@
+sdk/tests/bun_library_lifetime.test.ts
+  s_cc2b1574d3fc08::t_5336eee1463d53 1-10,13-16,18-29,32-38
+  s_cc2b1574d3fc08::t_a00055697bc626 11
+  s_cc2b1574d3fc08::t_2290f0133ce634 12,17
+  s_cc2b1574d3fc08::t_50e6afe39ab642 30-31
+build.zig
+  s_cc2b1574d3fc08::t_952ea95251d034 1120
+sdk/src/bun/actor.ts
+  s_cc2b1574d3fc08::t_5336eee1463d53 46
+  s_cc2b1574d3fc08::t_20a40ad97fd1e8 43-45,47-54,85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "756fc4a8bf6637d01766b71c9b97cc5fda47f6a6",
+  "prompts": {},
+  "sessions": {
+    "s_cc2b1574d3fc08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "74d21c93-5e3f-48d7-b464-8af982126652",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
