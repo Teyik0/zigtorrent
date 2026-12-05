@@ -5,9 +5,12 @@ const builtin = @import("builtin");
 const io_pool = @import("pool.zig");
 const thread_budget = @import("thread_budget.zig");
 const stack_trim = @import("stack_trim.zig");
+const operation_deadline = @import("operation_deadline.zig");
 
 pub const workers_max = 96;
-pub const workers_capacity_max = io_pool.slots_capacity_max - io_pool.slots_max;
+pub const tasks_max = workers_max * io_pool.tasks_per_worker;
+pub const workers_capacity_max = (io_pool.slots_capacity_max - io_pool.slots_max) /
+    io_pool.tasks_per_worker;
 pub const worker_stack_bytes = 1024 * 1024;
 pub const reaper_stack_bytes = 256 * 1024;
 pub const idle_retire_ms_default = 5000;
@@ -17,9 +20,11 @@ const quiet_samples_max = idle_samples * 3;
 const gate_retiring: u32 = 1 << 31;
 const envelope_bytes_max = io_pool.slot_bytes;
 const retire_supported = builtin.os.tag != .windows and !builtin.single_threaded;
+const network_deadlines_raced = builtin.os.tag == .windows;
 
 comptime {
-    std.debug.assert(workers_max < io_pool.slots_max);
+    std.debug.assert(workers_max * io_pool.tasks_per_worker < io_pool.slots_max);
+    std.debug.assert(network_deadlines_raced == (io_pool.tasks_per_worker == 2));
 }
 
 pub const Options = struct {
@@ -28,7 +33,8 @@ pub const Options = struct {
     idle_retire_ms: u32 = idle_retire_ms_default,
 
     pub fn slots_for(workers: u32) u32 {
-        return std.mem.alignForward(u32, workers + io_pool.slots_max - workers_max, 64);
+        const tasks = io_pool.tasks_per_worker;
+        return std.mem.alignForward(u32, (workers - workers_max) * tasks + io_pool.slots_max, 64);
     }
 };
 
@@ -66,8 +72,8 @@ pub const Runtime = struct {
         self.reaper_wake = .init(0);
         self.threaded = .init(self.pool.allocator(), .{
             .stack_size = worker_stack_bytes,
-            .async_limit = .limited(options.workers),
-            .concurrent_limit = .limited(options.workers),
+            .async_limit = .limited(options.workers * io_pool.tasks_per_worker),
+            .concurrent_limit = .limited(options.workers * io_pool.tasks_per_worker),
         });
         errdefer self.threaded.deinit();
         self.vtable = self.threaded.io().vtable.*;
@@ -79,6 +85,7 @@ pub const Runtime = struct {
         self.vtable.groupConcurrent = task_group_concurrent;
         self.vtable.groupAwait = task_group_await;
         self.vtable.groupCancel = task_group_cancel;
+        if (network_deadlines_raced) self.vtable.batchAwaitConcurrent = task_batch_await_concurrent;
         var seed: [32]u8 = undefined;
         self.io().random(&seed);
         if (retire_supported) self.reaper = try std.Thread.spawn(
@@ -344,6 +351,17 @@ fn task_concurrent(
     );
 }
 
+fn task_batch_await_concurrent(
+    userdata: ?*anyopaque,
+    batch: *Io.Batch,
+    timeout: Io.Timeout,
+) Io.Batch.AwaitConcurrentError!void {
+    const runtime = runtime_of(userdata);
+    if (operation_deadline.network_submission(batch) == null)
+        return runtime.threaded.io().vtable.batchAwaitConcurrent(userdata, batch, timeout);
+    return operation_deadline.await_network(runtime.io(), batch, timeout);
+}
+
 fn task_async(
     userdata: ?*anyopaque,
     result: []u8,
@@ -449,7 +467,7 @@ fn task_group_cancel(userdata: ?*anyopaque, group: *Io.Group, token: *anyopaque)
 }
 
 const Warm = struct {
-    target: u32 = workers_max,
+    target: u32 = tasks_max,
     count: std.atomic.Value(u32) = .init(0),
     ready: Io.Event = .unset,
     release: Io.Event = .unset,
@@ -458,6 +476,40 @@ const Warm = struct {
 fn warm_worker(io: Io, warm: *Warm) void {
     if (warm.count.fetchAdd(1, .acq_rel) + 1 == warm.target) warm.ready.set(io);
     warm.release.wait(io) catch {};
+}
+
+test "I/O runtime: timed network operations complete through runtime workers" {
+    var runtime: Runtime = undefined;
+    try runtime.init();
+    defer runtime.deinit();
+    const io = runtime.io();
+    const loopback: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 127, 0, 0, 1 }, .port = 0 } };
+    const receiver = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer receiver.close(io);
+    const sender = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer sender.close(io);
+    var message: Io.net.IncomingMessage = .init;
+    var buffer: [16]u8 = undefined;
+    var storage: [1]Io.Operation.Storage = undefined;
+    var batch: Io.Batch = .init(&storage);
+    batch.addAt(0, .{ .net_receive = .{
+        .socket_handle = receiver.handle,
+        .message_buffer = (&message)[0..1],
+        .data_buffer = &buffer,
+        .flags = .{},
+    } });
+    const idle: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(20) } };
+    try std.testing.expectError(
+        error.Timeout,
+        task_batch_await_concurrent(&runtime.threaded, &batch, idle),
+    );
+    try sender.send(io, &receiver.address, "ok");
+    const ready: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(5) } };
+    try task_batch_await_concurrent(&runtime.threaded, &batch, ready);
+    const completion = batch.next().?;
+    try std.testing.expectEqual(@as(usize, 1), completion.result.net_receive[1]);
+    try std.testing.expectEqualStrings("ok", message.data);
+    try std.testing.expectError(error.Timeout, receiver.receiveTimeout(io, &buffer, idle));
 }
 
 test "I/O runtime: opening spawns no worker and reserves no task slot" {
@@ -581,7 +633,7 @@ test "I/O runtime: worker saturation fails without growing the pool" {
     var warm: Warm = .{};
     var group: Io.Group = .init;
     defer group.cancel(io);
-    for (0..workers_max) |_| try group.concurrent(io, warm_worker, .{ io, &warm });
+    for (0..tasks_max) |_| try group.concurrent(io, warm_worker, .{ io, &warm });
     try warm.ready.wait(io);
     try std.testing.expectError(
         error.ConcurrencyUnavailable,
@@ -590,7 +642,7 @@ test "I/O runtime: worker saturation fails without growing the pool" {
     warm.release.set(io);
     try group.await(io);
     try runtime.quiesce();
-    try std.testing.expectEqual(@as(u32, workers_max), warm.count.load(.acquire));
+    try std.testing.expectEqual(@as(u32, tasks_max), warm.count.load(.acquire));
     try std.testing.expectEqual(@as(u32, 0), runtime.pool.snapshot().used);
     try std.testing.expectEqual(@as(usize, 0), runtime.pool.snapshot().denied);
 }

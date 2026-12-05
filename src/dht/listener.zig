@@ -479,7 +479,7 @@ test "DHT listener: exhausted workers refuse startup and release cache ownership
     var held: HeldWorkers = .{};
     var group: Io.Group = .init;
     defer group.cancel(io);
-    for (0..@import("../io/runtime.zig").workers_max) |_|
+    for (0..@import("../io/runtime.zig").tasks_max) |_|
         try group.concurrent(io, HeldWorkers.run, .{ io, &held });
     try held.ready.wait(io);
     var temporary = std.testing.tmpDir(.{});

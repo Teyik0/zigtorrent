@@ -11070,7 +11070,7 @@ test "engine: direct v2 metadata enables streaming before any worker can start" 
     var gate: MetadataReadyGate = .{};
     var group: Io.Group = .init;
     defer group.cancel(io);
-    for (0..runtime_module.workers_max) |_|
+    for (0..runtime_module.tasks_max) |_|
         try group.concurrent(io, MetadataReadyGate.run, .{ &gate, io });
     try gate.ready.wait(io);
     var path: [path_bytes_max]u8 = undefined;

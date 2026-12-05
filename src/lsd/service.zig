@@ -687,7 +687,7 @@ test "LSD service: worker saturation closes every startup socket without growing
     var gate: TestWorkerGate = .{};
     var group: Io.Group = .init;
     defer group.cancel(io);
-    for (0..@import("../io/runtime.zig").workers_max) |_|
+    for (0..@import("../io/runtime.zig").tasks_max) |_|
         try group.concurrent(io, TestWorkerGate.run, .{ &gate, io });
     try gate.ready.wait(io);
     try std.testing.expectError(

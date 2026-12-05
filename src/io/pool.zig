@@ -1,11 +1,13 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const lazy_memory = @import("lazy_memory.zig");
 const in_place = @import("in_place.zig");
 const Allocator = std.mem.Allocator;
 const Alignment = std.mem.Alignment;
 
-pub const slots_max = 128;
-pub const slots_capacity_max = 4096;
+pub const tasks_per_worker: u32 = if (builtin.os.tag == .windows) 2 else 1;
+pub const slots_max = 128 * tasks_per_worker;
+pub const slots_capacity_max = 4096 * tasks_per_worker;
 pub const slot_bytes = 4096;
 pub const alignment_bytes = 64;
 const word_bits = 64;
