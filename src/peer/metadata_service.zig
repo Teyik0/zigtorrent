@@ -7,6 +7,7 @@ const metadata = @import("metadata.zig");
 pub const local_id = 1;
 pub const responses_factor = 4;
 pub const output_bytes_max = metadata.header_bytes_max + metadata.block_bytes;
+pub const metadata_bytes_limit = metadata.metadata_bytes_limit;
 
 pub const Buffers = struct { nodes: []bencode.Node, output: []u8 };
 
@@ -48,7 +49,7 @@ pub const Service = struct {
         if (root.data != .dict) return error.InvalidMetadata;
         return .{
             .source = source,
-            .requests_remaining = responses_factor * metadata.block_count(@intCast(source.len)),
+            .requests_remaining = requests_budget(source.len),
         };
     }
 
@@ -70,25 +71,47 @@ pub const Service = struct {
             return null;
         }
         if (message.id != local_id) return null;
-        const request = try metadata.decode(message.payload, buffers.nodes);
-        if (request != .request) return null;
-        if (self.remote.metadata_id == 0) return error.MetadataNotNegotiated;
-        const piece = request.request;
-        const size: u32 = @intCast(self.source.len);
-        var response = metadata.Message{ .reject = piece };
-        if (self.requests_remaining != 0 and piece < metadata.block_count(size)) {
-            const start = piece * metadata.block_bytes;
-            response = .{ .data = .{
-                .piece = piece,
-                .total_size = size,
-                .block = self.source[start..@min(self.source.len, start + metadata.block_bytes)],
-            } };
-        }
-        const payload = try metadata.encode(response, buffers.output);
-        self.requests_remaining -|= 1;
-        return .{ .id = self.remote.metadata_id, .payload = payload };
+        return answer(.{
+            .source = self.source,
+            .remote_id = self.remote.metadata_id,
+            .payload = message.payload,
+            .requests_remaining = &self.requests_remaining,
+        }, buffers);
     }
 };
+
+pub const Request = struct {
+    source: []const u8,
+    remote_id: u8,
+    payload: []const u8,
+    requests_remaining: *u32,
+};
+
+pub fn requests_budget(source_len: usize) u32 {
+    std.debug.assert(source_len <= metadata.metadata_bytes_limit);
+    return responses_factor * metadata.block_count(@intCast(source_len));
+}
+
+pub fn answer(request: Request, buffers: Buffers) !?wire.Extended {
+    std.debug.assert(request.source.len <= metadata.metadata_bytes_limit);
+    const decoded = try metadata.decode(request.payload, buffers.nodes);
+    if (decoded != .request) return null;
+    if (request.remote_id == 0) return error.MetadataNotNegotiated;
+    const piece = decoded.request;
+    const size: u32 = @intCast(request.source.len);
+    var response = metadata.Message{ .reject = piece };
+    if (request.requests_remaining.* != 0 and piece < metadata.block_count(size)) {
+        const start = piece * metadata.block_bytes;
+        response = .{ .data = .{
+            .piece = piece,
+            .total_size = size,
+            .block = request.source[start..@min(request.source.len, start + metadata.block_bytes)],
+        } };
+    }
+    const payload = try metadata.encode(response, buffers.output);
+    request.requests_remaining.* -|= 1;
+    return .{ .id = request.remote_id, .payload = payload };
+}
 
 test "metadata service: verified source direction updates and bounded repeat requests" {
     var nodes: [32]bencode.Node = undefined;

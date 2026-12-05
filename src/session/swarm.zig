@@ -33,6 +33,8 @@ const stream_module = @import("stream.zig");
 const piece_controls = @import("piece_controls.zig");
 const bencode = @import("../bencode.zig");
 const extension = @import("../peer/extension.zig");
+const metadata_service = @import("../peer/metadata_service.zig");
+const metadata_message = @import("../peer/metadata.zig");
 const handshake = @import("../peer/handshake.zig");
 const pex = @import("../peer/pex.zig");
 const pex_publish = @import("../peer/pex_publish.zig");
@@ -131,6 +133,8 @@ comptime {
 }
 
 const incoming_bytes_max = 64 * 1024;
+const outgoing_bytes_max = @max(wire.block_bytes_max + 13, metadata_service.output_bytes_max + 6);
+const local_metadata_id = metadata_service.local_id;
 
 pub const PeerWorkspace = struct {
     available: [tcp.pieces_max / 8]u8,
@@ -142,8 +146,9 @@ pub const PeerWorkspace = struct {
     incoming: [incoming_bytes_max]u8,
     extension_nodes: [extension_nodes_max]bencode.Node,
     frame: [wire.block_bytes_max + 13]u8,
-    outgoing: [wire.block_bytes_max + 13]u8,
+    outgoing: [outgoing_bytes_max]u8,
     upload_block: [wire.block_bytes_max]u8,
+    metadata_output: [metadata_service.output_bytes_max]u8,
     encryption: mse.duplex.Duplex,
 };
 
@@ -1030,6 +1035,13 @@ const Shared = struct {
         const window = if (self.options.live) |live| live.window.load(.acquire) else 0;
         if (window != 0 or !self.sequential()) return window;
         return self.scheduler.piece_count;
+    }
+
+    fn metadata_source(self: *const Shared) ?[]const u8 {
+        if (self.torrent.private_torrent) return null;
+        const source = self.torrent.info_bytes() catch return null;
+        if (source.len == 0 or source.len > metadata_service.metadata_bytes_limit) return null;
+        return source;
     }
 
     fn upload_mode(self: *const Shared) bool {
@@ -3241,6 +3253,7 @@ const Worker = struct {
     upload_only: bool = false,
     deadline_ms: i64,
     remote_extensions: extension.State = .{},
+    metadata_requests_remaining: u32 = 0,
     last_pex_ms: ?i64 = null,
     publisher: Publication.Publisher = .{},
     pex_quiet_generation: ?u64 = null,
@@ -3523,6 +3536,8 @@ const Worker = struct {
             .remote_address = options.address,
         };
         worker.apply_class(options.address, options.transport);
+        if (shared.metadata_source()) |source|
+            worker.metadata_requests_remaining = metadata_service.requests_budget(source.len);
         defer worker.cancel_pending_best_effort();
         worker.exchange_extensions() catch |err| {
             connection.handshake_failed(io);
@@ -3622,9 +3637,11 @@ const Worker = struct {
     }
 
     fn extension_hello(self: *const Worker, output: []u8) ![]const u8 {
+        const source = self.shared.metadata_source();
         return extension.encode_handshake(.{
             .request_queue_max = self.request_queue_max(),
-            .metadata_id = 0,
+            .metadata_id = if (source == null) 0 else local_metadata_id,
+            .metadata_size = if (source) |bytes| @intCast(bytes.len) else null,
             .pex_id = if (self.shared.options.pex) local_pex_id else 0,
             .dont_have_id = local_dont_have_id,
             .tex_id = local_tex_id,
@@ -3782,6 +3799,7 @@ const Worker = struct {
             return self.refresh_interest();
         }
         if (message.id == local_tex_id) return self.receive_tex(message.payload);
+        if (message.id == local_metadata_id) return self.serve_metadata(message.payload);
         if (message.id == local_holepunch_id) {
             return self.shared.holepunch_message(self.index, message.payload);
         }
@@ -3796,6 +3814,20 @@ const Worker = struct {
         }) catch return error.PexInvalidMessage;
         try self.shared.admit_pex(self.index, message_pex);
         self.last_pex_ms = time_ms;
+    }
+
+    fn serve_metadata(self: *Worker, payload: []const u8) !void {
+        const source = self.shared.metadata_source() orelse return;
+        const response = try metadata_service.answer(.{
+            .source = source,
+            .remote_id = self.remote_extensions.metadata_id,
+            .payload = payload,
+            .requests_remaining = &self.metadata_requests_remaining,
+        }, .{
+            .nodes = &self.workspace.extension_nodes,
+            .output = &self.workspace.metadata_output,
+        }) orelse return;
+        try self.channel.send(.{ .extended = response });
     }
 
     fn advertise_verified(self: *Worker) !void {
@@ -5705,6 +5737,44 @@ test "swarm BEP 28: lt_tex merges received trackers and shares contacted ones" {
     var copy: tracker_exchange.List = .{};
     try book.snapshot(std.testing.io, &copy);
     try std.testing.expectEqual(@as(u32, 2), copy.len);
+}
+
+test "swarm BEP 9: a downloading worker serves verified metadata to an incoming peer" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var worker = try fixture.worker(0, false);
+    const source = try fixture.shared.torrent.info_bytes();
+    worker.metadata_requests_remaining = metadata_service.requests_budget(source.len);
+    var hello_bytes: [256]u8 = undefined;
+    var advertised: extension.State = .{};
+    try advertised.apply(try worker.extension_hello(&hello_bytes), &fixture.nodes);
+    try std.testing.expectEqual(@as(u8, local_metadata_id), advertised.metadata_id);
+    try std.testing.expectEqual(@as(?u32, @intCast(source.len)), advertised.metadata_size);
+    const request = wire.Message{ .extended = .{
+        .id = local_metadata_id,
+        .payload = "d8:msg_typei0e5:piecei0ee",
+    } };
+    try std.testing.expectError(error.MetadataNotNegotiated, worker.handle(request));
+    _ = try worker.handle(.{ .extended = .{ .id = 0, .payload = "d1:md11:ut_metadatai7eee" } });
+    var messages: [8]wire.Message = undefined;
+    for (0..metadata_service.responses_factor) |_| {
+        _ = try worker.handle(request);
+        const sent = try fixture.sent(&messages);
+        try std.testing.expectEqual(@as(usize, 1), sent.len);
+        try std.testing.expectEqual(@as(u8, 7), sent[0].extended.id);
+        const decoded = try metadata_message.decode(sent[0].extended.payload, &fixture.nodes);
+        try std.testing.expectEqualSlices(u8, source, decoded.data.block);
+    }
+    _ = try worker.handle(request);
+    const exhausted = try fixture.sent(&messages);
+    try std.testing.expectEqual(@as(usize, 1), exhausted.len);
+    try std.testing.expect(
+        (try metadata_message.decode(exhausted[0].extended.payload, &fixture.nodes)) == .reject,
+    );
+    fixture.shared.torrent.private_torrent = true;
+    try advertised.apply(try worker.extension_hello(&hello_bytes), &fixture.nodes);
+    try std.testing.expectEqual(@as(u8, 0), advertised.metadata_id);
 }
 
 test "swarm BEP 54: an advertised piece that is no longer verified sends lt_donthave" {
