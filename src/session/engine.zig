@@ -5885,6 +5885,40 @@ pub const Engine = struct {
         return self.read_snapshot(handle);
     }
 
+    pub fn request_pause(self: *Engine, handle: u32) !Snapshot {
+        const slot = try self.find(handle);
+        if (!self.pause_after_check(slot)) return self.pause(handle);
+        slot.alert_sink.post(self.runtime.io(), .torrent_paused, .none);
+        return self.read_snapshot(handle);
+    }
+
+    pub fn request_resume(self: *Engine, handle: u32) !Snapshot {
+        const slot = try self.find(handle);
+        if (slot.state != .running or !self.check_running(handle))
+            return self.resume_transfer(handle);
+        slot.check_then_pause = false;
+        return self.read_snapshot(handle);
+    }
+
+    fn check_running(self: *const Engine, handle: u32) bool {
+        const position = self.check_queue.position(handle) orelse return false;
+        return position.state == .checking;
+    }
+
+    fn pause_after_check(self: *Engine, slot: *Slot) bool {
+        slot.reap(self.runtime.io());
+        if (slot.state != .running) return false;
+        if (self.check_queue.position(slot.handle)) |position| {
+            if (position.state != .checking) return false;
+        } else {
+            if (slot.mode != .seed or !seed_checking(slot)) return false;
+            self.check_queue.adopt(slot.handle) catch return false;
+            slot.check_seen_verifying = false;
+        }
+        slot.check_then_pause = true;
+        return true;
+    }
+
     pub fn connect_peer(self: *Engine, handle: u32, address: Io.net.IpAddress) !Snapshot {
         const slot = try self.find(handle);
         slot.reap(self.runtime.io());
@@ -7871,10 +7905,16 @@ fn status_update(status: TorrentStatus) alerts.StatusUpdate {
     };
 }
 
+fn seed_checking(slot: *const Slot) bool {
+    if (slot.seed_partial.load(.acquire)) return false;
+    const phase = slot.progress.phase.load(.acquire);
+    return phase == .verifying or phase == .discovering;
+}
+
 fn torrent_state(slot: *const Slot, value: Snapshot, ready: bool) alerts.TorrentState {
     const phase = value.progress.phase;
     if (slot.mode == .seed and slot.seed_partial.load(.acquire)) return .downloading;
-    if (phase == .verifying) return .checking_files;
+    if (phase == .verifying and slot.state == .running) return .checking_files;
     if (slot.mode == .seed and phase == .discovering and slot.state == .running)
         return .checking_files;
     if (slot.mode == .seed or phase == .seeding) return .seeding;

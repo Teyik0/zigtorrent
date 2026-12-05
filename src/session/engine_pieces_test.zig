@@ -496,3 +496,125 @@ test "engine pieces: dht autostart starts the shared node at init when enabled" 
     defer engine.deinit();
     try std.testing.expect((try engine.dht_snapshot()).listening());
 }
+
+const check_rounds = 40;
+
+fn write_truncated_copy(fixture: *Fixture, name: []const u8) !void {
+    const io = std.testing.io;
+    try fixture.temporary.dir.createDir(io, name, .default_dir);
+    var directory = try fixture.temporary.dir.openDir(io, name, .{});
+    defer directory.close(io);
+    const second_bytes = (data_bytes - first_file_bytes) / 2;
+    try directory.writeFile(io, .{ .sub_path = "a", .data = fixture.data[0..first_file_bytes] });
+    try directory.writeFile(io, .{
+        .sub_path = "b",
+        .data = fixture.data[first_file_bytes..][0..second_bytes],
+    });
+}
+
+fn start_paused_check(fixture: *Fixture, magnet: []const u8) !u32 {
+    var output_path: [engine_module.path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start(.{
+        .magnet = magnet,
+        .torrent = fixture.source[0..fixture.source_len],
+        .output_path = try fixture.path("verify", &output_path),
+        .timeout_ms = std.math.maxInt(u32),
+        .defer_storage = true,
+        .keep_discovering = true,
+        .dynamic_selection = true,
+        .resume_existing = true,
+        .seed_after_download = .{},
+        .file_priorities = &.{ 4, 4 },
+    });
+    _ = try fixture.engine.pause(handle);
+    _ = try fixture.engine.admit_storage(handle);
+    return handle;
+}
+
+fn wait_check_published(engine: *Engine, handle: u32) !engine_module.TorrentStatus {
+    for (0..polls_max) |_| {
+        engine.tick();
+        const status = try engine.torrent_status(handle);
+        if (status.state != .checking_files and status.pieces_verified != 0) return status;
+        try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
+test "engine pieces: check_then_pause on a truncated file publishes the paused end of the check" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try write_truncated_copy(&fixture, "verify");
+    var info_hash: [20]u8 = undefined;
+    std.crypto.hash.Sha1.hash(fixture.source[7 .. fixture.source_len - 1], &info_hash, .{});
+    var magnet: [96]u8 = undefined;
+    const uri = try std.fmt.bufPrint(&magnet, "magnet:?xt=urn:btih:{s}", .{
+        std.fmt.bytesToHex(&info_hash, .lower),
+    });
+    const intact_pieces = (first_file_bytes + (data_bytes - first_file_bytes) / 2) / piece_bytes;
+    for (0..check_rounds) |_| {
+        const handle = try start_paused_check(&fixture, uri);
+        const status = try wait_check_published(fixture.engine, handle);
+        try std.testing.expect(status.paused);
+        try std.testing.expectEqual(@as(u32, intact_pieces), status.pieces_verified);
+        try std.testing.expectEqualStrings("", status.error_name);
+        try fixture.engine.remove(handle);
+    }
+}
+
+fn start_checked_seed(fixture: *Fixture, directory: []const u8) !u32 {
+    var source_path: [engine_module.path_bytes_max]u8 = undefined;
+    return fixture.engine.start_seed(.{
+        .torrent = fixture.source[0..fixture.source_len],
+        .source_path = try fixture.path(directory, &source_path),
+        .announce_trackers = false,
+        .check_full = true,
+    });
+}
+
+test "engine pieces: a pause requested during a full seed check applies after the check" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try write_truncated_copy(&fixture, "verify");
+    const intact_pieces = (first_file_bytes + (data_bytes - first_file_bytes) / 2) / piece_bytes;
+    for (0..check_rounds) |_| {
+        const handle = try start_checked_seed(&fixture, "verify");
+        _ = try fixture.engine.request_pause(handle);
+        const status = try wait_check_published(fixture.engine, handle);
+        try std.testing.expect(status.paused);
+        try std.testing.expectEqual(@as(u32, intact_pieces), status.pieces_verified);
+        try std.testing.expectEqualStrings("", status.error_name);
+        try fixture.engine.remove(handle);
+    }
+}
+
+test "engine pieces: a resume requested during a full seed check keeps the seed running" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const handle = try start_checked_seed(&fixture, "seed");
+    _ = try fixture.engine.request_pause(handle);
+    _ = try fixture.engine.request_resume(handle);
+    const status = try wait_check_published(fixture.engine, handle);
+    try std.testing.expect(!status.paused);
+    try std.testing.expectEqual(@as(u32, pieces_count), status.pieces_verified);
+    try fixture.engine.remove(handle);
+}
+
+test "engine pieces: a seed check cut by an immediate pause never stays checking" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try write_truncated_copy(&fixture, "verify");
+    for (0..check_rounds) |_| {
+        const handle = try start_checked_seed(&fixture, "verify");
+        _ = try fixture.engine.pause(handle);
+        fixture.engine.tick();
+        const status = try fixture.engine.torrent_status(handle);
+        try std.testing.expect(status.paused);
+        try std.testing.expect(status.state != .checking_files);
+        try fixture.engine.remove(handle);
+    }
+}

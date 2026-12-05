@@ -68,6 +68,12 @@ pub const Queue = struct {
         self.len += 1;
     }
 
+    pub fn adopt(self: *Queue, handle: u32) !void {
+        std.debug.assert(self.index_of(handle) == null);
+        try self.enqueue(handle, 0);
+        self.table()[self.len - 1].state = .checking;
+    }
+
     pub fn cancel(self: *Queue, handle: u32) bool {
         const index = self.index_of(handle) orelse return false;
         const entries = self.table();
@@ -184,4 +190,16 @@ test "check queue: capacity and limit errors are explicit" {
         error.InvalidCheckQueueLimit,
         queue.set_active_checking(entries_max + 1),
     );
+}
+
+test "check queue: an adopted check is already running and ignores the active limit" {
+    var queue: Queue = .{};
+    try queue.enqueue(1, 0);
+    try std.testing.expectEqual(@as(?u32, 1), queue.next_ready());
+    try queue.adopt(2);
+    try std.testing.expectEqual(@as(u8, 2), queue.checking_count());
+    const position = queue.position(2).?;
+    try std.testing.expectEqual(State.checking, position.state);
+    try std.testing.expect(queue.next_ready() == null);
+    try std.testing.expect(queue.cancel(2));
 }

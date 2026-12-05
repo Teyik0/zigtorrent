@@ -252,8 +252,8 @@ const State = struct {
                 request.v2_options orelse return error.InvalidEngineRequest,
             )),
             2 => try self.engine.snapshot(request.handle),
-            3 => try self.engine.pause(request.handle),
-            4 => try self.engine.resume_transfer(request.handle),
+            3 => try self.engine.request_pause(request.handle),
+            4 => try self.engine.request_resume(request.handle),
             32 => try self.engine.admit_storage(request.handle),
             33 => try self.engine.reannounce(request.handle),
             34 => try self.engine.connect_peer(
