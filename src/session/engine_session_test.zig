@@ -220,7 +220,7 @@ fn expect_dht_messages_out(engine: *Engine) !void {
         }
         try engine.runtime.io().sleep(.fromMilliseconds(20), .awake);
     }
-    return error.DhtMessagesOutMissing;
+    return error.TestUnexpectedResult;
 }
 
 test "engine autostart: test opens and disabled DHT keep listeners off the network" {
