@@ -55,10 +55,14 @@ fn extension_handshake(connection: network.Connection, peer: Peer) !void {
     if (peer.mode == .private) return;
     var buffer: [512]u8 = undefined;
     const payload = try connection.read_frame(&buffer);
-    try std.testing.expectEqualStrings(
-        "\x14\x00d1:md11:lt_donthavei3e6:lt_texi5e11:ut_metadatai0e6:ut_pexi2eee",
-        payload,
+    var expected: [128]u8 = undefined;
+    const hello = try std.fmt.bufPrint(
+        &expected,
+        "\x14\x00d1:md11:lt_donthavei3e6:lt_texi5e11:ut_metadatai1e6:ut_pexi2ee" ++
+            "13:metadata_sizei{d}ee",
+        .{peer.data.info_len},
     );
+    try std.testing.expectEqualStrings(hello, payload);
     const response = if (peer.mode == .disabled)
         "\x14\x00d1:md6:ut_pexi0eee"
     else if (peer.index == 0)
