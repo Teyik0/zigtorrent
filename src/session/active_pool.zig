@@ -154,7 +154,10 @@ pub fn Pool(comptime Work: type) type {
             }
             if (self.entries_ready == self.entries.len) return null;
             const entry = &self.entries[self.entries_ready];
+            const lease = self.leases[self.entries_ready];
             lazy_memory.commit(std.mem.asBytes(entry)) catch return null;
+            if (lease.seed_arena) |arena| lazy_memory.commit(arena.bytes) catch return null;
+            if (lease.download_arena) |arena| lazy_memory.commit(arena.bytes) catch return null;
             self.entries_ready += 1;
             return self.entries_ready - 1;
         }
@@ -275,4 +278,25 @@ test "active pool: the entry head starts a page and keeps its small fields befor
     try std.testing.expect(@offsetOf(Head, "download_arena") < @offsetOf(Head, "host"));
     try std.testing.expect(@offsetOf(Head, "idle_ticks") < @offsetOf(Head, "host"));
     try std.testing.expect(@offsetOf(Head, "host") <= 4 * entry_head_alignment);
+}
+
+test "active pool: peer arenas are writable from the first claim of their entry" {
+    const allocator = std.heap.page_allocator;
+    const Small = Pool(struct { value: u8 });
+    var pool = try Small.init(allocator, .{
+        .count = 3,
+        .seed_peers_max = seed_peers.peers_inline_max + 1,
+        .download_peers_max = 4,
+    });
+    defer pool.deinit(allocator);
+    try std.testing.expectEqual(@as(u32, 0), pool.entries_ready);
+    const entry = pool.acquire(1).?;
+    try std.testing.expectEqual(@as(u32, 1), pool.entries_ready);
+    @memset(entry.head.seed_arena.?.bytes, 0xa5);
+    @memset(entry.head.download_arena.?.bytes, 0x5a);
+    pool.release(entry);
+    const again = pool.acquire(2).?;
+    try std.testing.expect(again == entry);
+    try std.testing.expectEqual(@as(u8, 0), again.head.seed_arena.?.bytes[0]);
+    pool.release(again);
 }

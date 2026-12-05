@@ -27,7 +27,7 @@ pub const Arena = struct {
 
     pub fn init(allocator: std.mem.Allocator, peers_max: u8) !Arena {
         if (peers_max == 0 or peers_max > peers_capacity_max) return error.InvalidPeerLimit;
-        const bytes = try lazy_memory.alloc_aligned(
+        const bytes = try lazy_memory.reserve_aligned(
             allocator,
             u8,
             .fromByteUnits(arena_alignment),
