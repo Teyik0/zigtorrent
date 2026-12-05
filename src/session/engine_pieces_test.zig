@@ -531,11 +531,16 @@ fn start_paused_check(fixture: *Fixture, magnet: []const u8) !u32 {
     return handle;
 }
 
-fn wait_check_published(engine: *Engine, handle: u32) !engine_module.TorrentStatus {
+fn wait_check_published(
+    engine: *Engine,
+    handle: u32,
+    paused: bool,
+) !engine_module.TorrentStatus {
     for (0..polls_max) |_| {
         engine.tick();
         const status = try engine.torrent_status(handle);
-        if (status.state != .checking_files and status.pieces_verified != 0) return status;
+        const published = status.state != .checking_files and status.pieces_verified != 0;
+        if (published and status.paused == paused) return status;
         try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
     }
     return error.Timeout;
@@ -555,8 +560,7 @@ test "engine pieces: check_then_pause on a truncated file publishes the paused e
     const intact_pieces = (first_file_bytes + (data_bytes - first_file_bytes) / 2) / piece_bytes;
     for (0..check_rounds) |_| {
         const handle = try start_paused_check(&fixture, uri);
-        const status = try wait_check_published(fixture.engine, handle);
-        try std.testing.expect(status.paused);
+        const status = try wait_check_published(fixture.engine, handle, true);
         try std.testing.expectEqual(@as(u32, intact_pieces), status.pieces_verified);
         try std.testing.expectEqualStrings("", status.error_name);
         try fixture.engine.remove(handle);
@@ -582,8 +586,7 @@ test "engine pieces: a pause requested during a full seed check applies after th
     for (0..check_rounds) |_| {
         const handle = try start_checked_seed(&fixture, "verify");
         _ = try fixture.engine.request_pause(handle);
-        const status = try wait_check_published(fixture.engine, handle);
-        try std.testing.expect(status.paused);
+        const status = try wait_check_published(fixture.engine, handle, true);
         try std.testing.expectEqual(@as(u32, intact_pieces), status.pieces_verified);
         try std.testing.expectEqualStrings("", status.error_name);
         try fixture.engine.remove(handle);
@@ -597,8 +600,7 @@ test "engine pieces: a resume requested during a full seed check keeps the seed 
     const handle = try start_checked_seed(&fixture, "seed");
     _ = try fixture.engine.request_pause(handle);
     _ = try fixture.engine.request_resume(handle);
-    const status = try wait_check_published(fixture.engine, handle);
-    try std.testing.expect(!status.paused);
+    const status = try wait_check_published(fixture.engine, handle, false);
     try std.testing.expectEqual(@as(u32, pieces_count), status.pieces_verified);
     try fixture.engine.remove(handle);
 }
