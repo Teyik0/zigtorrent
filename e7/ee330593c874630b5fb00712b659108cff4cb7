@@ -1,0 +1,19 @@
+src/session/engine_pieces_test.zig
+  s_cc2b1574d3fc08::t_ba50353b8b5edd 534-538,542-543,563,589,603
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e7ee330593c874630b5fb00712b659108cff4cb7",
+  "prompts": {},
+  "sessions": {
+    "s_cc2b1574d3fc08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "74d21c93-5e3f-48d7-b464-8af982126652",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
