@@ -17,10 +17,85 @@ pub fn alloc_aligned(
     comptime std.debug.assert(alignment.compare(.gte, .of(T)));
     if (count == 0) return &.{};
     const bytes = std.math.mul(usize, @sizeOf(T), count) catch return error.OutOfMemory;
-    const pointer = allocator.rawAlloc(bytes, alignment, @returnAddress()) orelse
-        return error.OutOfMemory;
+    const pointer = if (zeroed(allocator))
+        map_uncharged(bytes, alignment) orelse return error.OutOfMemory
+    else
+        allocator.rawAlloc(bytes, alignment, @returnAddress()) orelse return error.OutOfMemory;
     const typed: [*]align(alignment.toByteUnits()) T = @ptrCast(@alignCast(pointer));
     return typed[0..count];
+}
+
+pub fn reserve(allocator: Allocator, comptime T: type, count: usize) Allocator.Error![]T {
+    return reserve_aligned(allocator, T, .of(T), count);
+}
+
+pub fn reserve_aligned(
+    allocator: Allocator,
+    comptime T: type,
+    comptime alignment: std.mem.Alignment,
+    count: usize,
+) Allocator.Error![]align(alignment.toByteUnits()) T {
+    if (comptime builtin.os.tag != .windows) return alloc_aligned(allocator, T, alignment, count);
+    comptime std.debug.assert(alignment.toByteUnits() <= windows_reserve_alignment);
+    if (!zeroed(allocator) or count == 0) return alloc_aligned(allocator, T, alignment, count);
+    const bytes = std.math.mul(usize, @sizeOf(T), count) catch return error.OutOfMemory;
+    var base: ?*anyopaque = null;
+    var size: std.os.windows.SIZE_T = bytes;
+    const status = std.os.windows.ntdll.NtAllocateVirtualMemory(
+        std.os.windows.GetCurrentProcess(),
+        @ptrCast(&base),
+        0,
+        &size,
+        .{ .RESERVE = true },
+        .{ .READWRITE = true },
+    );
+    if (status != .SUCCESS) return error.OutOfMemory;
+    const typed: [*]align(alignment.toByteUnits()) T = @ptrCast(@alignCast(base.?));
+    return typed[0..count];
+}
+
+pub fn commit(slice: anytype) Allocator.Error!void {
+    if (comptime builtin.os.tag != .windows) return;
+    const bytes = std.mem.sliceAsBytes(slice);
+    if (bytes.len == 0) return;
+    const page = std.heap.pageSize();
+    const start = std.mem.alignBackward(usize, @intFromPtr(bytes.ptr), page);
+    const end = std.mem.alignForward(usize, @intFromPtr(bytes.ptr) + bytes.len, page);
+    var base: ?*anyopaque = @ptrFromInt(start);
+    var size: std.os.windows.SIZE_T = end - start;
+    const status = std.os.windows.ntdll.NtAllocateVirtualMemory(
+        std.os.windows.GetCurrentProcess(),
+        @ptrCast(&base),
+        0,
+        &size,
+        .{ .COMMIT = true },
+        .{ .READWRITE = true },
+    );
+    if (status != .SUCCESS) return error.OutOfMemory;
+}
+
+const windows_reserve_alignment = 64 * 1024;
+
+fn map_uncharged(bytes: usize, alignment: std.mem.Alignment) ?[*]u8 {
+    if (comptime builtin.os.tag != .linux) {
+        return std.heap.page_allocator.rawAlloc(bytes, alignment, @returnAddress());
+    }
+    const page = std.heap.pageSize();
+    const slack = alignment.toByteUnits() -| page;
+    if (bytes > std.math.maxInt(usize) - page - slack) return null;
+    const length = std.mem.alignForward(usize, bytes, page);
+    const mapped = std.posix.mmap(
+        null,
+        length + slack,
+        .{ .READ = true, .WRITE = true },
+        .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true },
+        -1,
+        0,
+    ) catch return null;
+    const head = alignment.forward(@intFromPtr(mapped.ptr)) - @intFromPtr(mapped.ptr);
+    if (head != 0) std.posix.munmap(mapped[0..head]);
+    if (slack != head) std.posix.munmap(@alignCast(mapped[head + length ..]));
+    return mapped.ptr + head;
 }
 
 pub fn free(allocator: Allocator, slice: anytype) void {
@@ -93,7 +168,12 @@ fn unmap_pages(start: usize, length: usize) bool {
         base,
         length,
         .{ .READ = true, .WRITE = true },
-        .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .FIXED = true },
+        .{
+            .TYPE = .PRIVATE,
+            .ANONYMOUS = true,
+            .FIXED = true,
+            .NORESERVE = builtin.os.tag == .linux,
+        },
         -1,
         0,
     ) catch return false;
@@ -129,6 +209,29 @@ test "lazy memory: regions are returned untouched and released without leaks" {
     const empty = try alloc(allocator, u32, 0);
     free(allocator, empty);
     try std.testing.expectError(error.OutOfMemory, alloc(allocator, u64, std.math.maxInt(usize)));
+}
+
+test "lazy memory: reservations beyond physical memory succeed and commit on claim" {
+    const allocator = std.heap.page_allocator;
+    const physical_bytes = std.process.totalSystemMemory() catch return error.SkipZigTest;
+    const bytes: usize = @intCast(4 * physical_bytes);
+    const page = std.heap.pageSize();
+    const reserved = try reserve(allocator, u8, bytes);
+    defer free(allocator, reserved);
+    const claimed = reserved[bytes - 3 * page ..][0 .. 2 * page];
+    try commit(claimed);
+    try std.testing.expectEqual(@as(u8, 0), claimed[2 * page - 1]);
+    claimed[0] = 7;
+    claimed[2 * page - 1] = 9;
+    try std.testing.expectEqual(@as(u8, 7), claimed[0]);
+    discard(claimed);
+    try std.testing.expectEqual(@as(u8, 0), claimed[0]);
+    if (comptime builtin.os.tag == .windows) return;
+    const mapped = try alloc_aligned(allocator, u8, .fromByteUnits(16 * 1024), bytes);
+    defer free(allocator, mapped);
+    try std.testing.expectEqual(@as(usize, 0), @intFromPtr(mapped.ptr) % (16 * 1024));
+    mapped[bytes - 1] = 5;
+    try std.testing.expectEqual(@as(u8, 5), mapped[bytes - 1]);
 }
 
 test "lazy memory: reset defaults restores values without keeping zero pages" {

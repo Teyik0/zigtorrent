@@ -2463,7 +2463,7 @@ pub const Engine = struct {
         const allocator = std.heap.page_allocator;
         const memory_options = options.memory();
         self.storage_memory_options = memory_options;
-        self.slots_reserved = try lazy_memory.alloc(allocator, Slot, options.slot_count());
+        self.slots_reserved = try lazy_memory.reserve(allocator, Slot, options.slot_count());
         self.slots = self.slots_reserved[0..0];
         errdefer self.free_slots();
         self.trust = try .init(allocator);
@@ -2492,7 +2492,7 @@ pub const Engine = struct {
             engine_memory.resume_capacity(options.slot_memory()),
         );
         self.slot_memory_options = options.slot_memory();
-        self.torrent_region = try lazy_memory.alloc(
+        self.torrent_region = try lazy_memory.reserve(
             allocator,
             u8,
             engine_memory.record_stride(options.slot_memory()) * options.slot_count(),
@@ -2517,6 +2517,8 @@ pub const Engine = struct {
         const record_start = self.slots.len *
             engine_memory.record_stride(self.slot_memory_options);
         const record = self.torrent_region[record_start..][0..record_capacity];
+        try lazy_memory.commit(std.mem.asBytes(slot));
+        try lazy_memory.commit(record);
         var memory = try engine_memory.SlotMemory.init_borrowing(
             allocator,
             self.slot_memory_options,

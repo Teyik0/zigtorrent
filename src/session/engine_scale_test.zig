@@ -579,3 +579,36 @@ test "engine scale: idle auto-managed seeds rotate their workspaces to queued se
     _ = try census(engine);
     try std.testing.expectEqual(settled, try running_mask(engine, &handles));
 }
+
+test "engine scale: SDK consumer capacities open and claim a slot on lazily charged memory" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    try temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
+    var parent: [engine_module.path_bytes_max]u8 = undefined;
+    const parent_len = try temporary.dir.realPath(io, &parent);
+    var path: [engine_module.path_bytes_max]u8 = undefined;
+    const source_path = try std.fmt.bufPrint(&path, "{s}/a", .{parent[0..parent_len]});
+    const engine = try std.testing.allocator.create(Engine);
+    defer std.testing.allocator.destroy(engine);
+    engine.prepare();
+    try engine.init_with_options(.{
+        .transfers_limit = 4096,
+        .transfers_capacity = 4096,
+        .active_transfers_max = 32,
+        .seed_connections_max = 128,
+        .download_peers_max = 64,
+        .network_autostart = false,
+    });
+    defer engine.deinit();
+    const record_bytes_min = 16 * 1024 * 1024 * 1024;
+    try std.testing.expect(engine.torrent_region.len >= record_bytes_min);
+    var source: [source_bytes_max]u8 = undefined;
+    const handle = try engine.start_seed(.{
+        .torrent = try tiny_source(&source, 0),
+        .source_path = source_path,
+        .announce_trackers = false,
+    });
+    try std.testing.expectEqual(@as(usize, 1), engine.slots.len);
+    try std.testing.expectEqual(handle, (try engine.snapshot(handle)).handle);
+}

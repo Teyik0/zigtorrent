@@ -109,7 +109,7 @@ pub fn Pool(comptime Work: type) type {
             errdefer result.deinit(allocator);
             result.leases = try lazy_memory.alloc(allocator, Lease, options.count);
             for (result.leases) |*lease| lease.* = .{};
-            result.entries = try lazy_memory.alloc(allocator, Entry, options.count);
+            result.entries = try lazy_memory.reserve(allocator, Entry, options.count);
             if (options.download_peers_max != 0) for (result.leases) |*lease| {
                 lease.download_arena = try download_peers.Arena.init(
                     allocator,
@@ -153,6 +153,8 @@ pub fn Pool(comptime Work: type) type {
                 if (lease.owner == free_owner) return index;
             }
             if (self.entries_ready == self.entries.len) return null;
+            const entry = &self.entries[self.entries_ready];
+            lazy_memory.commit(std.mem.asBytes(entry)) catch return null;
             self.entries_ready += 1;
             return self.entries_ready - 1;
         }
