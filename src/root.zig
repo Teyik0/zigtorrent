@@ -113,6 +113,7 @@ pub const dht_routing_wire = @import("dht/routing_wire.zig");
 pub const io_pool = @import("io/pool.zig");
 pub const storage_files = @import("storage/files.zig");
 pub const storage_full_check = @import("storage/full_check.zig");
+pub const storage_file_lock = @import("storage/file_lock.zig");
 pub const manual_peers = @import("session/manual_peers.zig");
 pub const peer_wait = @import("session/peer_wait.zig");
 pub const storage_file_paths = @import("storage/file_paths.zig");

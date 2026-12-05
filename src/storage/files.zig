@@ -3,6 +3,7 @@ const lazy_memory = @import("../io/lazy_memory.zig");
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const file_paths = @import("file_paths.zig");
+const file_lock = @import("file_lock.zig");
 const part_file = @import("part_file.zig");
 const torrent_module = @import("../torrent/metainfo.zig");
 
@@ -963,13 +964,11 @@ fn open_existing(io: Io, dir: Io.Dir, name: []const u8, options: Options) !Io.Fi
     const stat = try dir.statFile(io, name, .{ .follow_symlinks = false });
     if (stat.kind != .file) return error.InvalidFileKind;
     if (!options.read_only and stat.nlink != 1) return error.HardLinkUnsupported;
-    return dir.openFile(io, name, .{
+    return file_lock.open(io, dir, name, .{
         .mode = if (options.read_only) .read_only else .read_write,
         .allow_directory = false,
         .follow_symlinks = false,
-        .lock = if (options.read_only) .shared else .exclusive,
-        .lock_nonblocking = true,
-    });
+    }, if (options.read_only) .shared else .exclusive);
 }
 
 fn create_file(
@@ -980,11 +979,9 @@ fn create_file(
 ) !Io.File {
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    const file = try dir.createFile(io, name, .{
+    const file = try file_lock.create(io, dir, name, .{
         .read = true,
         .exclusive = true,
-        .lock = .exclusive,
-        .lock_nonblocking = true,
     });
     if (opened) |flag| flag.store(true, .release);
     return file;
@@ -3322,11 +3319,9 @@ test "storage files: pooled entry stat skips relocking a closed handle held else
     defer storage.close(io);
     try fill_storage(io, storage, torrent.length_bytes);
     try std.testing.expect(!workspace.active_entries()[0].handle_open);
-    const holder = try temporary.dir.openFile(io, "stamped/d000/f00000", .{
+    const holder = try file_lock.open(io, temporary.dir, "stamped/d000/f00000", .{
         .mode = .read_write,
-        .lock = .exclusive,
-        .lock_nonblocking = true,
-    });
+    }, .exclusive);
     defer holder.close(io);
     const handles_before = workspace.open_handles();
     for (0..torrent.files.len) |index| {

@@ -9,6 +9,7 @@ const Io = std.Io;
 const peer_failure = @import("peer_failure.zig");
 const tcp_deadline = @import("tcp_deadline.zig");
 const tcp_peer = @import("tcp_peer.zig");
+const file_lock = @import("../storage/file_lock.zig");
 const torrent_module = @import("../torrent/metainfo.zig");
 const wire = @import("../peer/message.zig");
 const state = @import("../peer/state.zig");
@@ -684,18 +685,14 @@ pub fn finish_storage(
 
 pub fn open_output(io: Io, options: Fetch) !Io.File {
     return if (options.resume_existing)
-        try Io.Dir.cwd().openFile(io, options.output_path, .{
+        try file_lock.open(io, Io.Dir.cwd(), options.output_path, .{
             .mode = .read_write,
             .allow_directory = false,
-            .lock = .exclusive,
-            .lock_nonblocking = true,
-        })
+        }, .exclusive)
     else
-        try Io.Dir.cwd().createFile(io, options.output_path, .{
+        try file_lock.create(io, Io.Dir.cwd(), options.output_path, .{
             .exclusive = true,
             .read = true,
-            .lock = .exclusive,
-            .lock_nonblocking = true,
         });
 }
 
