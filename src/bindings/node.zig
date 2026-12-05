@@ -8,7 +8,10 @@ comptime {
     _ = @import("zigtorrent").ffi_async;
 }
 
-pub const std_options: std.Options = .{ .signal_stack_size = null };
+pub const std_options: std.Options = .{
+    .signal_stack_size = null,
+    .unexpected_error_tracing = @import("builtin").os.tag == .windows,
+};
 
 const api = @import("zigtorrent").node_api;
 const asynchronous = @import("zigtorrent").node_async;
