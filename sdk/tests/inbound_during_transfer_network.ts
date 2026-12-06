@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 const payload_bytes = 1024 * 1024;
 const piece_bytes = 16_384;
 const handshake_wait_ms = 10_000;
+const hold_ms = 500;
 const child_ms_max = 600_000;
 const alert_mask_all = 0x01_ff_ef_7f;
 const script = fileURLToPath(import.meta.url);
@@ -23,7 +24,13 @@ const shown_alerts: ReadonlySet<string> = new Set([
     "torrent_error",
 ]);
 
-type Context = { runtime: string; sdk: string; addon: string | undefined; shared: string };
+type Context = {
+    runtime: string;
+    sdk: string;
+    addon: string | undefined;
+    shared: string;
+    paused: boolean;
+};
 type Outcome<T> = { data: T; error: null } | { data: null; error: { message: string } };
 type AnyEngine = Record<string, (...values: never[]) => Promise<Outcome<never>>>;
 type Probe = { answered: boolean; elapsed_ms: number; received_bytes: number; detail: string };
@@ -152,31 +159,74 @@ function handshake_frames(hash: Buffer): Buffer {
     return Buffer.concat([packet, frame]);
 }
 
+function extension_offered(frames: Buffer): boolean {
+    for (let offset = 0; offset + 4 <= frames.length; ) {
+        const length = frames.readUInt32BE(offset);
+        const body = frames.subarray(offset + 4, offset + 4 + length);
+        if (body.length < length) {
+            return false;
+        }
+        if (body[0] === 20 && body[1] === 0 && body.includes("11:ut_metadata")) {
+            return true;
+        }
+        offset += 4 + length;
+    }
+    return false;
+}
+
 function probe(port: number, hash: Buffer): Promise<Probe> {
     const started = performance.now();
     return new Promise<Probe>((done) => {
         const socket = connect(port, "127.0.0.1");
         let received = Buffer.alloc(0);
+        let offered_ms = -1;
         const finish = (answered: boolean, detail: string) => {
             clearTimeout(timer);
             socket.destroy();
             const elapsed_ms = Math.round(performance.now() - started);
             done({ answered, detail, elapsed_ms, received_bytes: received.length });
         };
-        const timer = setTimeout(
-            () => finish(false, "no handshake within 10 s"),
+        let timer = setTimeout(
+            () => finish(false, "no extension handshake within 10 s"),
             handshake_wait_ms
         );
         socket.once("connect", () => socket.write(handshake_frames(hash)));
         socket.on("data", (bytes: Buffer) => {
             received = Buffer.concat([received, bytes]);
-            if (received.length >= 68) {
-                finish(received[0] === 19 && received.subarray(28, 48).equals(hash), "handshake");
+            if (received.length >= 68 && !received.subarray(28, 48).equals(hash)) {
+                finish(false, "wrong info hash");
+            } else if (offered_ms < 0 && extension_offered(received.subarray(68))) {
+                offered_ms = Math.round(performance.now() - started);
+                clearTimeout(timer);
+                timer = setTimeout(() => finish(true, `extension at ${offered_ms} ms`), hold_ms);
             }
         });
         socket.once("error", (error) => finish(false, `error ${error.message}`));
-        socket.once("close", () => finish(false, "closed before handshake"));
+        socket.once("close", () => finish(false, `closed after ${received.length} bytes`));
     });
+}
+
+const limits = { download_limit_bytes_s: 64 * 1024, upload_limit_bytes_s: 32 * 1024 };
+
+async function limit(engine: AnyEngine, handle: number): Promise<void> {
+    await call(
+        "leech",
+        "set_rate_limits",
+        engine.set_rate_limits(limits as never, handle as never)
+    );
+}
+
+async function resume_limited(engine: AnyEngine, handle: number): Promise<void> {
+    await limit(engine, handle);
+    await call(
+        "leech",
+        "set_auto_managed",
+        engine.set_auto_managed(handle as never, false as never)
+    );
+    await call("leech", "pause", engine.pause(handle as never));
+    await call("leech", "admit_storage", engine.admit_storage(handle as never));
+    await limit(engine, handle);
+    await call("leech", "resume", engine.resume(handle as never));
 }
 
 async function start_download(engine: AnyEngine, context: Context, round: number) {
@@ -185,6 +235,7 @@ async function start_download(engine: AnyEngine, context: Context, round: number
         "leech",
         "start",
         engine.start({
+            ...(context.paused ? { defer_storage: true } : {}),
             dynamic_selection: true,
             keep_discovering: true,
             magnet: `magnet:?xt=urn:btih:${info_hash(torrent).toString("hex")}`,
@@ -196,14 +247,20 @@ async function start_download(engine: AnyEngine, context: Context, round: number
             torrent,
         } as never)
     )) as number;
-    const limits = { download_limit_bytes_s: 64 * 1024, upload_limit_bytes_s: 32 * 1024 };
-    await call(
-        "leech",
-        "set_rate_limits",
-        engine.set_rate_limits(limits as never, handle as never)
-    );
+    if (context.paused) {
+        await resume_limited(engine, handle);
+    } else {
+        await limit(engine, handle);
+    }
     const peer = await readFile(join(context.shared, "peer"), "utf8");
     await call("leech", "connect_peer", engine.connect_peer(handle as never, peer as never));
+    if (context.paused) {
+        await call(
+            "leech",
+            "set_auto_managed",
+            engine.set_auto_managed(handle as never, true as never)
+        );
+    }
     return { handle, hash: info_hash(torrent) };
 }
 
@@ -287,6 +344,7 @@ assert(runtime === "bun" || runtime === "node");
 const addon = argument("addon");
 const base = {
     addon: addon === undefined ? undefined : resolve(addon),
+    paused: process.argv.includes("--paused"),
     runtime,
     sdk: argument("sdk") ?? (runtime === "bun" ? "../src/index.ts" : "../dist/index.js"),
 };
