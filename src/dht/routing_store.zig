@@ -25,13 +25,11 @@ pub const Store = struct {
         if (self.directory != null) return error.DhtCacheAlreadyOpen;
         if (path.len == 0 or path.len >= path_bytes_max or
             std.mem.indexOfScalar(u8, path, 0) != null) return error.DhtCachePathInvalid;
-        if (builtin.os.tag != .macos and builtin.os.tag != .linux)
-            return error.DhtCachePlatformUnsupported;
+        if (builtin.os.tag == .wasi) return error.DhtCachePlatformUnsupported;
         try create_directory(io, path);
         const directory = try Io.Dir.cwd().openDir(io, path, .{ .follow_symlinks = false });
         errdefer directory.close(io);
-        const stat = try directory.stat(io);
-        if (stat.permissions.toMode() & 0o077 != 0) return error.DhtCachePermissions;
+        try check_private(io, directory);
         const lock = try acquire_lock(io, directory);
         errdefer lock.close(io);
         self.input_len = try load(io, directory, &self.input);
@@ -121,6 +119,12 @@ fn create_directory(io: Io, path: []const u8) !void {
         error.PathAlreadyExists => {},
         else => return err,
     };
+}
+
+fn check_private(io: Io, directory: Io.Dir) !void {
+    if (builtin.os.tag == .windows) return;
+    const stat = try directory.stat(io);
+    if (stat.permissions.toMode() & 0o077 != 0) return error.DhtCachePermissions;
 }
 
 fn acquire_lock(io: Io, directory: Io.Dir) !Io.File {
@@ -263,6 +267,7 @@ const Disk = struct {
     }
 
     fn directory_sync(io: Io, directory: Io.Dir) !void {
+        if (builtin.os.tag == .windows) return;
         const file: Io.File = .{
             .handle = directory.handle,
             .flags = .{ .nonblocking = false },
