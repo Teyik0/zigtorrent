@@ -142,9 +142,22 @@ pub const Publisher = struct {
 
     pub fn publish(self: Publisher, io: Io, local: Io.net.Stream, origin: Origin) !?Ticket {
         const table = self.table orelse return null;
-        return try table.publish(io, local.socket.address, origin);
+        return try table.publish(io, loopback_source(local.socket.address), origin);
     }
 };
+
+fn loopback_source(local: Io.net.IpAddress) Io.net.IpAddress {
+    return switch (local) {
+        .ip4 => |value| if (std.mem.allEqual(u8, &value.bytes, 0))
+            .{ .ip4 = .loopback(value.port) }
+        else
+            local,
+        .ip6 => |value| if (std.mem.allEqual(u8, &value.bytes, 0))
+            .{ .ip6 = .loopback(value.port) }
+        else
+            local,
+    };
+}
 
 pub fn retract(io: Io, ticket: ?Ticket) void {
     const value = ticket orelse return;
@@ -220,6 +233,47 @@ test "relay origins: capacity is bounded and the filter refuses blocked real add
     try publisher.admit(io, .{ .ip4 = .{ .bytes = .{ 198, 51, 100, 5 }, .port = 1 } });
     try publisher.admit(io, null);
     try std.testing.expectEqual(@as(u64, 1), table.snapshot(io).refused);
+}
+
+test "relay origins: a wildcard local address from a Windows connect keys its loopback source" {
+    const io = std.testing.io;
+    const table = try std.testing.allocator.create(Table);
+    defer std.testing.allocator.destroy(table);
+    in_place.assign_defaults(Table, table);
+    const publisher: Publisher = .{ .table = table };
+    const real: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 203, 0, 113, 7 }, .port = 6881 } };
+    const wildcard4: Io.net.Stream = .{ .socket = .{
+        .handle = undefined,
+        .address = .{ .ip4 = .unspecified(41001) },
+    } };
+    const ticket4 = try publisher.publish(io, wildcard4, .{ .address = real, .transport = .utp });
+    defer retract(io, ticket4);
+    try std.testing.expect(table.lookup(io, .{ .ip4 = .loopback(41001) }).?.address.?.eql(&real));
+    const wildcard6: Io.net.Stream = .{ .socket = .{
+        .handle = undefined,
+        .address = .{ .ip6 = .unspecified(41002) },
+    } };
+    const ticket6 = try publisher.publish(io, wildcard6, .{ .address = null, .transport = .rtc });
+    defer retract(io, ticket6);
+    const found6 = table.lookup(io, .{ .ip6 = .loopback(41002) }).?;
+    try std.testing.expectEqual(Transport.rtc, found6.transport);
+    try std.testing.expect(table.lookup(io, .{ .ip4 = .loopback(41002) }) == null);
+    const remote: Io.net.Stream = .{ .socket = .{
+        .handle = undefined,
+        .address = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 1 }, .port = 41003 } },
+    } };
+    try std.testing.expectError(
+        error.InvalidRelayOrigin,
+        publisher.publish(io, remote, .{ .address = real, .transport = .utp }),
+    );
+    const unbound: Io.net.Stream = .{ .socket = .{
+        .handle = undefined,
+        .address = .{ .ip4 = .unspecified(0) },
+    } };
+    try std.testing.expectError(
+        error.InvalidRelayOrigin,
+        publisher.publish(io, unbound, .{ .address = real, .transport = .utp }),
+    );
 }
 
 test "relay origins: SSL torrents admit only TLS origins routed to the same torrent" {

@@ -5,12 +5,13 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 const payload_bytes = 512 * 1024;
 const transfer_ms_max = 30_000;
 const child_ms_max = 120_000;
 const alert_mask_all = 0x01_ff_ef_7f;
-const script = new URL(import.meta.url).pathname;
+const script = fileURLToPath(import.meta.url);
 const quiet_alerts: ReadonlySet<string> = new Set([
     "block_downloading",
     "block_finished",
