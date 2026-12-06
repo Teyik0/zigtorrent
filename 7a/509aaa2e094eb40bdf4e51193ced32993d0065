@@ -1,0 +1,26 @@
+build.zig
+  s_cc2b1574d3fc08::t_704d621792582a 1192
+sdk/tests/utp_pair_network.ts
+  s_cc2b1574d3fc08::t_a9167b78c96d70 1-13,19-49,56-97,101-114,117-124,127,130-132,135-136,138-142,145-161,165-166,168-171,173-181,183-190,192-197,199-220,222-223,225-262
+  s_cc2b1574d3fc08::t_0f6a8af82e42b6 14-18,98-100
+  s_cc2b1574d3fc08::t_c6bc5857535941 50-55
+  s_cc2b1574d3fc08::t_f598c1079a441d 115-116,125-126,128-129,133-134,137,143-144,162-164,167,172,182,191,198,221,224
+.gitignore
+  s_cc2b1574d3fc08::t_8bf50d13b859cb 24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7a509aaa2e094eb40bdf4e51193ced32993d0065",
+  "prompts": {},
+  "sessions": {
+    "s_cc2b1574d3fc08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "74d21c93-5e3f-48d7-b464-8af982126652",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
