@@ -1,0 +1,25 @@
+build.zig
+  s_cc2b1574d3fc08::t_ebc3823a37decc 1196
+sdk/tests/complete_priorities_network.ts
+  s_cc2b1574d3fc08::t_f4420943a420ce 143-148
+  s_cc2b1574d3fc08::t_84092cd89b0e13 91
+  s_cc2b1574d3fc08::t_870dea3c122c45 14-16
+  s_cc2b1574d3fc08::t_ef2c93ca7015e8 8-9,12,85-87,90,96,99,101-103,105-106,108-110,112,114-127,129-130,177
+  s_cc2b1574d3fc08::t_f447721686226f 1-7,10-11,13,17-84,88-89,92-95,97-98,100,104,107,111,113,128,131-142,149-176,178-191
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8025e18b2dfce7d6c0974aacda44154ef3bdada6",
+  "prompts": {},
+  "sessions": {
+    "s_cc2b1574d3fc08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "74d21c93-5e3f-48d7-b464-8af982126652",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
