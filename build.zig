@@ -1190,6 +1190,7 @@ pub fn build(b: *std.Build) void {
             "tls_profile_network.ts",
             "restart_network.ts",
             "utp_pair_network.ts",
+            "rtc_pair_network.ts",
         }) |script| {
             const engine_tests = b.addSystemCommand(&.{
                 runtime, b.fmt("sdk/tests/{s}", .{script}), runtime,

@@ -4,6 +4,8 @@ import { createServer, type Server, type Socket } from "node:net";
 const guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const header_bytes_max = 8192;
 const message_bytes_max = 1 << 20;
+const candidates_max = 32;
+const sdp_line_break = /\r?\n/u;
 
 type Peer = { socket: Socket; info_hash: string; peer_id: string; left: number };
 
@@ -95,6 +97,7 @@ export class RtcWsTracker {
     announces = 0;
     offers_relayed = 0;
     answers_relayed = 0;
+    readonly candidates: string[] = [];
     #rotation = 0;
 
     constructor() {
@@ -282,11 +285,24 @@ export class RtcWsTracker {
         to: Peer,
         message: { kind: "offer" | "answer"; offer_id: unknown; signal: unknown }
     ): void {
+        this.#record_candidates(message.kind, message.signal);
         this.#send(
             to.socket,
             `{"action":"announce","info_hash":${binary(from.info_hash)},` +
                 `"peer_id":${binary(from.peer_id)},"offer_id":${JSON.stringify(message.offer_id)},` +
                 `"${message.kind}":${JSON.stringify(message.signal)}}`
         );
+    }
+
+    #record_candidates(kind: string, signal: unknown): void {
+        const sdp = (signal as { sdp?: unknown } | null)?.sdp;
+        if (typeof sdp !== "string") {
+            return;
+        }
+        for (const line of sdp.split(sdp_line_break)) {
+            if (line.startsWith("a=candidate") && this.candidates.length < candidates_max) {
+                this.candidates.push(`${kind} ${line}`);
+            }
+        }
     }
 }
