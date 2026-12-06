@@ -1,7 +1,11 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
+const windows = std.os.windows;
 
 pub const Error = Io.Batch.AwaitConcurrentError;
+const ReadError = Io.Operation.NetRead.Error;
+const ReadProbe = if (builtin.os.tag == .windows) AfdPeek else ReceivePeek;
 
 pub fn network_submission(batch: *const Io.Batch) ?Io.Operation.OptionalIndex {
     const index = batch.submitted.head;
@@ -31,7 +35,79 @@ pub fn await_network(io: Io, batch: *Io.Batch, timeout: Io.Timeout) Error!void {
 
 pub fn operate(io: Io, operation: Io.Operation, timeout: Io.Timeout) Error!Io.Operation.Result {
     const deadline = timeout.toTimestamp(io) orelse return io.operate(operation);
-    if (operation == .net_send) return io.operate(operation);
+    return switch (operation) {
+        .net_send => io.operate(operation),
+        .net_read => |read| read_when_ready(io, read, deadline),
+        else => race_until(io, operation, deadline),
+    };
+}
+
+fn read_when_ready(
+    io: Io,
+    read: Io.Operation.NetRead,
+    deadline: Io.Clock.Timestamp,
+) Error!Io.Operation.Result {
+    var probe: ReadProbe = .{};
+    const ready = try race_until(io, probe.operation(read.socket_handle), deadline);
+    if (ReadProbe.failure(ready)) |failure| return .{ .net_read = failure };
+    return io.operate(.{ .net_read = read });
+}
+
+const AfdPeek = struct {
+    byte: [1]u8 = undefined,
+    buffers: [1]windows.AFD.WSABUF(.@"var") = undefined,
+    info: windows.AFD.RECV_INFO = undefined,
+
+    fn operation(self: *AfdPeek, handle: Io.net.Socket.Handle) Io.Operation {
+        self.buffers = .{.{ .len = self.byte.len, .buf = &self.byte }};
+        self.info = .{
+            .BufferArray = &self.buffers,
+            .BufferCount = self.buffers.len,
+            .AfdFlags = .{ .NO_FAST_IO = true, .OVERLAPPED = true },
+            .TdiFlags = .{ .NORMAL = true, .PEEK = true },
+        };
+        return .{ .device_io_control = .{
+            .file = .{ .handle = handle, .flags = .{ .nonblocking = true } },
+            .code = windows.IOCTL.AFD.RECEIVE,
+            .in = std.mem.asBytes(&self.info),
+        } };
+    }
+
+    fn failure(result: Io.Operation.Result) ?ReadError {
+        return switch (result.device_io_control.u.Status) {
+            .SUCCESS => null,
+            .INSUFFICIENT_RESOURCES => error.SystemResources,
+            .IO_TIMEOUT => error.ConnectionTimedOut,
+            else => error.ConnectionResetByPeer,
+        };
+    }
+};
+
+const ReceivePeek = struct {
+    byte: [1]u8 = undefined,
+    message: [1]Io.net.IncomingMessage = .{.init},
+
+    fn operation(self: *ReceivePeek, handle: Io.net.Socket.Handle) Io.Operation {
+        return .{ .net_receive = .{
+            .socket_handle = handle,
+            .message_buffer = &self.message,
+            .data_buffer = &self.byte,
+            .flags = .{ .peek = true },
+        } };
+    }
+
+    fn failure(result: Io.Operation.Result) ?ReadError {
+        const received = result.net_receive;
+        if (received[0] != null) return error.ConnectionResetByPeer;
+        return null;
+    }
+};
+
+fn race_until(
+    io: Io,
+    operation: Io.Operation,
+    deadline: Io.Clock.Timestamp,
+) Error!Io.Operation.Result {
     while (true) {
         return race(io, operation, deadline) catch |err| switch (err) {
             error.ConcurrencyUnavailable => {
@@ -153,6 +229,74 @@ test "operation deadline: a single network batch completes in place of the defau
     try std.testing.expectEqual(@as(usize, 1), completion.result.net_receive[1]);
     try std.testing.expectEqualStrings("pong", message.data);
     try std.testing.expect(batch.next() == null);
+}
+
+fn read_until_deadline(io: Io, stream: Io.net.Stream, bytes: []u8) !usize {
+    var slices = [_][]u8{bytes};
+    const result = operate(io, .{ .net_read = .{
+        .socket_handle = stream.socket.handle,
+        .data = &slices,
+    } }, timeout_ms(1)) catch |err| switch (err) {
+        error.Timeout => return 0,
+        else => return err,
+    };
+    const count = (try result.net_read).data_len;
+    if (count == 0) return error.EndOfStream;
+    return count;
+}
+
+fn write_paced(io: Io, stream: Io.net.Stream, bytes: []const u8) !void {
+    var offset: usize = 0;
+    while (offset < bytes.len) {
+        const end = @min(bytes.len, offset + 9);
+        var writer = stream.writer(io, &.{});
+        try writer.interface.writeAll(bytes[offset..end]);
+        offset = end;
+        if (offset % 360 == 0) try io.sleep(.fromMilliseconds(3), .awake);
+    }
+}
+
+test "operation deadline: reads expiring every millisecond lose no byte of a paced stream" {
+    const io = std.testing.io;
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer server.deinit(io);
+    const client = try server.socket.address.connect(io, .{ .mode = .stream, .protocol = .tcp });
+    defer client.close(io);
+    const accepted = try server.accept(io);
+    defer accepted.close(io);
+    var sent: [36000]u8 = undefined;
+    for (&sent, 0..) |*byte, index| byte.* = @truncate(index *% 31 +% 7);
+    var writer = try io.concurrent(write_paced, .{ io, client, @as([]const u8, &sent) });
+    defer writer.cancel(io) catch {};
+    var received: [36000]u8 = undefined;
+    var offset: usize = 0;
+    var idle_count: u32 = 0;
+    while (offset < received.len) {
+        const count = try read_until_deadline(io, accepted, received[offset..]);
+        if (count == 0) idle_count += 1;
+        offset += count;
+    }
+    try writer.await(io);
+    try std.testing.expectEqualSlices(u8, &sent, &received);
+    try std.testing.expect(idle_count != 0);
+}
+
+test "operation deadline: an idle read expires and a closed peer reads as end of stream" {
+    const io = std.testing.io;
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer server.deinit(io);
+    const client = try server.socket.address.connect(io, .{ .mode = .stream, .protocol = .tcp });
+    const accepted = try server.accept(io);
+    defer accepted.close(io);
+    var bytes: [16]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), try read_until_deadline(io, accepted, &bytes));
+    client.close(io);
+    var slices = [_][]u8{&bytes};
+    const result = try operate(io, .{ .net_read = .{
+        .socket_handle = accepted.socket.handle,
+        .data = &slices,
+    } }, timeout_ms(5000));
+    try std.testing.expectEqual(@as(usize, 0), (try result.net_read).data_len);
 }
 
 test "operation deadline: sends and non-network batches keep their default paths" {

@@ -411,6 +411,7 @@ test {
     _ = metadata_v2_abi;
     _ = io_pool;
     _ = io_runtime;
+    _ = operation_deadline;
     _ = io_job_pool;
     _ = io_thread_budget;
     _ = in_place;
