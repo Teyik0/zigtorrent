@@ -1,0 +1,20 @@
+src/net/websocket/write_deadline.zig
+  s_cc2b1574d3fc08::t_372e91b6fa61b3 9-38
+  s_cc2b1574d3fc08::t_d6f280f7569285 123-166
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0fb2652c1c989fe796848203aa01e207b85875cd",
+  "prompts": {},
+  "sessions": {
+    "s_cc2b1574d3fc08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "74d21c93-5e3f-48d7-b464-8af982126652",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
