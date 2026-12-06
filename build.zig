@@ -1193,6 +1193,7 @@ pub fn build(b: *std.Build) void {
             "rtc_pair_network.ts",
             "super_seed_pair_network.ts",
             "inbound_during_transfer_network.ts",
+            "complete_priorities_network.ts",
         }) |script| {
             const engine_tests = b.addSystemCommand(&.{
                 runtime, b.fmt("sdk/tests/{s}", .{script}), runtime,
