@@ -37,9 +37,6 @@ pub fn open(
 
 pub fn validate_native(torrent: metainfo.Torrent) !void {
     try layout.validate_native(torrent);
-    if (torrent.piece_length_bytes > layout.piece_bytes_max and
-        builtin.os.tag != .macos and builtin.os.tag != .linux)
-        return error.StagePlatformUnsupported;
 }
 
 pub fn open_native(
@@ -196,7 +193,6 @@ fn output_path(dir: Io.Dir, output: []u8) ![]const u8 {
 }
 
 test "v2 storage: native large geometry keeps portable rejection and packed payload offsets" {
-    if (builtin.os.tag != .macos and builtin.os.tag != .linux) return error.SkipZigTest;
     const io = std.testing.io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();

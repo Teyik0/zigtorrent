@@ -297,10 +297,29 @@ fn overlaps(left: []const u8, right: []const u8) bool {
     return if (a <= b) b - a < left.len else a - b < right.len;
 }
 
+const windows_path_units_max = 261;
+const temporary_root_bytes_max = windows_path_units_max * 3;
+const kernel32 = struct {
+    extern "kernel32" fn GetTempPathW(units_len: u32, units: [*]u16) callconv(.winapi) u32;
+};
+
+fn temporary_root(buffer: *[temporary_root_bytes_max]u8) ![]const u8 {
+    switch (builtin.os.tag) {
+        .windows => {
+            var units: [windows_path_units_max]u16 = undefined;
+            const units_len = kernel32.GetTempPathW(units.len, &units);
+            if (units_len == 0) return error.Unexpected;
+            if (units_len >= units.len) return error.NameTooLong;
+            return buffer[0..std.unicode.wtf16LeToWtf8(buffer, units[0..units_len])];
+        },
+        .wasi => return error.StagePlatformUnsupported,
+        else => return "/tmp",
+    }
+}
+
 fn anonymous_file(io: Io) !Io.File {
-    if (builtin.os.tag != .macos and builtin.os.tag != .linux)
-        return error.StagePlatformUnsupported;
-    const root = try Io.Dir.openDirAbsolute(io, "/tmp", .{});
+    var root_buffer: [temporary_root_bytes_max]u8 = undefined;
+    const root = try Io.Dir.openDirAbsolute(io, try temporary_root(&root_buffer), .{});
     defer root.close(io);
     for (0..16) |_| {
         var entropy: [16]u8 = undefined;
@@ -331,8 +350,15 @@ fn anonymous_file(io: Io) !Io.File {
 }
 
 fn test_open(workspace: *Workspace) !Stage {
-    if (builtin.os.tag != .macos and builtin.os.tag != .linux) return error.SkipZigTest;
     return Stage.open(std.testing.io, workspace);
+}
+
+test "piece stage: temporary root is an absolute directory that opens" {
+    var buffer: [temporary_root_bytes_max]u8 = undefined;
+    const root = try temporary_root(&buffer);
+    try std.testing.expect(std.fs.path.isAbsolute(root));
+    const directory = try Io.Dir.openDirAbsolute(std.testing.io, root, .{});
+    directory.close(std.testing.io);
 }
 
 fn test_finish_ms() i64 {

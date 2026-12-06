@@ -362,9 +362,6 @@ fn intersect_timeout(io: Io, first: Io.Timeout, second: Io.Timeout) !Io.Timeout 
 
 pub fn layout_for(torrent: torrent_module.Torrent) !wire.Layout {
     if (torrent.piece_length_bytes > piece_length_bytes_max) return error.PieceTooLarge;
-    if (torrent.piece_length_bytes > piece_bytes_max and
-        builtin.os.tag != .macos and builtin.os.tag != .linux)
-        return error.StagePlatformUnsupported;
     if (torrent.piece_count() > pieces_max) return error.TooManyPieces;
     if (torrent.piece_length_bytes == 0) return error.InvalidPieceLength;
     const remainder = torrent.length_bytes % torrent.piece_length_bytes;
