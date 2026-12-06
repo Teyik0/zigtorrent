@@ -1,0 +1,24 @@
+src/session/relay_origins.zig
+  s_cc2b1574d3fc08::t_6f630d7caa512f 258-259
+  s_cc2b1574d3fc08::t_8ae47c7803e7ce 145,149-160
+  s_cc2b1574d3fc08::t_84ac146c527467 238-257,260-278
+  s_cc2b1574d3fc08::t_7fb5d28e70280b 161
+sdk/tests/utp_pair_network.ts
+  s_cc2b1574d3fc08::t_42a09f46078e5e 8,14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "23d83e026126134fa03290c6d1952757e3e6cbfe",
+  "prompts": {},
+  "sessions": {
+    "s_cc2b1574d3fc08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "74d21c93-5e3f-48d7-b464-8af982126652",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
