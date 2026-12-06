@@ -107,6 +107,17 @@ pub const Context = struct {
         if (self.live) |live| live.publish_selection(update.selected_files, update.selected);
     }
 
+    pub fn retarget(self: Context, update: controller_module.Update) !void {
+        std.debug.assert(self.retain_leases);
+        @memcpy(self.state.priorities, update.priorities);
+        self.state.generation = update.generation;
+        self.state.first_last = update.first_last;
+        try self.select_applied();
+        self.state.counters = try table.counters(self.torrent, self.vector(), self.verified);
+        try self.controller.finalize_success(self.io, update.generation, self.state.counters);
+        if (self.live) |live| live.publish_selection(update.selected_files, update.selected);
+    }
+
     pub fn fail_update(self: Context, generation: u64, failure: anyerror) void {
         const snapshot = self.controller.snapshot(self.io);
         if (snapshot.applying and snapshot.requested_generation == generation)
@@ -405,6 +416,40 @@ test "swarm policy: live piece priorities merge with file priorities and keep le
     try std.testing.expectEqual(@as(u32, 2), fixture.scheduler.target_count);
     try std.testing.expectEqual(@as(?u32, 0), fixture.scheduler.leases[0]);
     try std.testing.expectEqual(@as(u8, 0xc0), fixture.wanted[0]);
+}
+
+test "swarm policy: a priority update that keeps the file set retargets with leases kept" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const fixture = try std.testing.allocator.create(TestFixture);
+    defer std.testing.allocator.destroy(fixture);
+    in_place.assign_defaults(@TypeOf(fixture.*), fixture);
+    fixture.verified[0] = 0;
+    const storage = try fixture.open(temporary.dir, 3);
+    defer storage.close(io);
+    var context = fixture.context(io, storage);
+    try context.initialize(3);
+    try fixture.controller.enable_streams(io, 2);
+    try std.testing.expectEqual(@as(?u32, 0), try fixture.scheduler.claim(0, &.{0xc0}, 0));
+    const now_ms = Io.Clock.awake.now(io).toMilliseconds();
+    const kept = try fixture.controller.request(io, &.{ 1, 7 }, true);
+    const work = switch (try fixture.controller.take_retargetable_work(io, now_ms)) {
+        .work => |value| value,
+        .restart, .idle => return error.TestUnexpectedResult,
+    };
+    context.retain_leases = true;
+    try context.retarget(work.policy.?);
+    try std.testing.expectEqual(@as(?u32, 0), fixture.scheduler.leases[0]);
+    try std.testing.expectEqual(kept, fixture.state.generation);
+    try std.testing.expect(fixture.state.first_last);
+    const applied = fixture.controller.snapshot(io);
+    try std.testing.expectEqual(kept, applied.applied_generation);
+    try std.testing.expect(!applied.applying and !applied.pending);
+    try fixture.controller.stream_applied(io, work.stream.revision);
+    _ = try fixture.controller.request(io, &.{ 0, 7 }, false);
+    try std.testing.expect(try fixture.controller.take_retargetable_work(io, now_ms) == .restart);
+    try std.testing.expect(fixture.controller.snapshot(io).pending);
 }
 
 const TestSyncFailure = struct {

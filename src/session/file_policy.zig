@@ -125,6 +125,7 @@ pub const Snapshot = struct {
     recovered_pieces: u32,
 };
 pub const WorkUpdate = struct { policy: ?Update, stream: stream_control.Work };
+pub const Retarget = union(enum) { restart, idle, work: WorkUpdate };
 pub const StreamState = struct {
     enabled: bool = false,
     requested_revision: u64 = 0,
@@ -518,6 +519,20 @@ pub const Controller = struct {
     pub fn take_stream_work(self: *Controller, io: Io, now_ms: i64) !?WorkUpdate {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
+        return self.take_stream_work_locked(now_ms);
+    }
+
+    pub fn take_retargetable_work(self: *Controller, io: Io, now_ms: i64) !Retarget {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        if (!self.configured or self.applying or self.streams == null) return .restart;
+        if (self.pending and !std.mem.eql(u64, self.requested_set(), self.selected_set()))
+            return .restart;
+        const work = try self.take_stream_work_locked(now_ms) orelse return .idle;
+        return .{ .work = work };
+    }
+
+    fn take_stream_work_locked(self: *Controller, now_ms: i64) !?WorkUpdate {
         if (!self.configured) return error.FilePolicyNotReady;
         if (self.applying) return error.FilePolicyBusy;
         const control = if (self.streams) |value| value else return error.StreamNotReady;

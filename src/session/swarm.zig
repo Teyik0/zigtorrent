@@ -1090,6 +1090,10 @@ const Shared = struct {
             context.retain_leases = true;
             try context.reselect();
         } else try self.retarget_plain();
+        self.refresh_excluded();
+    }
+
+    fn refresh_excluded(self: *Shared) void {
         const length = (self.scheduler.piece_count + 7) / 8;
         const wanted = self.scheduler.wanted;
         for (self.workspace.excluded[0..length], self.scheduler.verified[0..length], 0..) |
@@ -2564,6 +2568,44 @@ fn apply_stream_work(shared: *Shared) !void {
     try shared.policy_context().publish_stream_progress();
 }
 
+fn retarget_in_epoch(shared: *Shared) !bool {
+    shared.policy_interrupt.store(false, .release);
+    if (try retarget_stream_work(shared)) return true;
+    shared.policy_interrupt.store(true, .release);
+    return false;
+}
+
+fn retarget_stream_work(shared: *Shared) !bool {
+    const policy = shared.options.policy orelse return false;
+    if (policy.external_error(shared.io) != null) return false;
+    if (policy.deadline_ms.load(.acquire) == 0) return false;
+    try shared.mutex.lock(shared.io);
+    defer shared.mutex.unlock(shared.io);
+    const work = switch (try policy.take_retargetable_work(shared.io, now_ms(shared.io))) {
+        .restart => return false,
+        .idle => return true,
+        .work => |value| value,
+    };
+    retarget_work(shared, work) catch |err| {
+        if (err == error.Canceled) return err;
+        if (work.policy) |update| shared.policy_context().fail_update(update.generation, err);
+        try policy.stream_failed(shared.io, work.stream.revision, err);
+        return false;
+    };
+    return !policy.stream_state(shared.io).needs_flush;
+}
+
+fn retarget_work(shared: *Shared, work: file_policy.WorkUpdate) !void {
+    if (now_ms(shared.io) >= shared.options.deadline_ms) return error.Timeout;
+    var context = shared.policy_context();
+    context.retain_leases = true;
+    if (work.policy) |update| try context.retarget(update);
+    try context.rebuild_streams(&work.stream.reservations, work.stream.revision);
+    shared.refresh_excluded();
+    try shared.options.policy.?.stream_applied(shared.io, work.stream.revision);
+    try context.publish_stream_progress();
+}
+
 fn fail_stream_work(shared: *Shared, revision: u64, failure: anyerror) !void {
     const policy = shared.options.policy.?;
     try policy.stream_failed(shared.io, revision, failure);
@@ -2625,7 +2667,8 @@ fn run_epoch_with(shared: *Shared, comptime operation: anytype) !Epoch {
     const limit = shared.options.peers_max;
     while (true) {
         try shared.take_peers();
-        if (shared.policy_interrupt.load(.acquire)) return .policy;
+        if (shared.policy_interrupt.load(.acquire) and !try retarget_in_epoch(shared))
+            return .policy;
         if (try shared.complete()) {
             if (shared.handoff_stash() != null) try settle_workers(&select, shared, &state);
             select.cancelDiscard();
@@ -2673,7 +2716,8 @@ const EpochState = struct {
             .inbound => if (shared.inbound) |inbound| inbound.queue.acknowledge(shared.io),
             .peers => if (shared.options.live) |live|
                 live.peers.acknowledge(shared.io, shared.peer_revision),
-            .policy, .expiry => return .policy,
+            .policy => if (!try retarget_in_epoch(shared)) return .policy,
+            .expiry => return .policy,
             .worker => |result| {
                 self.active[result.worker] = false;
                 if (shared.assigned[result.worker] != null)
