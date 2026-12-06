@@ -1,0 +1,22 @@
+sdk/tests/inbound_during_transfer_network.ts
+  s_cc2b1574d3fc08::t_2e02df6664c431 14,201
+  s_cc2b1574d3fc08::t_5687d76b9d3522 27-33,209-231,238,250-254,257-263,347
+  s_cc2b1574d3fc08::t_6e457e82695f0a 162-176,189-190,196-197,200,205
+  s_cc2b1574d3fc08::t_f00474e035483e 182,198-199
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ae3b6d39a078ca23ab47a037967be9bce3165251",
+  "prompts": {},
+  "sessions": {
+    "s_cc2b1574d3fc08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "74d21c93-5e3f-48d7-b464-8af982126652",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
