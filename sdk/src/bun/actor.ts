@@ -11,11 +11,57 @@ import type { EngineCapacity } from "../types";
 const requests_max = 8;
 const notified_poll_ms = 1000;
 const inline_operations: ReadonlySet<number> = new Set([2, 85, 86, 87, 88, 117]);
+export const slow_command_ms = 10_000;
 type Pending = {
     prepare(bytes: Uint8Array): () => void;
     reject(cause: unknown): void;
     closes: boolean;
+    watch: CommandWatch;
 };
+
+type CommandWatch = {
+    readonly operation: number;
+    readonly started_ms: number;
+    timer: ReturnType<typeof setTimeout> | undefined;
+    reported: boolean;
+};
+
+function operation_of(source: Uint8Array): number {
+    return source.byteLength >= 8
+        ? new DataView(source.buffer, source.byteOffset, source.byteLength).getUint32(4, true)
+        : 0;
+}
+
+function watch_command(operation: number): CommandWatch {
+    const watch: CommandWatch = {
+        operation,
+        reported: false,
+        started_ms: performance.now(),
+        timer: undefined,
+    };
+    watch.timer = setTimeout(() => {
+        watch.timer = undefined;
+        watch.reported = true;
+        console.error(
+            `zigtorrent: native operation ${operation} still running after ${slow_command_ms} ms`
+        );
+    }, slow_command_ms);
+    watch.timer.unref?.();
+    return watch;
+}
+
+function settle_watch(watch: CommandWatch, outcome: "finished" | "abandoned"): void {
+    if (watch.timer !== undefined) {
+        clearTimeout(watch.timer);
+        watch.timer = undefined;
+    }
+    if (watch.reported) {
+        const elapsed_ms = Math.round(performance.now() - watch.started_ms);
+        console.error(
+            `zigtorrent: native operation ${watch.operation} ${outcome} after ${elapsed_ms} ms`
+        );
+    }
+}
 
 function load(path: string) {
     return dlopen(path, {
@@ -136,6 +182,7 @@ class Actor {
         }
         const status = this.library.symbols.zt_async_abort(this.token);
         for (const pending of this.pending.values()) {
+            settle_watch(pending.watch, "abandoned");
             pending.reject(new Error("EngineClosed"));
         }
         this.pending.clear();
@@ -159,6 +206,7 @@ class Actor {
         this.cleanup?.reject?.(cause);
         this.cleanup = undefined;
         for (const pending of this.pending.values()) {
+            settle_watch(pending.watch, "abandoned");
             pending.reject(cause);
         }
         this.pending.clear();
@@ -238,6 +286,7 @@ class Actor {
     }
 
     complete(id: number, pending: Pending): void {
+        settle_watch(pending.watch, "finished");
         let settle: (() => void) | undefined;
         const ffi = this.library.symbols;
         try {
@@ -275,13 +324,7 @@ class Actor {
     }
 
     inline_result<T>(source: Uint8Array, decode: (bytes: Uint8Array) => T): Promise<T> | undefined {
-        const operation =
-            source.byteLength >= 8
-                ? new DataView(source.buffer, source.byteOffset, source.byteLength).getUint32(
-                      4,
-                      true
-                  )
-                : 0;
+        const operation = operation_of(source);
         if (!inline_operations.has(operation) || this.pending.size > 0 || this.waiting.length > 0) {
             return undefined;
         }
@@ -318,10 +361,7 @@ class Actor {
             return Promise.reject(new Error("EngineClosed"));
         }
         validate_bytes(source, engine_request_bytes_max);
-        const closes =
-            source.byteLength >= 8 &&
-            new DataView(source.buffer, source.byteOffset, source.byteLength).getUint32(4, true) ===
-                6;
+        const closes = operation_of(source) === 6;
         if (closes && this.pending.size >= requests_max) {
             return Promise.reject(new Error("QueueFull"));
         }
@@ -348,6 +388,7 @@ class Actor {
             this.next_id += 1;
         }
         const promise = new Promise<T>((resolve, reject) => {
+            const watch = watch_command(operation_of(source));
             this.pending.set(id, {
                 closes,
                 prepare(bytes) {
@@ -355,9 +396,11 @@ class Actor {
                     return () => resolve(value);
                 },
                 reject,
+                watch,
             });
             const status = this.library.symbols.zt_async_submit(this.token, id, source, source);
             if (status !== 0) {
+                settle_watch(watch, "abandoned");
                 this.pending.delete(id);
                 reject(native_error(status, ""));
                 this.wake();
