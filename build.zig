@@ -1118,6 +1118,7 @@ pub fn build(b: *std.Build) void {
         "sdk/tests/piece_codec.test.ts",
         "sdk/tests/bun_ffi.test.ts",
         "sdk/tests/bun_library_lifetime.test.ts",
+        "sdk/tests/bun_slow_command.test.ts",
         "--",
     });
     const node_tests = b.addSystemCommand(&.{ "node", "sdk/tests/node.test.ts" });
@@ -1186,6 +1187,7 @@ pub fn build(b: *std.Build) void {
             "large_v2_network.ts",
             "large_v2_seed_network.ts",
             "tls_profile_network.ts",
+            "restart_network.ts",
         }) |script| {
             const engine_tests = b.addSystemCommand(&.{
                 runtime, b.fmt("sdk/tests/{s}", .{script}), runtime,
