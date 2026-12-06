@@ -21,3 +21,4 @@ release/*.pdb
 *.wasm
 *.gz
 *.tar
+release/diag-*/
