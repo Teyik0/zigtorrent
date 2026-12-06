@@ -1,0 +1,20 @@
+src/storage/piece_stage.zig
+  s_cc2b1574d3fc08::t_859d6a186d1ff4 300-319,321-322
+  s_cc2b1574d3fc08::t_e446c4ba582ed7 356-363
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "257b540407288cbf7a2075a2d7d7f733ce7ac67b",
+  "prompts": {},
+  "sessions": {
+    "s_cc2b1574d3fc08": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "74d21c93-5e3f-48d7-b464-8af982126652",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
