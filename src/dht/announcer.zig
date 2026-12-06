@@ -271,6 +271,7 @@ fn peer_failure(err: anyerror) bool {
     return switch (err) {
         error.Timeout,
         error.ConnectionRefused,
+        error.PortUnreachable,
         error.ConnectionAborted,
         error.ConnectionResetByPeer,
         error.SocketUnconnected,

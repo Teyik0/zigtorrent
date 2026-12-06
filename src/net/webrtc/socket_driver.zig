@@ -266,6 +266,7 @@ pub const Driver = struct {
             error.HostUnreachable,
             error.NetworkDown,
             error.ConnectionRefused,
+            error.PortUnreachable,
             error.AddressFamilyUnsupported,
             error.AccessDenied,
             error.Unexpected,

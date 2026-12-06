@@ -818,6 +818,7 @@ fn peer_failure(failure: anyerror) bool {
     return switch (failure) {
         error.Timeout,
         error.ConnectionRefused,
+        error.PortUnreachable,
         error.HostUnreachable,
         error.NetworkUnreachable,
         error.NetworkDown,
@@ -827,6 +828,12 @@ fn peer_failure(failure: anyerror) bool {
         => true,
         else => false,
     };
+}
+
+test "DHT server: a Windows ICMP port-unreachable receive is a peer failure" {
+    try std.testing.expect(peer_failure(error.PortUnreachable));
+    try std.testing.expect(peer_failure(error.ConnectionRefused));
+    try std.testing.expect(!peer_failure(error.Canceled));
 }
 
 test "DHT server I/O: UDP response deadline and quiescence use only the warmed task pool" {

@@ -1955,6 +1955,7 @@ pub fn peer_failure(err: anyerror) bool {
         error.UploadPieceUnavailable,
         error.ConnectionReset,
         error.ConnectionRefused,
+        error.PortUnreachable,
         error.AddressFamilyUnsupported,
         error.AddressUnavailable,
         error.ConnectionClosed,

@@ -15,6 +15,7 @@ pub fn retryable(err: anyerror) bool {
         error.PexRateLimited,
         error.PexSourceCapacityExceeded,
         error.ConnectionRefused,
+        error.PortUnreachable,
         error.ConnectionAborted,
         error.BrokenPipe,
         error.ConnectionResetByPeer,
@@ -120,6 +121,7 @@ test "download: connection closure preserves partial frame diagnostics" {
 pub fn transport_retryable(err: anyerror) bool {
     return switch (err) {
         error.ConnectionRefused,
+        error.PortUnreachable,
         error.ConnectionAborted,
         error.BrokenPipe,
         error.ConnectionResetByPeer,

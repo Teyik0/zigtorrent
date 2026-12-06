@@ -301,6 +301,7 @@ pub fn peer_failure(err: anyerror) bool {
     return switch (err) {
         error.Timeout,
         error.ConnectionRefused,
+        error.PortUnreachable,
         error.HostUnreachable,
         error.NetworkUnreachable,
         error.NetworkDown,

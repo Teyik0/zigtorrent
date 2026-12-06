@@ -1565,6 +1565,7 @@ fn overlap(first: []const u8, second: []const u8) bool {
 fn network_failure(err: anyerror) bool {
     return switch (err) {
         error.ConnectionRefused,
+        error.PortUnreachable,
         error.ConnectionResetByPeer,
         error.ConnectionAborted,
         error.NetworkDown,
@@ -1573,6 +1574,13 @@ fn network_failure(err: anyerror) bool {
         => true,
         else => false,
     };
+}
+
+test "uTP multiplexer: a Windows ICMP port-unreachable receive keeps the loop running" {
+    try std.testing.expect(network_failure(error.PortUnreachable));
+    try std.testing.expect(network_failure(error.ConnectionRefused));
+    try std.testing.expect(!network_failure(error.Canceled));
+    try std.testing.expect(!network_failure(error.Unexpected));
 }
 
 fn deadline(time_us: u64) Io.Timeout {

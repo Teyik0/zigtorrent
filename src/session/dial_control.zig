@@ -103,6 +103,7 @@ test "dial control: torrent_connect_boost bypasses the session rate first" {
 pub fn counts_as_failure(failure: anyerror) bool {
     return switch (failure) {
         error.ConnectionRefused,
+        error.PortUnreachable,
         error.ConnectionTimedOut,
         error.HostUnreachable,
         error.NetworkUnreachable,
