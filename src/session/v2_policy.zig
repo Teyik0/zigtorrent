@@ -231,11 +231,13 @@ pub const Context = struct {
     }
 
     fn sync_storage(self: Context) !void {
-        if (self.progress) |progress| progress.flushing();
-        if (self.global_progress) |progress| progress.flushing();
+        const written_bytes = if (self.progress) |progress| progress.begin_flush() else 0;
+        const global_bytes = if (self.global_progress) |progress| progress.begin_flush() else 0;
         if (self.live) |live| try live.storage_mutex.lock(self.io);
         defer if (self.live) |live| live.storage_mutex.unlock(self.io);
         try self.storage.sync(self.io);
+        if (self.progress) |progress| progress.flushed(written_bytes);
+        if (self.global_progress) |progress| progress.flushed(global_bytes);
         try self.check_deadline();
     }
 

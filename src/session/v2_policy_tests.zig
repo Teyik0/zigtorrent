@@ -303,6 +303,8 @@ test "v2 policy context: completion follows every file sync and survives no earl
     fixture.verified[0] = 0xc0;
     try (try fixture.context(io, storage)).initialize(5);
     SyncProbe.reset(fixture);
+    fixture.progress.written(5);
+    fixture.global_progress.written(5);
     var vtable: Io.VTable = undefined;
     const context = try context_with_sync(fixture, storage, &vtable);
     try context.finish();
@@ -326,6 +328,8 @@ test "v2 policy context: failed second sync prevents selected and global complet
     try (try fixture.context(io, storage)).initialize(5);
     SyncProbe.reset(fixture);
     SyncProbe.fail_at = 2;
+    fixture.progress.written(5);
+    fixture.global_progress.written(5);
     var vtable: Io.VTable = undefined;
     const context = try context_with_sync(fixture, storage, &vtable);
     try std.testing.expectError(error.NoSpaceLeft, context.finish());
@@ -352,6 +356,8 @@ test "v2 policy context: request during sync retains pending intent without sele
     try (try fixture.context(io, storage)).initialize(5);
     SyncProbe.reset(fixture);
     SyncProbe.request_during_sync = true;
+    fixture.progress.written(5);
+    fixture.global_progress.written(5);
     var vtable: Io.VTable = undefined;
     const context = try context_with_sync(fixture, storage, &vtable);
     try context.finish();

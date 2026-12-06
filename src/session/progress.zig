@@ -18,6 +18,7 @@ pub const Progress = struct {
     total_bytes: std.atomic.Value(u64) = .init(0),
     verified_bytes: std.atomic.Value(u64) = .init(0),
     written_bytes: std.atomic.Value(u64) = .init(0),
+    flushed_bytes: std.atomic.Value(u64) = .init(0),
     piece_count: std.atomic.Value(u32) = .init(0),
     output_opened: std.atomic.Value(bool) = .init(false),
 
@@ -67,6 +68,16 @@ pub const Progress = struct {
         self.phase.store(.flushing, .release);
     }
 
+    pub fn begin_flush(self: *Progress) u64 {
+        const written_bytes = self.written_bytes.load(.acquire);
+        if (written_bytes != self.flushed_bytes.load(.acquire)) self.flushing();
+        return written_bytes;
+    }
+
+    pub fn flushed(self: *Progress, written_bytes: u64) void {
+        self.flushed_bytes.store(written_bytes, .release);
+    }
+
     pub fn seeding(self: *Progress) void {
         self.phase.store(.seeding, .release);
     }
@@ -111,6 +122,28 @@ test "progress: resumed bytes differ from newly written bytes and completion fol
     try std.testing.expectEqual(@as(u64, 0), cleared.verified_bytes);
     try std.testing.expectEqual(@as(u64, 0), cleared.written_bytes);
     try std.testing.expect(!cleared.output_opened);
+}
+
+test "progress: a flush shows the flushing phase only for bytes written since the last flush" {
+    var progress = Progress.init();
+    progress.metadata(5, 2);
+    progress.verifying();
+    const checked_bytes = progress.begin_flush();
+    try std.testing.expectEqual(Phase.verifying, progress.snapshot().phase);
+    progress.flushed(checked_bytes);
+    progress.completed();
+    try std.testing.expectEqual(Phase.completed, progress.snapshot().phase);
+    _ = progress.begin_flush();
+    try std.testing.expectEqual(Phase.completed, progress.snapshot().phase);
+    progress.transferring();
+    progress.written(2);
+    const written_bytes = progress.begin_flush();
+    try std.testing.expectEqual(Phase.flushing, progress.snapshot().phase);
+    try std.testing.expectEqual(@as(u64, 2), written_bytes);
+    progress.flushed(written_bytes);
+    progress.completed();
+    _ = progress.begin_flush();
+    try std.testing.expectEqual(Phase.completed, progress.snapshot().phase);
 }
 
 test "progress: counters saturate without wrapping" {

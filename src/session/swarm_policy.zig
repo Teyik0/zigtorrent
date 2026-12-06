@@ -155,10 +155,11 @@ pub const Context = struct {
     }
 
     fn sync_storage(self: Context) !void {
-        if (self.progress) |progress| progress.flushing();
+        const written_bytes = if (self.progress) |progress| progress.begin_flush() else 0;
         if (self.live) |live| try live.storage_mutex.lock(self.io);
         defer if (self.live) |live| live.storage_mutex.unlock(self.io);
         try self.storage.sync(self.io);
+        if (self.progress) |progress| progress.flushed(written_bytes);
         try self.check_deadline();
     }
 
@@ -497,6 +498,7 @@ test "swarm policy: failed final sync cannot publish durable completion" {
     defer storage.close(io);
     try storage.write(io, "abcde", 0);
     try fixture.context(io, storage).initialize(1);
+    fixture.progress.written(5);
     var vtable = io.vtable.*;
     vtable.fileSync = TestSyncFailure.sync;
     const failing_io: Io = .{ .userdata = io.userdata, .vtable = &vtable };
@@ -532,6 +534,7 @@ test "swarm policy: a request during final sync prevents completion of the previ
     defer storage.close(io);
     try storage.write(io, "abcde", 0);
     try fixture.context(io, storage).initialize(1);
+    fixture.progress.written(5);
     TestRequestDuringSync.controller = &fixture.controller;
     TestRequestDuringSync.base_io = io;
     TestRequestDuringSync.requested = false;
@@ -547,6 +550,48 @@ test "swarm policy: a request during final sync prevents completion of the previ
     try std.testing.expectEqual(@as(u64, 1), snapshot.applied_generation);
     try std.testing.expectEqual(@as(u64, 0), snapshot.completed_generation);
     try std.testing.expect(!controller_module.is_complete(snapshot));
+}
+
+const TestPhaseDuringSync = struct {
+    var progress: ?*progress_module.Progress = null;
+    var base_io: Io = undefined;
+    var phase: ?progress_module.Phase = null;
+
+    fn sync(_: ?*anyopaque, file: Io.File) Io.File.SyncError!void {
+        phase = progress.?.snapshot().phase;
+        return file.sync(base_io);
+    }
+};
+
+test "swarm policy: finishing checked data syncs without leaving the checking phase" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const fixture = try std.testing.allocator.create(TestFixture);
+    defer std.testing.allocator.destroy(fixture);
+    in_place.assign_defaults(@TypeOf(fixture.*), fixture);
+    const storage = try fixture.open(temporary.dir, 1);
+    defer storage.close(io);
+    try storage.write(io, "abcde", 0);
+    try fixture.context(io, storage).initialize(1);
+    fixture.progress.verifying();
+    TestPhaseDuringSync.progress = &fixture.progress;
+    TestPhaseDuringSync.base_io = io;
+    TestPhaseDuringSync.phase = null;
+    defer TestPhaseDuringSync.progress = null;
+    var vtable = io.vtable.*;
+    vtable.fileSync = TestPhaseDuringSync.sync;
+    const probe_io: Io = .{ .userdata = io.userdata, .vtable = &vtable };
+    try fixture.context(probe_io, storage).finish();
+    try std.testing.expectEqual(progress_module.Phase.verifying, TestPhaseDuringSync.phase.?);
+    try std.testing.expectEqual(progress_module.Phase.completed, fixture.progress.snapshot().phase);
+    TestPhaseDuringSync.phase = null;
+    try fixture.context(probe_io, storage).finish();
+    try std.testing.expectEqual(progress_module.Phase.completed, TestPhaseDuringSync.phase.?);
+    fixture.progress.written(5);
+    try fixture.context(probe_io, storage).finish();
+    try std.testing.expectEqual(progress_module.Phase.flushing, TestPhaseDuringSync.phase.?);
+    try std.testing.expectEqual(progress_module.Phase.completed, fixture.progress.snapshot().phase);
 }
 
 test "swarm policy: an expired work deadline prevents flush completion" {
