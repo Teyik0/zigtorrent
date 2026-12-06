@@ -16,6 +16,7 @@ bench/*/results/
 bench/*/profiles/
 release/*.tgz
 release/**/*.tgz
+release/*.pdb
 *.node
 *.wasm
 *.gz

@@ -2304,6 +2304,10 @@ pub const Engine = struct {
         self.call_mutex.lockUncancelable(Io.Threaded.global_single_threaded.io());
     }
 
+    pub fn try_lock_calls(self: *Engine) bool {
+        return self.call_mutex.tryLock();
+    }
+
     pub fn unlock_calls(self: *Engine) void {
         self.wake_parked_ticker();
         self.call_mutex.unlock(Io.Threaded.global_single_threaded.io());

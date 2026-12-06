@@ -77,11 +77,11 @@ function load(path: string) {
         zt_async_status: { args: ["u32", "u32"], returns: "u32" },
         zt_async_submit: { args: ["u32", "u32", "buffer", "buffer_length"], returns: "u32" },
         zt_async_token: { args: [], returns: "u32" },
-        zt_engine_begin: { args: ["buffer", "buffer_length"], returns: "u32" },
         zt_engine_release: { args: ["u32"], returns: "u32" },
         zt_engine_result_len: { args: ["u32"], returns: "u32" },
         zt_engine_result_ptr: { args: ["u32"], returns: "ptr" },
         zt_engine_status: { args: ["u32"], returns: "u32" },
+        zt_engine_try_begin: { args: ["buffer", "buffer_length"], returns: "u32" },
     });
 }
 
@@ -329,7 +329,7 @@ class Actor {
             return undefined;
         }
         const ffi = this.library.symbols;
-        const lease = ffi.zt_engine_begin(source, source);
+        const lease = ffi.zt_engine_try_begin(source, source);
         if (lease === 0) {
             return undefined;
         }

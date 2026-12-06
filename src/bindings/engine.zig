@@ -146,6 +146,8 @@ const Request = struct {
     staged_torrent: bool = false,
 };
 
+const CallWait = enum { blocking, immediate };
+
 const State = struct {
     ip_rules_input: [filter_rules.rules_max]filter_rules.Rule = undefined,
     port_rules_input: [filter_rules.port_rules_max]filter_rules.PortRule = undefined,
@@ -175,17 +177,27 @@ const State = struct {
     }
 
     fn begin(self: *State, source: ?[*]const u8, length: usize) u32 {
+        return self.begin_waiting(source, length, .blocking);
+    }
+
+    fn begin_waiting(self: *State, source: ?[*]const u8, length: usize, wait: CallWait) u32 {
         if (self.owner.cmpxchgStrong(0, lease_reserved, .acquire, .monotonic) != null) return 0;
         if (self.generation == lease_reserved - 1) {
             self.owner.store(0, .release);
             return 0;
         }
+        switch (wait) {
+            .blocking => self.engine.lock_calls(),
+            .immediate => if (!self.engine.try_lock_calls()) {
+                self.owner.store(0, .release);
+                return 0;
+            },
+        }
+        defer self.engine.unlock_calls();
         self.generation += 1;
         self.status = 1;
         self.error_name = "";
         self.output_length = 0;
-        self.engine.lock_calls();
-        defer self.engine.unlock_calls();
         self.execute(source, length) catch |err| {
             self.error_name = @errorName(err);
             self.owner.store(self.generation, .release);
@@ -2225,6 +2237,10 @@ pub export fn zt_engine_begin(source: ?[*]const u8, length: usize) callconv(.c) 
     return shared_state().begin(source, length);
 }
 
+pub export fn zt_engine_try_begin(source: ?[*]const u8, length: usize) callconv(.c) u32 {
+    return shared_state().begin_waiting(source, length, .immediate);
+}
+
 pub export fn zt_engine_empty() callconv(.c) u32 {
     return shared_state().begin(null, 0);
 }
@@ -2630,6 +2646,27 @@ test "native ABI engine: owned shutdown respects foreign sessions and held lease
     try local.shutdown_owned(2);
     try std.testing.expect(local.engine.initialized);
     try local.shutdown_owned(3);
+}
+
+test "native ABI engine: immediate begin returns no lease while the ticker holds calls" {
+    const local = try std.testing.allocator.create(State);
+    defer std.testing.allocator.destroy(local);
+    local.prepare();
+    try local.engine.init();
+    defer local.engine.deinit();
+    const generation_before = local.generation;
+    try std.testing.expect(local.engine.try_lock_calls());
+    try std.testing.expectEqual(@as(u32, 0), local.begin_waiting(null, 0, .immediate));
+    try std.testing.expectEqual(@as(u32, 0), local.owner.load(.acquire));
+    try std.testing.expectEqual(generation_before, local.generation);
+    local.engine.unlock_calls();
+    const lease = local.begin_waiting(null, 0, .immediate);
+    try std.testing.expect(lease != 0);
+    try std.testing.expectEqual(lease, local.owner.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), local.status);
+    try std.testing.expect(local.engine.try_lock_calls());
+    local.engine.unlock_calls();
+    local.owner.store(0, .release);
 }
 
 test "native ABI engine: bounded DHT bootstrap request normalizes to start" {
