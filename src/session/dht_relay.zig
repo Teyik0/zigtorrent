@@ -41,7 +41,10 @@ pub const Service = struct {
         self.mutex.lockUncancelable(io);
         self.options = options;
         self.mutex.unlock(io);
-        _ = self.reopen(io);
+        _ = self.reopen(io) catch |err| {
+            self.stop(io);
+            return err;
+        };
         self.maintainer = io.concurrent(maintain, .{ self, io }) catch |err| {
             self.stop(io);
             return err;
@@ -100,7 +103,7 @@ pub const Service = struct {
                 continue;
             }
             try io.sleep(.fromMilliseconds(retry_ms), .awake);
-            if (!self.reopen(io)) retry_ms = @min(retry_ms *| 2, backoff_ms_max);
+            if (!try self.reopen(io)) retry_ms = @min(retry_ms *| 2, backoff_ms_max);
         }
     }
 
@@ -118,7 +121,7 @@ pub const Service = struct {
         self.close_locked(io);
     }
 
-    fn reopen(self: *Service, io: Io) bool {
+    fn reopen(self: *Service, io: Io) Io.Cancelable!bool {
         self.mutex.lockUncancelable(io);
         const pending = self.options;
         self.mutex.unlock(io);
@@ -127,6 +130,7 @@ pub const Service = struct {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         var association = result catch |err| {
+            if (err == error.Canceled) return error.Canceled;
             self.note_failure_locked(err);
             return false;
         };
@@ -142,7 +146,6 @@ pub const Service = struct {
     }
 
     fn note_failure_locked(self: *Service, failure: anyerror) void {
-        if (failure == error.Canceled) return;
         self.failed +|= 1;
         self.last_failure = error.ProxyUdpAssociateFailed;
         self.last_error = failure;
@@ -238,6 +241,38 @@ test "DHT relay: a lost association closes the route and is re-established with 
     const stopped = service.snapshot(io).association;
     try std.testing.expectEqual(association_state.State.none, stopped.state);
     try std.testing.expect(service.relay_route().load(io) == null);
+}
+
+const Stopper = struct {
+    fn run(service: *Service, io: Io, stopped: *std.atomic.Value(bool)) void {
+        service.stop(io);
+        stopped.store(true, .release);
+    }
+};
+
+test "DHT relay: stop cancels a re-association blocked on a silent proxy" {
+    const io = std.testing.io;
+    var reserved = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    const address = reserved.socket.address;
+    reserved.deinit(io);
+    var service: Service = .{};
+    defer service.stop(io);
+    _ = try service.start(io, .{ .config = test_config(address), .timeout_ms = 60_000 });
+    try std.testing.expect(service.relay_route().load(io) == null);
+    var silent = try address.listen(io, .{ .reuse_address = true });
+    defer silent.deinit(io);
+    const pending = try silent.accept(io);
+    defer pending.close(io);
+    try io.sleep(.fromMilliseconds(50), .awake);
+    var stopped: std.atomic.Value(bool) = .init(false);
+    var stopper = try io.concurrent(Stopper.run, .{ &service, io, &stopped });
+    defer stopper.await(io);
+    for (0..200) |_| {
+        if (stopped.load(.acquire)) break;
+        try io.sleep(.fromMilliseconds(10), .awake);
+    }
+    try std.testing.expect(stopped.load(.acquire));
+    try std.testing.expect(!service.snapshot(io).maintained);
 }
 
 test "DHT relay: only a SOCKS5 UDP associate that admits DHT may start" {
