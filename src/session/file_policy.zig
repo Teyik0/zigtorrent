@@ -882,6 +882,12 @@ pub const Controller = struct {
         };
     }
 
+    pub fn acknowledge(self: *Controller, io: Io) void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        self.wake_queued = false;
+    }
+
     pub fn wait_change(self: *Controller, io: Io, generation: u64) !void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
@@ -1061,6 +1067,23 @@ test "file policy: external failures wake idle streams and survive policy reques
     try std.testing.expectEqual(@as(usize, 1), counter.notifications);
     controller.detach(io, &counter);
     try controller.attach(io, .{ .context = &counter, .notify = StreamSignalCounter.notify });
+    try std.testing.expectEqual(@as(usize, 2), counter.notifications);
+    controller.detach(io, &counter);
+}
+
+test "file policy: an acknowledged wake lets a later change wake the same epoch" {
+    const io = std.testing.io;
+    var controller_streams: StreamStorage = undefined;
+    var controller: Controller = .{ .streams_storage = &controller_streams };
+    try controller.configure(io, 1, 0);
+    try controller.enable_streams(io, 1);
+    var counter: StreamSignalCounter = .{};
+    try controller.attach(io, .{ .context = &counter, .notify = StreamSignalCounter.notify });
+    _ = try controller.request(io, &.{4}, false);
+    controller.report_external_failure(io, error.NoSpaceLeft);
+    try std.testing.expectEqual(@as(usize, 1), counter.notifications);
+    controller.acknowledge(io);
+    controller.report_external_failure(io, error.NoSpaceLeft);
     try std.testing.expectEqual(@as(usize, 2), counter.notifications);
     controller.detach(io, &counter);
 }

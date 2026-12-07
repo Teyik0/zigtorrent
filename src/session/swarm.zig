@@ -1692,21 +1692,35 @@ const Shared = struct {
         try self.io.checkCancel();
         if (slot >= piece_slots_max) return error.InvalidWorkerIndex;
         if (index >= self.scheduler.piece_count) return error.InvalidPieceIndex;
-        if (self.policy_interrupt.load(.acquire)) return false;
         const wanted = if (self.scheduler.wanted) |mask|
             resume_module.has_piece(mask, index)
         else
             true;
-        if (!wanted or resume_module.has_piece(self.scheduler.verified, index)) {
-            if (self.workspace.picker.slot_piece(slot) == index) {
-                self.workspace.picker.drop(index);
-                self.hint_cancels(slot);
-            }
-            if (self.scheduler.leases[slot] == index) try self.scheduler.release(slot);
+        const interrupted = self.policy_interrupt.load(.acquire);
+        if (interrupted or !wanted or resume_module.has_piece(self.scheduler.verified, index)) {
+            try self.discard_slot(slot, index);
             return false;
         }
         if (self.scheduler.leases[slot] != index) return error.InvalidPieceLease;
         return true;
+    }
+
+    fn abandon_piece(self: *Shared, writing: Writing) void {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        const index = writing.block.piece_index;
+        if (resume_module.has_piece(self.scheduler.verified, index)) return;
+        self.discard_slot(writing.slot, index) catch |err| {
+            if (self.failure == null) self.failure = err;
+        };
+    }
+
+    fn discard_slot(self: *Shared, slot: u8, index: u32) !void {
+        if (self.workspace.picker.slot_piece(slot) == index) {
+            self.workspace.picker.drop(index);
+            self.hint_cancels(slot);
+        }
+        if (self.scheduler.leases[slot] == index) try self.scheduler.release(slot);
     }
 
     fn piece_verified(self: *Shared, index: u32) !bool {
@@ -2570,6 +2584,7 @@ fn apply_stream_work(shared: *Shared) !void {
 
 fn retarget_in_epoch(shared: *Shared) !bool {
     shared.policy_interrupt.store(false, .release);
+    if (shared.options.policy) |policy| policy.acknowledge(shared.io);
     if (try retarget_stream_work(shared)) return true;
     shared.policy_interrupt.store(true, .release);
     return false;
@@ -4274,6 +4289,7 @@ const Worker = struct {
 
     fn accept(self: *Worker, block: wire.Piece) !bool {
         const writing = try self.shared.begin_block(self.index, block) orelse return false;
+        errdefer self.shared.abandon_piece(writing);
         try self.shared.write_block(writing, block);
         self.post_block(.block_finished, block.piece_index, block.begin_bytes);
         self.refresh_deadline();
@@ -5367,7 +5383,9 @@ test "webseed scheduler commit gate rejects policy interruption before storage" 
     _ = try shared.scheduler.claim(0, &.{0x80}, 0);
     shared.policy_interrupt.store(true, .release);
     try std.testing.expect(!try shared.commit_required(0, 0));
+    try std.testing.expect(shared.scheduler.leases[0] == null);
     shared.policy_interrupt.store(false, .release);
+    try std.testing.expectEqual(@as(?u32, 0), try shared.scheduler.claim(0, &.{0x80}, 0));
     try std.testing.expect(try shared.commit_required(0, 0));
     try std.testing.expectError(error.InvalidPieceIndex, shared.commit_required(0, 1));
     try std.testing.expect(!webseed.adapter.source_failure(error.NoSpaceLeft));
@@ -6249,6 +6267,54 @@ fn request_owner_and_helper(
     const helped = try fixture.sent(messages);
     try std.testing.expectEqual(@as(usize, 8), count_requests(helped, 8, 16));
     try std.testing.expectEqual(@as(usize, 8), count_piece_requests(helped, 0));
+}
+
+test "swarm: a piece finished during a policy interrupt is requested again" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    try fixture.with_storage();
+    var worker = try fixture.worker(0, false);
+    _ = try worker.handle(.{ .bitfield = &.{0x80} });
+    const shared = &fixture.shared;
+    const block: wire.Piece = .{ .piece_index = 0, .begin_bytes = 0, .block = test_pieces[0] };
+    var output: [1]block_picker.Block = undefined;
+    for ([_]bool{ true, false }) |interrupted| {
+        shared.policy_interrupt.store(false, .release);
+        const picked = try shared.pick(0, .{ .offered = &.{0x80}, .output = &output });
+        try std.testing.expectEqual(@as(usize, 1), picked.blocks.len);
+        shared.policy_interrupt.store(interrupted, .release);
+        const writing = (try shared.begin_block(0, block)).?;
+        try shared.write_block(writing, block);
+        try std.testing.expect(try shared.finish_block(writing));
+        try std.testing.expect(!try shared.finish_piece(0, writing));
+        try std.testing.expect(shared.workspace.picker.slot_index(0) == null);
+        try std.testing.expect(shared.scheduler.leases[writing.slot] == null);
+        const verified: u8 = if (interrupted) 0 else 0x80;
+        try std.testing.expectEqual(verified, fixture.workspace.verified[0]);
+    }
+}
+
+test "swarm: a piece whose storage write fails is requested again" {
+    const io = std.testing.io;
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    try fixture.with_storage();
+    fixture.file.?.close(io);
+    fixture.file = try fixture.temporary.?.dir.openFile(io, "data", .{});
+    fixture.shared.options.storage = .{ .single = fixture.file.? };
+    var worker = try fixture.worker(0, false);
+    _ = try worker.handle(.{ .bitfield = &.{0x80} });
+    const block: wire.Piece = .{ .piece_index = 0, .begin_bytes = 0, .block = test_pieces[0] };
+    var output: [1]block_picker.Block = undefined;
+    for (0..2) |_| {
+        const picked = try fixture.shared.pick(0, .{ .offered = &.{0x80}, .output = &output });
+        try std.testing.expectEqual(@as(usize, 1), picked.blocks.len);
+        if (worker.accept(block)) |_| return error.TestUnexpectedResult else |_| {}
+        try std.testing.expect(fixture.workspace.picker.slot_index(0) == null);
+        try std.testing.expectEqual(@as(u8, 0), fixture.workspace.verified[0]);
+    }
 }
 
 test "swarm block picker: two peers fill distinct blocks of one piece and write exact bytes" {
