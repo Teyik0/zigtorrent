@@ -5,8 +5,6 @@ const transport = @import("transport.zig");
 const turn = @import("../turn/client.zig");
 const Io = std.Io;
 
-pub const datagrams_max = 8388608;
-pub const ignored_max = 65536;
 pub const unreachable_max = 65536;
 pub const sends_per_advance_max = 8;
 pub const receive_slice_ms = 25;
@@ -79,7 +77,7 @@ pub const Driver = struct {
         } else {
             try self.socket.sendTimeout(self.io, &action.destination, action.bytes, timeout);
         }
-        self.sent += 1;
+        self.sent +|= 1;
     }
 
     pub fn relay_selected(self: *const Driver) bool {
@@ -102,7 +100,7 @@ pub const Driver = struct {
                 return;
             } orelse return;
             try self.socket.sendTimeout(self.io, &control.destination, control.bytes, timeout);
-            self.sent += 1;
+            self.sent +|= 1;
         }
     }
 
@@ -123,7 +121,7 @@ pub const Driver = struct {
             return;
         };
         try self.transmit(outer.destination, outer.bytes, timeout);
-        self.relayed_sent += 1;
+        self.relayed_sent +|= 1;
     }
 
     fn send_pending(self: *Driver, timeout: Io.Timeout) !void {
@@ -132,7 +130,6 @@ pub const Driver = struct {
             const action = try self.connection.poll(self.now_ms(), &self.outgoing) orelse break;
             const relayed = self.relay_socket(action.local_socket);
             if (action.local_socket != 0 and !relayed) return error.RtcSocketUnsupported;
-            if (self.sent == datagrams_max) return error.RtcDatagramBudget;
             try self.require_time(end);
             var send_timeout = timeout;
             if (action.send_before_ms) |expiry| {
@@ -148,7 +145,7 @@ pub const Driver = struct {
                 continue;
             }
             if (self.impairment.direct_blocked) {
-                self.dropped += 1;
+                self.dropped +|= 1;
                 continue;
             }
             self.transmit(action.destination, action.bytes, send_timeout) catch |err| {
@@ -168,7 +165,7 @@ pub const Driver = struct {
         self.sequence +%= 1;
         const rules = self.impairment;
         if (rules.drop_every != 0 and self.sequence % rules.drop_every == 0) {
-            self.dropped += 1;
+            self.dropped +|= 1;
             return;
         }
         const hold = rules.hold_every != 0 and self.sequence % rules.hold_every == 0;
@@ -180,7 +177,7 @@ pub const Driver = struct {
             return;
         }
         try self.socket.sendTimeout(self.io, &destination, bytes, timeout);
-        self.sent += 1;
+        self.sent +|= 1;
         if (self.held_length != 0) try self.release_held(timeout);
     }
 
@@ -197,8 +194,8 @@ pub const Driver = struct {
         const bytes = self.held[0..self.held_length];
         self.held_length = 0;
         try self.socket.sendTimeout(self.io, &self.held_destination, bytes, timeout);
-        self.sent += 1;
-        self.reordered += 1;
+        self.sent +|= 1;
+        self.reordered +|= 1;
     }
 
     fn receive_one(self: *Driver, end: Io.Clock.Timestamp) !void {
@@ -216,14 +213,13 @@ pub const Driver = struct {
             if (err == error.Timeout) return;
             return err;
         };
-        if (self.received == datagrams_max) return error.RtcDatagramBudget;
-        self.received += 1;
+        self.received +|= 1;
         if (packet.flags.trunc) return self.ignore();
         if (self.relay) |relay| {
             if (relay.client.server.eql(&packet.from)) return self.receive_relayed(packet.data);
         }
         if (self.impairment.direct_blocked) {
-            self.dropped += 1;
+            self.dropped +|= 1;
             return;
         }
         try self.deliver(0, packet.from, packet.data);
@@ -239,7 +235,7 @@ pub const Driver = struct {
             if (relay.client.failure != null and self.relay_selected()) return err;
             return self.ignore();
         } orelse return;
-        self.relayed_received += 1;
+        self.relayed_received +|= 1;
         try self.deliver(relay.socket, data.peer, data.bytes);
     }
 
@@ -275,9 +271,8 @@ pub const Driver = struct {
         };
     }
 
-    fn ignore(self: *Driver) !void {
-        if (self.ignored == ignored_max) return error.RtcInvalidDatagramBudget;
-        self.ignored += 1;
+    fn ignore(self: *Driver) void {
+        self.ignored +|= 1;
     }
 
     fn require_time(self: *Driver, end: Io.Clock.Timestamp) !void {

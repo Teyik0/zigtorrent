@@ -82,8 +82,10 @@ pub const Handshake = struct {
         try self.advance(input.now_ms);
         try self.check_buffer(input.bytes);
         try self.check_buffer(std.mem.sliceAsBytes(indices));
-        if (self.received == packets_max) return self.fail(error.SctpPacketsExhausted);
-        self.received += 1;
+        if (self.phase != .established) {
+            if (self.received == packets_max) return self.fail(error.SctpPacketsExhausted);
+            self.received += 1;
+        }
         if (self.reply_len != 0) return error.SctpOutputBusy;
         if (input.bytes.len > packet.packet_bytes_max) return error.SctpPacketTooLarge;
         const message = try packet.parse(input.bytes, indices);
@@ -872,6 +874,31 @@ test "SCTP establishment: packet and retry exhaustion close and preserve first f
     );
     try std.testing.expect(std.mem.allEqual(u8, &fixture.first.options.authentication.key, 0));
     try std.testing.expect(std.mem.allEqual(u8, &fixture.second.options.authentication.key, 0));
+}
+
+test "SCTP establishment: an established association accepts more than the handshake budget" {
+    var fixture = try Fixture.init(false);
+    defer fixture.deinit();
+    try fixture.exchange(null);
+    const state = fixture.first.negotiated.?;
+    const data = try packet.encode(.{
+        .header = .{
+            .source_port = state.remote_port,
+            .destination_port = state.local_port,
+            .verification_tag = state.local_tag,
+        },
+        .chunks = &.{.{ .kind = 0, .flags = 3, .value = "established data" }},
+    }, &fixture.second_bytes);
+    const received_before = fixture.first.received;
+    for (0..packets_max + 1) |_| {
+        const feed = try fixture.first.receive(.{
+            .bytes = data,
+            .now_ms = fixture.now_ms,
+        }, &fixture.indices);
+        try std.testing.expectEqual(@as(u8, 0), feed.remaining.?.chunks[0].kind);
+    }
+    try std.testing.expectEqual(Phase.established, fixture.first.phase);
+    try std.testing.expectEqual(received_before, fixture.first.received);
 }
 
 fn fuzz_handshake(_: void, smith: *std.testing.Smith) !void {

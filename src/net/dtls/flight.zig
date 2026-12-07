@@ -5,6 +5,7 @@ const keys = @import("keys.zig");
 pub const bytes_max = 65536;
 pub const items_max = 8;
 pub const timeout_ms_max = 120000;
+pub const retransmissions_max = 16;
 pub const Workspace = struct { bytes: [bytes_max]u8 };
 pub const Protection = enum { plaintext, encrypted };
 pub const State = enum { preparing, sending, waiting, closed };
@@ -33,6 +34,8 @@ pub const Flight = struct {
     sent_at_ms: u64 = 0,
     retry_ms: u32 = 1000,
     retransmissions: u8 = 0,
+    timeouts: u8 = 0,
+    peer_retransmissions: u8 = 0,
     finished_retained: bool = false,
 
     pub fn init(workspace: *Workspace) Flight {
@@ -173,17 +176,22 @@ pub const Flight = struct {
         try self.advance(now_ms);
         if (self.retransmissions != before) return true;
         if (self.state != .waiting or now_ms - self.sent_at_ms < 1000) return false;
+        if (self.peer_retransmissions == retransmissions_max) return false;
+        self.peer_retransmissions += 1;
         try self.retransmit(false);
         return true;
     }
 
     fn retransmit(self: *Flight, timed_out: bool) !void {
-        if (self.retransmissions == 16) {
-            self.cancel(error.DtlsFlightRetryLimit);
-            return error.DtlsFlightRetryLimit;
+        if (timed_out) {
+            if (self.timeouts == retransmissions_max) {
+                self.cancel(error.DtlsFlightRetryLimit);
+                return error.DtlsFlightRetryLimit;
+            }
+            self.timeouts += 1;
+            self.retry_ms = @min(60000, self.retry_ms * 2);
         }
         self.retransmissions += 1;
-        if (timed_out) self.retry_ms = @min(60000, self.retry_ms * 2);
         self.cursor = 0;
         self.fragment_offset = 0;
         self.state = .sending;
@@ -283,6 +291,7 @@ test "DTLS flight: duplicate peer flights are paced bounded and cannot extend th
     var flight = Flight.init(&workspace);
     try flight.append_change_cipher_spec();
     try flight.begin(.{ .now_ms = 0, .deadline_ms = timeout_ms_max });
+    flight.retry_ms = 30000;
     var output: [1]u8 = undefined;
     _ = try flight.poll(0, &output);
     try std.testing.expect(!try flight.peer_retransmitted(999));
@@ -293,8 +302,13 @@ test "DTLS flight: duplicate peer flights are paced bounded and cannot extend th
         try std.testing.expect(try flight.peer_retransmitted(now_ms));
         _ = try flight.poll(now_ms, &output);
     }
-    try std.testing.expectError(error.DtlsFlightRetryLimit, flight.peer_retransmitted(17000));
-    try std.testing.expectEqual(State.closed, flight.state);
+    try std.testing.expect(!try flight.peer_retransmitted(17000));
+    try std.testing.expectEqual(State.waiting, flight.state);
+    try std.testing.expect(flight.failure == null);
+    try std.testing.expectEqual(@as(u8, 0), flight.timeouts);
+    try std.testing.expect(try flight.peer_retransmitted(46000));
+    try std.testing.expectEqual(@as(u8, 1), flight.timeouts);
+    try std.testing.expect(flight.failure == null);
     try std.testing.expectEqual(@as(u64, timeout_ms_max), flight.deadline_ms);
 }
 

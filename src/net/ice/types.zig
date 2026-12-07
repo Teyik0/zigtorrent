@@ -9,7 +9,6 @@ pub const transactions_max = 8;
 pub const responses_max = 8;
 pub const consent_expiry_ms = 30000;
 pub const pacing_ms = 50;
-pub const packets_max = 8388608;
 
 pub const Kind = enum { host, server_reflexive, peer_reflexive, relay };
 pub const State = enum { checking, connected, failed, closed };

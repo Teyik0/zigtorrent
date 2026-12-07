@@ -5,6 +5,8 @@ const keys = @import("../dtls/keys.zig");
 const sdp = @import("sdp.zig");
 
 pub const datagram_bytes_max = 2048;
+pub const control_bytes_max = 512;
+const ChunkOutcome = enum { next, stop };
 pub const Workspace = struct {
     dtls: rtc.Workspace,
     receive: sctp.receive.Workspace,
@@ -97,6 +99,29 @@ const Fixture = struct {
         self.now_ms += 10;
     }
 
+    fn inject(self: *Fixture, chunks: []const sctp.packet.Input) !void {
+        const state = self.connections[0].association.?.negotiated.?;
+        var packet: [512]u8 = undefined;
+        const bytes = try sctp.packet.encode(.{
+            .header = .{
+                .source_port = state.local_port,
+                .destination_port = state.remote_port,
+                .verification_tag = state.remote_tag,
+            },
+            .chunks = chunks,
+        }, &packet);
+        const datagram = try self.connections[0].transport.write_application(.{
+            .bytes = bytes,
+            .now_ms = self.now_ms,
+        }, &self.buffers[0]);
+        try self.connections[1].receive(.{
+            .local_socket = 0,
+            .from = test_address(0),
+            .bytes = datagram.bytes,
+            .now_ms = self.now_ms,
+        });
+    }
+
     fn connect(self: *Fixture) !void {
         for (0..6000) |_| {
             try self.pump();
@@ -131,9 +156,11 @@ test "rtc connection: authenticated duplex messages queue pressure and borrow li
     defer fixture.deinit();
     try fixture.connect();
     try fixture.connections[0].send("authenticated bytes", fixture.now_ms);
+    try fixture.connections[0].send("second message", fixture.now_ms);
+    const largest: [sctp.send.message_bytes_max]u8 = @splat(0);
     try std.testing.expectError(
         error.SctpSendQueueFull,
-        fixture.connections[0].send("second message", fixture.now_ms),
+        fixture.connections[0].send(&largest, fixture.now_ms),
     );
     for (0..10) |_| try fixture.pump();
     const loan = (try fixture.connections[1].next_message()) orelse return error.TestNoMessage;
@@ -144,6 +171,9 @@ test "rtc connection: authenticated duplex messages queue pressure and borrow li
         fixture.connections[1].release(loan.token + 1),
     );
     try fixture.connections[1].release(loan.token);
+    const second = (try fixture.connections[1].next_message()) orelse return error.TestNoMessage;
+    try std.testing.expectEqualStrings("second message", second.bytes);
+    try fixture.connections[1].release(second.token);
     try fixture.connections[1].send("", fixture.now_ms);
     for (0..10) |_| try fixture.pump();
     const empty = (try fixture.connections[0].next_message()) orelse return error.TestNoMessage;
@@ -153,6 +183,98 @@ test "rtc connection: authenticated duplex messages queue pressure and borrow li
     try std.testing.expectError(error.RtcCanceled, fixture.connections[0].release(empty.token));
     const receive_bytes = std.mem.asBytes(&fixture.workspaces[0].receive);
     try std.testing.expect(std.mem.allEqual(u8, receive_bytes, 0));
+}
+
+test "rtc connection: heartbeat error and unknown chunks follow RFC 9260 without failing" {
+    var fixture: Fixture = undefined;
+    try fixture.init(false);
+    defer fixture.deinit();
+    try fixture.connect();
+    for (0..10) |_| try fixture.pump();
+    const peer = &fixture.connections[1];
+    const info = "\x00\x01\x00\x08ping";
+    try fixture.inject(&.{.{ .kind = 4, .value = info }});
+    try std.testing.expectEqual(@as(u8, 5), peer.control_kind);
+    try std.testing.expectEqualStrings(info, peer.control[0..peer.control_len]);
+    for (0..4) |_| try fixture.pump();
+    try std.testing.expectEqual(@as(u16, 0), peer.control_len);
+    try fixture.inject(&.{
+        .{ .kind = 9, .value = "\x00\x0d\x00\x04" },
+        .{ .kind = 0x40, .value = "x" },
+        .{ .kind = 4, .value = info },
+    });
+    try std.testing.expectEqual(@as(u8, 9), peer.control_kind);
+    const report = "\x00\x06\x00\x09\x40\x00\x00\x05x";
+    try std.testing.expectEqualSlices(u8, report, peer.control[0..peer.control_len]);
+    for (0..4) |_| try fixture.pump();
+    try fixture.inject(&.{ .{ .kind = 0x80, .value = "" }, .{ .kind = 4, .value = info } });
+    try std.testing.expectEqual(@as(u8, 5), peer.control_kind);
+    for (0..4) |_| try fixture.pump();
+    try fixture.connections[0].send("after control chunks", fixture.now_ms);
+    for (0..10) |_| try fixture.pump();
+    const loan = (try peer.next_message()) orelse return error.TestNoMessage;
+    try std.testing.expectEqualStrings("after control chunks", loan.bytes);
+    try peer.release(loan.token);
+}
+
+fn transfer_byte(offset: usize) u8 {
+    return @truncate(offset ^ (offset >> 8) ^ (offset >> 16) ^ 0x5a);
+}
+
+fn drain_transfer(connection: *Connection, received_bytes: *usize) !void {
+    while (try connection.next_message()) |loan| {
+        for (loan.bytes, received_bytes.*..) |byte, offset| {
+            if (byte != transfer_byte(offset)) return error.TestTransferCorrupted;
+        }
+        received_bytes.* += loan.bytes.len;
+        try connection.release(loan.token);
+    }
+}
+
+test "rtc connection: more than 16 MiB crosses one association with pipelined messages" {
+    var fixture: Fixture = undefined;
+    try fixture.init(false);
+    defer fixture.deinit();
+    try fixture.connect();
+    const message_bytes = 16384;
+    const total_bytes = 17 * 1024 * 1024;
+    var message: [message_bytes]u8 = undefined;
+    var sent_bytes: usize = 0;
+    var received_bytes: usize = 0;
+    var queued_max: u8 = 0;
+    for (0..40000) |_| {
+        while (sent_bytes < total_bytes) {
+            for (&message, sent_bytes..) |*byte, offset| byte.* = transfer_byte(offset);
+            fixture.connections[0].send(&message, fixture.now_ms) catch |err| {
+                if (err != error.SctpSendQueueFull) return err;
+                break;
+            };
+            sent_bytes += message_bytes;
+        }
+        queued_max = @max(queued_max, fixture.connections[0].sender.?.count);
+        try fixture.pump();
+        try drain_transfer(&fixture.connections[1], &received_bytes);
+        if (received_bytes == total_bytes) break;
+    } else return error.TestTransferTimeout;
+    const established = fixture.connections[1].association.?;
+    try std.testing.expect(established.received < sctp.establish.packets_max);
+    try std.testing.expect(queued_max > 15);
+    try std.testing.expect(fixture.connections[0].opened() and fixture.connections[1].opened());
+}
+
+test "rtc connection: peer SHUTDOWN or stream reset closes the connection cleanly" {
+    for ([_]u8{ 7, 130 }) |kind| {
+        var fixture: Fixture = undefined;
+        try fixture.init(false);
+        defer fixture.deinit();
+        try fixture.connect();
+        try std.testing.expectError(
+            error.RtcClosed,
+            fixture.inject(&.{.{ .kind = kind, .value = "\x00\x00\x00\x00" }}),
+        );
+        const failure = fixture.connections[1].failure;
+        try std.testing.expectEqual(@as(?anyerror, error.RtcClosed), failure);
+    }
 }
 
 test "rtc connection: wrong SDP fingerprint cannot establish a channel" {
@@ -274,20 +396,14 @@ test "rtc connection: negotiated SDP carries an authenticated BEP3 handshake" {
 }
 pub const Borrow = struct { bytes: []const u8, token: u64 };
 
-test "rtc connection: real UDP socket driver authenticates and carries peer-wire bytes" {
+const SocketDriver = @import("socket_driver.zig").Driver;
+
+fn bind_drivers(
+    fixture: *Fixture,
+    sockets: *const [2]std.Io.net.Socket,
+    drivers: *[2]SocketDriver,
+) !void {
     const io = std.testing.io;
-    const now: u64 = @intCast(io_time_ms(io));
-    var fixture: Fixture = undefined;
-    try fixture.init_at(false, now);
-    defer fixture.deinit();
-    const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
-    const sockets = [2]std.Io.net.Socket{
-        try address.bind(io, .{ .mode = .dgram, .protocol = .udp }),
-        try address.bind(io, .{ .mode = .dgram, .protocol = .udp }),
-    };
-    defer for (sockets) |socket| socket.close(io);
-    const SocketDriver = @import("socket_driver.zig").Driver;
-    var drivers: [2]SocketDriver = undefined;
     for (&fixture.connections, 0..) |*connection, index| {
         const options = connection.options;
         connection.cancel();
@@ -296,16 +412,77 @@ test "rtc connection: real UDP socket driver authenticates and carries peer-wire
         _ = try connection.transport.add_remote(.{ .address = sockets[1 - index].address });
         drivers[index] = .{ .io = io, .socket = sockets[index], .connection = connection };
     }
-    const timeout: std.Io.Timeout = .{ .deadline = .{
+}
+
+fn open_drivers(fixture: *Fixture, drivers: *[2]SocketDriver, timeout: std.Io.Timeout) !void {
+    for (0..128) |_| {
+        for (drivers) |*driver| try driver.advance(timeout);
+        for (&fixture.connections) |*connection| _ = try connection.next_message();
+        if (fixture.connections[0].opened() and fixture.connections[1].opened()) return;
+    }
+    return error.TestConnectionTimeout;
+}
+
+fn bind_loopback() !std.Io.net.Socket {
+    const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    return address.bind(std.testing.io, .{ .mode = .dgram, .protocol = .udp });
+}
+
+fn seconds_from_now(seconds: i64) std.Io.Timeout {
+    return .{ .deadline = .{
         .clock = .awake,
-        .raw = std.Io.Clock.awake.now(io).addDuration(.fromSeconds(5)),
+        .raw = std.Io.Clock.awake.now(std.testing.io).addDuration(.fromSeconds(seconds)),
     } };
+}
+
+test "rtc connection: unauthenticated junk datagrams never fail an established socket driver" {
+    const io = std.testing.io;
+    var fixture: Fixture = undefined;
+    try fixture.init_at(false, @intCast(io_time_ms(io)));
+    defer fixture.deinit();
+    const sockets = [3]std.Io.net.Socket{
+        try bind_loopback(),
+        try bind_loopback(),
+        try bind_loopback(),
+    };
+    defer for (sockets) |socket| socket.close(io);
+    var drivers: [2]SocketDriver = undefined;
+    try bind_drivers(&fixture, sockets[0..2], &drivers);
+    const timeout = seconds_from_now(5);
+    try open_drivers(&fixture, &drivers, timeout);
+    const junk = [_][]const u8{ "\xff", "\x16\xfe\xfd", "\x00\x01\x00\x00" };
+    for ([_]u32{ 65535, std.math.maxInt(u32) - 2 }, [_]u32{ 65538, std.math.maxInt(u32) }) |
+        before,
+        after,
+    | {
+        drivers[0].ignored = before;
+        for (junk) |bytes| try sockets[2].send(io, &sockets[0].address, bytes);
+        for (0..16) |_| try drivers[0].advance(timeout);
+        try std.testing.expect(drivers[0].ignored >= after);
+    }
+    try std.testing.expect(fixture.connections[0].opened());
+    try fixture.connections[0].send("still open", @intCast(io_time_ms(io)));
     for (0..128) |_| {
         for (&drivers) |*driver| try driver.advance(timeout);
-        for (&fixture.connections) |*connection| _ = try connection.next_message();
-        if (fixture.connections[0].opened() and fixture.connections[1].opened()) break;
+        const loan = try fixture.connections[1].next_message() orelse continue;
+        try std.testing.expectEqualStrings("still open", loan.bytes);
+        try fixture.connections[1].release(loan.token);
+        return;
     }
-    try std.testing.expect(fixture.connections[0].opened() and fixture.connections[1].opened());
+    return error.TestMessageTimeout;
+}
+
+test "rtc connection: real UDP socket driver authenticates and carries peer-wire bytes" {
+    const io = std.testing.io;
+    var fixture: Fixture = undefined;
+    try fixture.init_at(false, @intCast(io_time_ms(io)));
+    defer fixture.deinit();
+    const sockets = [2]std.Io.net.Socket{ try bind_loopback(), try bind_loopback() };
+    defer for (sockets) |socket| socket.close(io);
+    var drivers: [2]SocketDriver = undefined;
+    try bind_drivers(&fixture, &sockets, &drivers);
+    const timeout = seconds_from_now(5);
+    try open_drivers(&fixture, &drivers, timeout);
     const wire = @import("../../peer/handshake.zig");
     var encoded: [68]u8 = undefined;
     const identity: wire.Handshake = .{ .info_hash = @splat(91), .peer_id = @splat(92) };
@@ -392,6 +569,9 @@ pub const Connection = struct {
     sender: ?sctp.send.Sender = null,
     channel: ?sctp.channel.Channel = null,
     failure: ?anyerror = null,
+    control: [control_bytes_max]u8 = undefined,
+    control_len: u16 = 0,
+    control_kind: u8 = 0,
 
     pub fn init(workspace: *Workspace, options: Options) !Connection {
         if (options.message_bytes_max == 0 or
@@ -627,6 +807,7 @@ pub const Connection = struct {
         if (self.association.?.phase != .established) return null;
         try self.start_channel(now_ms);
         if (try self.receiver.?.sack(&self.workspace.chunk)) |chunk| return try self.encode(chunk);
+        if (try self.poll_control()) |bytes| return bytes;
         if (self.sender.?.available()) {
             if (self.channel.?.next_control()) |message| {
                 try self.sender.?.enqueue(message, now_ms);
@@ -650,16 +831,59 @@ pub const Connection = struct {
         if (self.association.?.phase == .established) try self.start_channel(now_ms);
         const message = feed.remaining orelse return;
         for (message.chunks) |chunk| {
-            const value = message.value(chunk);
-            switch (chunk.kind) {
-                0 => {
-                    if (try self.receiver.?.receive(try sctp.chunks.decode_data(value)) ==
-                        .invalid_stream) return error.RtcInvalidStream;
-                },
-                3 => _ = try self.sender.?.acknowledge(.{ .chunk = value, .now_ms = now_ms }),
-                else => return error.RtcSctpChunkUnsupported,
-            }
+            if (try self.receive_chunk(message.value(chunk), now_ms) == .stop) return;
         }
+    }
+
+    fn receive_chunk(self: *Connection, value: sctp.packet.Input, now_ms: u64) !ChunkOutcome {
+        switch (value.kind) {
+            0 => {
+                if (try self.receiver.?.receive(try sctp.chunks.decode_data(value)) ==
+                    .invalid_stream) return error.RtcInvalidStream;
+            },
+            3 => _ = try self.sender.?.acknowledge(.{ .chunk = value, .now_ms = now_ms }),
+            4 => self.queue_control(5, value.value),
+            5, 9 => {},
+            7, 8, 14, 130 => return error.RtcClosed,
+            else => {
+                const action = sctp.packet.chunk_action(value.kind);
+                if (action == .stop_report or action == .skip_report)
+                    self.queue_unrecognized(value);
+                if (action == .stop or action == .stop_report) return .stop;
+            },
+        }
+        return .next;
+    }
+
+    fn queue_control(self: *Connection, kind: u8, bytes: []const u8) void {
+        if (bytes.len > self.control.len) return;
+        @memcpy(self.control[0..bytes.len], bytes);
+        self.control_kind = kind;
+        self.control_len = @intCast(bytes.len);
+    }
+
+    fn queue_unrecognized(self: *Connection, value: sctp.packet.Input) void {
+        const chunk_bytes = 4 + value.value.len;
+        if (self.control_len != 0 or 4 + chunk_bytes > self.control.len) return;
+        const cause = self.control[0 .. 4 + chunk_bytes];
+        std.mem.writeInt(u16, cause[0..2], 6, .big);
+        std.mem.writeInt(u16, cause[2..4], @intCast(4 + chunk_bytes), .big);
+        cause[4] = value.kind;
+        cause[5] = value.flags;
+        std.mem.writeInt(u16, cause[6..8], @intCast(chunk_bytes), .big);
+        @memcpy(cause[8..][0..value.value.len], value.value);
+        self.control_kind = 9;
+        self.control_len = @intCast(cause.len);
+    }
+
+    fn poll_control(self: *Connection) !?[]const u8 {
+        if (self.control_len == 0) return null;
+        const bytes = try self.encode(.{
+            .kind = self.control_kind,
+            .value = self.control[0..self.control_len],
+        });
+        self.control_len = 0;
+        return bytes;
     }
 
     fn encode(self: *Connection, chunk: sctp.packet.Input) ![]const u8 {

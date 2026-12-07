@@ -164,6 +164,12 @@ pub const Reassembler = struct {
         self.borrowed = false;
     }
 
+    pub fn discard(self: *Reassembler) void {
+        std.debug.assert(self.borrowed and !self.closed);
+        self.slots[self.expected % slots_max] = .{};
+        self.borrowed = false;
+    }
+
     pub fn clear(self: *Reassembler) void {
         std.crypto.secureZero(u8, std.mem.asBytes(self.workspace));
         self.slots = @splat(.{});

@@ -123,18 +123,24 @@ pub const Server = struct {
         if (self.borrowed) return error.InputBusy;
         if (input.bytes.len > 65507) return error.DtlsDatagramTooLarge;
         try self.check_output(input.bytes);
-        if (self.received_records == client.records_max) return self.fail(error.DtlsRecordsFull);
-        self.received_records += 1;
         const parsed = try record.parse(input.bytes);
+        self.received_records +|= 1;
         var result: Feed = .{ .consumed = parsed.consumed };
         if (parsed.header.epoch == 0) {
-            self.receive_plain(parsed, input.now_ms) catch |err| return self.fail(err);
+            self.receive_plain(parsed, input.now_ms) catch |err| return self.reject(err);
         } else if (parsed.header.epoch == 1 and self.received_ccs and self.receiver != null) {
-            const opened = try self.receiver.?.open(parsed.bytes, &self.workspace.decrypted);
+            const opened = self.receiver.?.open(parsed.bytes, &self.workspace.decrypted) catch |err|
+                return if (err == error.DtlsSequenceExhausted) self.fail(err) else err;
             result.application = self.receive_encrypted(opened, input.now_ms) catch |err|
                 return self.fail(err);
         }
         return result;
+    }
+
+    fn reject(self: *Server, err: anyerror) anyerror {
+        if (!client.discardable(err)) return self.fail(err);
+        if (self.reassembler.borrowed) self.reassembler.discard();
+        return err;
     }
 
     fn receive_plain(self: *Server, parsed: record.Parsed, now_ms: u64) !void {
@@ -736,7 +742,7 @@ test "DTLS server: repeated ClientHello echoes its record sequence and cookies b
     try std.testing.expect(fixture.responder.receiver == null);
 }
 
-test "DTLS server: invalid cookies have four bounded attempts and clear their signing key" {
+test "DTLS server: invalid cookies have four bounded answers and never fail the server" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -764,28 +770,64 @@ test "DTLS server: invalid cookies have four bounded attempts and clear their si
                 .bytes = message,
                 .now_ms = 0,
             }));
+            try std.testing.expectEqual(null, try fixture.responder.poll(0, &fixture.bytes));
         } else {
             _ = try fixture.responder.receive(.{ .bytes = message, .now_ms = 0 });
             _ = (try fixture.responder.poll(0, &fixture.bytes)).?;
         }
     }
     try std.testing.expectEqual(@as(u8, 4), fixture.responder.cookie_count);
-    try std.testing.expect(std.mem.allEqual(u8, &fixture.responder.cookie_key, 0));
-    try std.testing.expectEqual(State.failed, fixture.responder.state);
+    try std.testing.expect(fixture.responder.failure == null);
+    try std.testing.expectEqual(State.client_hello, fixture.responder.state);
 }
 
-test "DTLS server: receive budget rejects before parsing and preserves first failure" {
+test "DTLS server: the received record statistic saturates without failing the handshake" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
-    fixture.responder.received_records = client.records_max;
-    try std.testing.expectError(error.DtlsRecordsFull, fixture.responder.receive(.{
-        .bytes = "",
+    fixture.responder.received_records = std.math.maxInt(u32);
+    try std.testing.expectError(error.DtlsTruncatedRecord, fixture.responder.receive(.{
+        .bytes = "\x16",
         .now_ms = 0,
     }));
-    fixture.responder.cancel();
-    try std.testing.expectError(error.DtlsRecordsFull, fixture.responder.tick(0));
-    try std.testing.expect(std.mem.allEqual(u8, &fixture.responder.ephemeral.x_secret, 0));
+    try fixture.connect();
+    try std.testing.expectEqual(std.math.maxInt(u32), fixture.responder.received_records);
+}
+
+fn inject_plain(target: anytype, kind: u8, payload: []const u8, sequence: u48) !void {
+    var wire: [256]u8 = undefined;
+    const bytes = try record.plaintext(.{
+        .kind = kind,
+        .epoch = 0,
+        .sequence = sequence,
+    }, payload, &wire);
+    if (target.receive(.{ .bytes = bytes, .now_ms = 0 })) |_| {} else |err| {
+        try std.testing.expect(client.discardable(err));
+    }
+    try std.testing.expect(target.failure == null);
+}
+
+test "DTLS endpoints: malformed unauthenticated records are discarded and setup completes" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var fragment: [64]u8 = undefined;
+    const done = try fragments.encode(.{
+        .kind = 14,
+        .sequence = 0,
+        .total_bytes = 0,
+        .offset_bytes = 0,
+        .body = "",
+    }, &fragment);
+    for ([_]u48{ 40, 41 }) |sequence| {
+        try inject_plain(&fixture.responder, 22, done, sequence);
+        try inject_plain(&fixture.initiator, 22, done, sequence);
+    }
+    try inject_plain(&fixture.responder, 21, "\x02\x28", 42);
+    try inject_plain(&fixture.initiator, 21, "\x02\x28", 42);
+    try inject_plain(&fixture.responder, 22, done[0..5], 43);
+    try inject_plain(&fixture.initiator, 20, "\x02", 43);
+    try fixture.connect();
 }
 
 test "DTLS server: initialization reserves clock space for the complete retention interval" {

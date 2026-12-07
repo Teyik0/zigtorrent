@@ -11,7 +11,6 @@ const signatures = @import("../crypto/signature.zig");
 const key_exchange = @import("key_exchange.zig");
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
-pub const records_max = 1 << 20;
 pub const handshake_records_max = 64;
 pub const message_bytes_max = 4 + 4 + peer_identity.chain_bytes_max +
     5 * peer_identity.chain_len_max;
@@ -527,7 +526,6 @@ pub const Connection = struct {
     }
 
     fn read_record(self: *Connection) ![]const u8 {
-        if (self.records == records_max) return error.TlsRecordLimit;
         const header = self.workspace.incoming[0..5];
         try self.read_exact(header);
         if (header[1] != 3 or (header[2] != 3 and header[2] != 1)) return error.TlsInvalidRecord;
@@ -540,7 +538,7 @@ pub const Connection = struct {
         if (self.receive_protected and header[0] != 23 and header[0] != 20) {
             return error.TlsUnexpectedMessage;
         }
-        self.records += 1;
+        self.records +|= 1;
         try self.read_exact(self.workspace.incoming[5..][0..length]);
         return self.workspace.incoming[0 .. 5 + @as(usize, length)];
     }

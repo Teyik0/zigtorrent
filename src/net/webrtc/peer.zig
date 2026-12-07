@@ -204,7 +204,7 @@ pub const Peer = struct {
             .setup = setup,
             .credentials = try credentials.Credentials.init(.{
                 .ufrag = try std.fmt.bufPrint(&fragment, "{x}", .{entropy[1][0..4]}),
-                .password = try std.fmt.bufPrint(&secret, "{x}", .{entropy[1][0..32]}),
+                .password = try std.fmt.bufPrint(&secret, "{x}", .{entropy[1][4..32]}),
             }),
             .fingerprint = self.identity.fingerprint,
             .mid = mid,

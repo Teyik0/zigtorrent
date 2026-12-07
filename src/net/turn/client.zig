@@ -117,7 +117,7 @@ pub const Client = struct {
         self.pending.next_ms = now_ms + retry_delay(self.pending.attempts);
         if (self.pending.kind == .allocate and self.pending.authenticated)
             self.may_have_allocation = true;
-        self.controls_sent += 1;
+        self.controls_sent +|= 1;
         return .{ .destination = self.server, .bytes = bytes };
     }
 
@@ -133,14 +133,12 @@ pub const Client = struct {
         if (!self.permitted(options.peer)) return error.TurnPermissionMissing;
         try self.check_buffer(options.bytes);
         try self.check_buffer(output);
-        const id = self.peek_id() catch |err| return self.fail(err);
         const bytes = try wire.send(.{
-            .transaction = id,
+            .transaction = self.indication_id(),
             .peer = options.peer,
             .bytes = options.bytes,
         }, output);
-        self.sequence += 1;
-        self.data_sent += 1;
+        self.data_sent +%= 1;
         return .{ .destination = self.server, .bytes = bytes };
     }
 
@@ -152,8 +150,7 @@ pub const Client = struct {
         try self.tick(input.now_ms);
         if (self.state == .closed) return error.TurnClosed;
         try self.check_buffer(input.bytes);
-        if (self.received == packets_max) return self.fail(error.TurnPacketsFull);
-        self.received += 1;
+        self.received +|= 1;
         try address_policy.validate_peer(input.source);
         if (!self.server.eql(&input.source)) return error.TurnWrongSource;
         const method = try wire.stun.message_method(input.bytes);
@@ -302,7 +299,7 @@ pub const Client = struct {
         const data = try wire.decode_data(checked);
         try self.validate_peer(data.peer);
         if (!self.permitted(data.peer)) return error.TurnPermissionMissing;
-        self.data_received += 1;
+        self.data_received +|= 1;
         return data;
     }
 
@@ -450,6 +447,17 @@ pub const Client = struct {
         std.mem.writeInt(u32, &input, self.sequence, .big);
         var mac = std.crypto.auth.hmac.sha2.HmacSha256.init(&self.seed);
         mac.update("TURN transaction");
+        mac.update(&input);
+        var tag: [32]u8 = undefined;
+        mac.final(&tag);
+        return tag[0..12].*;
+    }
+
+    fn indication_id(self: *const Client) [12]u8 {
+        var input: [4]u8 = undefined;
+        std.mem.writeInt(u32, &input, self.data_sent, .big);
+        var mac = std.crypto.auth.hmac.sha2.HmacSha256.init(&self.seed);
+        mac.update("TURN indication");
         mac.update(&input);
         var tag: [32]u8 = undefined;
         mac.final(&tag);
@@ -624,6 +632,22 @@ test "TURN client: allocation permissions by IP and data during pending control 
     try std.testing.expectEqual(@as(u64, 450000), fixture.client.permissions[0].expires_ms);
 }
 
+test "TURN client: received and relayed statistics saturate without ending the allocation" {
+    var fixture = try Fixture.init();
+    try fixture.allocate(600);
+    const peer: IpAddress = .{ .ip4 = .loopback(5000) };
+    try fixture.permit(peer);
+    fixture.client.received = packets_max;
+    fixture.client.data_received = std.math.maxInt(u32);
+    fixture.client.data_sent = std.math.maxInt(u32);
+    const data = try fixture.data(peer, "past the old budget");
+    try std.testing.expectEqualStrings("past the old budget", data.bytes);
+    _ = try fixture.client.send(.{ .peer = peer, .bytes = "wraps", .now_ms = 0 }, &fixture.output);
+    try std.testing.expectEqual(@as(u32, 0), fixture.client.data_sent);
+    try std.testing.expectEqual(std.math.maxInt(u32), fixture.client.data_received);
+    try std.testing.expectEqual(State.active, fixture.client.state);
+}
+
 test "TURN client: retransmissions are exact and challenge updates change transaction only once" {
     var fixture = try Fixture.init();
     const first = (try fixture.poll()).?;
@@ -747,17 +771,29 @@ test "TURN client: source transaction integrity alias clock and resource bounds 
     try std.testing.expectEqual(State.closed, fixture.client.state);
 }
 
-test "TURN client: exhaustion reserves release namespace and never reuses a data transaction" {
+test "TURN client: data indications keep their own namespace and control exhaustion releases" {
     var fixture = try Fixture.init();
     try fixture.allocate(600);
     const peer: IpAddress = .{ .ip4 = .loopback(5000) };
     try fixture.permit(peer);
+    const control_sequence = fixture.client.sequence;
+    var previous: ?[12]u8 = null;
+    for (0..3) |_| {
+        const sent = try fixture.client.send(.{
+            .peer = peer,
+            .bytes = "relayed",
+            .now_ms = 0,
+        }, &fixture.output);
+        const id = sent.bytes[8..20].*;
+        if (previous) |value| try std.testing.expect(!std.mem.eql(u8, &value, &id));
+        try std.testing.expect(!std.mem.eql(u8, &fixture.client.pending.id, &id));
+        previous = id;
+    }
+    try std.testing.expectEqual(control_sequence, fixture.client.sequence);
     fixture.client.sequence = packets_max;
-    try std.testing.expectError(error.TurnSequenceExhausted, fixture.client.send(.{
-        .peer = peer,
-        .bytes = "blocked",
-        .now_ms = 0,
-    }, &fixture.output));
+    _ = try fixture.client.send(.{ .peer = peer, .bytes = "still", .now_ms = 0 }, &fixture.output);
+    _ = try fixture.client.allow_peer(.{ .ip4 = .{ .bytes = .{ 192, 0, 2, 1 }, .port = 6000 } });
+    try std.testing.expectError(error.TurnSequenceExhausted, fixture.poll());
     try std.testing.expectEqual(State.releasing, fixture.client.state);
     _ = try fixture.poll();
     try std.testing.expectEqual(Kind.release, fixture.client.pending.kind);

@@ -27,6 +27,8 @@ pub const Options = struct {
     write_transport: ?*const fn (Io, Io.net.Stream, []const u8, Io.Timeout) anyerror!void = null,
 };
 const State = enum { hello, extensions, certificate, signature, finished, ready, closed };
+pub const handshake_records_max = 8192;
+pub const handshake_bytes_max = 4 * 1024 * 1024;
 
 pub const Connection = struct {
     io: Io,
@@ -150,9 +152,10 @@ pub const Connection = struct {
             const fed = try self.workspace.messages.feed(bytes[offset..]);
             offset += fed.consumed;
             if (fed.message) |message| {
+                const key_change = self.state == .hello or self.state == .finished;
                 try self.handshake_message(message, protected);
                 self.workspace.messages.release();
-                if (self.state == .ready and offset != bytes.len) return error.TlsUnexpectedMessage;
+                if (key_change and offset != bytes.len) return error.TlsUnexpectedMessage;
             }
         }
     }
@@ -268,16 +271,19 @@ pub const Connection = struct {
     }
 
     fn read_record(self: *Connection) ![]const u8 {
-        if (self.records == 8192) return error.TlsRecordLimit;
+        const handshake = self.state != .ready;
+        if (handshake and self.records == handshake_records_max) return error.TlsRecordLimit;
         try self.read_exact(self.workspace.incoming[0..5]);
         const header = self.workspace.incoming[0..5];
         if (header[1] != 3 or header[2] != 3) return error.TlsInvalidRecord;
         const length = std.mem.readInt(u16, header[3..5], .big);
         if (length > record.ciphertext_bytes_max) return error.TlsInvalidRecord;
         const wire_length = 5 + @as(usize, length);
-        if (wire_length > 4 * 1024 * 1024 - self.wire_bytes) return error.TlsRecordLimit;
-        self.wire_bytes += wire_length;
-        self.records += 1;
+        if (handshake) {
+            if (wire_length > handshake_bytes_max - self.wire_bytes) return error.TlsRecordLimit;
+            self.wire_bytes += wire_length;
+            self.records += 1;
+        }
         try self.read_exact(self.workspace.incoming[5..][0..length]);
         return self.workspace.incoming[0 .. 5 + @as(usize, length)];
     }
@@ -542,4 +548,81 @@ test "TLS client: caller transport receives records and preserves write failures
     try std.testing.expectEqual(@as(u32, 1), Audit.calls);
     connection.options.write_transport = Audit.reject;
     try std.testing.expectError(error.TransportDeadline, connection.write_all("record"));
+}
+
+fn test_connection(workspace: *Workspace, stream: Io.net.Stream) Connection {
+    in_place.assign_defaults(@TypeOf(workspace.messages), &workspace.messages);
+    return .{
+        .io = std.testing.io,
+        .stream = stream,
+        .options = .{
+            .address = .{ .ip4 = .loopback(1) },
+            .hostname = "localhost",
+            .roots = .{ .bytes = &.{}, .spans = &.{} },
+            .timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(5) } },
+        },
+        .workspace = workspace,
+        .session = @splat(2),
+        .private_key = @splat(9),
+    };
+}
+
+test "TLS client: handshake record and byte caps never limit an established connection" {
+    const io = std.testing.io;
+    var server = try @import("../net/tcp_listener.zig").listen(io, .{
+        .address = .{ .ip4 = .loopback(0) },
+    });
+    defer server.deinit(io);
+    const timeout: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(5) } };
+    const stream = try tcp.connect(io, server.socket.address, timeout);
+    defer stream.close(io);
+    const accepted = try server.accept(io);
+    defer accepted.close(io);
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var connection = test_connection(workspace, stream);
+    connection.state = .ready;
+    connection.records = handshake_records_max;
+    connection.wire_bytes = handshake_bytes_max;
+    const secret: crypto.Secret = @splat(4);
+    connection.receive = .init(secret);
+    var peer = record.Cipher.init(secret);
+    var packet: [64]u8 = undefined;
+    const sealed = try peer.seal(23, "after the caps", &packet);
+    const written = try io.operateTimeout(.{ .net_write = .{
+        .socket_handle = accepted.socket.handle,
+        .data = &.{sealed},
+        .header = &.{},
+    } }, timeout);
+    try std.testing.expectEqual(sealed.len, try written.net_write);
+    var output: [32]u8 = undefined;
+    const count = try connection.read(&output);
+    try std.testing.expectEqualStrings("after the caps", output[0..count]);
+    try std.testing.expectEqual(@as(usize, handshake_records_max), connection.records);
+}
+
+test "TLS client: plaintext handshake bytes after ServerHello reject at the key change" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var connection = test_connection(workspace, undefined);
+    var message: [122 + 5]u8 = undefined;
+    message[0..4].* = .{ 2, 0, 0, 118 };
+    message[4..6].* = .{ 3, 3 };
+    @memset(message[6..38], 7);
+    message[38] = 32;
+    message[39..71].* = connection.session;
+    message[71..76].* = .{ 0x13, 0x01, 0, 0, 46 };
+    message[76..82].* = .{ 0, 43, 0, 2, 3, 4 };
+    message[82..90].* = .{ 0, 51, 0, 36, 0, 29, 0, 32 };
+    message[90..122].* = std.crypto.dh.X25519.recoverPublicKey(@splat(5));
+    message[122..127].* = .{ 8, 0, 0, 2, 0 };
+    try std.testing.expectError(
+        error.TlsUnexpectedMessage,
+        connection.handshake_bytes(&message, false),
+    );
+    try std.testing.expectEqual(State.extensions, connection.state);
+    connection.state = .hello;
+    connection.transcript = .init(.{});
+    try connection.handshake_bytes(message[0..122], false);
+    try std.testing.expectEqual(State.extensions, connection.state);
 }

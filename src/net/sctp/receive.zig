@@ -10,7 +10,6 @@ pub const fragment_bytes_max = 2048;
 pub const message_bytes_max = 65536;
 pub const window_bytes = message_bytes_max;
 pub const storage_bytes_max = slots_max * fragment_bytes_max + messages_max * message_bytes_max;
-pub const chunks_budget_max = 16777216;
 pub const Workspace = struct {
     fragments: [slots_max][fragment_bytes_max]u8,
     messages: [messages_max][message_bytes_max]u8,
@@ -82,9 +81,7 @@ pub const Receiver = struct {
     pub fn receive(self: *Receiver, data: chunks.Data) !Admission {
         try self.check_open();
         try self.check_buffer(data.payload);
-        if (self.received_chunks == chunks_budget_max)
-            return self.fail(error.SctpReceiveBudgetExhausted);
-        self.received_chunks += 1;
+        self.received_chunks +|= 1;
         if (data.payload.len == 0) return self.fail(error.SctpEmptyData);
         if (data.payload.len > fragment_bytes_max) return self.fail(error.SctpFragmentTooLarge);
         if (data.flags & 0xf0 != 0) return error.SctpInvalidDataFlags;
@@ -430,6 +427,17 @@ fn sample_data(tsn: u32, options: struct {
         .payload = payload,
         .ppid = 53,
     };
+}
+
+test "SCTP receive: the chunk statistic saturates and never ends a healthy association" {
+    var fixture = try Fixture.init(.{ .initial_tsn = 1, .streams = 1 });
+    defer fixture.deinit();
+    fixture.receiver.received_chunks = 16777216;
+    try fixture.put(sample_data(1, .{ .stream = 0, .sequence = 0, .flags = 3 }, "past budget"));
+    fixture.receiver.received_chunks = std.math.maxInt(u32);
+    try fixture.put(sample_data(2, .{ .stream = 0, .sequence = 1, .flags = 3 }, "saturated"));
+    try std.testing.expectEqual(std.math.maxInt(u32), fixture.receiver.received_chunks);
+    try std.testing.expect(fixture.receiver.failure == null);
 }
 
 test "SCTP receive: TSN wrap ordered messages and release preserve borrowed bytes" {

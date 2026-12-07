@@ -430,6 +430,34 @@ const DirectPeer = struct {
     }
 };
 
+test "rtc transfer: the public ICE ufrag shares no entropy with the ICE password" {
+    const io = std.testing.io;
+    const space = try std.testing.allocator.create(peer_module.Workspace);
+    defer std.testing.allocator.destroy(space);
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const socket = try address.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer socket.close(io);
+    var entropy: peer_module.Entropy = undefined;
+    for (&entropy, 0..) |*row, index| {
+        for (row, 0..) |*byte, offset| byte.* = @truncate(index * 32 + offset + 1);
+    }
+    var peer: peer_module.Peer = undefined;
+    try peer.init(io, space, .{
+        .socket = socket,
+        .finish = deadline(io, 5000),
+        .entropy = &entropy,
+    });
+    defer peer.cancel();
+    const offer = try peer.offer();
+    var lines: [3][80]u8 = undefined;
+    const ufrag = try std.fmt.bufPrint(&lines[0], "a=ice-ufrag:{x}\r", .{entropy[1][0..4]});
+    const password = try std.fmt.bufPrint(&lines[1], "a=ice-pwd:{x}\r", .{entropy[1][4..32]});
+    const leaked = try std.fmt.bufPrint(&lines[2], "a=ice-pwd:{x}", .{entropy[1][0..4]});
+    try std.testing.expect(std.mem.indexOf(u8, offer, ufrag) != null);
+    try std.testing.expect(std.mem.indexOf(u8, offer, password) != null);
+    try std.testing.expect(std.mem.indexOf(u8, offer, leaked) == null);
+}
+
 test "rtc transfer: total datagram loss ends at the absolute deadline with explicit errors" {
     const io = std.testing.io;
     var spaces: [2]*peer_module.Workspace = undefined;

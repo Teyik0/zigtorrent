@@ -8,7 +8,6 @@ const exchange = @import("exchange.zig");
 const identity = @import("identity.zig");
 
 pub const mtu_bytes_max = 1200;
-pub const records_max = 8388608;
 pub const State = enum {
     server_hello,
     certificate,
@@ -153,18 +152,24 @@ pub const Client = struct {
             keys.overlap(input.bytes, std.mem.asBytes(self.workspace)) or
             keys.overlap(input.bytes, std.mem.asBytes(self.local_identity)))
             return error.DtlsAliasedBuffer;
-        if (self.received_records == records_max) return self.fail(error.DtlsRecordsFull);
-        self.received_records += 1;
         const parsed = try record.parse(input.bytes);
+        self.received_records +|= 1;
         var result: Feed = .{ .consumed = parsed.consumed };
         if (parsed.header.epoch == 0) {
-            self.receive_plain(parsed, input.now_ms) catch |err| return self.fail(err);
+            self.receive_plain(parsed, input.now_ms) catch |err| return self.reject(err);
         } else if (parsed.header.epoch == 1 and self.received_ccs and self.receiver != null) {
-            const opened = try self.receiver.?.open(parsed.bytes, &self.workspace.decrypted);
+            const opened = self.receiver.?.open(parsed.bytes, &self.workspace.decrypted) catch |err|
+                return if (err == error.DtlsSequenceExhausted) self.fail(err) else err;
             result.application = self.receive_encrypted(opened, input.now_ms) catch |err|
                 return self.fail(err);
         }
         return result;
+    }
+
+    fn reject(self: *Client, err: anyerror) anyerror {
+        if (!discardable(err)) return self.fail(err);
+        if (self.reassembler.borrowed) self.reassembler.discard();
+        return err;
     }
 
     fn receive_plain(self: *Client, parsed: record.Parsed, now_ms: u64) !void {
@@ -401,6 +406,40 @@ pub const Client = struct {
     }
 };
 
+pub fn discardable(err: anyerror) bool {
+    return switch (err) {
+        error.DtlsTruncatedHandshake,
+        error.DtlsUnsupportedHandshake,
+        error.DtlsHandshakeTooLarge,
+        error.DtlsInvalidFragment,
+        error.DtlsEmptyFragment,
+        error.DtlsConflictingFragment,
+        error.DtlsUnexpectedProtection,
+        error.DtlsHandshakeMessageLimit,
+        error.DtlsInvalidCcs,
+        error.DtlsPeerAlert,
+        error.DtlsCookieLimit,
+        error.DtlsInvalidCookie,
+        error.DtlsUnexpectedHandshake,
+        error.DtlsInvalidHandshake,
+        error.DtlsClientAuthenticationRequired,
+        error.DtlsCertificateRequired,
+        error.DtlsUnsupportedVersion,
+        error.DtlsUnsupportedNegotiation,
+        error.DtlsDuplicateExtension,
+        error.DtlsExtensionLimit,
+        error.DtlsUnsupportedExtension,
+        error.DtlsExtendedMasterSecretRequired,
+        error.DtlsRenegotiationUnsupported,
+        error.DtlsUnsupportedAlpn,
+        error.DtlsUnsupportedGroup,
+        error.DtlsUnsupportedSignature,
+        error.DtlsInvalidKeyShare,
+        => true,
+        else => false,
+    };
+}
+
 const PhaseFixture = struct {
     workspace: *Workspace,
     identity: identity.Identity,
@@ -473,6 +512,28 @@ test "DTLS client: authenticated wrong Finished fails closed and erases traffic 
         .bytes = "must not escape",
         .now_ms = 0,
     }, &fixture.output));
+}
+
+test "DTLS client: exhausted receive key fails while forged records stay discardable" {
+    var fixture: PhaseFixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var forged = try record.Sender.init(.{ .key = @splat(9), .iv = @splat(9) }, 1);
+    const unauthenticated = try forged.seal(23, "forged", &fixture.wire);
+    try std.testing.expectError(
+        error.DtlsAuthenticationFailed,
+        fixture.client.receive(.{ .bytes = unauthenticated, .now_ms = 0 }),
+    );
+    try std.testing.expect(fixture.client.failure == null);
+    fixture.client.receiver.?.accepted = record.records_per_key_max;
+    const packet = try fixture.peer_sender.seal(23, "exhausted", &fixture.wire);
+    try std.testing.expectError(
+        error.DtlsSequenceExhausted,
+        fixture.client.receive(.{ .bytes = packet, .now_ms = 0 }),
+    );
+    try std.testing.expectEqual(State.failed, fixture.client.state);
+    const failure = fixture.client.failure;
+    try std.testing.expectEqual(@as(?anyerror, error.DtlsSequenceExhausted), failure);
 }
 
 test "DTLS client: verified Finished gates borrowed data echo and reciprocal encrypted close" {

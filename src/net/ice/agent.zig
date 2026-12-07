@@ -172,7 +172,6 @@ pub const Agent = struct {
         if (!address_policy.same_family(self.locals[input.local_socket].address, input.from))
             return error.IceWrongSource;
         if (overlap(std.mem.asBytes(self), input.bytes)) return error.IceAliasedBuffer;
-        if (self.packets == types.packets_max) return error.IcePacketsFull;
         var attributes: [stun.attributes_max]stun.Attribute = undefined;
         const parsed = try stun.parse(input.bytes, &attributes);
         if (parsed.header.class == .request) {
@@ -196,7 +195,7 @@ pub const Agent = struct {
             );
             try self.accept_response(index, response, input.now_ms);
         } else return error.IceUnexpectedClass;
-        self.packets += 1;
+        self.packets +|= 1;
     }
 
     fn accept_request(
@@ -761,6 +760,18 @@ test "ICE agent: authenticated checks and regular nomination require mutual succ
         @as(u16, 40002),
         fixture.first.selected_pair(fixture.now_ms).?.remote.address.getPort(),
     );
+}
+
+test "ICE agent: the authenticated packet statistic saturates and consent keeps renewing" {
+    var fixture = try Fixture.init(.{});
+    try fixture.connect();
+    fixture.first.packets = 8388608;
+    fixture.second.packets = std.math.maxInt(u32);
+    for (0..800) |_| try fixture.step(false);
+    try std.testing.expect(fixture.first.packets > 8388608);
+    try std.testing.expectEqual(std.math.maxInt(u32), fixture.second.packets);
+    try std.testing.expect(fixture.first.can_send(fixture.now_ms));
+    try std.testing.expect(fixture.second.can_send(fixture.now_ms));
 }
 
 test "ICE agent: learned candidates and role conflicts converge" {

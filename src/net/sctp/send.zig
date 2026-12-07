@@ -7,8 +7,8 @@ pub const chunks_max = 64;
 pub const streams_max = 32;
 pub const message_bytes_max = 65536;
 pub const mtu_bytes_max = 1200;
-pub const operations_max = 16777216;
-pub const Workspace = struct { bytes: [message_bytes_max]u8 };
+pub const queue_bytes_max = message_bytes_max;
+pub const Workspace = struct { bytes: [queue_bytes_max]u8 };
 pub const Options = struct {
     initial_tsn: u32,
     streams: u16,
@@ -30,6 +30,10 @@ const State = enum { unsent, flight, retry, gap, cumulative };
 const Fragment = struct {
     offset: u32 = 0,
     length: u16 = 0,
+    stream: u16 = 0,
+    sequence: u16 = 0,
+    ppid: u32 = 0,
+    flags: u8 = 0,
     state: State = .unsent,
     transmissions: u8 = 0,
     misses: u8 = 0,
@@ -46,14 +50,11 @@ pub const Sender = struct {
     fragments: [chunks_max]Fragment = @splat(.{}),
     sequences: [streams_max]u16 = @splat(0),
     count: u8 = 0,
+    queued_bytes: u32 = 0,
     first_tsn: u32,
     next_tsn: u32,
     highest_sent: u32,
     cumulative_tsn: u32,
-    stream: u16 = 0,
-    sequence: u16 = 0,
-    ppid: u32 = 0,
-    unordered: bool = false,
     receiver_window_bytes: u32,
     cwnd_bytes: u32,
     ssthresh_bytes: u32 = std.math.maxInt(u32),
@@ -107,29 +108,38 @@ pub const Sender = struct {
     pub fn enqueue(self: *Sender, message: Message, now_ms: u64) !void {
         try self.advance(now_ms);
         try self.check_buffer(message.bytes);
-        if (self.count != 0) return error.SctpSendQueueFull;
         if (message.bytes.len == 0) return error.SctpEmptyData;
         if (message.bytes.len > message_bytes_max) return error.SctpMessageTooLarge;
         if (message.stream >= self.options.streams) return error.SctpInvalidStream;
-        self.decay_idle(now_ms);
-        @memcpy(self.workspace.bytes[0..message.bytes.len], message.bytes);
-        self.first_tsn = self.next_tsn;
         const size = self.payload_bytes_max();
         const count = std.math.divCeil(usize, message.bytes.len, size) catch
             return error.SctpMessageTooLarge;
-        self.count = @intCast(count);
-        self.next_tsn +%= @intCast(count);
-        self.stream = message.stream;
-        self.sequence = self.sequences[message.stream];
-        self.ppid = message.ppid;
-        self.unordered = message.unordered;
+        if (count > chunks_max - self.count or
+            message.bytes.len > queue_bytes_max - self.queued_bytes)
+            return error.SctpSendQueueFull;
+        if (self.count == 0) {
+            self.decay_idle(now_ms);
+            self.deadline_ms = now_ms + self.options.timeout_ms;
+            self.probe_at_ms = now_ms + self.rto_ms;
+        }
+        const start = self.queued_bytes;
+        @memcpy(self.workspace.bytes[start..][0..message.bytes.len], message.bytes);
+        const sequence = if (message.unordered) 0 else self.sequences[message.stream];
         if (!message.unordered) self.sequences[message.stream] +%= 1;
-        for (self.fragments[0..count], 0..) |*fragment, index| fragment.* = .{
-            .offset = @intCast(index * size),
+        const unordered: u8 = if (message.unordered) 4 else 0;
+        for (self.fragments[self.count..][0..count], 0..) |*fragment, index| fragment.* = .{
+            .offset = @intCast(start + index * size),
             .length = @intCast(@min(size, message.bytes.len - index * size)),
+            .stream = message.stream,
+            .sequence = sequence,
+            .ppid = message.ppid,
+            .flags = unordered | @as(u8, if (index == 0) 2 else 0) |
+                @as(u8, if (index + 1 == count) 1 else 0),
         };
-        self.deadline_ms = now_ms + self.options.timeout_ms;
-        self.probe_at_ms = now_ms + self.rto_ms;
+        self.count += @intCast(count);
+        self.queued_bytes += @intCast(message.bytes.len);
+        self.next_tsn +%= @intCast(count);
+        std.debug.assert(self.next_tsn -% self.first_tsn == self.count);
     }
 
     pub fn poll(self: *Sender, now_ms: u64, output: []u8) !?packet.Input {
@@ -144,20 +154,19 @@ pub const Sender = struct {
         if (self.burst_count == 4) return null;
         if (self.timer_ms) |expiry| if (now_ms >= expiry) try self.expire(now_ms);
         const index = self.next_fragment(now_ms) orelse return null;
-        if (self.sent == operations_max) return self.fail(error.SctpSendBudgetExhausted);
         const fragment = &self.fragments[index];
         if (fragment.transmissions == 32) return self.fail(error.SctpRetriesExhausted);
         const retransmit = fragment.transmissions != 0;
         const encoded = try chunks.encode_data(.{
             .tsn = self.first_tsn +% index,
-            .stream = self.stream,
-            .stream_sequence = if (self.unordered) 0 else self.sequence,
-            .ppid = self.ppid,
-            .flags = self.flags(index),
+            .stream = fragment.stream,
+            .stream_sequence = fragment.sequence,
+            .ppid = fragment.ppid,
+            .flags = fragment.flags,
             .payload = self.workspace.bytes[fragment.offset..][0..fragment.length],
         }, output);
         self.commit_transmission(index, now_ms);
-        if (retransmit) self.retransmitted += 1;
+        if (retransmit) self.retransmitted +|= 1;
         return encoded;
     }
 
@@ -169,8 +178,7 @@ pub const Sender = struct {
         if (distance == 0x80000000) return error.SctpAmbiguousTsn;
         if (distance > 0x80000000) return .stale;
         try self.validate_sack(sack);
-        if (self.acknowledged == operations_max) return self.fail(error.SctpSendBudgetExhausted);
-        self.acknowledged += 1;
+        self.acknowledged +|= 1;
         const earliest = self.oldest();
         const flight = self.flight_bytes();
         const was_closed = self.receiver_window_bytes == 0;
@@ -192,10 +200,7 @@ pub const Sender = struct {
         }
         if (!was_closed and self.receiver_window_bytes == 0)
             self.probe_at_ms = input.now_ms + self.rto_ms;
-        if (self.complete()) {
-            self.clear_message();
-            return .completed;
-        }
+        if (self.release_cumulative(input.now_ms) and self.count == 0) return .completed;
         return .applied;
     }
 
@@ -255,8 +260,10 @@ pub const Sender = struct {
     pub fn reset_streams(self: *Sender, mask: u32) !void {
         if (self.failure) |failure| return failure;
         try reconfiguration.check_mask(mask, self.options.streams);
-        if (self.count != 0 and mask & (@as(u32, 1) << @intCast(self.stream)) != 0)
-            return error.SctpSendQueueFull;
+        for (self.fragments[0..self.count]) |fragment| {
+            if (mask & (@as(u32, 1) << @intCast(fragment.stream)) != 0)
+                return error.SctpSendQueueFull;
+        }
         for (self.sequences[0..self.options.streams], 0..) |*sequence, index| {
             if (mask & (@as(u32, 1) << @intCast(index)) != 0) sequence.* = 0;
         }
@@ -305,7 +312,7 @@ pub const Sender = struct {
         fragment.ack_serial = self.acknowledged;
         if (self.timer_ms == null or (retransmit and earliest == index))
             self.timer_ms = now_ms + self.rto_ms;
-        self.sent += 1;
+        self.sent +|= 1;
         self.burst_count += 1;
         self.fast_permit = false;
         self.last_sent_ms = now_ms;
@@ -465,18 +472,44 @@ pub const Sender = struct {
         return self.fragments[value].state == .gap or self.fragments[value].state == .cumulative;
     }
 
-    fn complete(self: *const Sender) bool {
-        if (self.count == 0) return false;
+    fn release_cumulative(self: *Sender, now_ms: u64) bool {
+        var released: u8 = 0;
+        var messages: u32 = 0;
         for (self.fragments[0..self.count]) |fragment| {
-            if (fragment.state != .cumulative) return false;
+            if (fragment.state != .cumulative) break;
+            released += 1;
+            if (fragment.flags & 1 != 0) messages += 1;
         }
-        return true;
-    }
-
-    fn flags(self: *const Sender, index: u8) u8 {
-        return @as(u8, if (self.unordered) 4 else 0) |
-            @as(u8, if (index == 0) 2 else 0) |
-            @as(u8, if (index + 1 == self.count) 1 else 0);
+        if (released == 0) return false;
+        const remaining = self.count - released;
+        const kept_offset = if (remaining == 0)
+            self.queued_bytes
+        else
+            self.fragments[released].offset;
+        const kept_bytes = self.queued_bytes - kept_offset;
+        std.mem.copyForwards(
+            u8,
+            self.workspace.bytes[0..kept_bytes],
+            self.workspace.bytes[kept_offset..self.queued_bytes],
+        );
+        std.crypto.secureZero(u8, self.workspace.bytes[kept_bytes..self.queued_bytes]);
+        std.mem.copyForwards(
+            Fragment,
+            self.fragments[0..remaining],
+            self.fragments[released..self.count],
+        );
+        @memset(self.fragments[remaining..self.count], .{});
+        for (self.fragments[0..remaining]) |*fragment| fragment.offset -= kept_offset;
+        self.count = remaining;
+        self.queued_bytes = kept_bytes;
+        self.first_tsn +%= released;
+        std.debug.assert(self.next_tsn -% self.first_tsn == self.count);
+        if (messages != 0) self.deadline_ms = now_ms + self.options.timeout_ms;
+        if (remaining == 0) {
+            self.timer_ms = null;
+            self.sample_tsn = null;
+        }
+        return messages != 0;
     }
 
     fn payload_bytes_max(self: *const Sender) u16 {
@@ -505,6 +538,7 @@ pub const Sender = struct {
         std.crypto.secureZero(u8, &self.workspace.bytes);
         self.fragments = @splat(.{});
         self.count = 0;
+        self.queued_bytes = 0;
         self.timer_ms = null;
         self.sample_tsn = null;
     }
@@ -589,7 +623,8 @@ test "SCTP send: fragments preserve bytes flags TSN wrap and ordered SSN admissi
     defer fixture.deinit();
     const payload: [1500]u8 = @splat('z');
     try fixture.enqueue(&payload);
-    try std.testing.expectError(error.SctpSendQueueFull, fixture.enqueue("busy"));
+    const largest: [message_bytes_max]u8 = @splat('l');
+    try std.testing.expectError(error.SctpSendQueueFull, fixture.enqueue(&largest));
     const first = (try fixture.poll(0)).?;
     try std.testing.expectEqual(@as(u32, 0xffffffff), first.tsn);
     try std.testing.expectEqual(@as(u8, 2), first.flags);
@@ -870,7 +905,7 @@ test "SCTP send: unordered messages preserve SSN and idle decay bounds a grown w
     try std.testing.expectEqual(@as(u16, 65535), (try fixture.poll(6000)).?.stream_sequence);
 }
 
-test "SCTP send: exhausted lifetime budgets and repeated silent loss erase queued bytes" {
+test "SCTP send: saturated statistics continue and repeated silent loss erases queued bytes" {
     var options = test_options;
     options.timeout_ms = 3600000;
     var fixture = try Fixture.init(options);
@@ -886,9 +921,57 @@ test "SCTP send: exhausted lifetime budgets and repeated silent loss erase queue
     ));
     try std.testing.expect(std.mem.allEqual(u8, &fixture.workspace.bytes, 0));
     fixture.sender = try Sender.init(fixture.workspace, options);
-    try fixture.enqueue("bounded");
-    fixture.sender.sent = operations_max;
-    try std.testing.expectError(error.SctpSendBudgetExhausted, fixture.poll(0));
+    try fixture.enqueue("continues");
+    fixture.sender.sent = std.math.maxInt(u32);
+    fixture.sender.acknowledged = std.math.maxInt(u32);
+    try std.testing.expectEqualStrings("continues", (try fixture.poll(0)).?.payload);
+    try std.testing.expectEqual(AckResult.completed, try fixture.ack(.{
+        .cumulative_tsn = 100,
+        .receiver_window_bytes = 65536,
+    }, 10));
+    try std.testing.expectEqual(std.math.maxInt(u32), fixture.sender.sent);
+    try std.testing.expectEqual(std.math.maxInt(u32), fixture.sender.acknowledged);
+}
+
+test "SCTP send: queued messages pipeline in TSN order and release acknowledged bytes" {
+    var fixture = try Fixture.init(test_options);
+    defer fixture.deinit();
+    const first: [2000]u8 = @splat('a');
+    const second: [1500]u8 = @splat('b');
+    try fixture.enqueue(&first);
+    try fixture.enqueue(&second);
+    try fixture.sender.enqueue(.{ .bytes = "third", .stream = 1, .ppid = 51 }, 0);
+    try std.testing.expectEqual(@as(u8, 5), fixture.sender.count);
+    var sent: [5]chunks.Data = undefined;
+    for (&sent, 0..) |*data, index| {
+        data.* = (try fixture.poll(index / 4)).?;
+        try std.testing.expectEqual(@as(u32, @intCast(100 + index)), data.tsn);
+    }
+    const flags = [_]u8{ 2, 1, 2, 1, 3 };
+    const sequences = [_]u16{ 0, 0, 1, 1, 0 };
+    for (sent, flags, sequences) |data, flag, sequence| {
+        try std.testing.expectEqual(flag, data.flags);
+        try std.testing.expectEqual(sequence, data.stream_sequence);
+    }
+    try std.testing.expectEqual(@as(u32, 51), sent[4].ppid);
+    try std.testing.expectEqual(AckResult.applied, try fixture.ack(.{
+        .cumulative_tsn = 101,
+        .receiver_window_bytes = 65536,
+    }, 10));
+    try std.testing.expectEqual(@as(u8, 3), fixture.sender.count);
+    try std.testing.expectEqual(@as(u32, 102), fixture.sender.first_tsn);
+    try std.testing.expectEqualSlices(u8, &second, fixture.workspace.bytes[0..second.len]);
+    try std.testing.expectEqualStrings("third", fixture.workspace.bytes[second.len..][0..5]);
+    const tail = fixture.workspace.bytes[second.len + 5 ..];
+    try std.testing.expect(std.mem.allEqual(u8, tail, 0));
+    try fixture.sender.enqueue(.{ .bytes = &first, .stream = 0, .ppid = 53 }, 10);
+    try std.testing.expectEqual(@as(u32, 105), (try fixture.poll(10)).?.tsn);
+    try std.testing.expectEqual(@as(u32, 106), (try fixture.poll(10)).?.tsn);
+    try std.testing.expectEqual(AckResult.completed, try fixture.ack(.{
+        .cumulative_tsn = 106,
+        .receiver_window_bytes = 65536,
+    }, 20));
+    try std.testing.expect(fixture.sender.available());
     try std.testing.expect(std.mem.allEqual(u8, &fixture.workspace.bytes, 0));
 }
 
@@ -956,8 +1039,8 @@ fn check_sender(sender: *const Sender) !void {
     try std.testing.expect(sender.cwnd_bytes <= 1048576);
     try std.testing.expect(sender.rto_ms >= 1000 and sender.rto_ms <= 60000);
     try std.testing.expect(sender.flight_bytes() <= chunks_max * mtu_bytes_max);
-    try std.testing.expect(sender.sent <= operations_max);
-    try std.testing.expect(sender.acknowledged <= operations_max);
+    try std.testing.expect(sender.queued_bytes <= queue_bytes_max);
+    try std.testing.expectEqual(@as(u32, sender.count), sender.next_tsn -% sender.first_tsn);
     for (sender.fragments[0..sender.count]) |fragment| {
         try std.testing.expect(fragment.length <= sender.payload_bytes_max());
         try std.testing.expect(fragment.offset + fragment.length <= message_bytes_max);
