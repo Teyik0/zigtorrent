@@ -329,6 +329,66 @@ test("alert emitter dispatches by type and wildcard until unsubscribed", async (
     expect(() => on("nope" as "*", () => undefined)).toThrow("InvalidAlertType");
 });
 
+test("alert emitter reports listener failures and still delivers the rest of the batch", async () => {
+    const on = alert_emitter(
+        fake_pop([
+            { alerts: [piece, sample], dropped_total: 0n, pending: 0 },
+            { alerts: [sample], dropped_total: 0n, pending: 0 },
+        ])
+    );
+    const errors: string[] = [];
+    const delivered: string[] = [];
+    let finished_count = 0;
+    const done = new Promise<void>((resolve) => {
+        on(
+            "*",
+            (alert) => {
+                delivered.push(alert.type);
+                if (alert.type === "piece_finished") {
+                    throw new Error("ListenerFailure");
+                }
+                finished_count += 1;
+                if (finished_count === 2) {
+                    resolve();
+                }
+            },
+            { interval_ms: 1, on_error: (error) => errors.push(error.message) }
+        );
+    });
+    await done;
+    expect(delivered).toEqual(["piece_finished", "torrent_finished", "torrent_finished"]);
+    expect(errors).toEqual(["ListenerFailure"]);
+});
+
+test("alert emitter keeps polling through busy and failed pops until the engine closes", async () => {
+    const failure = (code: "EngineBusy" | "NativeFailure") =>
+        Promise.resolve<Result<AlertBatch>>({
+            data: null,
+            error: { cause: null, code, message: code },
+        });
+    const replies = [
+        failure("EngineBusy"),
+        failure("NativeFailure"),
+        failure("NativeFailure"),
+        Promise.resolve<Result<AlertBatch>>({
+            data: { alerts: [sample], dropped_total: 0n, pending: 0 },
+            error: null,
+        }),
+    ];
+    const closed = fake_pop([]);
+    const pop = () => replies.shift() ?? closed();
+    const on = alert_emitter(pop);
+    const errors: string[] = [];
+    const delivered = new Promise<string>((resolve) => {
+        on("torrent_finished", (alert) => resolve(alert.type), {
+            interval_ms: 1,
+            on_error: (error) => errors.push(error.code),
+        });
+    });
+    expect(await delivered).toBe("torrent_finished");
+    expect(errors).toEqual(["NativeFailure"]);
+});
+
 test("alert codec resolves tracker index url and message from the text tail", () => {
     const url = encoder.encode("http://t/announce");
     const message = encoder.encode("busy");

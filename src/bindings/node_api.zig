@@ -87,6 +87,8 @@ const Functions = struct {
     napi_add_env_cleanup_hook: *const fn (Env, Cleanup, ?*anyopaque) callconv(.c) Status,
     napi_remove_env_cleanup_hook: *const fn (Env, Cleanup, ?*anyopaque) callconv(.c) Status,
     napi_acquire_threadsafe_function: *const fn (ThreadsafeFunction) callconv(.c) Status,
+    napi_ref_threadsafe_function: *const fn (Env, ThreadsafeFunction) callconv(.c) Status,
+    napi_unref_threadsafe_function: *const fn (Env, ThreadsafeFunction) callconv(.c) Status,
     napi_typeof: *const fn (Env, Value, *c_int) callconv(.c) Status,
 };
 
@@ -112,6 +114,8 @@ pub const napi_release_threadsafe_function = import("napi_release_threadsafe_fun
 pub const napi_add_env_cleanup_hook = import("napi_add_env_cleanup_hook");
 pub const napi_remove_env_cleanup_hook = import("napi_remove_env_cleanup_hook");
 pub const napi_acquire_threadsafe_function = import("napi_acquire_threadsafe_function");
+pub const napi_ref_threadsafe_function = import("napi_ref_threadsafe_function");
+pub const napi_unref_threadsafe_function = import("napi_unref_threadsafe_function");
 pub const napi_typeof = import("napi_typeof");
 
 fn import(comptime name: []const u8) Import(name) {

@@ -25,7 +25,7 @@ import {
     queue_actions,
 } from "./alerts_codec";
 import type { EngineCommand } from "./engine_codec";
-import type { Result, SdkError } from "./result";
+import { normalize_error, type Result, type SdkError } from "./result";
 
 type Session = Readonly<{ id: number; closed: boolean; command: EngineCommand }>;
 
@@ -240,30 +240,62 @@ async function* poll_alerts(
 
 type Registration = { type: AlertType | "*"; listener: (alert: Alert) => void };
 
+function rethrow_later(cause: unknown): void {
+    queueMicrotask(() => {
+        throw cause;
+    });
+}
+
 export function alert_emitter(pop: PopAlerts) {
     const registrations = new Set<Registration>();
     let running = false;
     let interval = interval_default_ms;
     let report: ((error: SdkError) => void) | undefined;
+    let failure_code: string | null = null;
+    const fail = (cause: unknown) => {
+        const handler = report;
+        if (handler === undefined) {
+            rethrow_later(cause);
+            return;
+        }
+        try {
+            handler(normalize_error(cause));
+        } catch (nested) {
+            rethrow_later(nested);
+        }
+    };
     const dispatch = (alert: Alert) => {
         for (const registration of [...registrations]) {
-            if (registration.type === "*" || registration.type === alert.type) {
+            if (registration.type !== "*" && registration.type !== alert.type) {
+                continue;
+            }
+            try {
                 registration.listener(alert);
+            } catch (cause) {
+                fail(cause);
+            }
+        }
+    };
+    const observe_failure = (error: SdkError) => {
+        if (error.code !== "EngineBusy" && error.code !== failure_code) {
+            failure_code = error.code;
+            if (report !== undefined) {
+                fail(error);
             }
         }
     };
     const loop = async () => {
-        for (;;) {
-            if (registrations.size === 0) {
-                break;
-            }
+        while (registrations.size > 0) {
             const batch = await pop();
-            if (batch.error !== null) {
-                if (batch.error.code !== "EngineClosed") {
-                    report?.(batch.error);
-                }
+            if (batch.error?.code === "EngineClosed") {
                 break;
             }
+            if (batch.error !== null) {
+                observe_failure(batch.error);
+                await sleep(interval);
+                continue;
+            }
+            failure_code = null;
             for (const alert of batch.data.alerts) {
                 dispatch(alert);
             }

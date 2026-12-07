@@ -113,7 +113,7 @@ import { encode_v2_command } from "./v2_codec";
 import { encode_webseeds } from "./webseeds_codec";
 
 type EngineBackend = {
-    [Key in Exclude<keyof Engine, "alerts" | "on">]: (
+    [Key in Exclude<keyof Engine, "alerts" | "on" | typeof Symbol.asyncDispose>]: (
         ...args: Parameters<Engine[Key]>
     ) => Promise<Extract<Awaited<ReturnType<Engine[Key]>>, { error: null }>["data"]>;
 };
@@ -122,6 +122,7 @@ type Session = {
     id: number;
     closed: boolean;
     closing?: Promise<void>;
+    staging?: Promise<void>;
     command: EngineCommand;
 };
 
@@ -149,6 +150,15 @@ async function invoke<T extends { session_id: number }>(
     if (result.session_id !== session.id) {
         throw new Error("InvalidEngineSession");
     }
+    return result;
+}
+
+function exclusive_staging<T>(session: Session, run: () => Promise<T>): Promise<T> {
+    const result = (session.staging ?? Promise.resolve()).then(run);
+    session.staging = result.then(
+        () => undefined,
+        () => undefined
+    );
     return result;
 }
 
@@ -213,10 +223,13 @@ async function snapshot_command(
                   tracker: options.tracker,
               });
     const torrent = options?.torrent;
-    if (torrent !== undefined && torrent_requires_staging(torrent)) {
-        await stage_torrent(session, torrent);
-    }
-    const result = await invoke(session, source, decode_snapshot);
+    const result =
+        torrent !== undefined && torrent_requires_staging(torrent)
+            ? await exclusive_staging(session, async () => {
+                  await stage_torrent(session, torrent);
+                  return invoke(session, source, decode_snapshot);
+              })
+            : await invoke(session, source, decode_snapshot);
     if (handle !== 0 && opcode !== 5 && result.snapshot.handle !== handle) {
         throw new Error("InvalidEngineHandle");
     }
@@ -816,7 +829,7 @@ function stream_methods(
                 throw error;
             });
             if (result === null) {
-                return export_chunked(session, handle);
+                return exclusive_staging(session, () => export_chunked(session, handle));
             }
             if (result.handle !== handle) {
                 throw new Error("InvalidEngineHandle");
@@ -1290,6 +1303,7 @@ export function wrap_engine(backend: EngineBackend): Engine {
         watch_mutable_torrent: (uri, options) =>
             capture_async(() => backend.watch_mutable_torrent(uri, options)),
         web_seeds: (handle) => capture_async(() => backend.web_seeds(handle)),
+        [Symbol.asyncDispose]: () => backend.close(),
         ...piece_wrappers(backend),
     } satisfies Engine);
 }

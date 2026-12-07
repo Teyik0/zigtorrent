@@ -1044,7 +1044,7 @@ export type SessionSettings = {
     zt_proxy_webseeds?: boolean;
 };
 
-export interface Engine {
+export interface Engine extends AsyncDisposable {
     add_magnet(uri: string, options: AddMagnetOptions): Promise<Result<AddedMagnet, StartError>>;
     add_tracker(handle: number, url: string, options?: AddTrackerOptions): Promise<Result<boolean>>;
     add_web_seed(

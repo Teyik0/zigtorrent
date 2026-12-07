@@ -10,6 +10,9 @@ import type { EngineCapacity } from "../types";
 
 const requests_max = 8;
 const notified_poll_ms = 1000;
+const exit_shutdown_ms = 5000;
+const request_id_max = 0xff_ff_ff_fe;
+const close_request_id = 0xff_ff_ff_ff;
 const inline_operations: ReadonlySet<number> = new Set([2, 85, 86, 87, 88, 117]);
 export const slow_command_ms = 10_000;
 type Pending = {
@@ -74,6 +77,7 @@ function load(path: string) {
         zt_async_release: { args: ["u32", "u32"], returns: "u32" },
         zt_async_result_len: { args: ["u32", "u32"], returns: "u32" },
         zt_async_result_ptr: { args: ["u32", "u32"], returns: "ptr" },
+        zt_async_shutdown: { args: ["u32", "u32"], returns: "u32" },
         zt_async_status: { args: ["u32", "u32"], returns: "u32" },
         zt_async_submit: { args: ["u32", "u32", "buffer", "buffer_length"], returns: "u32" },
         zt_async_token: { args: [], returns: "u32" },
@@ -118,12 +122,19 @@ class Actor {
           }
         | undefined;
     fault: unknown;
-    readonly exit = async () => {
-        try {
-            await this.abort();
-        } catch (cause) {
-            this.fault = cause;
+    readonly exit = () => {
+        if (this.closed) {
+            return;
         }
+        const ffi = this.library.symbols;
+        ffi.zt_async_notify(this.token, null);
+        const status = ffi.zt_async_shutdown(this.token, exit_shutdown_ms);
+        if (status !== 0) {
+            this.fault = native_error(status, "");
+            this.closed = true;
+            return;
+        }
+        this.dispose();
     };
 
     constructor(path: string) {
@@ -303,7 +314,7 @@ class Actor {
             if (pointer === null || length === 0) {
                 throw new Error("InvalidNativeResult");
             }
-            settle = pending.prepare(new Uint8Array(toArrayBuffer(pointer, 0, length)));
+            settle = pending.prepare(new Uint8Array(toArrayBuffer(pointer, 0, length)).slice());
         } catch (cause) {
             pending.reject(cause);
         } finally {
@@ -317,6 +328,15 @@ class Actor {
                 this.cleanup = { closes: pending.closes, id, settle };
             }
         }
+    }
+
+    take_id(): number {
+        let id = this.next_id;
+        while (this.pending.has(id)) {
+            id = id >= request_id_max ? 1 : id + 1;
+        }
+        this.next_id = id >= request_id_max ? 1 : id + 1;
+        return id;
     }
 
     command<T>(source: Uint8Array, decode: (bytes: Uint8Array) => T): Promise<T> {
@@ -380,13 +400,7 @@ class Actor {
                 }
             }).then(() => this.enqueue(source, decode, true));
         }
-        if (!closes && this.next_id >= 0xff_ff_ff_ff) {
-            return Promise.reject(new Error("GenerationExhausted"));
-        }
-        const id = closes ? 0xff_ff_ff_ff : this.next_id;
-        if (!closes) {
-            this.next_id += 1;
-        }
+        const id = closes ? close_request_id : this.take_id();
         const promise = new Promise<T>((resolve, reject) => {
             const watch = watch_command(operation_of(source));
             this.pending.set(id, {
@@ -411,18 +425,27 @@ class Actor {
     }
 }
 
+export function open_bun_command(library_path?: string | URL): {
+    command: EngineCommand;
+    abort(): Promise<void>;
+} {
+    const actor = new Actor(resolve_native_library(library_path));
+    return {
+        abort: () => actor.abort(),
+        command: (source, decode) => actor.command(source, decode),
+    };
+}
+
 export function create_bun_engine(
     library_path?: string | URL,
     capacity?: number | EngineCapacity
 ): Promise<Result<NativeEngine>> {
     return capture_async(async () => {
-        const path = resolve_native_library(library_path);
-        const actor = new Actor(path);
-        const command: EngineCommand = (source, decode) => actor.command(source, decode);
+        const { abort, command } = open_bun_command(library_path);
         try {
             return await create_native_engine_with(command, capacity);
         } catch (cause) {
-            await actor.abort();
+            await abort();
             throw cause;
         }
     });

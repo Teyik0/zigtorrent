@@ -8,6 +8,10 @@ comptime {
 const token_reserved = std.math.maxInt(u32);
 const generation_max = token_reserved - 1;
 
+fn generation_next(generation: u32) u32 {
+    return if (generation >= generation_max) 1 else generation + 1;
+}
+
 const State = struct {
     owner: std.atomic.Value(u32) = .init(0),
     generation: u32 = 0,
@@ -16,11 +20,7 @@ const State = struct {
 
     fn begin(self: *State, source: ?[*]const u8, length: usize) u32 {
         if (self.owner.cmpxchgStrong(0, token_reserved, .acquire, .monotonic) != null) return 0;
-        if (self.generation == generation_max) {
-            self.owner.store(0, .release);
-            return 0;
-        }
-        self.generation += 1;
+        self.generation = generation_next(self.generation);
         const lease = self.generation;
         self.local_error = "";
         self.status = 1;
@@ -131,12 +131,18 @@ test "native ABI: invalid pointers and lengths fail without exposing previous ou
     try std.testing.expectEqual(@as(u32, 0), zt_error_len(oversized));
 }
 
-test "native ABI: generation exhaustion never reuses a released token" {
+test "native ABI: generation exhaustion wraps without reusing a held token" {
     var isolated = State{ .generation = generation_max - 1 };
     const last = isolated.begin(null, 0);
     try std.testing.expectEqual(@as(u32, generation_max), last);
-    try std.testing.expectEqual(@as(u32, 0), isolated.release(last));
     try std.testing.expectEqual(@as(u32, 0), isolated.begin(null, 0));
+    try std.testing.expect(isolated.valid(last));
+    try std.testing.expectEqual(@as(u32, 0), isolated.release(last));
+    const wrapped = isolated.begin(null, 0);
+    try std.testing.expectEqual(@as(u32, 1), wrapped);
+    try std.testing.expect(wrapped != last and wrapped != token_reserved);
     try std.testing.expect(!isolated.valid(last));
     try std.testing.expectEqual(@as(u32, 2), isolated.release(last));
+    try std.testing.expect(isolated.valid(wrapped));
+    try std.testing.expectEqual(@as(u32, 0), isolated.release(wrapped));
 }

@@ -30,6 +30,7 @@ const settings_abi = @import("network_settings.zig");
 const rtc_abi = @import("rtc.zig");
 const filter_rules = @import("../net/ip_filter_rules.zig");
 const feeds_abi = @import("feeds.zig");
+const feed_subscriptions = @import("feed_subscriptions.zig");
 const alerts_abi = @import("alerts.zig");
 const storage_abi = @import("storage_ops.zig");
 const trackers_abi = @import("trackers.zig");
@@ -54,6 +55,10 @@ pub const request_bytes_max = @max(
     controls_abi.request_bytes_max,
 );
 const lease_reserved = std.math.maxInt(u32);
+
+fn lease_next(generation: u32) u32 {
+    return if (generation >= lease_reserved - 1) 1 else generation + 1;
+}
 const peer_records_max = engine_module.peer_stats.peers_capacity_max;
 pub const output_bytes_max = 24 + metadata_abi.source_bytes_max +
     @max(metadata_abi.output_bytes_max, metadata_v2_abi.output_bytes_max);
@@ -182,10 +187,6 @@ const State = struct {
 
     fn begin_waiting(self: *State, source: ?[*]const u8, length: usize, wait: CallWait) u32 {
         if (self.owner.cmpxchgStrong(0, lease_reserved, .acquire, .monotonic) != null) return 0;
-        if (self.generation == lease_reserved - 1) {
-            self.owner.store(0, .release);
-            return 0;
-        }
         switch (wait) {
             .blocking => self.engine.lock_calls(),
             .immediate => if (!self.engine.try_lock_calls()) {
@@ -194,7 +195,7 @@ const State = struct {
             },
         }
         defer self.engine.unlock_calls();
-        self.generation += 1;
+        self.generation = lease_next(self.generation);
         self.status = 1;
         self.error_name = "";
         self.output_length = 0;
@@ -280,10 +281,7 @@ const State = struct {
                 break :result null;
             },
             6 => result: {
-                self.creation_jobs.close(self.engine.runtime.io());
-                defer self.release_creation();
-                defer self.staging.deinit(std.heap.page_allocator);
-                @import("feed_subscriptions.zig").release_session(self.session);
+                self.release_session_resources();
                 try self.engine.close();
                 break :result null;
             },
@@ -306,6 +304,12 @@ const State = struct {
 
     fn release_creation(self: *State) void {
         self.creation_jobs.deinit(std.heap.page_allocator, self.engine.runtime.io());
+    }
+
+    fn release_session_resources(self: *State) void {
+        self.release_creation();
+        self.staging.deinit(std.heap.page_allocator);
+        feed_subscriptions.release_session(self.session);
     }
 
     fn execute_storage(self: *State, command: storage_abi.Request) !void {
@@ -1069,7 +1073,7 @@ const State = struct {
         self.engine.lock_calls();
         defer self.engine.unlock_calls();
         if (self.session != session or !self.engine.initialized) return;
-        self.release_creation();
+        self.release_session_resources();
         self.engine.deinit();
         self.output_length = 0;
         self.status = 1;
@@ -2646,6 +2650,63 @@ test "native ABI engine: owned shutdown respects foreign sessions and held lease
     try local.shutdown_owned(2);
     try std.testing.expect(local.engine.initialized);
     try local.shutdown_owned(3);
+}
+
+fn subscribe_until_exhausted(session: u32) !usize {
+    var output: [256]u8 = undefined;
+    var count: usize = 0;
+    while (count < feed_subscriptions.subscriptions_max) : (count += 1) {
+        const command: feeds_abi.Command = .{
+            .operation = feeds_abi.operation_subscribe,
+            .session = session,
+            .payload = "",
+        };
+        _ = feeds_abi.execute(command, &output) catch |err| switch (err) {
+            error.FeedSubscriptionsExhausted => return count,
+            else => return err,
+        };
+    }
+    return count;
+}
+
+test "native ABI engine: owned shutdown releases staging and feed slots like close" {
+    const local = try std.testing.allocator.create(State);
+    defer std.testing.allocator.destroy(local);
+    local.prepare();
+    try local.engine.init();
+    defer local.engine.deinit();
+    const abandoned_session: u32 = 0x7fff_0001;
+    const next_session: u32 = abandoned_session + 1;
+    local.session = abandoned_session;
+    local.staging = try torrent_staging.Region.init(std.heap.page_allocator, 64 * 1024);
+    const subscribed = try subscribe_until_exhausted(abandoned_session);
+    defer feed_subscriptions.release_session(next_session);
+    try std.testing.expect(subscribed > 0);
+    try std.testing.expectEqual(@as(usize, 0), try subscribe_until_exhausted(next_session));
+    try local.shutdown_owned(abandoned_session);
+    try std.testing.expect(!local.engine.initialized);
+    try std.testing.expectEqual(@as(usize, 0), local.staging.bytes.len);
+    try std.testing.expectEqual(subscribed, try subscribe_until_exhausted(next_session));
+}
+
+test "native ABI engine: lease generations wrap past the reserved sentinel" {
+    try std.testing.expectEqual(@as(u32, 2), lease_next(1));
+    try std.testing.expectEqual(@as(u32, 1), lease_next(lease_reserved - 1));
+    const local = try std.testing.allocator.create(State);
+    defer std.testing.allocator.destroy(local);
+    local.prepare();
+    try local.engine.init();
+    defer local.engine.deinit();
+    local.generation = lease_reserved - 2;
+    const last = local.begin(null, 0);
+    try std.testing.expectEqual(@as(u32, lease_reserved - 1), last);
+    try std.testing.expectEqual(@as(u32, 0), local.begin(null, 0));
+    try std.testing.expect(local.owner.cmpxchgStrong(last, 0, .release, .monotonic) == null);
+    const wrapped = local.begin(null, 0);
+    try std.testing.expectEqual(@as(u32, 1), wrapped);
+    try std.testing.expect(!local.valid(last));
+    try std.testing.expect(local.valid(wrapped));
+    try std.testing.expect(local.owner.cmpxchgStrong(wrapped, 0, .release, .monotonic) == null);
 }
 
 test "native ABI engine: immediate begin returns no lease while the ticker holds calls" {

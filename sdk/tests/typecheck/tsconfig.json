@@ -4,6 +4,7 @@
         "consumer.ts"
     ],
     "compilerOptions": {
+        "lib": ["ES2022", "ESNext.Disposable", "DOM"],
         "types": []
     },
     "exclude": []

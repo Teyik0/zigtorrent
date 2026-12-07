@@ -499,3 +499,89 @@ test("torrent facade stages large imports and falls back to chunked export", asy
     expect(exported_bytes).toEqual(payload);
     expect(operations.slice(4)).toEqual([30, 121, 121]);
 });
+
+type StagingRegion = { length: number; total: number; exporting: boolean };
+
+function stage_into(region: StagingRegion, view: DataView, chunk_bytes: number): void {
+    const offset = view.getUint32(8, true);
+    const total = view.getUint32(12, true);
+    if (offset === 0) {
+        Object.assign(region, { exporting: false, length: 0, total });
+    }
+    if (total !== region.total || offset !== region.length) {
+        throw new Error("InvalidEngineRequest");
+    }
+    region.length += chunk_bytes;
+}
+
+function take_staged(region: StagingRegion): void {
+    if (region.total === 0 || region.length !== region.total || region.exporting) {
+        throw new Error("InvalidEngineRequest");
+    }
+    Object.assign(region, { length: 0, total: 0 });
+}
+
+function export_from(region: StagingRegion, view: DataView, payload: Uint8Array): Uint8Array {
+    const offset = view.getUint32(12, true);
+    if (offset === 0) {
+        Object.assign(region, { exporting: true, length: 0, total: 0 });
+    } else if (!region.exporting) {
+        throw new Error("InvalidEngineRequest");
+    }
+    const end = Math.min(payload.length, offset + stage_chunk_bytes);
+    return export_chunk(payload.length, offset, payload.subarray(offset, end));
+}
+
+test("torrent facade serializes concurrent staged starts and chunked exports", async () => {
+    const region: StagingRegion = { exporting: false, length: 0, total: 0 };
+    const operations: number[] = [];
+    const first = new Uint8Array(1_083_546).fill(1);
+    const second = new Uint8Array(1_083_600).fill(2);
+    const exported_payload = new Uint8Array(stage_chunk_bytes + 3).fill(3);
+    const api = wrap_engine(
+        await create_engine_with(async (source, decode) => {
+            await new Promise((resolve) => setTimeout(resolve, 1));
+            const view = new DataView(source.buffer, source.byteOffset, source.byteLength);
+            const opcode = view.getUint32(4, true);
+            operations.push(opcode);
+            if (opcode === 120) {
+                stage_into(region, view, source.byteLength - 40);
+            } else if (opcode === 31) {
+                take_staged(region);
+            } else if (opcode === 30) {
+                throw new Error("OutputTooSmall");
+            } else if (opcode === 121) {
+                return decode(export_from(region, view, exported_payload));
+            }
+            return decode(bootstrap());
+        })
+    );
+    const results = await Promise.all([
+        api.start({ ...base, torrent: first }),
+        api.start({ ...base, torrent: second }),
+        api.export_torrent(2),
+    ]);
+    for (const result of results) {
+        expect(result.error).toBeNull();
+    }
+    expect(results[2]?.data).toEqual(exported_payload);
+    const staged_operations = operations.filter((opcode) => opcode !== 30);
+    expect(staged_operations).toEqual([0, 120, 120, 31, 120, 120, 31, 121, 121]);
+});
+
+test("engine facade closes its session once through async disposal", async () => {
+    const operations: number[] = [];
+    const api = wrap_engine(
+        await create_engine_with((source, decode) => {
+            operations.push(new DataView(source.buffer, source.byteOffset).getUint32(4, true));
+            return decode(bootstrap());
+        })
+    );
+    {
+        await using disposed = api;
+        unwrap(await disposed.snapshot(2));
+    }
+    await api[Symbol.asyncDispose]();
+    expect(operations).toEqual([0, 2, 6]);
+    expect((await api.snapshot(2)).error?.code).toBe("EngineClosed");
+});

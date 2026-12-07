@@ -1,6 +1,7 @@
 import { CString, dlopen, toArrayBuffer } from "bun:ffi";
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
+import { open_bun_command } from "../src/bun/actor.ts";
 import { create_bun_engine, create_bun_inspector } from "../src/bun/index.ts";
 import { decode_snapshot, encode_command } from "../src/engine_codec.ts";
 import { create_engine } from "../src/index.ts";
@@ -237,4 +238,29 @@ test("native engine session state applies libtorrent settings and fails closed u
     } finally {
         await engine.close();
     }
+});
+
+test("Bun actor results stay readable after the native slot is released and trimmed", async () => {
+    const actor = open_bun_command(native_path);
+    try {
+        const opened = await actor.command(encode_command(0), (bytes) => bytes);
+        expect(Array.from(opened.subarray(0, 4))).toEqual([0x5a, 0x54, 0x53, 0x37]);
+        const session_id = new DataView(opened.buffer, opened.byteOffset).getUint32(4, true);
+        expect(session_id).not.toBe(0);
+        const closed = await actor.command(encode_command(6, session_id), decode_snapshot);
+        expect(closed.session_id).toBe(session_id);
+        expect(Array.from(opened.subarray(0, 4))).toEqual([0x5a, 0x54, 0x53, 0x37]);
+    } finally {
+        await actor.abort();
+    }
+});
+
+test("Bun process exit closes the engine before the process ends", async () => {
+    const child = Bun.spawn(
+        [process.execPath, new URL("bun_exit_child.ts", import.meta.url).pathname, native_path],
+        { stderr: "pipe", stdout: "pipe" }
+    );
+    const [exit_code, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+    expect(exit_code).toBe(0);
+    expect(output.trim()).toBe("token=0");
 });

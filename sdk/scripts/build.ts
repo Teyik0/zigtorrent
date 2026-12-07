@@ -1,5 +1,7 @@
-import "./generate_errors.ts";
 import { rm } from "node:fs/promises";
+import { generate_error_codes } from "./generate_errors.ts";
+
+await generate_error_codes(true);
 
 const bun_backend = /^\.\/bun\/index$/u;
 const package_root = new URL("../", import.meta.url);

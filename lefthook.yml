@@ -1,24 +1,20 @@
 pre-commit:
-  parallel: true
+  parallel: false
+  piped: true
   commands:
-    fmt:
-      glob: "*.zig"
-      run: zig fmt --check {staged_files}
+    1_fmt:
+      run: zig fmt --check build.zig src
 
-    build:
+    2_sdk-check:
+      root: sdk/
+      run: bun run check
+
+    3_sdk-lint:
+      root: sdk/
+      run: bun run lint
+
+    4_build:
       run: zig build
 
-    test:
+    5_test:
       run: zig build test
-
-    sdk-types:
-      root: sdk/
-      run: bun check
-
-    sdk-lint:
-      root: sdk/
-      run: bun run fix
-
-    sdk-build:
-      root: sdk/
-      run: bun run build

@@ -75,6 +75,8 @@ export { checked_transfer };
 const written_bytes: bigint = transfer.written_bytes;
 
 export { automatic_engine, bun_engine, node_engine, written_bytes };
+const dispose_engine: AsyncDisposable = node_engine;
+export { dispose_engine };
 
 const { data: resolved, error: metadata_error } = (await automatic_engine.metadata(1));
 if (metadata_error !== null) {

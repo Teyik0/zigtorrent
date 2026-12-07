@@ -36,6 +36,9 @@ export function create_native_inspector(addon_path?: string): Result<Inspector> 
     });
 }
 
+const request_id_max = 0xff_ff_ff_fe;
+const close_request_id = 0xff_ff_ff_ff;
+
 type Completion = (id: number, status: number, message: string, bytes: Uint8Array) => void;
 type Addon = {
     engine_open(callback: Completion): number;
@@ -66,6 +69,14 @@ function transport(addon: Addon): EngineCommand {
     const waiting: (() => void)[] = [];
     let next_id = 1;
     let capacity = 0;
+    const take_id = (): number => {
+        let id = next_id;
+        while (pending.has(id)) {
+            id = id >= request_id_max ? 1 : id + 1;
+        }
+        next_id = id >= request_id_max ? 1 : id + 1;
+        return id;
+    };
     const wake = () => {
         if (pending.size < capacity - 1) {
             waiting.shift()?.();
@@ -108,13 +119,7 @@ function transport(addon: Addon): EngineCommand {
                 await new Promise<void>((resume) => waiting.unshift(resume));
             }
         }
-        if (!closes && next_id >= 0xff_ff_ff_ff) {
-            throw new Error("GenerationExhausted");
-        }
-        const id = closes ? 0xff_ff_ff_ff : next_id;
-        if (!closes) {
-            next_id += 1;
-        }
+        const id = closes ? close_request_id : take_id();
         const bytes = await new Promise<Uint8Array>((resolve, reject) => {
             pending.set(id, { reject, resolve });
             try {

@@ -5,10 +5,10 @@ import { fileURLToPath } from "node:url";
 const errors_url = new URL("../../src/bindings/errors.zig", import.meta.url);
 const source_root = fileURLToPath(new URL("../../src/", import.meta.url));
 const enum_open = "pub const Code = enum(u32) {";
-const checking = process.argv.includes("--check");
 const name_pattern = /\berror\.(?<name>[A-Z][A-Za-z0-9_]+)\b/gu;
 const set_pattern = /\berror\s*\{(?<body>[^{}]*)\}/gu;
 const member_pattern = /^\s*(?<name>[A-Z][A-Za-z0-9_]+)\s*$/u;
+const std_dir_pattern = /\.std_dir = (?<path>"(?:[^"\\]|\\.)+")/u;
 
 function enum_body(source: string): string {
     const body = source.split(enum_open, 2)[1]?.split("};", 1)[0];
@@ -55,12 +55,12 @@ function zig_files(root: string): string[] {
 function std_directory(): string {
     const result = Bun.spawnSync(["zig", "env"], { stderr: "pipe", stdout: "pipe" });
     const output = result.stdout.toString();
-    const match = /\.std_dir = "(?<path>[^"]+)"/u.exec(output);
+    const match = std_dir_pattern.exec(output);
     const path = match?.groups?.path;
     if (result.exitCode !== 0 || path === undefined) {
         throw new Error("ZigStdDirectoryUnavailable");
     }
-    return path;
+    return JSON.parse(path) as string;
 }
 
 function collect_names(roots: readonly string[]): Set<string> {
@@ -96,23 +96,27 @@ function append_codes(
     return source.slice(0, end) + appended.join("") + source.slice(end);
 }
 
-const errors_source = await Bun.file(errors_url).text();
-const existing = parse_codes(errors_source);
-const known = new Set(existing);
-const discovered = collect_names([source_root, std_directory()]);
-const missing = Array.from(discovered)
-    .filter((name) => !known.has(name))
-    .sort();
-if (missing.length > 0) {
-    if (checking) {
-        throw new Error(`NativeErrorNamesWithoutCodes: ${missing.slice(0, 20).join(", ")}`);
+async function discover_codes(checking: boolean): Promise<string[]> {
+    const errors_source = await Bun.file(errors_url).text();
+    const existing = parse_codes(errors_source);
+    const known = new Set(existing);
+    const discovered = collect_names([source_root, std_directory()]);
+    const missing = Array.from(discovered)
+        .filter((name) => !known.has(name))
+        .sort();
+    if (missing.length > 0) {
+        if (checking) {
+            throw new Error(`NativeErrorNamesWithoutCodes: ${missing.slice(0, 20).join(", ")}`);
+        }
+        await Bun.write(errors_url, append_codes(errors_source, existing, missing));
     }
-    await Bun.write(errors_url, append_codes(errors_source, existing, missing));
+    return [...existing, ...missing];
 }
-const codes = [...existing, ...missing];
-const union = codes.map((code) => `    | "${code}"`).join("\n");
-const lines = codes.join("\n");
-const runtime = `export type ErrorCode =
+
+function generated_outputs(codes: readonly string[]) {
+    const union = codes.map((code) => `    | "${code}"`).join("\n");
+    const lines = codes.join("\n");
+    const runtime = `export type ErrorCode =
 ${union};
 
 const names_text = \`${lines}\`;
@@ -131,26 +135,35 @@ export function error_code_named(value: unknown): ErrorCode | undefined {
     return error_code_names().find((name) => name === value);
 }
 `;
-const declarations = `export type ErrorCode =
+    const declarations = `export type ErrorCode =
 ${union};
 
 export declare function error_code_names(): readonly ErrorCode[];
 export declare function error_code_at(status: number): ErrorCode | undefined;
 export declare function error_code_named(value: unknown): ErrorCode | undefined;
 `;
-const outputs = [
-    { path: new URL("../src/error_codes.ts", import.meta.url), text: runtime },
-    { path: new URL("../types/error_codes.d.ts", import.meta.url), text: declarations },
-];
-await Promise.all(
-    outputs.map(async (output) => {
-        if (checking) {
-            const file = Bun.file(output.path);
-            if (!(await file.exists()) || (await file.text()) !== output.text) {
-                throw new Error(`GeneratedErrorCodesOutOfDate: ${output.path.pathname}`);
+    return [
+        { path: new URL("../src/error_codes.ts", import.meta.url), text: runtime },
+        { path: new URL("../types/error_codes.d.ts", import.meta.url), text: declarations },
+    ];
+}
+
+export async function generate_error_codes(checking: boolean): Promise<void> {
+    const outputs = generated_outputs(await discover_codes(checking));
+    await Promise.all(
+        outputs.map(async (output) => {
+            if (checking) {
+                const file = Bun.file(output.path);
+                if (!(await file.exists()) || (await file.text()) !== output.text) {
+                    throw new Error(`GeneratedErrorCodesOutOfDate: ${output.path.pathname}`);
+                }
+            } else {
+                await Bun.write(output.path, output.text);
             }
-        } else {
-            await Bun.write(output.path, output.text);
-        }
-    })
-);
+        })
+    );
+}
+
+if (import.meta.main) {
+    await generate_error_codes(process.argv.includes("--check"));
+}
