@@ -34,8 +34,8 @@ const Fixture = struct {
         self.seed_path_len = (try std.fmt.bufPrint(&self.seed_path, "{s}/seed", .{
             parent[0..parent_len],
         })).len;
-        self.v2_len = try encode_torrent(&self.v2, false);
-        self.hybrid_len = try encode_torrent(&self.hybrid, true);
+        self.v2_len = try encode_torrent(&self.v2, .{});
+        self.hybrid_len = try encode_torrent(&self.hybrid, .{ .hybrid = true });
     }
 
     fn deinit(self: *Fixture) void {
@@ -54,7 +54,10 @@ const Fixture = struct {
     }
 };
 
-fn encode_torrent(output: []u8, hybrid: bool) !usize {
+const TorrentShape = struct { hybrid: bool = false, private: bool = false };
+
+fn encode_torrent(output: []u8, shape: TorrentShape) !usize {
+    const hybrid = shape.hybrid;
     var writer: Io.Writer = .fixed(output);
     var root: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash("abc", &root, .{});
@@ -69,6 +72,7 @@ fn encode_torrent(output: []u8, hybrid: bool) !usize {
         try writer.writeAll("6:pieces20:");
         try writer.writeAll(&piece);
     }
+    if (shape.private) try writer.writeAll("7:privatei1e");
     try writer.writeAll("e12:piece layersdee");
     return writer.end;
 }
@@ -132,6 +136,83 @@ test "engine parity: v2 and hybrid seeds attach to a DHT node started later and 
     try std.testing.expectEqual(@as(u16, 0), (try engine.dht_snapshot()).torrents);
     try engine.remove(pure);
     try engine.remove(hybrid);
+}
+
+test "engine parity: a private hybrid download never registers with the DHT" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    _ = try engine.dht_start_listen(.{
+        .address_ip4 = .{ .ip4 = .loopback(0) },
+        .bootstrap = .{ .ip4 = .loopback(9) },
+    });
+    var private_torrent: [640]u8 = undefined;
+    const private_len = try encode_torrent(&private_torrent, .{ .hybrid = true, .private = true });
+    var parent: [engine_module.path_bytes_max]u8 = undefined;
+    const parent_len = try fixture.temporary.dir.realPath(std.testing.io, &parent);
+    var private_path: [engine_module.path_bytes_max]u8 = undefined;
+    var public_path: [engine_module.path_bytes_max]u8 = undefined;
+    const private = try engine.start_v2(.{
+        .torrent = private_torrent[0..private_len],
+        .address = .{ .ip4 = .loopback(9) },
+        .output_path = try std.fmt.bufPrint(&private_path, "{s}/private", .{parent[0..parent_len]}),
+        .timeout_ms = 60000,
+    });
+    const public = try engine.start_v2(.{
+        .torrent = fixture.v2[0..fixture.v2_len],
+        .address = .{ .ip4 = .loopback(9) },
+        .output_path = try std.fmt.bufPrint(&public_path, "{s}/public", .{parent[0..parent_len]}),
+        .timeout_ms = 60000,
+    });
+    try wait_registered(engine, &.{ private, public }, 1);
+    for (0..8) |_| {
+        _ = try engine.snapshot(private);
+        _ = try engine.snapshot(public);
+        try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    try std.testing.expect((try slot_of(engine, public)).dht_handle != null);
+    try std.testing.expect((try slot_of(engine, private)).dht_handle == null);
+    try std.testing.expect((try slot_of(engine, private)).dht_handle_v2 == null);
+    try std.testing.expectEqual(@as(u16, 1), (try engine.dht_snapshot()).torrents);
+    try engine.remove(private);
+    try engine.remove(public);
+}
+
+test "engine parity: close writes every resume file past one that fails" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    const io = std.testing.io;
+    const pure = try fixture.seed(false, "");
+    const hybrid = try fixture.seed(true, "");
+    try wait_ready(engine, pure);
+    try wait_ready(engine, hybrid);
+    var parent: [engine_module.path_bytes_max]u8 = undefined;
+    const parent_len = try fixture.temporary.dir.realPath(io, &parent);
+    var directory: [engine_module.path_bytes_max]u8 = undefined;
+    try fixture.temporary.dir.createDir(io, "resume", .default_dir);
+    try engine.set_resume_directory(try std.fmt.bufPrint(&directory, "{s}/resume", .{
+        parent[0..parent_len],
+    }));
+    const pure_hash = (try engine.metadata_v2(pure)).info_hash;
+    const hybrid_hash = (try engine.metadata_v2(hybrid)).info_hash;
+    var blocked: [96]u8 = undefined;
+    const blocked_name = try std.fmt.bufPrint(&blocked, "resume/{x}.resume", .{&pure_hash});
+    try fixture.temporary.dir.createDir(io, blocked_name, .default_dir);
+    try std.testing.expect(std.meta.isError(engine.close()));
+    var saved: [96]u8 = undefined;
+    const saved_name = try std.fmt.bufPrint(&saved, "resume/{x}.resume", .{&hybrid_hash});
+    var bytes: [4096]u8 = undefined;
+    const written = try fixture.temporary.dir.readFile(io, saved_name, &bytes);
+    try std.testing.expect(written.len != 0);
+    var staged: [100]u8 = undefined;
+    const staged_name = try std.fmt.bufPrint(&staged, "{s}.tmp", .{blocked_name});
+    try std.testing.expectError(
+        error.FileNotFound,
+        fixture.temporary.dir.readFile(io, staged_name, &bytes),
+    );
 }
 
 test "engine parity: hybrid resume round trip saves libtorrent keys and applies flags on load" {

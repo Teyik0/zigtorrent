@@ -41,10 +41,12 @@ pub const Tables = struct {
     order_handles: []u32 = &.{},
     queue_candidates: []torrent_queue.Candidate = &.{},
     queue_slots: []u32 = &.{},
+    queue_positions: []i32 = &.{},
     queue_decisions: []torrent_queue.Decision = &.{},
     queue_order: []torrent_queue.Index = &.{},
     queue_announces: []torrent_queue.Announces = &.{},
     check_entries: []check_queue.Entry = &.{},
+    check_handles: []u32 = &.{},
     rate_buckets: [][2]transfer_rates.Bucket = &.{},
     route_entries: []incoming_routes.Entry = &.{},
     route_queues: []incoming_tcp.Queue = &.{},
@@ -62,10 +64,12 @@ pub const Tables = struct {
         result.order_handles = try lazy_memory.alloc(allocator, u32, slots);
         result.queue_candidates = try lazy_memory.alloc(allocator, torrent_queue.Candidate, slots);
         result.queue_slots = try lazy_memory.alloc(allocator, u32, slots);
+        result.queue_positions = try lazy_memory.alloc(allocator, i32, slots);
         result.queue_decisions = try lazy_memory.alloc(allocator, torrent_queue.Decision, slots);
         result.queue_order = try lazy_memory.alloc(allocator, torrent_queue.Index, slots);
         result.queue_announces = try lazy_memory.alloc(allocator, torrent_queue.Announces, slots);
         result.check_entries = try lazy_memory.alloc(allocator, check_queue.Entry, slots);
+        result.check_handles = try lazy_memory.alloc(allocator, u32, slots);
         result.rate_buckets = try lazy_memory.alloc(allocator, [2]transfer_rates.Bucket, slots + 1);
         result.route_entries = try lazy_memory.alloc(allocator, incoming_routes.Entry, options.routes());
         result.route_queues = try lazy_memory.alloc(allocator, incoming_tcp.Queue, options.routes());
@@ -91,7 +95,7 @@ pub const Tables = struct {
 
     pub fn bytes_required(options: Options) usize {
         const slots: usize = options.slots;
-        const per_slot = @sizeOf(u32) * 3 + @sizeOf(torrent_queue.Candidate) +
+        const per_slot = @sizeOf(u32) * 4 + @sizeOf(i32) + @sizeOf(torrent_queue.Candidate) +
             @sizeOf(torrent_queue.Decision) + @sizeOf(torrent_queue.Index) +
             @sizeOf(torrent_queue.Announces) +
             @sizeOf(check_queue.Entry) + @sizeOf([2]transfer_rates.Bucket) +

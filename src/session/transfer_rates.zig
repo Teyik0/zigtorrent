@@ -44,6 +44,7 @@ pub const Gate = struct {
                 return false;
             }
         }
+        errdefer if (self.class) |class| class.limiter.refund(self.io, reservation.?);
         const scope = self.scope orelse {
             if (self.class != null) self.waiting = false;
             return true;
@@ -260,6 +261,24 @@ test "transfer rates: global and torrent zero independently block without chargi
     var upload = download(2, 1, 0);
     upload.request.direction = .upload;
     try std.testing.expect((try take(&controller, upload)).allowed);
+}
+
+test "transfer rates: a failed scope reservation refunds the class reservation" {
+    const io = std.testing.io;
+    const peer_classes = @import("peer_classes.zig");
+    var registry: peer_classes.Registry = .{};
+    _ = try registry.set(io, .tcp, .{ .download_limit_bytes_s = wire.block_bytes_max });
+    var limiter = class_rates.Limiter.init(&registry);
+    var controller: Controller = .{};
+    const remote: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 8, 8, 8, 8 }, .port = 1 } };
+    var gate: Gate = .{
+        .scope = .{ .controller = &controller, .index = scopes_inline_max },
+        .class = .{ .limiter = &limiter, .mask = peer_classes.classify(remote, .tcp) },
+        .io = io,
+    };
+    try std.testing.expectError(error.InvalidRateScope, gate.admit(wire.block_bytes_max));
+    gate.scope = null;
+    try std.testing.expect(try gate.admit(wire.block_bytes_max));
 }
 
 test "transfer rates: exact refill and shared quota survive repeated configuration" {

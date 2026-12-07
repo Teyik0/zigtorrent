@@ -126,13 +126,10 @@ pub const network_autostart_default = !builtin.is_test;
 const legacy_seed_peers_max = 32;
 pub const tick_interval_ms_default = 1000;
 pub const tick_interval_ms_max = 60_000;
-const tick_retry_ms = 5;
 const tick_parked_interval_ms = tick_interval_ms_max;
 const pool_trim_interval_ticks = 60;
 const idle_ticks_before_trim = 2;
 const magnet_peers_grace_ms = 5000;
-const rtc_listener_polls_max = 40;
-const rtc_listener_poll_ms = 5;
 pub const InitOptions = struct {
     transfers_limit: u16 = transfers_max,
     transfers_capacity: u16 = 0,
@@ -835,6 +832,22 @@ const Slot = struct {
         return &self.active.?.work;
     }
 
+    fn scratch_work(self: *Slot) *Workspace {
+        std.debug.assert(!self.storage_in_work());
+        return self.work();
+    }
+
+    fn storage_in_work(self: *const Slot) bool {
+        const entry = self.active orelse return false;
+        if (!self.live.storage_ready.load(.acquire)) return false;
+        const storage = switch (self.live.storage) {
+            .single => return false,
+            .multi => |value| @intFromPtr(value),
+        };
+        const first = @intFromPtr(&entry.work.bytes);
+        return storage >= first and storage < first + Workspace.bytes_max;
+    }
+
     pub fn auto_seed_workspace(self: *Slot) *auto_seed.Workspace {
         return &self.active.?.auto_seed;
     }
@@ -896,8 +909,10 @@ const Slot = struct {
         self.options.seed_peers_max = if (arena) |value| value.peers_count else 0;
         self.options.peer_memory = self.download_arena();
         self.v2_options.peer_memory = self.download_arena();
-        const resolver = &self.work().v2_workspace().resolver;
-        if (self.v2) self.v2_options.pex_nodes = &resolver.metadata.nodes;
+        if (self.v2) {
+            const resolver = &self.work().v2_workspace().resolver;
+            self.v2_options.pex_nodes = &resolver.metadata.nodes;
+        }
         if (self.incoming.config) |*config| config.workspace = self.auto_seed_workspace();
     }
 
@@ -1147,10 +1162,11 @@ const Slot = struct {
         if (self.dynamic_selection and self.options.seed_after_download != null and
             !self.done_after_flush.load(.acquire))
             _ = try self.incoming.ensure_bound(io);
-        try self.reopen_auto_seed_storage(io);
+        if (!self.dynamic_selection) try self.reopen_auto_seed_storage(io);
         if (self.v2) return self.run_v2(io);
         const magnet = self.cached_magnet orelse return error.InvalidMetadata;
-        try download.get(io, magnet, self.options, self.work().download_workspace());
+        const workspace = if (self.auto_seed_done()) self.work() else self.scratch_work();
+        try download.get(io, magnet, self.options, workspace.download_workspace());
     }
 
     fn run_v2(self: *Slot, io: Io) !void {
@@ -1231,7 +1247,10 @@ const Slot = struct {
             magnet_options.allow_multiple_connections_per_ip = multiple;
             if (@hasField(v2_magnet.Options, "inbound"))
                 magnet_options.inbound = self.v2_options.inbound;
-            return v2_magnet.get(io, magnet, magnet_options, self.work().v2_workspace());
+            const resumes_seeding = magnet_options.seed_after_download != null and
+                self.auto_seed_done();
+            const workspace = if (resumes_seeding) self.work() else self.scratch_work();
+            return v2_magnet.get(io, magnet, magnet_options, workspace.v2_workspace());
         }
         try self.run_direct_v2(io);
     }
@@ -1261,7 +1280,7 @@ const Slot = struct {
 
     fn run_direct_v2(self: *Slot, io: Io) !void {
         if (self.dynamic_selection) if (self.options.seed_after_download) |config| {
-            const workspace = self.work().v2_workspace();
+            const workspace = self.scratch_work().v2_workspace();
             return @import("direct_v2_discovery.zig").run(io, self.v2_torrent, self.v2_options, .{
                 .incoming = &self.incoming,
                 .global_progress = &self.global_progress,
@@ -1318,7 +1337,7 @@ const Slot = struct {
             io,
             self.v2_torrent,
             options,
-            &self.work().v2_workspace().transfer,
+            &self.scratch_work().v2_workspace().transfer,
         );
         self.release_route(io);
         if (auto) |prepared| {
@@ -1854,13 +1873,21 @@ fn dht_hashes(slot: *const Slot) DhtHashes {
     return .{};
 }
 
-fn rtc_private(slot: *const Slot) bool {
+fn torrent_private(slot: *const Slot) ?bool {
     if (slot.mode == .seed) {
         return if (slot.v2) slot.v2_torrent.private_torrent else slot.seed_torrent.private_torrent;
     }
-    if (slot.v2) return slot.v2_magnet == null and slot.v2_torrent.private_torrent;
+    if (slot.v2 and slot.v2_magnet == null) return slot.v2_torrent.private_torrent;
     if (slot.options.cached_torrent) |torrent| return torrent.private_torrent;
-    return false;
+    const format = slot.live.metadata_format() catch return null;
+    return switch (format) {
+        .v1 => (slot.live.metadata() catch return null).private_torrent,
+        .v2 => slot.live.torrent_v2.private_torrent,
+    };
+}
+
+fn rtc_private(slot: *const Slot) bool {
+    return torrent_private(slot) orelse false;
 }
 
 fn rtc_bridge_target(listener: Io.net.IpAddress) Io.net.IpAddress {
@@ -1890,6 +1917,30 @@ fn resume_rejection(failure: anyerror) bool {
     };
 }
 
+const ReplacePaths = struct { path: []const u8, staged_path: []const u8 };
+
+fn replace_file(io: Io, paths: ReplacePaths, bytes: []const u8) !void {
+    const directory = Io.Dir.cwd();
+    errdefer directory.deleteFile(io, paths.staged_path) catch {};
+    {
+        var file = try directory.createFile(io, paths.staged_path, .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io, bytes);
+        try file.sync(io);
+    }
+    try directory.rename(paths.staged_path, directory, paths.path, io);
+}
+
+fn note_failure(first: *?anyerror, failure: anyerror) void {
+    if (first.* == null) first.* = failure;
+}
+
+fn validate_resume_times(data: resume_data.ResumeData) error{InvalidResumeData}!void {
+    if (data.active_time_s < 0) return error.InvalidResumeData;
+    if (data.seeding_time_s < 0) return error.InvalidResumeData;
+    if (data.finished_time_s < 0) return error.InvalidResumeData;
+}
+
 fn same_dht(current: *const DhtSettings, next: *const DhtSettings) bool {
     if (current.read_only != next.read_only) return false;
     if (!std.meta.eql(current.node, next.node)) return false;
@@ -1897,14 +1948,7 @@ fn same_dht(current: *const DhtSettings, next: *const DhtSettings) bool {
 }
 
 fn dht_private(slot: *const Slot) bool {
-    if (slot.mode == .seed) {
-        return if (slot.v2) slot.v2_torrent.private_torrent else slot.seed_torrent.private_torrent;
-    }
-    if (slot.options.cached_torrent) |torrent| return torrent.private_torrent;
-    const format = slot.live.metadata_format() catch return false;
-    if (format != .v1) return false;
-    const torrent = slot.live.metadata() catch return false;
-    return torrent.private_torrent;
+    return torrent_private(slot) orelse false;
 }
 
 fn v1_download_options(slot: *Slot, options: Start, dynamic: bool) download.Options {
@@ -1935,15 +1979,8 @@ fn v1_download_options(slot: *Slot, options: Start, dynamic: bool) download.Opti
 }
 
 fn local_tracker_eligible(slot: *const Slot) bool {
-    if (slot.mode == .seed) {
-        if (slot.v2) return !slot.v2_torrent.private_torrent;
-        return !slot.seed_torrent.private_torrent;
-    }
-    if (slot.options.cached_torrent) |torrent| return !torrent.private_torrent;
-    const format = slot.live.metadata_format() catch return false;
-    if (format == .v2) return !slot.live.torrent_v2.private_torrent;
-    const torrent = slot.live.metadata() catch return false;
-    return !torrent.private_torrent;
+    const private = torrent_private(slot) orelse return false;
+    return !private;
 }
 
 fn system_resolver(io: Io) ?Io.net.IpAddress {
@@ -2071,6 +2108,7 @@ pub const Engine = struct {
     generation: u32 = 0,
     initialized: bool = false,
     opened_before: bool = false,
+    pinned_address: usize = 0,
     read_piece_bytes: [tcp.piece_bytes_max]u8 align(cold_alignment) = undefined,
     piece_scratch: [stream_module.pieces_max]u8 align(cold_alignment) = undefined,
     ready_pieces: [ready_pieces_max]u32 align(cold_alignment) = undefined,
@@ -2239,6 +2277,7 @@ pub const Engine = struct {
             inline for (reopened_fields) |name| in_place.assign_field(Engine, self, name);
         }
         self.opened_before = true;
+        self.pinned_address = @intFromPtr(self);
         self.attach_tables();
         self.class_limiter = .init(&self.peer_classes);
         self.resume_directory_length = 0;
@@ -2298,6 +2337,10 @@ pub const Engine = struct {
 
     pub fn deinit(self: *Engine) void {
         self.close() catch {};
+    }
+
+    fn assert_pinned(self: *const Engine) void {
+        std.debug.assert(self.pinned_address == @intFromPtr(self));
     }
 
     pub fn lock_calls(self: *Engine) void {
@@ -2370,7 +2413,7 @@ pub const Engine = struct {
     }
 
     fn locked_tick(self: *Engine, io: Io) Io.Cancelable!TickTurn {
-        while (!self.call_mutex.tryLock()) try io.sleep(.fromMilliseconds(tick_retry_ms), .awake);
+        try self.call_mutex.lock(io);
         defer self.call_mutex.unlock(io);
         self.tick();
         const parked = self.tick_idle();
@@ -2389,6 +2432,7 @@ pub const Engine = struct {
 
     pub fn tick(self: *Engine) void {
         if (!self.initialized) return;
+        self.assert_pinned();
         self.pump_checks();
         self.observe();
         self.trim_idle_active();
@@ -2563,9 +2607,14 @@ pub const Engine = struct {
         };
     }
 
+    fn clear_trust(self: *Engine, slot: *Slot) void {
+        self.trust.release(slot.tls_roots);
+        slot.tls_roots = &.{};
+    }
+
     pub fn recycle_slot(self: *Engine, slot: *Slot) void {
         if (!slot.detached()) return;
-        self.set_trust(slot, &.{});
+        self.clear_trust(slot);
         const memory = slot.memory;
         const storage = slot.storage_memory;
         lazy_memory.discard(std.mem.asBytes(slot));
@@ -2583,7 +2632,7 @@ pub const Engine = struct {
         while (self.slots.len != 0) {
             const last = &self.slots[self.slots.len - 1];
             if (!last.detached()) return;
-            self.set_trust(last, &.{});
+            self.clear_trust(last);
             release_slot_memory(last, allocator);
             lazy_memory.discard(std.mem.asBytes(last));
             self.slots = self.slots_reserved[0 .. self.slots.len - 1];
@@ -3236,7 +3285,6 @@ pub const Engine = struct {
 
     fn attach_rtc(self: *Engine, slot: *Slot) void {
         slot.rtc_bridge_pending = false;
-        self.await_seed_listener(slot);
         var options = self.rtc_options(slot) orelse return;
         options.bans = &slot.resume_controls.bans;
         self.rtc.attach(self.runtime.io(), options) catch return;
@@ -3281,16 +3329,6 @@ pub const Engine = struct {
             .inject = rtc_inject,
             .relay = rtc_relay,
         };
-    }
-
-    fn await_seed_listener(self: *Engine, slot: *Slot) void {
-        if (!self.rtc.enabled() or slot.mode != .seed or slot.shared_incoming != null) return;
-        if (slot.seed_transport != .tcp or slot.state != .running) return;
-        const io = self.runtime.io();
-        for (0..rtc_listener_polls_max) |_| {
-            if (self.seed_bridge_listener(slot) != null) return;
-            io.sleep(.fromMilliseconds(rtc_listener_poll_ms), .awake) catch return;
-        }
     }
 
     fn seed_bridge_listener(self: *Engine, slot: *Slot) ?Io.net.IpAddress {
@@ -4002,13 +4040,16 @@ pub const Engine = struct {
         errdefer slot.close_webseeds();
         if (slot.webseeds_ready) try self.address_web_seeds(slot);
         slot.web_seeds_deferred = !restore.metadata_known;
+        var webseed_failure: ?anyerror = null;
         if (restore.metadata_known) {
-            try self.automatic_web_seeds(slot, restore.torrent_source);
-            if (restored) |data| try self.restore_web_seeds(slot, data);
+            try self.automatic_web_seeds(slot, restore.torrent_source, &webseed_failure);
+            if (restored) |data| try self.restore_web_seeds(slot, data, &webseed_failure);
         }
         slot.attach_webseeds();
         const handle = try self.launch_new(slot);
-        if (restored) |data| try self.restore_after_launch(slot, data);
+        if (webseed_failure) |err|
+            slot.alert_sink.post_error(self.runtime.io(), .url_seed, err, .none);
+        if (restored) |data| self.restore_after_launch(slot, data);
         return handle;
     }
 
@@ -4314,7 +4355,7 @@ pub const Engine = struct {
             slot.live.publish_metadata(slot.seed_torrent);
         slot.seed_monitor.reset();
         const handle = try self.launch_new(slot);
-        if (restored) |data| try self.restore_after_launch(slot, data);
+        if (restored) |data| self.restore_after_launch(slot, data);
         return handle;
     }
 
@@ -4400,6 +4441,7 @@ pub const Engine = struct {
         slot.resume_length = bytes.len;
         const stored = slot.memory.resume_bytes[0..bytes.len];
         const data = try self.resume_workspace.decode_bytes(stored);
+        try validate_resume_times(data);
         slot.totals = .{
             .uploaded_bytes = data.total_uploaded,
             .downloaded_bytes = data.total_downloaded,
@@ -4432,6 +4474,7 @@ pub const Engine = struct {
         _ = slot.file_policy.request(self.runtime.io(), priorities, false) catch |err| {
             if (err == error.FilePolicyNotReady or err == error.FilePolicyBusy) return;
             slot.resume_priorities_pending = false;
+            slot.alert_sink.post_error(self.runtime.io(), .file_prio, err, .none);
             return;
         };
         slot.resume_priorities_pending = false;
@@ -4444,7 +4487,7 @@ pub const Engine = struct {
         _ = self.set_rate_limits(slot.handle, .{
             .upload_limit_bytes_s = @intCast(data.upload_rate_limit),
             .download_limit_bytes_s = @intCast(data.download_rate_limit),
-        }) catch {};
+        }) catch |err| slot.alert_sink.post_error(self.runtime.io(), .torrent_error, err, .none);
     }
 
     fn restore_controls(slot: *Slot, data: resume_data.ResumeData) !void {
@@ -4521,7 +4564,7 @@ pub const Engine = struct {
         _ = slot.mirror_board.replace(self.runtime.io(), entries[0..count], &stored) catch {};
     }
 
-    fn restore_after_launch(self: *Engine, slot: *Slot, data: resume_data.ResumeData) !void {
+    fn restore_after_launch(self: *Engine, slot: *Slot, data: resume_data.ResumeData) void {
         const io = self.runtime.io();
         var addresses: [resume_session.peers_restore_max]Io.net.IpAddress = undefined;
         for (resume_session.peer_addresses(data, &addresses)) |address| {
@@ -4531,9 +4574,15 @@ pub const Engine = struct {
         slot.auto_managed = data.auto_managed;
         self.restore_limits(slot, data);
         if (data.super_seeding and slot.mode == .download)
-            _ = slot.live.super_seed_mode.set(io, true) catch {};
+            _ = slot.live.super_seed_mode.set(io, true) catch |err| {
+                slot.alert_sink.post_error(io, .torrent_error, err, .none);
+            };
         self.apply_resume_priorities(slot);
-        if (data.paused) _ = try self.pause(slot.handle);
+        if (!data.paused) return;
+        _ = self.pause(slot.handle) catch |err| {
+            std.debug.assert(slot.state != .running);
+            slot.alert_sink.post_error(io, .torrent_error, err, .none);
+        };
     }
 
     pub fn set_resume_directory(self: *Engine, path: []const u8) !void {
@@ -4689,14 +4738,28 @@ pub const Engine = struct {
 
     fn save_all_resume_files(self: *Engine) !void {
         if (self.resume_directory_length == 0) return;
+        var failure_first: ?anyerror = null;
         for (self.slots) |*slot| {
             if (slot.state == .empty) continue;
-            const bytes = self.encode_resume(slot, self.resume_output) catch |err| switch (err) {
-                error.MetadataNotReady => continue,
-                else => return err,
+            self.save_resume_file(slot) catch |err| switch (err) {
+                error.MetadataNotReady => {},
+                else => {
+                    slot.alert_sink.post_error(
+                        self.runtime.io(),
+                        .save_resume_data_failed,
+                        err,
+                        .none,
+                    );
+                    if (failure_first == null) failure_first = err;
+                },
             };
-            try self.write_resume_file(slot, bytes);
         }
+        if (failure_first) |err| return err;
+    }
+
+    fn save_resume_file(self: *Engine, slot: *Slot) !void {
+        const bytes = try self.encode_resume(slot, self.resume_output);
+        try self.write_resume_file(slot, bytes);
     }
 
     fn write_resume_file(self: *Engine, slot: *Slot, bytes: []const u8) !void {
@@ -4713,9 +4776,11 @@ pub const Engine = struct {
             },
         };
         var path: [path_bytes_max + 80]u8 = undefined;
+        var staged_path: [path_bytes_max + 84]u8 = undefined;
         const directory = self.resume_directory[0..self.resume_directory_length];
         const name = try std.fmt.bufPrint(&path, "{s}/{x}.resume", .{ directory, hash_bytes });
-        try Io.Dir.cwd().writeFile(self.runtime.io(), .{ .sub_path = name, .data = bytes });
+        const staged = try std.fmt.bufPrint(&staged_path, "{s}.tmp", .{name});
+        try replace_file(self.runtime.io(), .{ .path = name, .staged_path = staged }, bytes);
     }
 
     pub fn force_recheck(self: *Engine, handle: u32, priority: u8) !check_queue.Position {
@@ -4755,8 +4820,8 @@ pub const Engine = struct {
     }
 
     fn pump_checks(self: *Engine) void {
-        var buffer: [check_queue.entries_max]u32 = undefined;
-        for (self.check_queue.checking(&buffer)) |handle| {
+        std.debug.assert(self.tables.check_handles.len >= self.check_queue.len);
+        for (self.check_queue.checking(self.tables.check_handles)) |handle| {
             if (!self.check_finished(handle)) continue;
             _ = self.check_queue.cancel(handle);
             const slot = self.find(handle) catch continue;
@@ -4771,8 +4836,7 @@ pub const Engine = struct {
             self.begin_check(handle) catch |err| {
                 _ = self.check_queue.cancel(handle);
                 const slot = self.find(handle) catch continue;
-                slot.failure = err;
-                slot.state = .failed;
+                self.fail_slot(slot, err);
             };
         }
     }
@@ -5333,7 +5397,24 @@ pub const Engine = struct {
         });
     }
 
-    fn apply_transports(self: *Engine, next: *const network_settings.Settings) !void {
+    fn apply_reversible_settings(self: *Engine, next: *const network_settings.Settings) !void {
+        const io = self.runtime.io();
+        const current = &self.network;
+        const checking_previous = self.check_queue.active_checking_max;
+        try self.check_queue.set_active_checking(next.active_checking);
+        errdefer self.check_queue.active_checking_max = checking_previous;
+        try self.apply_global_rates(next.rates);
+        errdefer self.apply_global_rates(current.rates) catch {};
+        try self.alert_queue.configure(io, next.alert_queue_size, next.alert_mask);
+        errdefer self.alert_queue.configure(
+            io,
+            current.alert_queue_size,
+            current.alert_mask,
+        ) catch {};
+        try self.utp_tuning.publish(io, next.utp.tuning());
+    }
+
+    fn apply_transports(self: *Engine, next: *const network_settings.Settings) void {
         const io = self.runtime.io();
         const transports = next.transports;
         if (!transports.enable_lsd) {
@@ -5379,12 +5460,19 @@ pub const Engine = struct {
             .ranges = &self.ip_rules_workspace.ranges,
             .port_rules = &port_rules,
         });
+        try validate_state_extras(extras);
         try self.apply_settings(next);
         try self.apply_state_extras(extras);
         if (lsd_requested == true) self.autostart_lsd();
         const state = dht_state orelse return;
         @memcpy(self.dht_state[0..state.len], state);
         self.dht_state_len = state.len;
+    }
+
+    fn validate_state_extras(extras: network_settings.session_state.Decoded) !void {
+        if (extras.port_rules) |rules| _ = try ip_filter_rules.PortFilter.compile(rules);
+        const classes = extras.classes orelse return;
+        for (classes) |info| try info.validate();
     }
 
     fn apply_state_extras(
@@ -5414,12 +5502,9 @@ pub const Engine = struct {
         if (!network_settings.same_proxy(&self.network.proxy, &next.proxy)) {
             for (self.slots) |*slot| if (slot.state != .empty) return error.EngineBusy;
         }
+        try self.apply_reversible_settings(&next);
         self.stop_denied_port_mapping(&next);
-        try self.check_queue.set_active_checking(next.active_checking);
-        try self.apply_transports(&next);
-        try self.apply_global_rates(next.rates);
-        try self.alert_queue.configure(self.runtime.io(), next.alert_queue_size, next.alert_mask);
-        try self.utp_tuning.publish(self.runtime.io(), next.utp.tuning());
+        self.apply_transports(&next);
         self.dial_control.configure(self.runtime.io(), next.dialing.policy());
         self.lsd.set_announce_interval(
             self.runtime.io(),
@@ -5537,6 +5622,7 @@ pub const Engine = struct {
     }
 
     fn launch_new(self: *Engine, slot: *Slot) !u32 {
+        self.assert_pinned();
         slot.relay_origins = &self.origins;
         slot.class_limiter = &self.class_limiter;
         slot.options.class_limiter = &self.class_limiter;
@@ -5563,6 +5649,8 @@ pub const Engine = struct {
         self.prepare_observers(slot, self.generation + 1);
         try self.replay_resume_trackers(slot);
         self.prepare_dht(slot);
+        const active_held = slot.active != null;
+        errdefer if (!active_held) self.release_active(slot);
         if (self.reserve_active(slot)) try self.launch(slot) else slot.queue_for_active();
         self.generation += 1;
         self.index_handle(slot, self.generation);
@@ -5715,8 +5803,15 @@ pub const Engine = struct {
         return error.InvalidTransferHandle;
     }
 
+    const LaunchHeld = struct { active: bool, incoming: bool };
+
     fn launch(self: *Engine, slot: *Slot) !void {
+        const held: LaunchHeld = .{
+            .active = slot.active != null,
+            .incoming = slot.incoming.config != null,
+        };
         try self.ensure_active(slot);
+        errdefer self.abort_launch(slot, held);
         slot.bind_workspace();
         try self.prepare_incoming(slot);
         try self.bind_ssl(slot);
@@ -5745,6 +5840,17 @@ pub const Engine = struct {
         slot.started_ms = Io.Clock.awake.now(self.runtime.io()).toMilliseconds();
         slot.future = try self.runtime.io().concurrent(Slot.run, .{ slot, self.runtime.io() });
         slot.state = .running;
+    }
+
+    fn abort_launch(self: *Engine, slot: *Slot, held: LaunchHeld) void {
+        std.debug.assert(slot.state != .running);
+        const io = self.runtime.io();
+        slot.release_route(io);
+        if (!held.incoming and slot.incoming.config != null) {
+            slot.incoming.stop(io) catch {};
+            slot.reset_incoming();
+        }
+        if (!held.active) self.release_active(slot);
     }
 
     fn prepare_observers(self: *Engine, slot: *Slot, handle: u32) void {
@@ -6003,6 +6109,8 @@ pub const Engine = struct {
             slot.global_progress.reset();
         }
         if (slot.mode == .download and slot.done_after_flush.load(.acquire)) {
+            if (slot.dynamic_selection and slot.storage_in_work())
+                slot.live.close(self.runtime.io());
             try self.launch(slot);
             try self.subscribe_lsd(slot);
             self.refresh_dht(slot);
@@ -6090,8 +6198,7 @@ pub const Engine = struct {
         slot.peer_retries +|= 1;
         self.relaunch_waiting(slot) catch |err| {
             slot.awaiting_peers.store(false, .release);
-            slot.failure = err;
-            slot.state = .failed;
+            self.fail_slot(slot, err);
         };
     }
 
@@ -6399,13 +6506,21 @@ pub const Engine = struct {
         if (was_running) _ = try self.resume_transfer(slot.handle);
     }
 
-    fn restore_web_seeds(self: *Engine, slot: *Slot, data: resume_data.ResumeData) !void {
+    fn restore_web_seeds(
+        self: *Engine,
+        slot: *Slot,
+        data: resume_data.ResumeData,
+        failure: *?anyerror,
+    ) !void {
         const io = self.runtime.io();
         for ([_]WebseedKind{ .url_list, .http_seed }) |kind| {
             const urls = if (kind == .url_list) data.url_seeds else data.http_seeds;
             for (urls) |url| {
                 const source: webseed_table.Source = .{ .bytes = url, .kind = kind };
-                _ = self.slot_webseeds(slot).table.add(io, source) catch continue;
+                _ = self.slot_webseeds(slot).table.add(io, source) catch |err| {
+                    note_failure(failure, err);
+                    continue;
+                };
             }
         }
         if (slot.webseeds_ready) try self.address_web_seeds(slot);
@@ -6422,17 +6537,27 @@ pub const Engine = struct {
         const format = slot.live.metadata_format() catch return;
         const torrent = if (format == .v1) slot.live.metadata() catch null else null;
         const source = if (torrent) |value| value.source else null;
-        self.automatic_web_seeds(slot, source) catch return;
+        var failure: ?anyerror = null;
+        const io = self.runtime.io();
+        defer if (failure) |err| slot.alert_sink.post_error(io, .url_seed, err, .none);
+        self.automatic_web_seeds(slot, source, &failure) catch |err| {
+            note_failure(&failure, err);
+            return;
+        };
         if (!slot.webseeds_ready or slot.cold.webseeds.catalog.count == 0) return;
         if (!waiting) return self.publish_web_seeds(slot) catch {};
         slot.attach_webseeds();
         self.relaunch_waiting(slot) catch |err| {
-            slot.failure = err;
-            slot.state = .failed;
+            self.fail_slot(slot, err);
         };
     }
 
-    fn automatic_web_seeds(self: *Engine, slot: *Slot, source: ?[]const u8) !void {
+    fn automatic_web_seeds(
+        self: *Engine,
+        slot: *Slot,
+        source: ?[]const u8,
+        failure: *?anyerror,
+    ) !void {
         const io = self.runtime.io();
         const nodes = self.resume_workspace.nodes();
         const listed = if (source) |bytes| webseed_table.metainfo_lists(bytes, nodes) else false;
@@ -6440,8 +6565,12 @@ pub const Engine = struct {
         const linked = if (link) |magnet| webseed_table.magnet_lists(magnet) else false;
         if (!listed and !linked and !slot.webseeds_ready) return;
         const table = &self.slot_webseeds(slot).table;
-        if (source) |bytes| _ = table.add_from_metainfo(io, bytes, nodes) catch 0;
-        if (slot.cached_magnet) |magnet| _ = table.add_from_magnet(io, magnet) catch 0;
+        if (source) |bytes| _ = table.add_from_metainfo(io, bytes, nodes) catch |err| {
+            note_failure(failure, err);
+        };
+        if (slot.cached_magnet) |magnet| _ = table.add_from_magnet(io, magnet) catch |err| {
+            note_failure(failure, err);
+        };
         try self.address_web_seeds(slot);
     }
 
@@ -7419,7 +7548,7 @@ pub const Engine = struct {
         self.reinject_magnet_peers(slot, now_ms);
         self.redial_manual_peers(slot, now_ms);
         self.retry_awaiting_peers(slot, now_ms);
-        if (finished) _ = self.torrent_order.remove(slot.handle);
+        if (finished and !slot.finished_seen) _ = self.torrent_order.remove(slot.handle);
         slot.finished_seen = finished;
         track_activity(slot, io, value);
         self.apply_resume_priorities(slot);
@@ -7515,6 +7644,7 @@ pub const Engine = struct {
         const owners = self.tables.queue_slots;
         var count: usize = 0;
         const settings = &self.network.queue;
+        const positions = self.index_queue_positions();
         for (self.slots, 0..) |*slot, slot_index| {
             if (!slot.auto_managed or (slot.state != .running and slot.state != .paused)) continue;
             const value = self.read_snapshot(slot.handle) catch continue;
@@ -7534,7 +7664,7 @@ pub const Engine = struct {
                 .running = value.state == .running,
                 .finished = finished,
                 .failed = value.state == .failed,
-                .queue_position = self.queue_position(slot),
+                .queue_position = positions[slot_index],
                 .started_s = @divTrunc(slot.started_ms, 1000),
                 .download_rate_bytes_s = slot.watch.rates.download_bytes_s,
                 .upload_rate_bytes_s = slot.watch.rates.upload_bytes_s,
@@ -7561,6 +7691,16 @@ pub const Engine = struct {
         });
         self.start_waiting();
         self.finish_queue_round(owners[0..count], now_ms);
+    }
+
+    fn index_queue_positions(self: *Engine) []const i32 {
+        const positions = self.tables.queue_positions[0..self.slots.len];
+        @memset(positions, -1);
+        for (self.torrent_order.handles(), 0..) |handle, position| {
+            const slot = self.find(handle) catch continue;
+            positions[self.slot_owner(slot) - 1] = @intCast(position);
+        }
+        return positions;
     }
 
     fn queue_due(self: *Engine, now_ms: i64) bool {
@@ -7661,8 +7801,7 @@ pub const Engine = struct {
             }
             if (!self.reserve_active(slot)) return;
             _ = self.resume_transfer(slot.handle) catch |err| {
-                slot.failure = err;
-                slot.state = .failed;
+                self.fail_slot(slot, err);
             };
         }
     }
@@ -7724,6 +7863,13 @@ pub const Engine = struct {
         };
     }
 
+    fn fail_slot(self: *Engine, slot: *Slot, failure: anyerror) void {
+        slot.failure = failure;
+        slot.state = .failed;
+        slot.post_failure(self.runtime.io(), failure);
+        self.release_active(slot);
+    }
+
     fn release_active(self: *Engine, slot: *Slot) void {
         if (!slot.active_releasable()) return;
         if (storage_in_entry(slot)) slot.live.close(self.runtime.io());
@@ -7756,8 +7902,7 @@ pub const Engine = struct {
             },
             .start => if (slot.state == .paused) {
                 _ = self.resume_transfer(slot.handle) catch |err| {
-                    slot.failure = err;
-                    slot.state = .failed;
+                    self.fail_slot(slot, err);
                 };
             },
         }
@@ -7984,13 +8129,28 @@ fn piece_total(slot: *const Slot) u32 {
 }
 
 fn pieces_verified(slot: *const Slot) u32 {
-    const count = @min(piece_total(slot), stream_module.pieces_max);
+    return count_verified(&slot.live.verified, @min(piece_total(slot), stream_module.pieces_max));
+}
+
+fn count_verified(verified: []const std.atomic.Value(u8), piece_count: u32) u32 {
+    std.debug.assert(piece_count <= verified.len * 8);
+    const bytes_full = piece_count / 8;
     var total: u32 = 0;
-    for (0..count) |index| {
-        const mask = @as(u8, 0x80) >> @intCast(index % 8);
-        if (slot.live.verified[index / 8].load(.acquire) & mask != 0) total += 1;
-    }
-    return total;
+    for (verified[0..bytes_full]) |*byte| total += @popCount(byte.load(.acquire));
+    const bits_tail: u3 = @intCast(piece_count % 8);
+    if (bits_tail == 0) return total;
+    const mask = ~(@as(u8, 0xff) >> bits_tail);
+    return total + @popCount(verified[bytes_full].load(.acquire) & mask);
+}
+
+test "engine: verified piece count reads whole bytes and masks the tail" {
+    var verified: [4]std.atomic.Value(u8) = @splat(.init(0xff));
+    try std.testing.expectEqual(@as(u32, 0), count_verified(&verified, 0));
+    try std.testing.expectEqual(@as(u32, 3), count_verified(&verified, 3));
+    try std.testing.expectEqual(@as(u32, 16), count_verified(&verified, 16));
+    verified[2] = .init(0b1010_0000);
+    try std.testing.expectEqual(@as(u32, 18), count_verified(&verified, 19));
+    try std.testing.expectEqual(@as(u32, 26), count_verified(&verified, 32));
 }
 
 fn tracker_counters(network: seed_monitor_module.Snapshot) alerts.TrackerCounters {
@@ -8628,6 +8788,112 @@ test "engine: transfers without explicit roots share the admitted default trust"
     try std.testing.expectEqualSlices(u8, root, slot.options.tls_root_der);
     try engine.remove(handle);
     try std.testing.expectEqualSlices(u8, root, engine.trust_default);
+}
+
+test "engine: repeated add and remove keeps one user on the default trust" {
+    const fixtures = @import("../crypto/testing/certificates.zig");
+    var bytes: [fixtures.bytes_max]u8 = undefined;
+    const root = try fixtures.create(.{
+        .subject = "root",
+        .issuer = "root",
+        .is_ca = true,
+        .key_usage = 32,
+        .subject_seed = @splat(2),
+        .issuer_seed = @splat(2),
+    }, &bytes);
+    const engine = try std.testing.allocator.create(Engine);
+    defer std.testing.allocator.destroy(engine);
+    engine.prepare();
+    try engine.init();
+    defer engine.deinit();
+    engine.admit_default_trust(root, &.{.{ .start = 0, .end = root.len }});
+    const magnet = "magnet:?xt=urn:btih:0000000000000000000000000000000000000000";
+    for (0..6) |_| {
+        const handle = try engine.start(.{ .magnet = magnet, .output_path = "unused-trust-churn" });
+        try engine.remove(handle);
+    }
+    var users_total: u32 = 0;
+    for (engine.trust.users) |users| users_total += users;
+    try std.testing.expectEqual(@as(u32, 1), users_total);
+}
+
+test "engine: closing under the call lock cancels a ticker blocked on that lock" {
+    const engine = try std.testing.allocator.create(Engine);
+    defer std.testing.allocator.destroy(engine);
+    engine.prepare();
+    try engine.init();
+    defer engine.deinit();
+    try engine.start_ticker(1);
+    engine.lock_calls();
+    const ticks_locked = engine.tick_count();
+    try engine.runtime.io().sleep(.fromMilliseconds(30), .awake);
+    try std.testing.expectEqual(ticks_locked, engine.tick_count());
+    try engine.close();
+    engine.unlock_calls();
+    try std.testing.expect(!engine.ticker_running());
+}
+
+test "engine: resume data with negative time totals is rejected" {
+    const engine = try std.testing.allocator.create(Engine);
+    defer std.testing.allocator.destroy(engine);
+    engine.prepare();
+    try engine.init();
+    defer engine.deinit();
+    const magnet = "magnet:?xt=urn:btih:0000000000000000000000000000000000000000";
+    const fields = [_][]const u8{ "active_time_s", "seeding_time_s", "finished_time_s" };
+    inline for (fields) |field| {
+        var data: resume_data.ResumeData = .{ .info_hash = @splat(0) };
+        @field(data, field) = std.math.minInt(i64);
+        var bytes: [2048]u8 = undefined;
+        const encoded = try resume_data.encode(data, &bytes);
+        try std.testing.expectError(error.InvalidResumeData, engine.start(.{
+            .magnet = magnet,
+            .output_path = "unused-negative-resume-times",
+            .resume_data = encoded,
+        }));
+    }
+    var accepted: resume_data.ResumeData = .{ .info_hash = @splat(0) };
+    accepted.active_time_s = std.math.maxInt(i64);
+    var bytes: [2048]u8 = undefined;
+    const handle = try engine.start(.{
+        .magnet = magnet,
+        .output_path = "unused-negative-resume-times",
+        .resume_data = try resume_data.encode(accepted, &bytes),
+    });
+    const totals = (try engine.find(handle)).totals;
+    try std.testing.expectEqual(std.math.maxInt(i64), totals.active_time_s);
+    try engine.remove(handle);
+}
+
+test "engine: a launch that fails after taking an active entry releases it" {
+    const engine = try std.testing.allocator.create(Engine);
+    defer std.testing.allocator.destroy(engine);
+    engine.prepare();
+    try engine.init();
+    defer engine.deinit();
+    engine.incoming_tcp.status = .{
+        .address = .{ .ip4 = .loopback(6881) },
+        .failure = error.AddressInUse,
+    };
+    defer engine.incoming_tcp.status = .{};
+    const magnet = "magnet:?xt=urn:btih:0000000000000000000000000000000000000000";
+    try std.testing.expectError(error.AddressInUse, engine.start(.{
+        .magnet = magnet,
+        .output_path = "unused-failed-launch",
+        .dynamic_selection = true,
+    }));
+    for (engine.slots) |*slot| {
+        try std.testing.expect(slot.active == null);
+        try std.testing.expect(slot.incoming.config == null);
+        try std.testing.expect(slot.download_route == null);
+    }
+    engine.incoming_tcp.status = .{};
+    const handle = try engine.start(.{
+        .magnet = magnet,
+        .output_path = "unused-failed-launch",
+        .dynamic_selection = true,
+    });
+    try engine.remove(handle);
 }
 
 const V2Test = struct {
@@ -13441,6 +13707,35 @@ test "engine v2 controls: per-torrent swarm tuning applies to a direct v2 start"
         .output_path = try fixture.path("refused", &path),
         .swarm = .{ .peers_max = 0 },
     }));
+}
+
+test "engine v2 controls: a rejected resumed web seed posts a url_seed alert" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    try enable_all_alerts(engine);
+    const seed_snapshot = try v2_seed_for_download(&fixture);
+    const info_hash = (try engine.metadata_v2(seed_snapshot.handle)).info_hash;
+    var resume_bytes: [2048]u8 = undefined;
+    const rejected_urls = [_][]const u8{"http://example.invalid/seed?query"};
+    const saved = try resume_data.encode(.{
+        .info_hash2 = info_hash,
+        .url_seeds = &rejected_urls,
+    }, &resume_bytes);
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try engine.start_v2(.{
+        .torrent = fixture.source[0..fixture.source_length],
+        .address = seed_snapshot.network.bound_address.?,
+        .output_path = try fixture.path("rejected-webseed", &path),
+        .timeout_ms = 20000,
+        .resume_data = saved,
+    });
+    var log: AlertLog = .{};
+    try log.drain(engine);
+    try std.testing.expectEqual(@as(usize, 1), log.count(handle, .url_seed));
+    try engine.remove(handle);
+    try engine.remove(seed_snapshot.handle);
 }
 
 test "engine v2 controls: upload mode from resume data requests nothing from a full seed" {

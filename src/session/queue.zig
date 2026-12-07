@@ -130,8 +130,9 @@ pub fn seed_limit_reached(settings: *const Settings, progress: SeedProgress) boo
     if (settings.seed_time_limit > 0 and progress.seeding_time_s >= settings.seed_time_limit)
         return true;
     if (settings.seed_time_ratio_limit > 0) {
-        const download_time_s = progress.active_time_s - progress.seeding_time_s;
-        if (download_time_s > 0 and progress.seeding_time_s * 100 >=
+        const seeding_time_s: i128 = progress.seeding_time_s;
+        const download_time_s = @as(i128, progress.active_time_s) - seeding_time_s;
+        if (download_time_s > 0 and seeding_time_s * 100 >=
             download_time_s * settings.seed_time_ratio_limit) return true;
     }
     return false;
@@ -250,7 +251,7 @@ pub const Order = struct {
         return &self.handles_inline;
     }
 
-    fn handles(self: *const Order) []const u32 {
+    pub fn handles(self: *const Order) []const u32 {
         const all: []const u32 = if (self.handles_attached.len != 0)
             self.handles_attached
         else
@@ -449,6 +450,31 @@ test "queue: seed limits use libtorrent ratio and time semantics" {
     try std.testing.expectError(error.InvalidQueueSettings, negative_seeds.validate());
     const negative_rate: Settings = .{ .inactive_up_rate = -1 };
     try std.testing.expectError(error.InvalidQueueSettings, negative_rate.validate());
+}
+
+test "queue: seed limits stay defined for extreme resumed time totals" {
+    const settings: Settings = .{ .share_ratio_limit = -1, .seed_time_limit = -1 };
+    try std.testing.expect(!seed_limit_reached(&settings, .{
+        .uploaded_bytes = 0,
+        .downloaded_bytes = 1,
+        .total_bytes = 1,
+        .active_time_s = std.math.maxInt(i64),
+        .seeding_time_s = 0,
+    }));
+    try std.testing.expect(!seed_limit_reached(&settings, .{
+        .uploaded_bytes = 0,
+        .downloaded_bytes = 1,
+        .total_bytes = 1,
+        .active_time_s = std.math.maxInt(i64),
+        .seeding_time_s = std.math.minInt(i64),
+    }));
+    try std.testing.expect(seed_limit_reached(&settings, .{
+        .uploaded_bytes = 0,
+        .downloaded_bytes = 1,
+        .total_bytes = 1,
+        .active_time_s = std.math.maxInt(i64),
+        .seeding_time_s = std.math.maxInt(i64) - 1,
+    }));
 }
 
 test "queue: order moves up down top and bottom and rejects unknown handles" {

@@ -128,8 +128,8 @@ pub const Queue = struct {
         return output[0..length];
     }
 
-    pub fn checking_count(self: *const Queue) u8 {
-        var count: u8 = 0;
+    pub fn checking_count(self: *const Queue) u32 {
+        var count: u32 = 0;
         for (self.view()) |entry| count += @intFromBool(entry.state == .checking);
         return count;
     }
@@ -197,9 +197,20 @@ test "check queue: an adopted check is already running and ignores the active li
     try queue.enqueue(1, 0);
     try std.testing.expectEqual(@as(?u32, 1), queue.next_ready());
     try queue.adopt(2);
-    try std.testing.expectEqual(@as(u8, 2), queue.checking_count());
+    try std.testing.expectEqual(@as(u32, 2), queue.checking_count());
     const position = queue.position(2).?;
     try std.testing.expectEqual(State.checking, position.state);
     try std.testing.expect(queue.next_ready() == null);
     try std.testing.expect(queue.cancel(2));
+}
+
+test "check queue: adopted checks beyond 255 are counted and listed" {
+    var storage: [300]Entry = undefined;
+    var queue: Queue = .{};
+    queue.attach(&storage);
+    for (1..storage.len + 1) |handle| try queue.adopt(@intCast(handle));
+    try std.testing.expectEqual(@as(u32, storage.len), queue.checking_count());
+    var output: [storage.len]u32 = undefined;
+    try std.testing.expectEqual(storage.len, queue.checking(&output).len);
+    try std.testing.expect(queue.next_ready() == null);
 }
