@@ -2507,7 +2507,14 @@ export type ErrorCode =
     | "TestBufferTooSmall"
     | "TestPacingStall"
     | "TestRetransmissionMissing"
-    | "StreamStorageUnavailable";
+    | "StreamStorageUnavailable"
+    | "Alpha"
+    | "Beta"
+    | "Gamma"
+    | "SsrfRejected"
+    | "TestPeerErrorTimeout"
+    | "TestTransferCorrupted"
+    | "TestTransferTimeout";
 
 export declare function error_code_names(): readonly ErrorCode[];
 export declare function error_code_at(status: number): ErrorCode | undefined;

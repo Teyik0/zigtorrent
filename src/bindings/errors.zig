@@ -2510,6 +2510,13 @@ pub const Code = enum(u32) {
     TestPacingStall = 2506,
     TestRetransmissionMissing = 2507,
     StreamStorageUnavailable = 2508,
+    Alpha = 2509,
+    Beta = 2510,
+    Gamma = 2511,
+    SsrfRejected = 2512,
+    TestPeerErrorTimeout = 2513,
+    TestTransferCorrupted = 2514,
+    TestTransferTimeout = 2515,
 };
 
 pub fn from_name(name: []const u8) Code {
