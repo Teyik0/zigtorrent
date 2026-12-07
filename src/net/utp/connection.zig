@@ -11,6 +11,7 @@ pub const payload_bytes_max = path_mtu_module.payload_bytes_max;
 pub const transmissions_max = 8;
 pub const zero_window_probe_us = 15000000;
 pub const State = enum { syn_sent, connected, closing, closed, failed };
+pub const Failure = error{ ConnectionReset, Timeout, ClockWentBackwards };
 const SlotIndex = std.math.IntFittingRange(0, send_slots_max - 1);
 const ReceiveIndex = std.math.IntFittingRange(0, slots_max - 1);
 const IncomingBits = @Int(.unsigned, slots_max);
@@ -74,8 +75,9 @@ pub const Options = struct {
     tuning: Tuning = .{},
 };
 
+const incoming_payload_bytes_max = packet.packet_bytes_max - packet.header_bytes;
+
 const Outgoing = struct {
-    bytes: [payload_bytes_max]u8,
     length: u16,
     seq_nr: u16,
     kind: packet.Kind,
@@ -88,22 +90,21 @@ const Outgoing = struct {
 };
 
 const Incoming = struct {
-    bytes: [packet.packet_bytes_max - packet.header_bytes]u8,
     length: u16,
     seq_nr: u16,
-    active: bool,
     fin: bool,
 };
 
 pub const Workspace = struct {
     outgoing: [send_slots_max]Outgoing,
     incoming: [slots_max]Incoming,
+    outgoing_bytes: [send_slots_max][payload_bytes_max]u8,
+    incoming_bytes: [slots_max][incoming_payload_bytes_max]u8,
     application: [receive_bytes_max]u8,
     datagram: [packet.packet_bytes_max]u8,
 
     fn reset(self: *Workspace) void {
         for (&self.outgoing) |*entry| entry.transmissions = 0;
-        for (&self.incoming) |*entry| entry.active = false;
     }
 };
 
@@ -144,7 +145,7 @@ pub const Connection = struct {
     output_length: u16 = 0,
     output_slot: ?SlotIndex = null,
     output_probe: bool = false,
-    failure: ?anyerror = null,
+    failure: ?Failure = null,
     payload_bytes_sent: u64 = 0,
     payload_bytes_received: u64 = 0,
 
@@ -213,7 +214,10 @@ pub const Connection = struct {
         const incoming = try packet.decode(bytes);
         if (incoming.kind == .syn) return self.duplicate_syn(incoming, now_us);
         if (incoming.connection_id != self.receive_id) return error.WrongConnectionId;
-        if (incoming.kind == .reset) return self.poison(error.ConnectionReset);
+        if (incoming.kind == .reset) {
+            if (!self.reset_acknowledges_sent(incoming.ack_nr)) return;
+            return self.poison(error.ConnectionReset);
+        }
         if (self.state == .syn_sent) return self.establish(incoming, now_us);
         self.synack_sequence = null;
         if (self.remote_window != 0 and incoming.window_size == 0) self.last_probe_us = now_us;
@@ -386,7 +390,7 @@ pub const Connection = struct {
             payload_bytes_default;
         if (entry.length >= limit) return 0;
         const count = @min(bytes.len, limit - entry.length);
-        @memcpy(entry.bytes[entry.length..][0..count], bytes[0..count]);
+        @memcpy(self.outgoing_payload(entry)[entry.length..][0..count], bytes[0..count]);
         entry.length += @intCast(count);
         return count;
     }
@@ -446,7 +450,7 @@ pub const Connection = struct {
         try self.clock(now_us);
     }
 
-    fn poison(self: *Connection, err: anyerror) anyerror {
+    fn poison(self: *Connection, err: Failure) Failure {
         self.state = .failed;
         self.failure = err;
         return err;
@@ -459,11 +463,14 @@ pub const Connection = struct {
         self.ack_due = true;
     }
 
+    fn reset_acknowledges_sent(self: *const Connection, ack_nr: u16) bool {
+        return ack_nr -% (self.send_base -% 1) <= @as(u32, self.send_count) + 1;
+    }
+
     fn establish(self: *Connection, incoming: packet.Packet, now_us: u64) !void {
         if (incoming.kind != .state) return;
         const syn = self.outgoing(0);
-        if (incoming.ack_nr != syn.seq_nr or syn.transmissions == 0)
-            return error.InvalidHandshake;
+        if (incoming.ack_nr != syn.seq_nr or syn.transmissions == 0) return;
         self.receive_ack = incoming.seq_nr -% 1;
         self.reply_delay_us = timestamp_delay(now_us, incoming.timestamp_us);
         try self.acknowledge(incoming, now_us);
@@ -472,8 +479,10 @@ pub const Connection = struct {
     }
 
     fn enqueue(self: *Connection, kind: packet.Kind, bytes: []const u8) void {
-        const entry = &self.workspace.outgoing[self.send_next % send_slots_max];
-        @memcpy(entry.bytes[0..bytes.len], bytes);
+        std.debug.assert(self.send_count < send_slots_max);
+        const slot: SlotIndex = @truncate(self.send_next);
+        const entry = &self.workspace.outgoing[slot];
+        @memcpy(self.workspace.outgoing_bytes[slot][0..bytes.len], bytes);
         entry.length = @intCast(bytes.len);
         entry.seq_nr = self.send_next;
         entry.kind = kind;
@@ -498,6 +507,14 @@ pub const Connection = struct {
     fn outgoing(self: *Connection, offset: usize) *Outgoing {
         const sequence = self.send_base +% @as(u16, @intCast(offset));
         return &self.workspace.outgoing[sequence % send_slots_max];
+    }
+
+    fn outgoing_payload(self: *Connection, entry: *const Outgoing) *[payload_bytes_max]u8 {
+        return &self.workspace.outgoing_bytes[entry.seq_nr % send_slots_max];
+    }
+
+    fn incoming_active(self: *const Connection, slot: ReceiveIndex) bool {
+        return self.incoming_active_bits & (@as(IncomingBits, 1) << slot) != 0;
     }
 
     fn outgoing_allowed(
@@ -579,8 +596,15 @@ pub const Connection = struct {
     fn mark_for_resend(self: *Connection, entry: *Outgoing) void {
         entry.fast_resend_pending = false;
         if (entry.transmissions == 0 or entry.acknowledged or entry.resend) return;
-        self.in_flight_bytes -= @max(entry.length, 1);
+        self.release_flight(entry);
         entry.resend = true;
+    }
+
+    fn release_flight(self: *Connection, entry: *const Outgoing) void {
+        const cost_bytes: u32 = @max(entry.length, 1);
+        std.debug.assert(entry.transmissions != 0 and !entry.acknowledged);
+        std.debug.assert(self.in_flight_bytes >= cost_bytes);
+        self.in_flight_bytes -= cost_bytes;
     }
 
     fn emit(self: *Connection, index: ?SlotIndex, now_us: u64, probe: bool) ![]const u8 {
@@ -598,7 +622,7 @@ pub const Connection = struct {
             .window_size = self.window(),
             .seq_nr = if (entry) |value| value.seq_nr else self.control_sequence(),
             .ack_nr = self.outgoing_ack(if (entry) |value| value.kind else .state),
-            .payload = if (entry) |value| value.bytes[0..value.length] else &.{},
+            .payload = if (entry) |value| self.outgoing_payload(value)[0..value.length] else &.{},
             .sack = sack_bytes,
         };
         const bytes = try packet.encode(message, &self.workspace.datagram);
@@ -688,7 +712,7 @@ pub const Connection = struct {
     ) !bool {
         if (entry.acknowledged) return false;
         _ = try self.path_mtu.acknowledged(entry.seq_nr, now_us);
-        if (!entry.resend) self.in_flight_bytes -= @max(entry.length, 1);
+        if (!entry.resend) self.release_flight(entry);
         entry.acknowledged = true;
         entry.resend = false;
         entry.fast_resend_pending = false;
@@ -733,17 +757,16 @@ pub const Connection = struct {
         if (self.remote_fin) return;
         const distance = incoming.seq_nr -% (self.receive_ack +% 1);
         if (distance >= slots_max) return;
-        const entry = &self.workspace.incoming[incoming.seq_nr % slots_max];
-        if (entry.active) return;
+        const slot: ReceiveIndex = @truncate(incoming.seq_nr);
+        if (self.incoming_active(slot)) return;
+        const entry = &self.workspace.incoming[slot];
         if (incoming.payload.len > self.window()) return;
         if (distance != 0 and incoming.payload.len != 0 and
             self.window() - incoming.payload.len < packet.packet_bytes_max - packet.header_bytes)
             return;
-        @memcpy(entry.bytes[0..incoming.payload.len], incoming.payload);
+        @memcpy(self.workspace.incoming_bytes[slot][0..incoming.payload.len], incoming.payload);
         entry.length = @intCast(incoming.payload.len);
         entry.seq_nr = incoming.seq_nr;
-        entry.active = true;
-        const slot: ReceiveIndex = @truncate(incoming.seq_nr);
         self.incoming_active_bits |= @as(IncomingBits, 1) << slot;
         entry.fin = incoming.kind == .fin;
         self.reorder_bytes += entry.length;
@@ -752,24 +775,23 @@ pub const Connection = struct {
 
     fn promote(self: *Connection) void {
         for (0..slots_max) |_| {
-            const entry = &self.workspace.incoming[(self.receive_ack +% 1) % slots_max];
-            if (!entry.active or entry.length > receive_bytes_max - self.read_length) break;
+            const slot: ReceiveIndex = @truncate(self.receive_ack +% 1);
+            const entry = &self.workspace.incoming[slot];
+            if (!self.incoming_active(slot)) break;
+            if (entry.length > receive_bytes_max - self.read_length) break;
+            std.debug.assert(entry.seq_nr == self.receive_ack +% 1);
+            std.debug.assert(self.reorder_bytes >= entry.length);
+            const payload = self.workspace.incoming_bytes[slot][0..entry.length];
             const start = (self.read_start + self.read_length) % receive_bytes_max;
             const first = @min(entry.length, receive_bytes_max - start);
-            @memcpy(self.workspace.application[start..][0..first], entry.bytes[0..first]);
-            @memcpy(
-                self.workspace.application[0 .. entry.length - first],
-                entry.bytes[first..entry.length],
-            );
+            @memcpy(self.workspace.application[start..][0..first], payload[0..first]);
+            @memcpy(self.workspace.application[0 .. entry.length - first], payload[first..]);
             self.read_length += entry.length;
             self.reorder_bytes -= entry.length;
-            entry.active = false;
-            const slot: ReceiveIndex = @truncate(self.receive_ack +% 1);
             self.incoming_active_bits &= ~(@as(IncomingBits, 1) << slot);
             self.receive_ack +%= 1;
             if (entry.fin) {
                 self.remote_fin = true;
-                for (&self.workspace.incoming) |*pending| pending.active = false;
                 self.reorder_bytes = 0;
                 self.incoming_active_bits = 0;
                 break;
@@ -1109,6 +1131,52 @@ test "uTP connection: borrowed datagrams backpressure malformed packets reset an
     try std.testing.expectError(error.ConnectionReset, pair.server.tick(pair.now_us));
     try std.testing.expectError(error.ClockWentBackwards, pair.client.tick(0));
     try std.testing.expectEqual(State.failed, pair.client.state);
+}
+
+fn test_control(kind: packet.Kind, connection_id: u16, ack_nr: u16, output: []u8) ![]const u8 {
+    return packet.encode(.{
+        .kind = kind,
+        .connection_id = connection_id,
+        .timestamp_us = 0,
+        .timestamp_difference_us = 0,
+        .window_size = 65536,
+        .seq_nr = 7,
+        .ack_nr = ack_nr,
+    }, output);
+}
+
+test "uTP connection: resets outside the sent window are ignored and in-window resets fail" {
+    var pair = try TestPair.init();
+    defer pair.deinit();
+    _ = try pair.client.write("abc", pair.now_us);
+    try std.testing.expect(try pair.move(&pair.client, &pair.server));
+    var bytes: [packet.header_bytes]u8 = undefined;
+    const receive_id = pair.client.receive_id;
+    const forged = try test_control(.reset, receive_id, pair.client.send_base -% 1000, &bytes);
+    try pair.client.ingest(forged, pair.now_us);
+    try std.testing.expectEqual(State.connected, pair.client.state);
+    try std.testing.expect(try pair.move(&pair.server, &pair.client));
+    try std.testing.expectEqual(@as(u16, 0), pair.client.send_count);
+    const reset = try test_control(.reset, receive_id, pair.client.send_next, &bytes);
+    try std.testing.expectError(error.ConnectionReset, pair.client.ingest(reset, pair.now_us));
+    try std.testing.expectEqual(State.failed, pair.client.state);
+}
+
+test "uTP connection: a stale handshake ACK is ignored until the SYN is acknowledged" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var client = try Connection.start_client(workspace, .{
+        .connection_id = 100,
+        .seq_nr = 500,
+        .now_us = 0,
+    });
+    _ = (try client.poll(0)) orelse return error.TestUnexpectedResult;
+    try client.sent(0);
+    var bytes: [packet.header_bytes]u8 = undefined;
+    try client.ingest(try test_control(.state, 100, 499, &bytes), 10);
+    try std.testing.expectEqual(State.syn_sent, client.state);
+    try client.ingest(try test_control(.state, 100, 500, &bytes), 20);
+    try std.testing.expectEqual(State.connected, client.state);
 }
 
 test "uTP connection: bidirectional piggyback loss reorder and FIN retain exact streams fuzz" {
@@ -2581,7 +2649,8 @@ test "uTP connection: full queue accepts bytes in its unsent partial tail" {
     try std.testing.expectEqual(@as(u16, send_slots_max), pair.client.send_count);
     const tail = pair.client.outgoing(send_slots_max - 1);
     try std.testing.expectEqual(payload_bytes_default, tail.length);
-    try std.testing.expectEqualStrings("0123456789", tail.bytes[tail.length - 10 .. tail.length]);
+    const tail_bytes = pair.client.outgoing_payload(tail)[tail.length - 10 .. tail.length];
+    try std.testing.expectEqualStrings("0123456789", tail_bytes);
     try std.testing.expectEqual(@as(usize, 0), try pair.client.write("x", pair.now_us));
     try std.testing.expectEqual(@as(u32, 0), pair.client.in_flight());
 }
@@ -2629,7 +2698,8 @@ test "uTP connection: coalescing follows confirmed MTU and retains queued probe 
     _ = try pair.client.write("c", pair.now_us);
     try std.testing.expectEqual(@as(u8, 2), pair.client.send_count);
     try std.testing.expectEqual(@as(u16, 956), pair.client.outgoing(0).length);
-    try std.testing.expectEqualSlices(u8, &probe, pair.client.outgoing(0).bytes[0..probe.len]);
+    const queued = pair.client.outgoing_payload(pair.client.outgoing(0));
+    try std.testing.expectEqualSlices(u8, &probe, queued[0..probe.len]);
     try std.testing.expect(try pair.move(&pair.client, &pair.server));
     try std.testing.expect(try pair.move(&pair.server, &pair.client));
     try std.testing.expectEqual(@as(u16, 956), pair.client.path_mtu.floor_payload_bytes);
@@ -2658,19 +2728,21 @@ fn expect_packet_caches(connection: *Connection) !void {
         if (entry.transmissions != 0 and !entry.acknowledged and !entry.resend)
             expected_flight_bytes += @max(entry.length, 1);
     }
-    var expected_active_bits: IncomingBits = 0;
     var expected_sack: [8]u8 = @splat(0);
     var sack_present = false;
+    var reorder_bytes: u32 = 0;
     for (&connection.workspace.incoming, 0..) |*entry, index| {
-        if (!entry.active) continue;
-        expected_active_bits |= @as(IncomingBits, 1) << @as(ReceiveIndex, @intCast(index));
+        if (!connection.incoming_active(@intCast(index))) continue;
+        try std.testing.expectEqual(index, entry.seq_nr % slots_max);
+        try std.testing.expect(entry.seq_nr -% (connection.receive_ack +% 1) < slots_max);
+        reorder_bytes += entry.length;
         const offset = entry.seq_nr -% (connection.receive_ack +% 2);
         if (offset >= 64) continue;
         expected_sack[offset / 8] |= @as(u8, 1) << @intCast(offset % 8);
         sack_present = true;
     }
     try std.testing.expectEqual(expected_flight_bytes, connection.in_flight_bytes);
-    try std.testing.expectEqual(expected_active_bits, connection.incoming_active_bits);
+    try std.testing.expectEqual(reorder_bytes, connection.reorder_bytes);
     var actual_sack: [8]u8 = @splat(0);
     try std.testing.expectEqualSlices(
         u8,

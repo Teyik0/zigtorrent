@@ -16,6 +16,7 @@ pub const pending_timeout_us = 3000000;
 pub const send_timeout_us_max = 100000;
 pub const tombstone_replies_max = 64;
 pub const solicited_max = 16;
+pub const pending_per_source_max = 2;
 pub const endpoints_capacity_max = 512;
 pub const pending_capacity_max = 64;
 pub const tombstones_capacity_max = 64;
@@ -318,21 +319,34 @@ const Solicited = struct {
     filter: InboundFilter = .open,
     addresses: [solicited_max]Io.net.IpAddress = undefined,
     len: u8 = 0,
-    next: u8 = 0,
 
     fn note(self: *Solicited, destination: Io.net.IpAddress) void {
-        if (self.filter == .open or self.permits(destination)) return;
-        self.addresses[self.next] = destination;
-        self.next = (self.next + 1) % solicited_max;
-        if (self.len < solicited_max) self.len += 1;
+        if (self.filter == .open) return;
+        var removed: u8 = 0;
+        if (self.position(destination)) |found| {
+            removed = found;
+        } else if (self.len < solicited_max) {
+            self.len += 1;
+            removed = self.len - 1;
+        }
+        std.mem.copyForwards(
+            Io.net.IpAddress,
+            self.addresses[removed .. self.len - 1],
+            self.addresses[removed + 1 .. self.len],
+        );
+        self.addresses[self.len - 1] = destination;
     }
 
     fn permits(self: *const Solicited, source: Io.net.IpAddress) bool {
         if (self.filter == .open) return true;
-        for (self.addresses[0..self.len]) |address| {
-            if (address.eql(&source)) return true;
+        return self.position(source) != null;
+    }
+
+    fn position(self: *const Solicited, address: Io.net.IpAddress) ?u8 {
+        for (self.addresses[0..self.len], 0..) |entry, index| {
+            if (entry.eql(&address)) return @intCast(index);
         }
-        return false;
+        return null;
     }
 };
 const Admission = enum { routed, malformed, blocked };
@@ -415,6 +429,17 @@ const Router = struct {
         return .dropped;
     }
 
+    fn established(self: *const Router, address: Io.net.IpAddress, bytes: []const u8) bool {
+        const decoded = packet.decode(bytes) catch return false;
+        if (decoded.kind == .syn) return false;
+        if (self.find(address, decoded.connection_id) != null) return true;
+        for (self.tombstones) |entry| {
+            if (entry.active and entry.address.eql(&address) and
+                decoded.connection_id == receive_id(entry.syn_id, entry.direction)) return true;
+        }
+        return false;
+    }
+
     fn route_syn(self: *Router, options: Ingest, decoded: packet.Packet) !Route {
         for (self.tombstones) |entry| {
             if (entry.active and entry.address.eql(&options.address) and
@@ -440,12 +465,14 @@ const Router = struct {
 
     fn enqueue_syn(self: *Router, options: Ingest, decoded: packet.Packet) !Route {
         var free: ?u16 = null;
+        var same_source: u16 = 0;
         for (self.pending, 0..) |*entry, index| {
             if (!entry.active) {
                 if (free == null) free = @intCast(index);
                 continue;
             }
             if (!entry.address.eql(&options.address)) continue;
+            same_source += 1;
             if (entry.syn_id == decoded.connection_id and entry.syn_sequence == decoded.seq_nr) {
                 self.counters.duplicate_syn +|= 1;
                 return .dropped;
@@ -459,6 +486,10 @@ const Router = struct {
             self.counters.full +|= 1;
             return .dropped;
         };
+        if (same_source >= pending_per_source_max) {
+            self.counters.full +|= 1;
+            return .dropped;
+        }
         if (self.generation == std.math.maxInt(u32)) return error.GenerationExhausted;
         self.generation += 1;
         const entry = &self.pending[index];
@@ -567,7 +598,12 @@ const Router = struct {
     fn take_endpoint(self: *Router) ?u16 {
         if (self.endpoints_free_len != 0) {
             self.endpoints_free_len -= 1;
-            return self.endpoints_free[self.endpoints_free_len];
+            const index = self.endpoints_free[self.endpoints_free_len];
+            const entry = &self.entries[index];
+            std.debug.assert(entry.state == .free and entry.count == 0);
+            entry.sending = false;
+            entry.reading = false;
+            return index;
         }
         if (self.entries_fresh == self.entries.len) return null;
         const index = self.entries_fresh;
@@ -777,6 +813,7 @@ pub const Multiplexer = struct {
     mutex: Io.Mutex = .init,
     accepted: Io.Condition = .init,
     idle: Io.Condition = .init,
+    transmit_free: Io.Condition = .init,
     send_count: u16 = 0,
     read_count: u16 = 0,
     transmitting: bool = false,
@@ -1024,6 +1061,7 @@ pub const Multiplexer = struct {
         if (changed) {
             self.router.entries[handle.index].readable.broadcast(io);
             self.idle.broadcast(io);
+            self.transmit_free.broadcast(io);
         }
         return changed;
     }
@@ -1044,7 +1082,7 @@ pub const Multiplexer = struct {
         reader.reading = true;
         self.read_count += 1;
         defer {
-            reader.reading = false;
+            if (self.owned(handle)) |entry| entry.reading = false;
             self.read_count -= 1;
             self.idle.broadcast(io);
         }
@@ -1102,7 +1140,7 @@ pub const Multiplexer = struct {
     fn send_peer(self: *Multiplexer, handle: Handle, io: Io, options: PeerSend) !void {
         if (options.bytes.len > packet.packet_bytes_max) return error.PacketTooLarge;
         const outgoing = try self.begin_send(handle, io, options.finish_us);
-        defer self.end_send(handle.index, io);
+        defer self.end_send(handle, io);
         if (options.probe and !outgoing.path_mtu_enabled) return error.PathMtuUnsupported;
         try self.transmit(io, &outgoing.socket, .{
             .destination = &outgoing.address,
@@ -1156,12 +1194,13 @@ pub const Multiplexer = struct {
     fn acquire_transmit(self: *Multiplexer, io: Io, options: TransmitWait) !?Relay {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
+        errdefer if (!self.transmitting) self.transmit_free.signal(io);
         const end_us = self.bounded_finish(options.finish_us);
         while (self.transmitting) {
             if (options.peer) |handle| _ = try self.checked(handle);
             try self.operational();
             if (try now_us(io) >= end_us) return error.Timeout;
-            self.idle.waitTimeout(io, &self.mutex, deadline(end_us)) catch |err| {
+            self.transmit_free.waitTimeout(io, &self.mutex, deadline(end_us)) catch |err| {
                 if (options.peer) |handle| _ = try self.checked(handle);
                 return err;
             };
@@ -1178,7 +1217,7 @@ pub const Multiplexer = struct {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         self.transmitting = false;
-        self.idle.broadcast(io);
+        self.transmit_free.signal(io);
     }
 
     const Outgoing = struct {
@@ -1209,12 +1248,19 @@ pub const Multiplexer = struct {
         };
     }
 
-    fn end_send(self: *Multiplexer, index: u16, io: Io) void {
+    fn end_send(self: *Multiplexer, handle: Handle, io: Io) void {
         self.mutex.lockUncancelable(io);
-        self.router.entries[index].sending = false;
+        if (self.owned(handle)) |entry| entry.sending = false;
         self.send_count -= 1;
         self.idle.broadcast(io);
         self.mutex.unlock(io);
+    }
+
+    fn owned(self: *Multiplexer, handle: Handle) ?*Endpoint {
+        return self.router.checked(.{
+            .index = handle.index,
+            .generation = handle.generation,
+        }) catch null;
     }
 
     pub fn release(self: *Multiplexer, handle: Handle, io: Io) void {
@@ -1340,6 +1386,7 @@ pub const Multiplexer = struct {
 
     fn wake(self: *Multiplexer, io: Io) void {
         self.idle.broadcast(io);
+        self.transmit_free.broadcast(io);
         self.accepted.broadcast(io);
         const fresh = self.router.entries[0..self.router.entries_fresh];
         for (fresh) |*entry| entry.readable.broadcast(io);
@@ -1365,7 +1412,6 @@ pub const Multiplexer = struct {
             buffer[0 .. packet.packet_bytes_max + 1]
         else
             &buffer;
-        var turns: u8 = 0;
         while (!self.stop_requested.load(.acquire)) {
             try io.checkCancel();
             try self.tick(io);
@@ -1378,11 +1424,6 @@ pub const Multiplexer = struct {
                     return;
                 }
             }
-            if (turns == 32) {
-                try io.sleep(.fromMilliseconds(1), .awake);
-                turns = 0;
-            }
-            turns += 1;
             const message = socket.receiveTimeout(
                 io,
                 incoming,
@@ -1509,7 +1550,7 @@ pub const Multiplexer = struct {
             }
             return null;
         }
-        if (!self.solicited.permits(source)) {
+        if (!self.solicited.permits(source) and !self.router.established(source, bytes)) {
             try self.router.advance(try now_us(io));
             self.router.counters.received +|= 1;
             self.router.counters.received_bytes +|= bytes.len;
@@ -2078,12 +2119,12 @@ test "uTP multiplexer: closing waits for in flight send references without holdi
     const handle = try real.mux.accept(io, try now_us(io) + 500000);
     const outgoing = try real.mux.begin_send(handle, io, try now_us(io) + 500000);
     var held = true;
-    errdefer if (held) real.mux.end_send(handle.index, io);
+    errdefer if (held) real.mux.end_send(handle, io);
     var stopping: StopTask = .{ .mux = real.mux };
     var future = try io.concurrent(StopTask.run, .{ &stopping, io });
     defer {
         if (held) {
-            real.mux.end_send(handle.index, io);
+            real.mux.end_send(handle, io);
             held = false;
         }
         future.await(io);
@@ -2097,7 +2138,7 @@ test "uTP multiplexer: closing waits for in flight send references without holdi
     var received: [20]u8 = undefined;
     const response = try client.receiveTimeout(io, &received, deadline(try now_us(io) + 500000));
     try std.testing.expectEqualSlices(u8, reply, response.data);
-    real.mux.end_send(handle.index, io);
+    real.mux.end_send(handle, io);
     held = false;
     future.await(io);
     try std.testing.expect(stopping.done.load(.acquire));
@@ -2266,10 +2307,13 @@ fn fuzz_pending_invariants(router: *const Router) !void {
             if (entry.active and pending.address.eql(&entry.address))
                 try std.testing.expect(!ids_overlap(pending.syn_id, entry.syn_id));
         }
+        var same_source: usize = 1;
         for (router.pending[index + 1 ..]) |*entry| {
-            if (entry.active and pending.address.eql(&entry.address))
-                try std.testing.expect(!ids_overlap(pending.syn_id, entry.syn_id));
+            if (!entry.active or !pending.address.eql(&entry.address)) continue;
+            try std.testing.expect(!ids_overlap(pending.syn_id, entry.syn_id));
+            same_source += 1;
         }
+        try std.testing.expect(same_source <= pending_per_source_max);
     }
 }
 
@@ -3351,6 +3395,109 @@ test "uTP multiplexer: relayed SYNs need an open inbound filter and keep the wra
     const peer = (try test_relayed_inbound(.open)) orelse return error.TestUnexpectedResult;
     const expected: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 7 }, .port = 6881 } };
     try std.testing.expect(peer.eql(&expected));
+}
+
+test "uTP multiplexer: solicited destinations refresh on reuse and evict the least recent" {
+    var solicited: Solicited = .{ .filter = .solicited_only };
+    const first: Io.net.IpAddress = .{ .ip4 = .loopback(2000) };
+    solicited.note(first);
+    for (0..solicited_max - 1) |index| {
+        solicited.note(.{ .ip4 = .loopback(@intCast(3000 + index)) });
+    }
+    solicited.note(first);
+    solicited.note(.{ .ip4 = .loopback(4000) });
+    try std.testing.expectEqual(@as(u8, solicited_max), solicited.len);
+    try std.testing.expect(solicited.permits(first));
+    try std.testing.expect(solicited.permits(.{ .ip4 = .loopback(4000) }));
+    try std.testing.expect(!solicited.permits(.{ .ip4 = .loopback(3000) }));
+    try std.testing.expect(solicited.permits(.{ .ip4 = .loopback(3001) }));
+}
+
+fn test_unstarted(io: Io) !*Multiplexer {
+    const mux = try std.testing.allocator.create(Multiplexer);
+    errdefer std.testing.allocator.destroy(mux);
+    in_place.assign_defaults(@TypeOf(mux.*), mux);
+    try mux.router.bind(mux.embedded.region(), 0x5eed);
+    mux.router.last_now_us = try now_us(io);
+    return mux;
+}
+
+test "uTP multiplexer: solicited filter keeps routing established peers past its capacity" {
+    const io = std.testing.io;
+    const mux = try test_unstarted(io);
+    defer std.testing.allocator.destroy(mux);
+    mux.solicited = .{ .filter = .solicited_only };
+    const peer: Io.net.IpAddress = .{ .ip4 = .loopback(2000) };
+    const token = try mux.router.reserve_outgoing(.{
+        .address = peer,
+        .connection_id = 70,
+        .finish_us = try now_us(io) + 1000000,
+    }, try now_us(io));
+    mux.solicited.note(peer);
+    for (0..solicited_max + 1) |index| {
+        mux.solicited.note(.{ .ip4 = .loopback(@intCast(3000 + index)) });
+    }
+    try std.testing.expect(!mux.solicited.permits(peer));
+    var bytes: [64]u8 = undefined;
+    const data = try test_packet(&bytes, .data, 70, 1, "live");
+    try std.testing.expect(try mux.route(io, peer, data, .routed) == null);
+    try std.testing.expectEqual(@as(u8, 1), (try mux.router.checked(token)).count);
+    const unknown = try test_packet(&bytes, .data, 72, 1, "lost");
+    try std.testing.expect(try mux.route(io, peer, unknown, .routed) == null);
+    const syn = try test_packet(&bytes, .syn, 90, 1, &.{});
+    try std.testing.expect(try mux.route(io, peer, syn, .routed) == null);
+    try std.testing.expectEqual(@as(u64, 2), mux.router.counters.filtered);
+    try std.testing.expectEqual(@as(u64, 0), mux.router.counters.created);
+}
+
+test "uTP multiplexer: one source address cannot fill the pending SYN table" {
+    const fixture = try SessionRouter.create();
+    defer fixture.destroy();
+    const router = &fixture.router;
+    const source: Io.net.IpAddress = .{ .ip4 = .loopback(4000) };
+    for (0..pending_per_source_max) |index| {
+        const id: u16 = @intCast(100 + index * 10);
+        try std.testing.expect(try test_queue_syn(router, source, id, 1) == .created);
+    }
+    try std.testing.expect(try test_queue_syn(router, source, 500, 2) == .dropped);
+    try std.testing.expectEqual(@as(u64, 1), router.snapshot().full);
+    const other: Io.net.IpAddress = .{ .ip4 = .loopback(4001) };
+    try std.testing.expect(try test_queue_syn(router, other, 500, 3) == .created);
+    try std.testing.expectEqual(@as(u16, pending_per_source_max + 1), router.snapshot().pending);
+    _ = router.accept() orelse return error.TestAcceptMissing;
+    try std.testing.expect(try test_queue_syn(router, source, 600, 4) == .created);
+    try fuzz_invariants(router);
+}
+
+test "uTP multiplexer: reused endpoints start idle and stale owners keep new flags" {
+    const io = std.testing.io;
+    const mux = try test_unstarted(io);
+    defer std.testing.allocator.destroy(mux);
+    const peer: Io.net.IpAddress = .{ .ip4 = .loopback(2000) };
+    const finish_us = try now_us(io) + 1000000;
+    const first = try mux.router.reserve_outgoing(.{
+        .address = peer,
+        .connection_id = 10,
+        .finish_us = finish_us,
+    }, try now_us(io));
+    mux.router.entries[first.index].reading = true;
+    mux.router.entries[first.index].sending = true;
+    try std.testing.expect(mux.router.release(first));
+    const second = try mux.router.reserve_outgoing(.{
+        .address = peer,
+        .connection_id = 20,
+        .finish_us = finish_us,
+    }, try now_us(io));
+    try std.testing.expectEqual(first.index, second.index);
+    const entry = &mux.router.entries[second.index];
+    try std.testing.expect(!entry.reading and !entry.sending);
+    entry.sending = true;
+    mux.send_count = 2;
+    mux.end_send(.{ .owner = mux, .index = first.index, .generation = first.generation }, io);
+    try std.testing.expect(entry.sending);
+    mux.end_send(.{ .owner = mux, .index = second.index, .generation = second.generation }, io);
+    try std.testing.expect(!entry.sending);
+    try std.testing.expectEqual(@as(u16, 0), mux.send_count);
 }
 
 const TestPeerFilter = struct {

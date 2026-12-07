@@ -19,6 +19,9 @@ pub const idle_kept_max = 8;
 const idle_samples = 5;
 const quiet_samples_max = idle_samples * 3;
 const gate_retiring: u32 = 1 << 31;
+const retire_poll_us = 1000;
+const RetireWait = struct { yields_max: u32, polls_max: u32 };
+const retire_wait_default: RetireWait = .{ .yields_max = 1024, .polls_max = 60_000 };
 const envelope_bytes_max = io_pool.slot_bytes;
 const retire_supported = builtin.os.tag != .windows and !builtin.single_threaded;
 const network_deadlines_raced = builtin.os.tag == .windows;
@@ -210,9 +213,22 @@ pub const Runtime = struct {
         self.threaded.join_requested = true;
         self.unlock_pool();
         self.threaded.cond.broadcast(self.threaded.io());
-        while (!self.idle_gone(kept)) std.Thread.yield() catch {};
+        if (!self.await_idle_gone(kept, retire_wait_default))
+            std.debug.panic("idle runtime workers did not exit after a join request", .{});
         thread_budget.publish(&self.live_published, self.threads_live());
         return true;
+    }
+
+    fn await_idle_gone(self: *Runtime, kept: ?Worker, wait: RetireWait) bool {
+        for (0..wait.yields_max) |_| {
+            if (self.idle_gone(kept)) return true;
+            std.Thread.yield() catch {};
+        }
+        for (0..wait.polls_max) |_| {
+            if (self.idle_gone(kept)) return true;
+            self.threaded.io().sleep(.fromMicroseconds(retire_poll_us), .awake) catch {};
+        }
+        return self.idle_gone(kept);
     }
 
     fn retire_allowed(self: *Runtime) bool {
@@ -585,6 +601,28 @@ test "I/O runtime: idle workers exit and blocked tasks survive retirement" {
         try std.testing.expectEqual(@as(u32, 1), runtime.threads_live());
     }
     try std.testing.expectEqual(@as(u32, 1), blocked.count.load(.acquire));
+}
+
+test "I/O runtime: waiting for idle workers to exit gives up after its bound" {
+    if (!retire_supported) return error.SkipZigTest;
+    var runtime: Runtime = undefined;
+    try runtime.init_with(.{ .idle_retire_ms = 60_000 });
+    defer runtime.deinit();
+    const io = runtime.io();
+    var burst: Warm = .{ .target = 1 };
+    var group: Io.Group = .init;
+    defer group.cancel(io);
+    try group.concurrent(io, warm_worker, .{ io, &burst });
+    try burst.ready.wait(io);
+    burst.release.set(io);
+    try group.await(io);
+    try runtime.quiesce();
+    try std.testing.expectEqual(@as(u32, 1), runtime.threads_live());
+    const wait: RetireWait = .{ .yields_max = 4, .polls_max = 2 };
+    try std.testing.expect(!runtime.await_idle_gone(null, wait));
+    try std.testing.expectEqual(@as(u32, 1), runtime.threads_live());
+    try std.testing.expect(runtime.retire_idle());
+    try std.testing.expectEqual(@as(u32, 0), runtime.threads_live());
 }
 
 test "I/O runtime: a few idle workers exit after a longer quiet period" {

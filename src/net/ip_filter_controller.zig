@@ -26,9 +26,24 @@ pub const TcpLease = struct {
 const TcpConnection = struct {
     stream: ?Io.net.Stream = null,
     peer_address: Io.net.IpAddress = undefined,
-    generation: u64 = 0,
-    blocked: bool = false,
+    generation: std.atomic.Value(u64) = .init(0),
+    blocked: std.atomic.Value(bool) = .init(false),
     shutdown_complete: bool = false,
+
+    fn occupy(self: *TcpConnection, options: TcpRegistration, generation: u64) void {
+        self.stream = options.stream;
+        self.peer_address = options.peer_address;
+        self.shutdown_complete = false;
+        self.blocked.store(false, .release);
+        self.generation.store(generation, .release);
+    }
+
+    fn vacate(self: *TcpConnection) void {
+        self.generation.store(0, .release);
+        self.blocked.store(false, .release);
+        self.stream = null;
+        self.shutdown_complete = false;
+    }
 };
 
 pub const Snapshot = struct {
@@ -55,7 +70,7 @@ pub const Controller = struct {
     ports: rules.PortFilter = .{},
     denied_ports: u64 = 0,
     tcp_connections: [tcp_connections_max]TcpConnection = undefined,
-    tcp_connections_used: u16 = 0,
+    tcp_connections_used: std.atomic.Value(u16) = .init(0),
     tcp_generation: u64 = 0,
     tcp_shutdown_attempts: u64 = 0,
     tcp_shutdown_failures: u64 = 0,
@@ -177,11 +192,10 @@ pub const Controller = struct {
         }
         const index = vacant orelse try self.grow_tcp();
         self.tcp_generation += 1;
-        self.tcp_connections[index] = .{
+        self.tcp_connections[index].occupy(.{
             .stream = options.stream,
             .peer_address = address,
-            .generation = self.tcp_generation,
-        };
+        }, self.tcp_generation);
         return .{
             .owner = self,
             .io = io,
@@ -191,36 +205,42 @@ pub const Controller = struct {
     }
 
     fn used_tcp(self: *const Controller) []const TcpConnection {
-        return self.tcp_connections[0..self.tcp_connections_used];
+        return self.tcp_connections[0..self.tcp_connections_used.load(.monotonic)];
     }
 
     fn grow_tcp(self: *Controller) !usize {
-        if (self.tcp_connections_used == tcp_connections_max)
-            return error.ConnectionCapacityExceeded;
-        self.tcp_connections_used += 1;
-        return self.tcp_connections_used - 1;
+        const used = self.tcp_connections_used.load(.monotonic);
+        if (used == tcp_connections_max) return error.ConnectionCapacityExceeded;
+        self.tcp_connections[used] = .{};
+        self.tcp_connections_used.store(used + 1, .release);
+        return used;
     }
 
     fn check_tcp(self: *Controller, lease: TcpLease) !void {
+        if (lease.owner != self or lease.index >= self.tcp_connections_used.load(.acquire))
+            return error.InvalidIpFilterLease;
+        const connection = &self.tcp_connections[lease.index];
+        if (connection.generation.load(.acquire) != lease.generation)
+            return error.InvalidIpFilterLease;
+        if (!connection.blocked.load(.acquire)) return;
         self.mutex.lockUncancelable(lease.io);
         defer self.mutex.unlock(lease.io);
         if (!self.current_tcp(lease)) return error.InvalidIpFilterLease;
-        if (self.tcp_connections[lease.index].blocked) {
-            self.denied_checks +|= 1;
-            return error.IpAddressBlocked;
-        }
+        self.denied_checks +|= 1;
+        return error.IpAddressBlocked;
     }
 
     fn release_tcp(self: *Controller, lease: TcpLease) void {
         self.mutex.lockUncancelable(lease.io);
         defer self.mutex.unlock(lease.io);
-        if (self.current_tcp(lease)) self.tcp_connections[lease.index] = .{};
+        if (self.current_tcp(lease)) self.tcp_connections[lease.index].vacate();
     }
 
     fn current_tcp(self: *const Controller, lease: TcpLease) bool {
-        if (lease.owner != self or lease.index >= self.tcp_connections_used) return false;
-        const connection = self.tcp_connections[lease.index];
-        return connection.stream != null and connection.generation == lease.generation;
+        if (lease.owner != self or lease.index >= self.used_tcp().len) return false;
+        const connection = &self.tcp_connections[lease.index];
+        return connection.stream != null and
+            connection.generation.load(.monotonic) == lease.generation;
     }
 
     fn publish(self: *Controller, io: Io, table: filter.Table) !Snapshot {
@@ -238,10 +258,11 @@ pub const Controller = struct {
         const previous = io.swapCancelProtection(.blocked);
         defer _ = io.swapCancelProtection(previous);
         const table: filter.Table = .{ .ranges = self.active[0..self.active_length] };
-        for (self.tcp_connections[0..self.tcp_connections_used]) |*connection| {
+        const used = self.tcp_connections_used.load(.monotonic);
+        for (self.tcp_connections[0..used]) |*connection| {
             const stream = connection.stream orelse continue;
-            connection.blocked = connection.blocked or table.contains(connection.peer_address);
-            if (!connection.blocked or connection.shutdown_complete) continue;
+            if (table.contains(connection.peer_address)) connection.blocked.store(true, .release);
+            if (!connection.blocked.load(.monotonic) or connection.shutdown_complete) continue;
             self.tcp_shutdown_attempts +|= 1;
             stream.shutdown(io, .both) catch |err| {
                 self.tcp_shutdown_failures +|= 1;
@@ -258,7 +279,7 @@ pub const Controller = struct {
         for (self.used_tcp()) |connection| {
             if (connection.stream == null) continue;
             connections += 1;
-            if (connection.blocked and !connection.shutdown_complete) pending += 1;
+            if (connection.blocked.load(.monotonic) and !connection.shutdown_complete) pending += 1;
         }
         return .{
             .revision = self.revision,
@@ -458,6 +479,27 @@ test "IP filter controller: TCP leases use remote identity and never revive afte
     try std.testing.expectEqual(@as(u32, 0), controller.snapshot(io).tcp_connections);
 }
 
+test "IP filter controller: allowed TCP lease checks never take the controller mutex" {
+    const io = std.testing.io;
+    const controller = try std.testing.allocator.create(Controller);
+    defer std.testing.allocator.destroy(controller);
+    in_place.assign_defaults(@TypeOf(controller.*), controller);
+    const lease = try controller.register_tcp(io, .{
+        .stream = TestShutdown.stream(31),
+        .peer_address = try Io.net.IpAddress.parse("192.0.2.7", 6881),
+    });
+    try std.testing.expect(controller.mutex.tryLock());
+    const allowed = lease.check();
+    var stale = lease;
+    stale.generation +%= 1;
+    const refused = stale.check();
+    controller.mutex.unlock(io);
+    try allowed;
+    try std.testing.expectError(error.InvalidIpFilterLease, refused);
+    lease.release();
+    try std.testing.expectError(error.InvalidIpFilterLease, lease.check());
+}
+
 test "IP filter controller: failed TCP shutdown remains denied and a repeated ban retries" {
     var vtable = std.testing.io.vtable.*;
     vtable.netShutdown = TestShutdown.shutdown;
@@ -528,7 +570,7 @@ test "IP filter controller: TCP slots grow on demand and released slots are reus
     const controller = try std.testing.allocator.create(Controller);
     defer std.testing.allocator.destroy(controller);
     in_place.assign_defaults(@TypeOf(controller.*), controller);
-    try std.testing.expectEqual(@as(u16, 0), controller.tcp_connections_used);
+    try std.testing.expectEqual(@as(u16, 0), controller.tcp_connections_used.load(.monotonic));
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(6881) };
     const first = try controller.register_tcp(io, .{
         .stream = TestShutdown.stream(100),
@@ -538,14 +580,14 @@ test "IP filter controller: TCP slots grow on demand and released slots are reus
         .stream = TestShutdown.stream(101),
         .peer_address = address,
     });
-    try std.testing.expectEqual(@as(u16, 2), controller.tcp_connections_used);
+    try std.testing.expectEqual(@as(u16, 2), controller.tcp_connections_used.load(.monotonic));
     first.release();
     const third = try controller.register_tcp(io, .{
         .stream = TestShutdown.stream(102),
         .peer_address = address,
     });
     try std.testing.expectEqual(first.index, third.index);
-    try std.testing.expectEqual(@as(u16, 2), controller.tcp_connections_used);
+    try std.testing.expectEqual(@as(u16, 2), controller.tcp_connections_used.load(.monotonic));
     try std.testing.expectError(error.InvalidIpFilterLease, first.check());
     try std.testing.expectEqual(@as(u32, 2), controller.snapshot(io).tcp_connections);
     second.release();

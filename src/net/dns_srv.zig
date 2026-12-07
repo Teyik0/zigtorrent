@@ -14,8 +14,8 @@ pub const class_in: u16 = 1;
 pub const class_mask: u16 = 0x7fff;
 pub const targets_max = 16;
 pub const questions_max = 16;
-pub const labels_max = 127;
-pub const Charset = enum { host, any };
+pub const labels_max = dns.labels_max;
+pub const Charset = dns.Charset;
 pub const Section = enum { answer, authority, additional };
 
 pub fn encode_typed_query(
@@ -41,62 +41,8 @@ pub fn encode_ptr_query(transaction_id: u16, host: []const u8, output: []u8) Err
     return encode_typed_query(transaction_id, host, ptr_type, output);
 }
 
-pub const DecodedName = struct { name: Name, end: usize };
-
-pub fn read_name(packet: []const u8, start: usize, charset: Charset) Error!DecodedName {
-    var result = DecodedName{ .name = .{}, .end = start };
-    var position = start;
-    var jumped = false;
-    var pointers: u8 = 0;
-    var labels: u8 = 0;
-    while (true) {
-        if (position >= packet.len) return error.UnexpectedEof;
-        const length = packet[position];
-        if (length & 0xc0 == 0xc0) {
-            if (packet.len - position < 2) return error.UnexpectedEof;
-            const target = (@as(usize, length & 0x3f) << 8) | packet[position + 1];
-            if (target >= position) return error.InvalidName;
-            if (pointers == dns.pointers_max) return error.CompressionLimit;
-            pointers += 1;
-            if (!jumped) result.end = position + 2;
-            jumped = true;
-            position = target;
-            continue;
-        }
-        if (length & 0xc0 != 0) return error.InvalidName;
-        position += 1;
-        if (length == 0) {
-            if (!jumped) result.end = position;
-            return result;
-        }
-        if (labels == labels_max) return error.InvalidName;
-        labels += 1;
-        if (packet.len - position < length) return error.UnexpectedEof;
-        try append_label(&result.name, packet[position..][0..length], charset);
-        position += length;
-    }
-}
-
-fn append_label(name: *Name, label: []const u8, charset: Charset) Error!void {
-    const needed = label.len + @intFromBool(name.length != 0);
-    if (@as(usize, name.length) + needed > dns.name_bytes_max) return error.InvalidName;
-    if (name.length != 0) {
-        name.bytes[name.length] = '.';
-        name.length += 1;
-    }
-    for (label) |byte| {
-        if (!label_byte_allowed(byte, charset)) return error.InvalidName;
-        name.bytes[name.length] = std.ascii.toLower(byte);
-        name.length += 1;
-    }
-}
-
-fn label_byte_allowed(byte: u8, charset: Charset) bool {
-    return switch (charset) {
-        .host => std.ascii.isAlphanumeric(byte) or byte == '-' or byte == '_',
-        .any => byte != '.' and byte != 0,
-    };
-}
+pub const DecodedName = dns.DecodedName;
+pub const read_name = dns.read_name;
 
 pub const Header = struct {
     transaction_id: u16,

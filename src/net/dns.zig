@@ -111,9 +111,11 @@ pub fn question_echoed(response: []const u8, request: []const u8) bool {
     return std.ascii.eqlIgnoreCase(response[12..request.len], request[12..]);
 }
 
-const DecodedName = struct { name: Name, end: usize };
+pub const Charset = enum { host, any };
+pub const DecodedName = struct { name: Name, end: usize };
+pub const labels_max = 127;
 
-fn read_name(packet: []const u8, start: usize) Error!DecodedName {
+pub fn read_name(packet: []const u8, start: usize, charset: Charset) Error!DecodedName {
     var result = DecodedName{ .name = .{}, .end = start };
     var position = start;
     var jumped = false;
@@ -139,22 +141,33 @@ fn read_name(packet: []const u8, start: usize) Error!DecodedName {
             if (!jumped) result.end = position;
             return result;
         }
-        if (labels == 127) return error.InvalidName;
+        if (labels == labels_max) return error.InvalidName;
         labels += 1;
         if (packet.len - position < length) return error.UnexpectedEof;
-        const needed = @as(usize, length) + @intFromBool(result.name.length != 0);
-        if (@as(usize, result.name.length) + needed > name_bytes_max) return error.InvalidName;
-        if (result.name.length != 0) {
-            result.name.bytes[result.name.length] = '.';
-            result.name.length += 1;
-        }
-        for (packet[position..][0..length]) |byte| {
-            if (!label_byte(byte)) return error.InvalidName;
-            result.name.bytes[result.name.length] = std.ascii.toLower(byte);
-            result.name.length += 1;
-        }
+        try append_label(&result.name, packet[position..][0..length], charset);
         position += length;
     }
+}
+
+fn append_label(name: *Name, label: []const u8, charset: Charset) Error!void {
+    const needed = label.len + @intFromBool(name.length != 0);
+    if (@as(usize, name.length) + needed > name_bytes_max) return error.InvalidName;
+    if (name.length != 0) {
+        name.bytes[name.length] = '.';
+        name.length += 1;
+    }
+    for (label) |byte| {
+        if (!label_byte_allowed(byte, charset)) return error.InvalidName;
+        name.bytes[name.length] = std.ascii.toLower(byte);
+        name.length += 1;
+    }
+}
+
+fn label_byte_allowed(byte: u8, charset: Charset) bool {
+    return switch (charset) {
+        .host => label_byte(byte),
+        .any => byte != '.' and byte != 0,
+    };
 }
 
 const Record = struct { owner: u16, data: u16, length: u16, kind: u16, class: u16 };
@@ -167,7 +180,7 @@ pub fn decode(packet: []const u8, expected: Expected, output: []Io.net.IpAddress
     const flags = get_u16(packet[2..4]);
     if (flags & 0xf840 != 0x8000 or get_u16(packet[4..6]) != 1) return error.InvalidHeader;
     const name = try Name.init(expected.host);
-    const question = try read_name(packet, 12);
+    const question = try read_name(packet, 12, .host);
     if (!name.eql(&question.name) or packet.len - question.end < 4) {
         return error.QuestionMismatch;
     }
@@ -190,7 +203,7 @@ fn records(packet: []const u8, start: usize) Error!Parsed {
     var parsed = Parsed{ .records = undefined, .answers = answers };
     var position = start;
     for (0..count) |index| {
-        const owner = try read_name(packet, position);
+        const owner = try read_name(packet, position, .host);
         if (packet.len - owner.end < 10) return error.UnexpectedEof;
         const data = owner.end + 10;
         const length = get_u16(packet[owner.end + 8 ..][0..2]);
@@ -215,7 +228,7 @@ fn validate_record(packet: []const u8, record: Record) Error!void {
     if (record.kind == 1 and record.length != 4) return error.InvalidRecord;
     if (record.kind == 28 and record.length != 16) return error.InvalidRecord;
     if (record.kind == 5) {
-        const target = try read_name(packet, record.data);
+        const target = try read_name(packet, record.data, .host);
         if (target.name.length == 0 or target.end != @as(usize, record.data) + record.length) {
             return error.InvalidRecord;
         }
@@ -235,7 +248,7 @@ fn resolve_records(
         var next: ?Name = null;
         var count: usize = 0;
         for (parsed.records[0..parsed.answers]) |record| {
-            const owner = try read_name(packet, record.owner);
+            const owner = try read_name(packet, record.owner, .host);
             if (record.class != 1 or !owner.name.eql(&names[hop])) continue;
             if (record.kind == @backingInt(expected.kind)) {
                 const address = address_for(packet, record, expected.port);
@@ -244,7 +257,7 @@ fn resolve_records(
                 output[count] = address;
                 count += 1;
             } else if (record.kind == 5) {
-                const target = (try read_name(packet, record.data)).name;
+                const target = (try read_name(packet, record.data, .host)).name;
                 if (next) |previous| if (!previous.eql(&target)) return error.ConflictingAlias;
                 next = target;
             }
@@ -399,10 +412,10 @@ test "DNS: malformed names cycles truncation flags and record capacities fail ex
     put_u16(bytes[2..4], 0x8180);
     put_u16(bytes[6..8], records_max + 1);
     try std.testing.expectError(error.TooManyRecords, decode(packet, test_expected, &addresses));
-    try std.testing.expectError(error.InvalidName, read_name("\xc0\x00", 0));
-    try std.testing.expectError(error.CompressionLimit, read_name("\x01a\xc0\x00", 0));
-    try std.testing.expectError(error.UnexpectedEof, read_name("\xc0", 0));
-    try std.testing.expectError(error.InvalidName, read_name("\x40", 0));
+    try std.testing.expectError(error.InvalidName, read_name("\xc0\x00", 0, .host));
+    try std.testing.expectError(error.CompressionLimit, read_name("\x01a\xc0\x00", 0, .host));
+    try std.testing.expectError(error.UnexpectedEof, read_name("\xc0", 0, .host));
+    try std.testing.expectError(error.InvalidName, read_name("\x40", 0, .host));
 }
 
 test "DNS: alias conflicts and cycles do not return unrelated addresses" {
