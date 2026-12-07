@@ -247,12 +247,13 @@ fn run_file_command(
     };
 
     if (fetch_mode or resume_mode) {
+        const workspace = try arena.create(zigtorrent.tcp.Workspace);
         try zigtorrent.tcp.fetch(io, torrent, .{
             .address = try Io.net.IpAddress.parseLiteral(args[3]),
             .output_path = args[4],
             .resume_existing = resume_mode,
             .timeout_ms = if (args.len >= 6) try std.fmt.parseInt(u32, args[5], 10) else 30000,
-        });
+        }, workspace);
     }
     if (seed_mode) try seed_torrent(io, torrent, args, stdout_writer, .{
         .announce_trackers = tracker_seed_mode,

@@ -412,10 +412,14 @@ pub const Workspace = struct {
     storage: files_module.Workspace,
 };
 
-pub fn fetch(io: Io, torrent: torrent_module.Torrent, options: Fetch) !void {
+pub fn fetch(
+    io: Io,
+    torrent: torrent_module.Torrent,
+    options: Fetch,
+    workspace: *Workspace,
+) !void {
     _ = try layout_for(torrent);
     if (options.timeout_ms == 0) return error.InvalidTimeout;
-    var workspace: Workspace = undefined;
     const storage = try files_module.open(io, torrent, .{
         .path = options.output_path,
         .resume_existing = options.resume_existing,
@@ -428,7 +432,7 @@ pub fn fetch(io: Io, torrent: torrent_module.Torrent, options: Fetch) !void {
         .progress = options.progress,
         .encryption = options.encryption,
         .proxy = options.proxy,
-    }, &workspace);
+    }, workspace);
 }
 
 pub fn fetch_with_file(

@@ -13,6 +13,7 @@ const hash_wire = @import("../peer/hash.zig");
 const resolve = @import("v2_resolve.zig");
 const download = @import("v2_download.zig");
 const discovery = @import("discovery.zig");
+const peer_failure = @import("../net/peer_failure.zig");
 const progress_module = @import("progress.zig");
 const stream = @import("stream.zig");
 const network_module = @import("seed_monitor.zig");
@@ -316,7 +317,7 @@ fn hydrate_sources(
             .address = address,
             .hash = hash,
         }) catch |err| {
-            if (!retryable(err)) return err;
+            if (hydrate_scope(err) == .transfer) return err;
             if (options.network) |network| try network.peer_failed(io);
             address = try next_peer(io, source, context, .{
                 .preferred = preferred,
@@ -427,20 +428,10 @@ fn check_private(torrent: metainfo.Torrent, source: *discovery.Source, options: 
         return error.PrivateTorrentDhtForbidden;
 }
 
-fn retryable(err: anyerror) bool {
-    if (discovery.retryable(err)) return true;
-    return switch (err) {
-        error.HashRequestRejected,
-        error.MismatchedHashResponse,
-        error.InvalidHashRequest,
-        error.InvalidHashCount,
-        error.InvalidMerklePadding,
-        error.MerkleRootMismatch,
-        error.HashFrameLimit,
-        error.UnexpectedPeerMessage,
-        => true,
-        else => false,
-    };
+const HydrateFatal = discovery.Fatal || download.SessionFatal;
+
+fn hydrate_scope(err: anyerror) peer_failure.Scope {
+    return peer_failure.scope(HydrateFatal, err);
 }
 
 fn now_ms(io: Io) i64 {
@@ -488,11 +479,21 @@ test "hybrid magnet: explicit selection preserves bounded timeout admission" {
         .{ .output_path = "unused", .nodes = &.{}, .source_timeout_ms = 0 },
         undefined,
     ));
-    try std.testing.expect(!retryable(error.PrivateTorrentDhtForbidden));
-    try std.testing.expect(!retryable(error.BufferTooSmall));
-    try std.testing.expect(!retryable(error.Canceled));
-    try std.testing.expect(retryable(error.HashRequestRejected));
-    try std.testing.expect(retryable(error.MerkleRootMismatch));
+    const forbidden = hydrate_scope(error.PrivateTorrentDhtForbidden);
+    try std.testing.expectEqual(peer_failure.Scope.transfer, forbidden);
+    try std.testing.expectEqual(peer_failure.Scope.peer, hydrate_scope(error.BufferTooSmall));
+    try std.testing.expectEqual(peer_failure.Scope.transfer, hydrate_scope(error.Canceled));
+    try peer_failure.expect_scopes(HydrateFatal, &peer_failure.remote_samples);
+    try peer_failure.expect_scopes(HydrateFatal, &.{
+        error.HashRequestRejected,
+        error.MismatchedHashResponse,
+        error.InvalidHashRequest,
+        error.InvalidHashCount,
+        error.InvalidMerklePadding,
+        error.MerkleRootMismatch,
+        error.HashFrameLimit,
+        error.UnexpectedPeerMessage,
+    });
 }
 
 test "hybrid magnet: cached BTIH authenticates before tracker replay or publication" {

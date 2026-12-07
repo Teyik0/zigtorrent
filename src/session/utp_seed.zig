@@ -12,6 +12,7 @@ const resume_module = @import("../storage/resume.zig");
 const metadata_service = @import("../peer/metadata_service.zig");
 const bencode = @import("../bencode.zig");
 const seed = @import("seed.zig");
+const failure_scope = @import("../net/peer_failure.zig");
 const wire = @import("../peer/message.zig");
 const tcp_peer = @import("../net/tcp_peer.zig");
 const handshake = @import("../peer/handshake.zig");
@@ -186,7 +187,8 @@ const State = struct {
     }
 
     fn fatal(self: *const State, err: anyerror) bool {
-        return self.session.options.connections_limit == 1 or !peer_failure(err);
+        return self.session.options.connections_limit == 1 or
+            seed.serve_scope(err) == .transfer;
     }
 
     fn record_failure(self: *State, err: anyerror) void {
@@ -338,30 +340,17 @@ fn serve_transport(session: Session, transport: *utp.Stream, index: u8) !void {
     try transport.finish();
 }
 
-fn peer_failure(err: anyerror) bool {
-    return switch (err) {
-        error.ConnectionReset,
-        error.ConnectionClosed,
-        error.WrongConnectionId,
-        error.InvalidHandshake,
-        error.TooManyPackets,
-        error.EncryptionRequired,
-        error.EncryptionDisabled,
-        => true,
-        else => seed.peer_failure(err),
-    };
-}
-
 test "uTP seed: transient peers and fatal local integrity remain distinct" {
     for ([_]anyerror{
-        error.ConnectionReset,  error.ConnectionClosed, error.WrongConnectionId,
-        error.InvalidHandshake, error.TooManyPackets,   error.Timeout,
-        error.InfoHashMismatch, error.EndOfStream,
-    }) |err| try std.testing.expect(peer_failure(err));
+        error.ConnectionReset,    error.ConnectionClosed, error.WrongConnectionId,
+        error.InvalidHandshake,   error.TooManyPackets,   error.Timeout,
+        error.InfoHashMismatch,   error.EndOfStream,      error.EncryptionRequired,
+        error.EncryptionDisabled, error.BufferTooSmall,   error.InvalidRequestQueue,
+    }) |err| try std.testing.expectEqual(failure_scope.Scope.peer, seed.serve_scope(err));
     for ([_]anyerror{
         error.UploadIntegrityMismatch, error.AccessDenied,       error.NoSpaceLeft,
-        error.BufferTooSmall,          error.ClockWentBackwards, error.ConcurrencyUnavailable,
-    }) |err| try std.testing.expect(!peer_failure(err));
+        error.HashMismatch,            error.ClockWentBackwards, error.ConcurrencyUnavailable,
+    }) |err| try std.testing.expectEqual(failure_scope.Scope.transfer, seed.serve_scope(err));
 }
 
 test "uTP seed: single peer errors propagate and concurrent peer errors are isolated" {

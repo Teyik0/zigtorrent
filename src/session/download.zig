@@ -10,6 +10,8 @@ const lifecycle = @import("../tracker/download_lifecycle.zig");
 const tracker_monitor = @import("../tracker/monitor.zig");
 const network_monitor = @import("seed_monitor.zig");
 const swarm = @import("swarm.zig");
+const v2_download = @import("v2_download.zig");
+const peer_failure = @import("../net/peer_failure.zig");
 const external_address = @import("../tracker/external_address.zig");
 const file_policy = @import("file_policy.zig");
 pub const Workspace = swarm.Workspace;
@@ -343,10 +345,47 @@ pub fn fetch_peers(io: Io, torrent: torrent_module.Torrent, attempts: Attempts) 
     }, attempts.workspace);
 }
 
-pub fn retryable(err: anyerror) bool {
-    return err == error.WebseedUnavailable or err == error.IpAddressBlocked or
-        err == error.ConnectionCapacityExceeded or
-        @import("../net/peer_failure.zig").retryable(err);
+pub const Fatal = swarm.WorkerFatal || v2_download.SessionFatal || error{
+    InvalidSeedOptions,
+    InvalidSwarmOptions,
+    InvalidBuffers,
+    InvalidPeerLimit,
+    InvalidFileSelection,
+    InvalidResumeBitfield,
+    ResumeBitfieldRequiresResume,
+    InvalidShareTarget,
+    InvalidWebseedCatalog,
+    InvalidPieceLength,
+    InvalidInfoHash,
+    UnsupportedFormat,
+    UnsupportedTransport,
+    NoTransport,
+    FilePolicyRequired,
+    FilePolicyNotEnabled,
+    DynamicSelectionUnsupportedFormat,
+    DynamicSelectionAutoSeedUnsupported,
+    AutoSeedingUnsupportedFormat,
+    PrivateTorrentDhtForbidden,
+    TooManyPieces,
+    TimerOverflow,
+    AddressInUse,
+    InvalidOutputPath,
+    ResumeInfoHashMismatch,
+};
+
+pub fn scope(err: anyerror) peer_failure.Scope {
+    return peer_failure.scope(Fatal, err);
+}
+
+test "download: a transfer ended by remote peers retries while local faults stop it" {
+    try peer_failure.expect_scopes(Fatal, &peer_failure.remote_samples);
+    try peer_failure.expect_scopes(Fatal, &.{
+        error.WebseedUnavailable,
+        error.IpAddressBlocked,
+        error.ConnectionCapacityExceeded,
+        error.HashMismatch,
+        error.NoPeers,
+    });
 }
 
 test "download: completion syncs storage and applies BEP 47 attributes" {

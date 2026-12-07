@@ -139,7 +139,7 @@ pub const Work = struct {
 
     fn prepare_cached(self: *Work, io: Io, deadline_ms: i64) anyerror!void {
         self.prepare_inner(io, deadline_ms) catch |err| {
-            if (err != error.Canceled and !discovery.retryable(err)) {
+            if (err != error.Canceled and discovery.scope(err) == .transfer) {
                 if (self.policy) |policy| policy.report_external_failure(io, err);
             }
             return err;
@@ -156,7 +156,7 @@ pub const Work = struct {
         }
         if (primary) |err| if (err != error.Canceled) return err;
         if (background) |err| {
-            if (err != error.Canceled and !discovery.retryable(err)) return err;
+            if (err != error.Canceled and discovery.scope(err) == .transfer) return err;
         }
         if (primary) |err| return err;
     }
@@ -166,7 +166,7 @@ pub const Work = struct {
             const result = task.await(io);
             self.preparation = null;
             result catch |err| {
-                if (err != error.Canceled and !discovery.retryable(err)) return err;
+                if (err != error.Canceled and discovery.scope(err) == .transfer) return err;
             };
         }
     }
@@ -194,7 +194,7 @@ pub const Work = struct {
             mirrored_context.deadline_ms = deadline_ms;
             _ = try other.source.adopt_exchanged(io);
             const found = other.source.next_available_batch(io, mirrored_context) catch |err| {
-                if (err == error.Canceled or !discovery.retryable(err)) return err;
+                if (err == error.Canceled or discovery.scope(err) == .transfer) return err;
                 return null;
             };
             const batch = found orelse return null;

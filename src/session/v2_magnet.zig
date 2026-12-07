@@ -10,6 +10,7 @@ const metainfo = @import("../torrent/metainfo_v2.zig");
 const resolve = @import("v2_resolve.zig");
 const download = @import("v2_download.zig");
 const discovery = @import("discovery.zig");
+const peer_failure = @import("../net/peer_failure.zig");
 const lifecycle = @import("../tracker/download_lifecycle.zig");
 const dht = @import("../dht/lookup.zig");
 const progress_module = @import("progress.zig");
@@ -468,7 +469,7 @@ fn resolve_sources(
     var last_error: anyerror = error.NoPeers;
     while (try source.next_available_batch(io, context)) |batch| {
         resolve_batch(io, source, context, options, scratch, batch) catch |err| {
-            if (source_local(err)) return err;
+            if (resolve_scope(err) == .transfer) return err;
             last_error = err;
             continue;
         };
@@ -523,7 +524,7 @@ fn resolve_batch(
             .memory = options.metadata_memory,
             .scaled = options.scaled_buffers,
         }, &scratch.resolver) catch |err| {
-            if (source_local(err)) return err;
+            if (resolve_scope(err) == .transfer) return err;
             last_error = err;
             try options.network.peer_failed(io);
             continue;
@@ -573,24 +574,31 @@ fn adopt_exact_source(
     return true;
 }
 
-fn source_local(err: anyerror) bool {
-    return switch (err) {
-        error.Canceled,
-        error.ConcurrencyUnavailable,
-        error.SystemResources,
-        error.ProcessFdQuotaExceeded,
-        error.SystemFdQuotaExceeded,
-        error.BufferTooSmall,
-        error.AccessDenied,
-        error.MetainfoTooLarge,
-        error.CounterExhausted,
-        error.PrivateTorrentDhtForbidden,
-        error.AutoSeedingSelectedFilesUnsupported,
-        error.InvalidFileIndex,
-        error.TooManyFiles,
-        => true,
-        else => false,
-    };
+const ResolveFatal = peer_failure.ErrorSetOf(monitor_module.Monitor.peer_failed) || error{
+    AccessDenied,
+    MetainfoTooLarge,
+    PrivateTorrentDhtForbidden,
+    AutoSeedingSelectedFilesUnsupported,
+    InvalidFileIndex,
+    TooManyFiles,
+};
+
+fn resolve_scope(err: anyerror) peer_failure.Scope {
+    return peer_failure.scope(ResolveFatal, err);
+}
+
+test "v2 magnet: one hostile metadata peer cannot end the resolution" {
+    try peer_failure.expect_scopes(ResolveFatal, &peer_failure.remote_samples);
+    try peer_failure.expect_scopes(ResolveFatal, &.{
+        error.InvalidRequestQueue,
+        error.InvalidListenPort,
+        error.InvalidFieldType,
+        error.MetadataNotNegotiated,
+        error.TooManyPexPeers,
+        error.ConnectionResetByPeer,
+        error.Timeout,
+        error.HashMismatch,
+    });
 }
 
 fn now_ms(io: Io) i64 {

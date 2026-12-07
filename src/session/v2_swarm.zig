@@ -456,6 +456,11 @@ pub const Shared = struct {
         if (self.failure == null) self.failure = failure;
     }
 
+    fn local_failure(self: *Shared, failure: anyerror) anyerror {
+        if (failure != error.Canceled) self.fail(failure);
+        return failure;
+    }
+
     pub fn complete(self: *Shared) !bool {
         try self.lock();
         defer self.unlock();
@@ -938,14 +943,15 @@ pub const Shared = struct {
                 return self.piece_failed(worker, writing.slot, piece, null);
             };
             if (!stage.ready()) return error.StageNotVerified;
-            return self.commit(writing.slot, piece, null);
+            return self.commit(writing.slot, piece, null) catch |err|
+                return self.local_failure(err);
         }
         const bytes = self.slot_bytes(writing.slot, piece.length_bytes);
         layout_module.verify(self.torrent, piece, bytes) catch |err| {
             if (err != error.HashMismatch) return err;
             return self.piece_failed(worker, writing.slot, piece, bytes);
         };
-        return self.commit(writing.slot, piece, bytes);
+        return self.commit(writing.slot, piece, bytes) catch |err| return self.local_failure(err);
     }
 
     fn commit(
@@ -1423,4 +1429,25 @@ pub fn mark(bits: []u8, index: u32) void {
 
 fn clock_ms(io: Io) u64 {
     return @intCast(@max(Io.Clock.awake.now(io).toMilliseconds(), 0));
+}
+
+test "v2 swarm: a local commit failure ends the swarm while cancellation does not" {
+    var shared: Shared = .{
+        .io = std.testing.io,
+        .torrent = undefined,
+        .storage = undefined,
+        .workspace = undefined,
+        .candidates = undefined,
+        .verified = &.{},
+        .priorities = &.{},
+        .base_priorities = &.{},
+        .finish_ms = 0,
+        .config = undefined,
+        .choker = undefined,
+    };
+    try std.testing.expectEqual(error.Canceled, shared.local_failure(error.Canceled));
+    try std.testing.expect(shared.failure == null);
+    const failure = shared.local_failure(error.InvalidPieceIndex);
+    try std.testing.expectEqual(error.InvalidPieceIndex, failure);
+    try std.testing.expectError(error.InvalidPieceIndex, shared.complete());
 }

@@ -8,7 +8,7 @@ pub fn awaiting(err: anyerror) bool {
     return switch (err) {
         error.NoPeers, error.PeerDiscoveryUnsupported => true,
         error.Timeout, error.Canceled, error.HashMismatch => false,
-        else => download.retryable(err),
+        else => download.scope(err) == .peer,
     };
 }
 
@@ -27,6 +27,10 @@ test "peer wait: missing peers are waiting conditions while deadlines and data s
     try std.testing.expect(!awaiting(error.HashMismatch));
     try std.testing.expect(!awaiting(error.FileNotFound));
     try std.testing.expect(!awaiting(error.NoSpaceLeft));
+    try std.testing.expect(awaiting(error.InvalidRequestQueue));
+    try std.testing.expect(awaiting(error.TooManyPexPeers));
+    try std.testing.expect(!awaiting(error.InvalidPieceLease));
+    try std.testing.expect(!awaiting(error.AddressInUse));
 }
 
 test "peer wait: retries back off exponentially up to the maximum" {

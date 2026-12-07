@@ -20,6 +20,7 @@ const dht_monitor = @import("../dht/monitor.zig");
 const dht_node = @import("../dht/node.zig");
 const peer_inbox_module = @import("peer_inbox.zig");
 const swarm = @import("swarm.zig");
+const peer_failure = @import("../net/peer_failure.zig");
 const tracker_tiers = @import("../tracker/tiers.zig");
 
 pub const peers_max = 64;
@@ -498,16 +499,16 @@ pub const Source = struct {
             const current = self.workspace.endpoints[self.endpoint_next];
             self.endpoint_next += 1;
             const addresses = self.resolve(io, current, context) catch |err| {
-                if (!retryable(err)) return err;
+                if (scope(err) == .transfer) return err;
                 self.last_error = err;
                 continue;
             };
             const start = self.peers_len;
-            for (addresses) |address| try self.add_peer(address);
+            for (addresses) |address| self.admit_discovered(address);
             while (self.endpoint_next < self.endpoints_len) {
                 const next = self.workspace.endpoints[self.endpoint_next];
                 const literal = next.literal orelse break;
-                try self.add_peer(literal);
+                self.admit_discovered(literal);
                 self.endpoint_next += 1;
             }
             if (self.peers_len != start) return .{ .start = start, .end = self.peers_len };
@@ -522,7 +523,7 @@ pub const Source = struct {
                 self.addresses_len - self.address_next + self.trackers_len - self.tracker_next,
             );
             self.query(io, address, index, candidate) catch |err| {
-                if (!retryable(err)) return err;
+                if (scope(err) == .transfer) return err;
                 self.tracker_failed(index, err);
                 continue;
             };
@@ -545,7 +546,7 @@ pub const Source = struct {
             for (self.peers(), 0..) |previous, index| {
                 if (previous.eql(&address)) retry_start = @min(retry_start, index);
             }
-            try self.add_peer(address);
+            self.admit_discovered(address);
         }
         if (retry_start < start) {
             const previous = self.peer_retries orelse Batch{ .start = retry_start, .end = start };
@@ -571,7 +572,7 @@ pub const Source = struct {
             if (mask & (@as(u16, 1) << @as(u4, @intCast(index))) == 0) continue;
             _ = try operation_time(io, context);
             const addresses = self.tracker_addresses(io, index, context) catch |err| {
-                if (!retryable(err)) return err;
+                if (scope(err) == .transfer) return err;
                 self.tracker_failed(index, err);
                 continue;
             };
@@ -583,7 +584,7 @@ pub const Source = struct {
                     addresses.len - address_index - 1 + remaining_trackers(mask, index),
                 );
                 self.query(io, address, index, candidate) catch |err| {
-                    if (!retryable(err)) return err;
+                    if (scope(err) == .transfer) return err;
                     self.tracker_failed(index, err);
                     continue;
                 };
@@ -623,12 +624,12 @@ pub const Source = struct {
             if (source.monitor) |monitor| {
                 if (dht_lookup_failed(err)) try monitor.failed(err);
             }
-            if (err != error.NoPeers) return err;
+            if (scope(err) == .transfer) return err;
             self.last_error = err;
             return null;
         };
         const start = self.peers_len;
-        for (addresses) |address| try self.add_peer(address);
+        for (addresses) |address| self.admit_discovered(address);
         return if (self.peers_len != start) .{ .start = start, .end = self.peers_len } else null;
     }
 
@@ -734,6 +735,12 @@ pub const Source = struct {
         return adopted;
     }
 
+    fn admit_discovered(self: *Source, address: Io.net.IpAddress) void {
+        self.add_peer(address) catch |err| switch (err) {
+            error.InvalidPort, error.TooManyPeers => self.last_error = err,
+        };
+    }
+
     fn add_peer(self: *Source, value: Io.net.IpAddress) !void {
         if (value.getPort() == 0) return error.InvalidPort;
         for (self.peers()) |previous| if (previous.eql(&value)) return;
@@ -763,7 +770,7 @@ pub const Source = struct {
             }
             self.active_tracker = index;
             const addresses = self.tracker_addresses(io, index, context) catch |err| {
-                if (!retryable(err)) return err;
+                if (scope(err) == .transfer) return err;
                 self.tracker_failed(index, err);
                 continue;
             };
@@ -894,7 +901,7 @@ pub const Source = struct {
         var last_error: anyerror = error.NoNameServers;
         for (self.workspace.resolvers[0..self.resolvers_len]) |server| {
             return self.resolve_with(io, value, server, context) catch |err| {
-                if (!retryable(err)) return err;
+                if (scope(err) == .transfer) return err;
                 last_error = err;
                 continue;
             };
@@ -1130,42 +1137,29 @@ fn operation_time(io: Io, context: Context) !Timing {
     } };
 }
 
-pub fn retryable(err: anyerror) bool {
-    if (http_client.retryable(err)) return true;
-    if (@import("download.zig").retryable(err)) return true;
-    return switch (err) {
-        error.TrackerFailure,
-        error.PacketTooLarge,
-        error.TooManyPackets,
-        error.UnexpectedEof,
-        error.UnexpectedAction,
-        error.TransactionMismatch,
-        error.InvalidPeers,
+pub const Fatal = peer_failure.Storage || error{
+    InvalidDiscoveryState,
+    InvalidTimeout,
+    PrivateTorrentDhtForbidden,
+    DhtTorrentAlreadyRegistered,
+};
+
+pub fn scope(err: anyerror) peer_failure.Scope {
+    return peer_failure.scope(Fatal, err);
+}
+
+test "discovery: remote tracker DNS and peer failures skip one item while local faults stop" {
+    try peer_failure.expect_scopes(Fatal, &peer_failure.remote_samples);
+    try peer_failure.expect_scopes(Fatal, &.{
         error.NameNotFound,
-        error.NameServerFailure,
-        error.NoAddress,
+        error.HttpInvalidResponse,
+        error.HttpBodyTooLarge,
+        error.TrackerFailure,
+        error.InvalidPeers,
+        error.InvalidPort,
         error.AddressFamilyUnsupported,
-        error.TruncatedResponse,
-        error.AliasLoop,
-        error.AliasLimit,
-        error.CompressionLimit,
-        error.QuestionMismatch,
-        error.InvalidHeader,
-        error.InvalidName,
-        error.InvalidRecord,
-        error.ConflictingAlias,
-        error.TrailingData,
-        error.InvalidHostName,
-        error.NoNameServers,
-        error.SourceRouteDenied,
-        error.ProxyDnsUnsupported,
         error.ProxyRefused,
-        error.I2pTrackerRequiresSam,
-        error.TrackerDeferred,
-        error.MissingObfuscatedInfoHash,
-        => true,
-        else => false,
-    };
+    });
 }
 
 test "discovery: source admission deduplicates and preserves URL authentication" {
@@ -1188,10 +1182,10 @@ test "discovery: source admission deduplicates and preserves URL authentication"
     try std.testing.expectEqual(@as(usize, 2), source.trackers_len);
     try std.testing.expectEqualStrings("/a?auth=first", workspace.trackers[0].udp.url_data);
     try std.testing.expectEqualStrings("/a?auth=second", workspace.trackers[1].udp.url_data);
-    try std.testing.expect(retryable(error.NameNotFound));
-    try std.testing.expect(!retryable(error.Canceled));
-    try std.testing.expect(!retryable(error.SystemResources));
-    try std.testing.expect(!retryable(error.BufferTooSmall));
+    try std.testing.expectEqual(peer_failure.Scope.peer, scope(error.NameNotFound));
+    try std.testing.expectEqual(peer_failure.Scope.transfer, scope(error.Canceled));
+    try std.testing.expectEqual(peer_failure.Scope.transfer, scope(error.SystemResources));
+    try std.testing.expectEqual(peer_failure.Scope.peer, scope(error.BufferTooSmall));
 }
 
 test "discovery: invalid sources and finite admission capacities fail before I/O" {
@@ -1250,9 +1244,9 @@ test "discovery: HTTP and UDP catalogues share finite admission without merging 
     try std.testing.expectEqualStrings("/a?auth=first", workspace.trackers[0].http.target);
     try std.testing.expectEqualStrings("/a?auth=first", workspace.trackers[1].udp.url_data);
     try std.testing.expectEqualStrings("/a?auth=second", workspace.trackers[2].http.target);
-    try std.testing.expect(retryable(error.HttpInvalidResponse));
-    try std.testing.expect(retryable(error.HttpBodyTooLarge));
-    try std.testing.expect(!retryable(error.BufferTooSmall));
+    try std.testing.expectEqual(peer_failure.Scope.peer, scope(error.HttpInvalidResponse));
+    try std.testing.expectEqual(peer_failure.Scope.peer, scope(error.HttpBodyTooLarge));
+    try std.testing.expectEqual(peer_failure.Scope.peer, scope(error.BufferTooSmall));
 }
 
 test "discovery: BEP 12 shuffle permutes trackers only within their tier" {
@@ -1811,7 +1805,7 @@ test "direct discovery: incompatible tracker family sends nothing and compatible
     try future.await(io);
     try std.testing.expectEqual(@as(u32, 1), remote.announces);
     try std.testing.expectEqual(error.AddressFamilyUnsupported, source.last_error);
-    try std.testing.expect(retryable(source.last_error));
+    try std.testing.expectEqual(peer_failure.Scope.peer, scope(source.last_error));
     try std.testing.expect(source.listener_ip4 == null and source.listener_ip6 == null);
     var bytes: [64]u8 = undefined;
     const timeout: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(25) } };
@@ -1915,6 +1909,24 @@ test "discovery: tracker peers beyond the discovery capacity are dropped without
     }, peers_max - 1, &admitted);
     try std.testing.expectEqual(@as(usize, peers_max), peers.len);
     try std.testing.expect(peers[peers_max - 1].eql(&.{ .ip4 = .loopback(80) }));
+}
+
+test "discovery: injected peers beyond the discovery capacity are dropped without failing" {
+    const io = std.testing.io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var inbox_records: @import("peer_inbox.zig").Records = undefined;
+    var inbox: @import("peer_inbox.zig").Inbox = .{ .records = &inbox_records };
+    var source: Source = .{ .workspace = workspace, .peer_inbox = &inbox };
+    for (0..peers_max - 1) |index| {
+        try source.add_peer(.{ .ip4 = .loopback(@intCast(3000 + index)) });
+    }
+    try inbox.push(io, .{ .ip4 = .loopback(4001) });
+    try inbox.push(io, .{ .ip4 = .loopback(4002) });
+    const batch = (try source.injected_batch(io)) orelse return error.TestExpectedPeer;
+    try std.testing.expectEqual(@as(usize, peers_max - 1), batch.start);
+    try std.testing.expectEqual(@as(usize, peers_max), batch.end);
+    try std.testing.expectEqual(error.TooManyPeers, source.last_error);
 }
 
 test "discovery: injected metadata peers retry known endpoints and prioritize new contacts" {

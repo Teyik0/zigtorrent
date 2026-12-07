@@ -32,6 +32,7 @@ const dht_announcer = @import("../dht/announcer.zig");
 const dht_message = @import("../dht/message.zig");
 const tracker_tiers = @import("../tracker/tiers.zig");
 const monitor_module = @import("seed_monitor.zig");
+const failure_scope = @import("../net/peer_failure.zig");
 const piece_stage = @import("../storage/piece_stage.zig");
 const verified_piece = @import("../storage/verified_piece.zig");
 const choker_module = @import("choker.zig");
@@ -879,7 +880,7 @@ fn serve_client(
         .handoff => |handed| serve_handoff(session, handed, index, timeout),
     };
     result catch |err| {
-        if (!session.options.persistent or !peer_failure(err)) return err;
+        if (!session.options.persistent or serve_scope(err) == .transfer) return err;
         if (monitor) |value| try value.peer_failed(session.io);
     };
 }
@@ -1948,73 +1949,16 @@ pub fn operation_finish_ms(io: Io, hard_deadline: ?Io.Clock.Timestamp, timeout_m
     return finish;
 }
 
-pub fn peer_failure(err: anyerror) bool {
-    return switch (err) {
-        error.IpAddressBlocked,
-        error.PeerBanned,
-        error.UploadPieceUnavailable,
-        error.ConnectionReset,
-        error.ConnectionRefused,
-        error.PortUnreachable,
-        error.AddressFamilyUnsupported,
-        error.AddressUnavailable,
-        error.ConnectionClosed,
-        error.WrongConnectionId,
-        error.InvalidHandshake,
-        error.TooManyPackets,
-        error.ConnectionAborted,
-        error.ConnectionResetByPeer,
-        error.SocketUnconnected,
-        error.ConnectionTimedOut,
-        error.NetworkDown,
-        error.NetworkUnreachable,
-        error.HostUnreachable,
-        error.BrokenPipe,
-        error.Timeout,
-        error.EndOfStream,
-        error.TruncatedFrame,
-        error.UnexpectedEof,
-        error.InvalidProtocol,
-        error.InfoHashMismatch,
-        error.PeerIdMismatch,
-        error.MessageTooLarge,
-        error.InvalidMessageLength,
-        error.UnsupportedMessage,
-        error.InvalidPieceIndex,
-        error.InvalidBlockRange,
-        error.InvalidBitfield,
-        error.BitfieldOutOfOrder,
-        error.UnexpectedFastExtension,
-        error.MissingInitialAvailability,
-        error.UnexpectedPiece,
-        error.UnexpectedReject,
-        error.AllowedFastFull,
-        error.DuplicateUpload,
-        error.UploadsFull,
-        error.UnexpectedExtension,
-        error.HandshakeTooLarge,
-        error.InvalidFieldType,
-        error.InvalidExtensionId,
-        error.DuplicateExtensionId,
-        error.InvalidMetadataSize,
-        error.MetadataTooLarge,
-        error.MetadataNotNegotiated,
-        error.HeaderTooLarge,
-        error.MissingField,
-        error.InvalidBlock,
-        error.UnexpectedPayload,
-        error.InvalidFormat,
-        error.LeadingZero,
-        error.NegativeZero,
-        error.Overflow,
-        error.UnsortedKeys,
-        error.DuplicateKey,
-        error.NestingTooDeep,
-        error.TooManyKeys,
-        error.SourceTooLarge,
-        => true,
-        else => false,
-    };
+pub const ServeFatal = failure_scope.Storage ||
+    failure_scope.ErrorSetOf(monitor_module.Monitor.peer_failed) || error{
+    HashMismatch,
+    UploadIntegrityMismatch,
+    InvalidLayout,
+    InvalidTimeout,
+};
+
+pub fn serve_scope(err: anyerror) failure_scope.Scope {
+    return failure_scope.scope(ServeFatal, err);
 }
 
 test "seed: persistent options keep a bounded peer timeout and optional total limit" {
@@ -2045,8 +1989,13 @@ test "seed: peer isolation never hides storage integrity cancellation or exhaust
         error.MetadataNotNegotiated,
         error.DuplicateKey,
         error.ConnectionResetByPeer,
+        error.InvalidRequestQueue,
+        error.InvalidListenPort,
+        error.UploadRequestsFull,
+        error.BufferTooSmall,
     };
-    for (isolated) |err| try std.testing.expect(peer_failure(err));
+    try failure_scope.expect_scopes(ServeFatal, &isolated);
+    try failure_scope.expect_scopes(ServeFatal, &failure_scope.remote_samples);
     const fatal = [_]anyerror{
         error.Canceled,
         error.HashMismatch,
@@ -2054,10 +2003,9 @@ test "seed: peer isolation never hides storage integrity cancellation or exhaust
         error.AccessDenied,
         error.InputOutput,
         error.SystemResources,
-        error.BufferTooSmall,
         error.CounterExhausted,
     };
-    for (fatal) |err| try std.testing.expect(!peer_failure(err));
+    for (fatal) |err| try std.testing.expectEqual(failure_scope.Scope.transfer, serve_scope(err));
 }
 
 test "seed: full bitfield pads only unused trailing bits" {
@@ -2481,6 +2429,44 @@ test "seed: persistent uTP operations outlive peer timeout and cancellation reta
     try test_persistent_peer(.utp, false);
 }
 
+test "seed: an invalid extension handshake ends only that peer and seeding continues" {
+    const io = std.testing.io;
+    var fixture: PersistentFixture = .{};
+    const torrent = try fixture.start(.tcp);
+    defer fixture.deinit();
+    const address = try fixture.address();
+    const payloads = [_][]const u8{ "d4:reqqi0ee", "d1:pi70000ee" };
+    for (payloads) |payload| {
+        var hostile: PersistentPeer = .{};
+        try hostile.connect(.tcp, address);
+        defer hostile.deinit();
+        hostile.layout = try tcp.layout_for(torrent);
+        const channel_value = hostile.channel();
+        var reserved: [8]u8 = @splat(0);
+        reserved[5] = 0x10;
+        _ = try channel_value.exchange_handshake_features(.{
+            .reserved = reserved,
+            .info_hash = torrent.info_hash,
+            .peer_id = @splat(0x42),
+        });
+        try std.testing.expect((try channel_value.receive()) == .extended);
+        try std.testing.expect((try channel_value.receive()) == .bitfield);
+        try channel_value.send(.{ .extended = .{ .id = 0, .payload = payload } });
+        while (channel_value.receive()) |_| {} else |_| {}
+    }
+    const end = Io.Clock.awake.now(io).nanoseconds + 3000000000;
+    while (fixture.monitor.snapshot().peer_errors < payloads.len) {
+        if (Io.Clock.awake.now(io).nanoseconds >= end) return error.TestPeerErrorTimeout;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    var peer: PersistentPeer = .{};
+    try peer.connect(.tcp, address);
+    defer peer.deinit();
+    try peer.hello(torrent);
+    try peer.request();
+    try std.testing.expectEqual(@as(u32, payloads.len), fixture.monitor.snapshot().peer_errors);
+}
+
 test "seed: persistent uTP peers share one port and isolate an idle replacement" {
     const io = std.testing.io;
     var fixture: PersistentFixture = .{ .peer_timeout_ms = 1000 };
@@ -2745,7 +2731,7 @@ fn reject_partial_peer(
     if (channel.receive()) |_| {
         return error.TestExpectedRejection;
     } else |err| {
-        try std.testing.expect(peer_failure(err));
+        try std.testing.expectEqual(failure_scope.Scope.peer, serve_scope(err));
     }
 }
 
@@ -2917,7 +2903,8 @@ test "seed: hostile partial bitmaps and layouts fail before the first wire byte"
     invalid = torrent;
     invalid.length_bytes += 3;
     try std.testing.expectError(error.InvalidMetadata, validated_layout(invalid));
-    try std.testing.expect(peer_failure(error.UploadPieceUnavailable));
+    const unavailable = serve_scope(error.UploadPieceUnavailable);
+    try std.testing.expectEqual(failure_scope.Scope.peer, unavailable);
 }
 
 test "seed: borrowed availability survives initialization of remote peer bitfields" {

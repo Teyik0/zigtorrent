@@ -1067,7 +1067,7 @@ const Connection = struct {
             self.protocol_ready = false;
             self.download_peer(storage, selected) catch |err| {
                 self.finish_candidate();
-                if (!peer_error(err)) return err;
+                if (session_scope(err) == .transfer) return err;
                 failure = preferred_peer_failure(failure, .{
                     .failure = err,
                     .protocol_ready = self.protocol_ready,
@@ -1125,7 +1125,7 @@ const Connection = struct {
         self.protocol_ready = false;
         self.download_peer(storage, selected) catch |err| {
             self.finish_candidate();
-            if (!peer_error(err)) return err;
+            if (session_scope(err) == .transfer) return err;
             return;
         };
         self.finish_candidate();
@@ -1290,7 +1290,7 @@ const Connection = struct {
         var established = self.open() catch |err| {
             self.hooks().filtered(self.io, self.options.address, err);
             if (self.holepunch_enabled and self.dial == null and
-                self.options.transport == .utp and peer_failure.retryable(err))
+                self.options.transport == .utp and session_scope(err) == .peer)
                 self.scratch.holepunch.connect_failed(self.io, self.options.address);
             return err;
         };
@@ -1324,7 +1324,7 @@ const Connection = struct {
         self.protocol_ready = false;
         self.download_inbound(storage, selected, accepted) catch |err| {
             self.finish_candidate();
-            if (!peer_error(err)) return err;
+            if (session_scope(err) == .transfer) return err;
             return;
         };
         self.finish_candidate();
@@ -1668,7 +1668,7 @@ const Connection = struct {
     fn attempt(self: Connection, info_hash: [20]u8, upgrade: bool) !Established {
         return self.attempt_inner(info_hash, upgrade) catch |err| {
             if (self.options.network) |monitor| {
-                if (peer_error(err)) monitor.peer_failed(self.io) catch {};
+                if (session_scope(err) == .peer) monitor.peer_failed(self.io) catch {};
             }
             return err;
         };
@@ -2021,7 +2021,7 @@ const SwarmRun = struct {
             try self.make_inbound_room(shared);
             if (self.primary_done.isSet()) {
                 if (self.primary_failure) |failure| {
-                    if (!peer_error(failure) and failure != error.NoPeers) return failure;
+                    if (session_scope(failure) == .transfer) return failure;
                     if (!try self.helpers_busy(shared)) return failure;
                 }
             }
@@ -2357,7 +2357,7 @@ const Transfer = struct {
     fn download(self: *Transfer) !void {
         self.download_inner() catch |err| {
             if (self.network) |monitor| {
-                if (peer_error(err)) monitor.peer_failed(self.io) catch {};
+                if (session_scope(err) == .peer) monitor.peer_failed(self.io) catch {};
             }
             return err;
         };
@@ -3330,35 +3330,42 @@ fn write_raw(channel: tcp.Channel, bytes: []const u8) !void {
     return channel.write_all(bytes);
 }
 
-fn peer_error(err: anyerror) bool {
-    return err == error.IpAddressBlocked or peer_failure.retryable(err) or switch (err) {
-        error.UnsolicitedBlock,
-        error.InvalidBlock,
-        error.RequestRejected,
-        error.InvalidHashRequest,
-        error.UnexpectedHashResponse,
-        error.TooManyPackets,
-        error.TooManyPexPeers,
-        error.HashMismatch,
-        error.PeerBanned,
-        error.MerkleRootMismatch,
-        error.InvalidHashCount,
-        error.UnexpectedFastExtension,
-        error.MissingInitialAvailability,
-        error.BitfieldOutOfOrder,
-        error.UnexpectedReject,
-        error.InvalidDontHave,
-        error.TrackerExchangeInvalidMessage,
-        error.DuplicateConnection,
-        error.ConnectionCapacityExceeded,
-        error.IpAddressBanned,
+pub const SessionFatal = peer_failure.Storage ||
+    peer_failure.ErrorSetOf(network_module.Monitor.peer_failed) || error{
+    InvalidSwarmState,
+    InvalidPieceLease,
+    PieceAlreadyVerified,
+    InvalidWorkerIndex,
+    InvalidPeerIndex,
+    InvalidBlockState,
+    PieceNotDownloading,
+    PieceIncomplete,
+    SlotBusy,
+    InvalidSlotIndex,
+    PieceAlreadyDownloading,
+    InvalidTimeout,
+};
+
+pub fn session_scope(err: anyerror) peer_failure.Scope {
+    return peer_failure.scope(SessionFatal, err);
+}
+
+test "v2 download: remote peer errors end one session while local faults end the swarm" {
+    try peer_failure.expect_scopes(SessionFatal, &peer_failure.remote_samples);
+    try peer_failure.expect_scopes(SessionFatal, &.{
+        error.UploadRequestsFull,
         error.TooManyPeers,
-        error.ProxyExposureDenied,
-        error.PeerIdMismatch,
+        error.TooManyPexPeers,
+        error.InvalidDontHave,
+        error.HashMismatch,
+        error.MerkleRootMismatch,
+        error.IpAddressBlocked,
+        error.ConnectionCapacityExceeded,
         error.PeerEvicted,
-        => true,
-        else => false,
-    };
+        error.NoPeers,
+    });
+    try std.testing.expectEqual(peer_failure.Scope.transfer, session_scope(error.NoSpaceLeft));
+    try std.testing.expectEqual(peer_failure.Scope.transfer, session_scope(error.Canceled));
 }
 
 fn has(bits: []const u8, index: u32) bool {
@@ -6520,5 +6527,5 @@ test "v2 download: lost verified pieces send lt_donthave and received donthave c
         error.InvalidDontHave,
         transfer.receive_extension(.{ .id = local_dont_have_id, .payload = &.{0} }),
     );
-    try std.testing.expect(peer_error(error.InvalidDontHave));
+    try std.testing.expectEqual(peer_failure.Scope.peer, session_scope(error.InvalidDontHave));
 }

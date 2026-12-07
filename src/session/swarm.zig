@@ -893,19 +893,17 @@ const Shared = struct {
     }
 
     fn failed(self: *Shared, cause: anyerror) anyerror {
-        var failure = cause;
-        if (cause != error.Canceled and peer_failure.retryable(cause)) {
-            if (self.options.network) |monitor| {
-                monitor.peer_failed(self.io) catch |err| {
-                    failure = err;
-                };
-            }
-        }
-        if (failure != error.Canceled and !worker_retryable(failure)) {
-            self.mutex.lockUncancelable(self.io);
-            if (self.failure == null) self.failure = failure;
-            self.mutex.unlock(self.io);
-        }
+        if (worker_scope(cause) == .transfer) return self.record_failure(cause);
+        const monitor = self.options.network orelse return cause;
+        monitor.peer_failed(self.io) catch |err| return self.record_failure(err);
+        return cause;
+    }
+
+    fn record_failure(self: *Shared, failure: anyerror) anyerror {
+        if (failure == error.Canceled) return failure;
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        if (self.failure == null) self.failure = failure;
         return failure;
     }
 
@@ -1442,7 +1440,8 @@ const Shared = struct {
                 if (err != error.HashMismatch) return err;
                 return self.piece_failed(worker, writing.slot, index, null);
             };
-            return self.commit_staged(writing.slot, info, stage);
+            return self.commit_staged(writing.slot, info, stage) catch |err|
+                return self.record_failure(err);
         }
         const bytes = self.slot_bytes(writing.slot, info.length_bytes);
         piece_module.verify(info, bytes) catch |err| {
@@ -1450,7 +1449,7 @@ const Shared = struct {
             return self.piece_failed(worker, writing.slot, index, bytes);
         };
         try self.hash_passed(index, bytes);
-        return self.commit(writing.slot, info, bytes);
+        return self.commit(writing.slot, info, bytes) catch |err| return self.record_failure(err);
     }
 
     fn piece_failed(self: *Shared, worker: u8, slot: u8, index: u32, bytes: ?[]const u8) !bool {
@@ -2449,8 +2448,23 @@ fn prepare_stream_controller(io: Io, torrent: torrent_module.Torrent, options: O
     try policy.enable_streams(io, torrent.piece_count());
 }
 
-fn worker_retryable(err: anyerror) bool {
-    return err == error.ConnectionCapacityExceeded or peer_failure.retryable(err);
+pub const WorkerFatal = peer_failure.Storage ||
+    peer_failure.ErrorSetOf(network_monitor.Monitor.peer_failed) || error{
+    InvalidPieceLease,
+    PieceAlreadyVerified,
+    InvalidWorkerIndex,
+    InvalidPeerIndex,
+    InvalidBlockState,
+    PieceNotDownloading,
+    PieceIncomplete,
+    SlotBusy,
+    InvalidSlotIndex,
+    PieceAlreadyDownloading,
+    InvalidTimeout,
+};
+
+pub fn worker_scope(err: anyerror) peer_failure.Scope {
+    return peer_failure.scope(WorkerFatal, err);
 }
 
 fn run_controlled(shared: *Shared) !void {
@@ -2516,7 +2530,7 @@ fn run_controlled_loop(shared: *Shared) !void {
             shared.reset_epoch();
             _ = try shared.complete();
             const pending = policy.stream_state(shared.io);
-            if (err != error.Canceled and worker_retryable(err) and
+            if (worker_scope(err) == .peer and
                 (pending.requested_revision != pending.processed_revision or pending.needs_flush))
                 continue;
             return err;
@@ -2723,8 +2737,7 @@ const EpochState = struct {
                 if (shared.assigned[result.worker] != null)
                     try shared.finish_candidate(result.worker, result.failure);
                 if (result.failure) |failure| {
-                    if (failure != error.WebseedUnavailable and
-                        !worker_retryable(failure)) return failure;
+                    if (worker_scope(failure) == .transfer) return failure;
                     self.last_error = failure;
                 }
             },
@@ -3451,7 +3464,7 @@ const Worker = struct {
             .socket = shared.options.socket,
         }) catch |err| {
             shared.hooks().filtered(io, address, err);
-            if (transport == .utp and peer_failure.retryable(err))
+            if (transport == .utp and worker_scope(err) == .peer)
                 shared.holepunch_connect_failed(address);
             return err;
         };
@@ -4798,6 +4811,44 @@ test "swarm uTP: skipped candidates advance without assignment or peer failure" 
     try std.testing.expect((try shared.take_candidate(0)) == null);
     try std.testing.expectEqual(@as(u32, 0), monitor.snapshot().peer_errors);
     try std.testing.expect(shared.failure == null);
+}
+
+test "swarm: remote peer errors end one worker while local faults end the transfer" {
+    try peer_failure.expect_scopes(WorkerFatal, &peer_failure.remote_samples);
+    try peer_failure.expect_scopes(WorkerFatal, &.{
+        error.HashMismatch,
+        error.PexForbiddenAddress,
+        error.ConnectionCapacityExceeded,
+        error.WebseedUnavailable,
+        error.HeaderTooLarge,
+        error.UnsupportedMessageType,
+    });
+    var monitor: network_monitor.Monitor = .{};
+    var shared: Shared = .{
+        .io = std.testing.io,
+        .torrent = undefined,
+        .workspace = undefined,
+        .scheduler = undefined,
+        .options = .{
+            .storage = .{ .single = .stdin() },
+            .peers = &.{},
+            .peer_id = @splat(0),
+            .deadline_ms = 0,
+            .peer_timeout_ms = 1000,
+            .network = &monitor,
+        },
+    };
+    for (peer_failure.remote_samples) |err| try std.testing.expectEqual(err, shared.failed(err));
+    const counted: u32 = peer_failure.remote_samples.len;
+    try std.testing.expectEqual(counted, monitor.snapshot().peer_errors);
+    try std.testing.expect(shared.failure == null);
+    try std.testing.expectEqual(error.Canceled, shared.failed(error.Canceled));
+    try std.testing.expect(shared.failure == null);
+    try std.testing.expectEqual(error.InvalidPieceLease, shared.failed(error.InvalidPieceLease));
+    try std.testing.expectEqual(error.InvalidPieceLease, shared.failure.?);
+    try std.testing.expectEqual(error.NoSpaceLeft, shared.failed(error.NoSpaceLeft));
+    try std.testing.expectEqual(error.InvalidPieceLease, shared.failure.?);
+    try std.testing.expectEqual(counted, monitor.snapshot().peer_errors);
 }
 
 test "swarm uTP: outgoing PEX flags describe the actual connected transport" {

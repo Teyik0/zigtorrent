@@ -30,6 +30,7 @@ const dht_monitor = @import("../dht/monitor.zig");
 const tracker_monitor = @import("../tracker/monitor.zig");
 const tracker_tiers = @import("../tracker/tiers.zig");
 const monitor_module = @import("seed_monitor.zig");
+const failure_scope = @import("../net/peer_failure.zig");
 const piece_stage = @import("../storage/piece_stage.zig");
 const v2_piece = @import("../storage/v2_piece.zig");
 const verified_storage = @import("../storage/v2_verified.zig");
@@ -798,7 +799,7 @@ fn serve_client(
         .handoff => |handed| serve_handoff(session, handed, index, timeout),
     };
     result catch |err| {
-        if (!session.options.persistent or !peer_failure(err)) return err;
+        if (!session.options.persistent or serve_scope(err) == .transfer) return err;
         if (monitor) |value| try value.peer_failed(session.io);
     };
 }
@@ -1681,16 +1682,22 @@ fn write_raw(channel: tcp.Channel, bytes: []const u8) !void {
     try channel.write_all(bytes);
 }
 
-pub fn peer_failure(err: anyerror) bool {
-    return seed.peer_failure(err) or switch (err) {
+pub const ServeFatal = seed.ServeFatal || error{MerkleRootMismatch};
+
+pub fn serve_scope(err: anyerror) failure_scope.Scope {
+    return failure_scope.scope(ServeFatal, err);
+}
+
+test "v2 seed: remote peer errors end one connection while local integrity ends seeding" {
+    try failure_scope.expect_scopes(ServeFatal, &failure_scope.remote_samples);
+    try failure_scope.expect_scopes(ServeFatal, &.{
         error.UploadPieceUnavailable,
         error.InvalidHashRequest,
         error.InvalidHashCount,
         error.UnexpectedHashResponse,
         error.TooManyPackets,
-        => true,
-        else => false,
-    };
+    });
+    try std.testing.expectEqual(failure_scope.Scope.transfer, serve_scope(error.HashMismatch));
 }
 
 const Fixture = struct {
@@ -1884,9 +1891,9 @@ test "v2 seed: hash requests reject unknown roots and exhaust bounded quota" {
         serve_hash_request(channel, source, request, &count),
     );
     try std.testing.expectEqual(hash_service.requests_max, count);
-    try std.testing.expect(!peer_failure(error.HashMismatch));
-    try std.testing.expect(!peer_failure(error.Canceled));
-    try std.testing.expect(peer_failure(error.TooManyPackets));
+    try std.testing.expectEqual(failure_scope.Scope.transfer, serve_scope(error.HashMismatch));
+    try std.testing.expectEqual(failure_scope.Scope.transfer, serve_scope(error.Canceled));
+    try std.testing.expectEqual(failure_scope.Scope.peer, serve_scope(error.TooManyPackets));
 }
 
 test "v2 seed: startup scratch and peers reuse fixed memory with valid metadata service" {

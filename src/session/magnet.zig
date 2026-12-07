@@ -15,6 +15,7 @@ const file_policy = @import("file_policy.zig");
 const metadata = @import("metadata.zig");
 const ssl_torrents = @import("ssl_torrents.zig");
 const download = @import("download.zig");
+const peer_failure = @import("../net/peer_failure.zig");
 const swarm = @import("swarm.zig");
 const mse = @import("../net/mse/root.zig");
 const proxy = @import("../net/proxy/root.zig");
@@ -922,7 +923,7 @@ fn resolve_sources(
             .ssl_route = options.ssl_route,
             .utp_relay = options.utp_relay,
         }, workspace) catch |err| {
-            if (!metadata_retryable(err)) return err;
+            if (download.scope(err) == .transfer) return err;
             last_error = err;
             continue;
         };
@@ -948,7 +949,8 @@ fn transfer_sources(
     var last_error: anyerror = error.NoPeers;
     while (true) {
         transfer_batch(io, source, context_next, torrent, attempts, mode) catch |err| {
-            if (!(cached and err == error.NoPeers) and !download.retryable(err)) return err;
+            const exhausted = err == error.NoPeers and !cached;
+            if (exhausted or download.scope(err) == .transfer) return err;
             if (attempts.policy) |policy|
                 if (policy.external_error(io)) |failure| return failure;
             last_error = err;
@@ -1042,7 +1044,7 @@ fn cached_result(result: anyerror!void, prepared: anyerror!void) !void {
     const background: ?anyerror = if (prepared) |_| null else |err| err;
     if (primary) |failure| if (failure != error.Canceled) return failure;
     if (background) |failure| {
-        if (failure != error.Canceled and !discovery.retryable(failure)) return failure;
+        if (failure != error.Canceled and discovery.scope(failure) == .transfer) return failure;
     }
     if (primary) |failure| return failure;
 }
@@ -1055,7 +1057,7 @@ fn prepare_cached(io: Io, work: *discovery_work.Work, options: CachedPreparation
     };
     work.prepare(io, options.deadline_ms) catch |err| {
         if (err == error.Canceled) return err;
-        if (!discovery.retryable(err)) {
+        if (discovery.scope(err) == .transfer) {
             if (options.policy) |policy| policy.report_external_failure(io, err);
             return err;
         }
@@ -1144,7 +1146,7 @@ fn resolve(io: Io, attempts: Attempts, workspace: *Workspace) !Resolved {
             .ssl_route = attempts.ssl_route,
             .utp_relay = attempts.utp_relay,
         }, &workspace.metadata) catch |err| {
-            if (!metadata_retryable(err)) return err;
+            if (download.scope(err) == .transfer) return err;
             last_error = err;
             continue;
         };
@@ -1185,41 +1187,20 @@ fn parse_catalogue(bytes: []const u8, buffers: ParseBuffers, workspace: *Workspa
     return .{ .v1 = legacy };
 }
 
-fn metadata_retryable(err: anyerror) bool {
-    if (download.retryable(err)) return true;
-    return switch (err) {
+test "magnet download: one hostile metadata peer cannot end the resolution" {
+    try peer_failure.expect_scopes(download.Fatal, &peer_failure.remote_samples);
+    try peer_failure.expect_scopes(download.Fatal, &.{
         error.ExtensionsUnsupported,
-        error.MetadataNotNegotiated,
         error.MetadataRejected,
-        error.MetadataDisabled,
         error.UnsolicitedMetadata,
         error.MetadataFrameLimit,
-        error.UnexpectedPeerMessage,
-        error.HandshakeTooLarge,
-        error.InvalidFieldType,
-        error.InvalidExtensionId,
-        error.DuplicateExtensionId,
-        error.InvalidMetadataSize,
-        error.MetadataTooLarge,
         error.HeaderTooLarge,
-        error.MissingField,
-        error.InvalidBlock,
-        error.UnexpectedPayload,
+        error.InvalidMetadataSize,
         error.SizeMismatch,
         error.ConflictingBlock,
         error.InvalidMetadata,
-        error.UnexpectedEof,
-        error.InvalidFormat,
-        error.LeadingZero,
-        error.NegativeZero,
-        error.Overflow,
         error.UnsortedKeys,
-        error.DuplicateKey,
-        error.NestingTooDeep,
-        error.TooManyKeys,
-        => true,
-        else => false,
-    };
+    });
 }
 
 test "magnet download: oversized peer budget fails before discovery" {
