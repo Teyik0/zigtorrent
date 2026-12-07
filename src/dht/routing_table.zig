@@ -118,6 +118,34 @@ pub const Table = struct {
         return error.DhtRoutingCapacity;
     }
 
+    pub fn rebase(self: *Table, node_id: [20]u8, now_ms: u64) !u16 {
+        try self.check_clock(now_ms);
+        const used = self.entries_used;
+        self.init(.{
+            .node_id = node_id,
+            .ipv6 = self.ipv6,
+            .now_ms = now_ms,
+            .policy = self.policy,
+        });
+        var kept: u16 = 0;
+        for (0..used) |index| {
+            const node = self.entries[index];
+            if (!node.active or node.bad) continue;
+            if (std.mem.eql(u8, &node.contact.id, &node_id)) continue;
+            const admission = self.admit(.{ .contact = node.contact, .now_ms = now_ms }) catch
+                continue;
+            const slot = switch (admission) {
+                .added => |value| value,
+                .refreshed, .full, .probe_required => continue,
+            };
+            self.entries[slot].last_response_ms = node.last_response_ms;
+            self.entries[slot].last_query_ms = node.last_query_ms;
+            self.entries[slot].failures = node.failures;
+            kept += 1;
+        }
+        return kept;
+    }
+
     pub fn used_entries(self: *const Table) []const Node {
         return self.entries[0..self.entries_used];
     }

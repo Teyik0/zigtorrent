@@ -150,7 +150,6 @@ const Search = struct {
             .contacts = &self.workspace.contacts,
             .peers = &self.workspace.peers,
         }) catch |err| {
-            if (capacity_failure(err)) return err;
             if (err == error.UnexpectedDhtMessage) return;
             candidates.finish(index, false);
             return;
@@ -179,12 +178,16 @@ const Search = struct {
         }
         candidates.records[index].id = value.id;
         candidates.finish(index, compliant);
-        for (value.peers) |peer| try candidates.add_peer(peer);
+        for (value.peers) |peer| {
+            if (candidates.peers_len == peers_max) break;
+            try candidates.add_peer(peer);
+        }
         for (value.contacts) |contact| {
             if (std.meta.activeTag(contact.address) != std.meta.activeTag(self.options.bootstrap)) {
                 continue;
             }
             if (std.mem.eql(u8, &contact.id, &self.options.node_id)) continue;
+            if (candidates.len == nodes_max) break;
             try candidates.add(contact.address, contact.id);
         }
     }
@@ -193,10 +196,6 @@ const Search = struct {
 fn compliant_identity(address: Io.net.IpAddress, id: [20]u8) bool {
     identity.validate(.{ .address = address, .id = id }) catch return false;
     return true;
-}
-
-fn capacity_failure(err: anyerror) bool {
-    return err == error.TooManyDhtNodes or err == error.TooManyDhtPeers;
 }
 
 fn peer_failure(err: anyerror) bool {
@@ -434,4 +433,31 @@ test "DHT lookup: local IPv4 and IPv6 policies retain legacy token interoperabil
         try std.testing.expectEqual(.done, fixture.workspace.candidates.records[0].status);
         try std.testing.expectEqual(@as(u8, 1), fixture.workspace.candidates.peers_len);
     }
+}
+
+test "DHT lookup: an oversized values list is truncated and never aborts the lookup" {
+    const address = try Io.net.IpAddress.parseLiteral("127.0.0.1:1234");
+    var fixture: IdentityFixture = undefined;
+    in_place.assign_defaults(IdentityFixture, &fixture);
+    try fixture.init(address, @splat(6));
+    const values_len = peers_max + 36;
+    var output: [1400]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    const id: [20]u8 = @splat(6);
+    try writer.writeAll("d1:rd2:id20:");
+    try writer.writeAll(&id);
+    try writer.writeAll("5:token1:k6:valuesl");
+    for (0..values_len) |index| {
+        try writer.writeAll("6:\x7f\x00\x00\x01");
+        var port: [2]u8 = undefined;
+        std.mem.writeInt(u16, &port, @intCast(2000 + index), .big);
+        try writer.writeAll(&port);
+    }
+    try writer.writeAll("ee1:t4:");
+    try writer.writeAll(&fixture.workspace.candidates.records[0].transaction);
+    try writer.writeAll("1:y1:re");
+    try fixture.search.receive(address, writer.buffered());
+    const candidates = &fixture.workspace.candidates;
+    try std.testing.expectEqual(.done, candidates.records[0].status);
+    try std.testing.expectEqual(@as(u8, peers_max), candidates.peers_len);
 }

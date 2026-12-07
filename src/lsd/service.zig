@@ -7,6 +7,7 @@ const wire = @import("message.zig");
 const transport = @import("socket.zig");
 const policy = @import("policy.zig");
 
+pub const announce_check_interval_ms: i64 = 250;
 pub const Phase = enum { stopped, running, disabled, failed };
 pub const Status = struct {
     phase: Phase = .stopped,
@@ -292,11 +293,16 @@ pub const Service = struct {
     }
 
     fn loop(self: *Service, io: Io) !void {
+        var next_check_ms: i64 = 0;
         while (true) {
             try io.checkCancel();
-            try self.announce(io);
+            const now_ms = Io.Clock.awake.now(io).toMilliseconds();
+            if (now_ms >= next_check_ms) {
+                try self.announce(io);
+                next_check_ms = now_ms +| announce_check_interval_ms;
+            }
             var ready: [policy.interfaces_max]bool = @splat(false);
-            try self.poll(&ready);
+            try self.poll(&ready, poll_timeout_ms(now_ms, next_check_ms));
             for (ready[0..self.opened], 0..) |available, index| {
                 if (available) try self.receive(io, index);
             }
@@ -334,13 +340,17 @@ pub const Service = struct {
         }
     }
 
-    fn poll(self: *const Service, ready: *[policy.interfaces_max]bool) !void {
+    fn poll(self: *const Service, ready: *[policy.interfaces_max]bool, wait_ms: i32) !void {
         if (comptime builtin.os.tag == .macos or builtin.os.tag == .linux)
-            return self.poll_native(ready);
+            return self.poll_native(ready, wait_ms);
         return error.LsdMulticastUnsupported;
     }
 
-    fn poll_native(self: *const Service, ready: *[policy.interfaces_max]bool) !void {
+    fn poll_native(
+        self: *const Service,
+        ready: *[policy.interfaces_max]bool,
+        wait_ms: i32,
+    ) !void {
         var descriptors: [policy.interfaces_max]posix.pollfd = undefined;
         for (self.sockets[0..self.opened], 0..) |socket, index|
             descriptors[index] = .{
@@ -348,7 +358,7 @@ pub const Service = struct {
                 .events = posix.POLL.IN,
                 .revents = 0,
             };
-        const rc = posix.system.poll(&descriptors, self.opened, 20);
+        const rc = posix.system.poll(&descriptors, self.opened, wait_ms);
         switch (posix.errno(rc)) {
             .SUCCESS => {},
             .INTR => return,
@@ -403,6 +413,17 @@ pub const Service = struct {
         return error.InvalidLsdSubscription;
     }
 };
+
+fn poll_timeout_ms(now_ms: i64, next_check_ms: i64) i32 {
+    return @intCast(std.math.clamp(next_check_ms -| now_ms, 0, announce_check_interval_ms));
+}
+
+test "LSD service: the worker sleeps until the next announce check instead of spinning" {
+    try std.testing.expectEqual(@as(i32, 250), poll_timeout_ms(1000, 1250));
+    try std.testing.expectEqual(@as(i32, 1), poll_timeout_ms(1249, 1250));
+    try std.testing.expectEqual(@as(i32, 0), poll_timeout_ms(1300, 1250));
+    try std.testing.expectEqual(@as(i32, 250), poll_timeout_ms(0, std.math.maxInt(i64)));
+}
 
 fn increment(value: *u64) !void {
     value.* = std.math.add(u64, value.*, 1) catch return error.CounterExhausted;

@@ -14,6 +14,7 @@ const scrape_module = @import("http_scrape.zig");
 const schedule_module = @import("schedule.zig");
 const proxy = @import("../net/proxy/root.zig");
 const obfuscation = @import("obfuscation.zig");
+const ssrf = @import("ssrf.zig");
 
 pub const decoded_bytes_max = 16384;
 pub const user_agent_bytes_max = 128;
@@ -21,10 +22,10 @@ pub const user_agent_default = "ZigTorrent";
 pub const response_bytes_max_default = 1024 * 1024;
 
 pub const concurrent_announces_default: u32 = 50;
-const gate_poll_ms = 5;
 
 pub const Gate = struct {
     mutex: Io.Mutex = .init,
+    released: Io.Condition = .init,
     active: u32 = 0,
     limit: u32 = concurrent_announces_default,
 
@@ -32,6 +33,7 @@ pub const Gate = struct {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         self.limit = @max(limit, 1);
+        self.released.broadcast(io);
     }
 
     pub fn try_enter(self: *Gate, io: Io) bool {
@@ -43,14 +45,11 @@ pub const Gate = struct {
     }
 
     pub fn enter(self: *Gate, io: Io, timeout: Io.Timeout) !void {
-        const finish = timeout.toTimestamp(io);
-        while (!self.try_enter(io)) {
-            if (finish) |value| {
-                const now = Io.Clock.Timestamp.now(io, value.clock);
-                if (now.raw.nanoseconds >= value.raw.nanoseconds) return error.Timeout;
-            }
-            try io.sleep(.fromMilliseconds(gate_poll_ms), .awake);
-        }
+        const finish = timeout.toDeadline(io);
+        try self.mutex.lock(io);
+        defer self.mutex.unlock(io);
+        while (self.active >= self.limit) try self.released.waitTimeout(io, &self.mutex, finish);
+        self.active += 1;
     }
 
     pub fn leave(self: *Gate, io: Io) void {
@@ -58,6 +57,7 @@ pub const Gate = struct {
         defer self.mutex.unlock(io);
         std.debug.assert(self.active > 0);
         self.active -= 1;
+        self.released.signal(io);
     }
 };
 
@@ -76,9 +76,18 @@ pub const Limits = struct {
     response_bytes_max: u32 = response_bytes_max_default,
     gate: ?*Gate = null,
     allow_idna: bool = true,
+    ssrf_mitigation: bool = true,
 
     pub fn admit_host(self: *const Limits, host: []const u8) !void {
         if (!self.allow_idna and idna_host(host)) return error.IdnaHostnameRejected;
+    }
+
+    pub fn admit_address(self: *const Limits, address: Io.net.IpAddress, target: []const u8) !void {
+        return ssrf.admit_tracker(.{
+            .address = address,
+            .target = target,
+            .mitigation = self.ssrf_mitigation,
+        });
     }
 
     pub fn agent(self: *const Limits) []const u8 {
@@ -173,6 +182,7 @@ pub fn announce(io: Io, options: Options, workspace: *Workspace) !udp.AnnounceRe
     if (options.num_want < -1) return error.InvalidNumWant;
     try options.limits.admit_host(options.url.host);
     const request = try encode_request(options, &workspace.request);
+    try options.limits.admit_address(options.address, options.url.target);
     const timeout = try deadline(io, options.timeout_ms, options.deadline);
     if (options.limits.gate) |gate| try gate.enter(io, timeout);
     defer if (options.limits.gate) |gate| gate.leave(io);
@@ -206,6 +216,7 @@ pub fn scrape(
     if (options.address.getPort() != options.url.port) return error.InvalidTrackerAddress;
     try options.limits.admit_host(options.url.host);
     const request = try encode_scrape_request(options, workspace);
+    try options.limits.admit_address(options.address, options.url.target);
     const body = try transfer(io, .{
         .address = options.address,
         .url = options.url,
@@ -612,6 +623,32 @@ test {
     _ = response;
     _ = http_encoding;
     _ = scrape_module;
+    _ = ssrf;
+}
+
+test "HTTP client: SSRF mitigation refuses local non-announce targets before any I/O" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var options: Options = .{
+        .address = .{ .ip4 = .{ .bytes = .{ 192, 168, 1, 1 }, .port = 9091 } },
+        .url = try url_module.parse("http://192.168.1.1:9091/transmission/rpc?x="),
+        .info_hash = @splat(0),
+        .peer_id = @splat(0),
+        .port = 6881,
+        .left_bytes = 1,
+        .key = 0,
+    };
+    try std.testing.expectError(error.SsrfRejected, announce(std.testing.io, options, workspace));
+    try std.testing.expect(!workspace.announce_attempted);
+    const hashes = [_][20]u8{@splat(1)};
+    var files: [1]scrape_module.File = undefined;
+    try std.testing.expectError(error.SsrfRejected, scrape(std.testing.io, .{
+        .address = options.address,
+        .url = try url_module.parse("http://192.168.1.1:9091/announce.php"),
+        .info_hashes = &hashes,
+    }, workspace, &files));
+    options.limits.ssrf_mitigation = false;
+    try options.limits.admit_address(options.address, options.url.target);
 }
 
 test "HTTP client: invalid output forged URL and failed attempts never expose a response" {
@@ -642,7 +679,7 @@ test "HTTP client: HTTPS requires bounded valid explicit trust before opening a 
     defer std.testing.allocator.destroy(workspace);
     var options: Options = .{
         .address = .{ .ip4 = .loopback(443) },
-        .url = try url_module.parse("https://localhost/a"),
+        .url = try url_module.parse("https://localhost/announce"),
         .info_hash = @splat(0),
         .peer_id = @splat(0),
         .port = 6881,
@@ -986,4 +1023,24 @@ test "HTTP client: max_concurrent_http_announces gates entries and IDNA hosts ar
     const strict: Limits = .{ .allow_idna = false };
     try std.testing.expectError(error.IdnaHostnameRejected, strict.admit_host("xn--p1ai"));
     try strict.admit_host("tracker.example");
+}
+
+fn gate_waiter(gate: *Gate, io: Io) !void {
+    try gate.enter(io, .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } });
+}
+
+test "HTTP client: a queued announce wakes when another announce leaves the gate" {
+    const io = std.testing.io;
+    var gate: Gate = .{};
+    gate.configure(io, 1);
+    try std.testing.expect(gate.try_enter(io));
+    var waiter = try io.concurrent(gate_waiter, .{ &gate, io });
+    defer waiter.cancel(io) catch {};
+    gate.leave(io);
+    try waiter.await(io);
+    try std.testing.expect(!gate.try_enter(io));
+    gate.configure(io, 2);
+    try std.testing.expect(gate.try_enter(io));
+    gate.leave(io);
+    gate.leave(io);
 }

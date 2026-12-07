@@ -10,9 +10,11 @@ pub const url = @import("../tracker/http_url.zig");
 pub const Route = @import("../net/proxy/policy.zig").Route;
 pub const response = @import("response.zig");
 const proxy_route = @import("../net/proxy/route.zig");
+const ssrf = @import("../tracker/ssrf.zig");
 pub const Workspace = struct {
     request: [4096]u8 = undefined,
     incoming: [4096]u8 = undefined,
+    roots: trust.Cache = .{},
     tls: tls.Workspace = undefined,
 };
 pub const Options = struct {
@@ -24,11 +26,17 @@ pub const Options = struct {
     range: response.Range,
     deadline: Io.Clock.Timestamp,
     tls_root_der: []const u8 = &.{},
+    local_network_allowed: bool = false,
 };
 
 pub fn fetch(io: Io, options: Options, workspace: *Workspace, output: []u8) !void {
     var decoder = try response.Decoder.init(options.range, output);
     errdefer @memset(output, 0);
+    try fetch_stream(io, options, workspace, &decoder);
+}
+
+pub fn fetch_stream(io: Io, options: Options, workspace: *Workspace, sink: anytype) !void {
+    var stream = try response.Stream.init(options.range);
     try io.checkCancel();
     try validate_configured_route(options);
     try options.url.validate();
@@ -43,35 +51,36 @@ pub fn fetch(io: Io, options: Options, workspace: *Workspace, output: []u8) !voi
     const timeout: Io.Timeout = .{ .deadline = options.deadline };
     if (options.url.secure) {
         if (options.tls_root_der.len == 0) return error.TlsTrustRequired;
-        var spans: [chain.roots_max]chain.Span = undefined;
-        const roots = try trust.parse(options.tls_root_der, &spans);
+        const roots = try workspace.roots.prepare(options.tls_root_der);
+        try ssrf.admit_webseed(options.address, options.local_network_allowed);
         var connection = try connect_tls(io, options, roots, &workspace.tls);
         defer connection.close();
         try connection.write(request);
-        while (decoder.received < output.len) {
+        while (!stream.complete()) {
             const count = try connection.read(&workspace.incoming);
             if (count == 0) break;
-            try decoder.feed(workspace.incoming[0..count]);
+            try stream.feed(workspace.incoming[0..count], sink);
         }
     } else {
-        const stream = if (options.proxy_options) |dial|
+        try ssrf.admit_webseed(options.address, options.local_network_allowed);
+        const connection = if (options.proxy_options) |dial|
             try proxy.dial(io, dial)
         else
             try connect_plain(io, options, timeout);
-        defer stream.close(io);
-        try write(io, stream, timeout, request);
-        while (decoder.received < output.len) {
+        defer connection.close(io);
+        try write(io, connection, timeout, request);
+        while (!stream.complete()) {
             var slices = [_][]u8{&workspace.incoming};
             const result = try io.operateTimeout(.{ .net_read = .{
-                .socket_handle = stream.socket.handle,
+                .socket_handle = connection.socket.handle,
                 .data = &slices,
             } }, timeout);
             const received = try result.net_read;
             if (received.data_len == 0) break;
-            try decoder.feed(workspace.incoming[0..received.data_len]);
+            try stream.feed(workspace.incoming[0..received.data_len], sink);
         }
     }
-    try decoder.finish();
+    try stream.finish();
 }
 
 pub fn encode(options: Options, output: []u8) ![]const u8 {
@@ -140,6 +149,7 @@ fn connect_plain(io: Io, options: Options, timeout: Io.Timeout) !Io.net.Stream {
         .address = options.address,
         .host = options.url.host,
         .timeout = timeout,
+        .local_network_allowed = options.local_network_allowed,
     });
 }
 

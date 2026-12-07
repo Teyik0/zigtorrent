@@ -156,15 +156,15 @@ pub fn contacts(source: []const u8, ipv6: bool, output: []Contact) !usize {
 fn peers(tree: bencode.Tree, index: bencode.NodeIndex, output: []Io.net.IpAddress) !usize {
     const list = tree.get_node(index) orelse return error.InvalidDhtResponse;
     if (list.data != .list) return error.InvalidDhtPeers;
-    if (list.child_count > output.len) return error.TooManyDhtPeers;
+    const count = @min(list.child_count, output.len);
     var current = list.first_child;
-    for (output[0..list.child_count]) |*address| {
+    for (output[0..count]) |*address| {
         const node = tree.get_node(current) orelse return error.InvalidDhtPeers;
         if (node.data != .string) return error.InvalidDhtPeers;
         address.* = try compact(tree.bytes(node.data.string) orelse return error.InvalidDhtPeers);
         current = node.next_sibling;
     }
-    return list.child_count;
+    return count;
 }
 
 pub fn compact(bytes: []const u8) !Io.net.IpAddress {
@@ -268,10 +268,17 @@ test "DHT codec: hybrid compact peers and IPv6 nodes preserve exact addresses" {
     try std.testing.expect(response.success.contacts[0].address.eql(&ipv6));
     try std.testing.expectEqual(@as(u16, 6881), response.success.peers[0].getPort());
     try std.testing.expect(response.success.peers[1].eql(&ipv6));
-    try std.testing.expectError(error.TooManyDhtPeers, decode(
-        try envelope(writer.buffered(), &nodes),
-        .{ .contacts = &nodes_output, .peers = &.{} },
-    ));
+    const truncated = try decode(try envelope(writer.buffered(), &nodes), .{
+        .contacts = &nodes_output,
+        .peers = peers_output[0..1],
+    });
+    try std.testing.expectEqual(@as(usize, 1), truncated.success.peers.len);
+    try std.testing.expectEqual(@as(u16, 6881), truncated.success.peers[0].getPort());
+    const empty = try decode(try envelope(writer.buffered(), &nodes), .{
+        .contacts = &nodes_output,
+        .peers = &.{},
+    });
+    try std.testing.expectEqual(@as(usize, 0), empty.success.peers.len);
 }
 
 test "DHT codec: malformed compact data and unsafe endpoints reject explicitly" {

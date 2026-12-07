@@ -3,6 +3,7 @@ const Io = std.Io;
 const proxy_route = @import("../net/proxy/route.zig");
 const policy = @import("../net/proxy/policy.zig");
 const dns_client = @import("../net/dns_client.zig");
+const ssrf = @import("../tracker/ssrf.zig");
 
 pub const Resolution = enum { local, proxy, deny };
 
@@ -11,6 +12,7 @@ pub const Options = struct {
     address: Io.net.IpAddress,
     host: []const u8,
     timeout: Io.Timeout,
+    local_network_allowed: bool = false,
 };
 
 pub fn resolution(config: ?proxy_route.Config) Resolution {
@@ -40,6 +42,7 @@ pub fn connect(io: Io, options: Options) !Io.net.Stream {
         .proxy => if (numeric(options.host)) return error.UnresolvedAddress,
         .deny => return error.SourceRouteDenied,
     };
+    try ssrf.admit_webseed(address, options.local_network_allowed);
     return proxy_route.connect(io, .{
         .config = options.config,
         .use = .webseed_http,
@@ -116,6 +119,23 @@ test "webseed dial: deferred endpoints never dial unspecified addresses directly
         .config = .{ .address = .{ .ip4 = .loopback(1) }, .policy = .{ .kind = .socks5 } },
         .address = deferred(80),
         .host = "127.0.0.1",
+        .timeout = timeout,
+    }));
+}
+
+test "webseed dial: local addresses need an explicit opt in after resolution" {
+    const io = std.testing.io;
+    const timeout: Io.Timeout = .{ .deadline = deadline_after(io, 500) };
+    try std.testing.expectError(error.SsrfRejected, connect(io, .{
+        .config = null,
+        .address = .{ .ip4 = .{ .bytes = .{ 192, 168, 1, 1 }, .port = 80 } },
+        .host = "192.168.1.1",
+        .timeout = timeout,
+    }));
+    try std.testing.expectError(error.SsrfRejected, connect(io, .{
+        .config = null,
+        .address = deferred(1),
+        .host = "localhost",
         .timeout = timeout,
     }));
 }

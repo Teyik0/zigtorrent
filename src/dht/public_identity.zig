@@ -3,6 +3,7 @@ const Io = std.Io;
 const public = @import("bootstrap.zig");
 
 pub const lifetime_ms = 300000;
+pub const votes_min = 3;
 const Vote = struct { observer: Io.net.IpAddress, address: Io.net.IpAddress };
 pub const Evidence = struct {
     votes: [8]Vote = undefined,
@@ -34,7 +35,8 @@ pub const Evidence = struct {
         for (self.votes[0..self.count]) |vote| {
             if (vote.address.eql(&normalized)) matches += 1;
         }
-        return if (matches >= 3) normalized else null;
+        const majority = @as(u16, matches) * 2 > self.count;
+        return if (matches >= votes_min and majority) normalized else null;
     }
 };
 
@@ -73,4 +75,18 @@ test "DHT identity evidence bounds votes and rejects one observer subnet port ch
         lifetime_ms + 1,
     ) == null);
     try std.testing.expectEqual(@as(u8, 1), evidence.count);
+}
+
+test "DHT identity evidence needs a strict majority so a minority cannot flip the address" {
+    var evidence: Evidence = .{};
+    const honest = try Io.net.IpAddress.parseLiteral("8.8.8.8:50");
+    const forged = try Io.net.IpAddress.parseLiteral("9.9.9.9:50");
+    for ([_][]const u8{ "11.0.0.1:1", "12.0.0.1:1" }) |text| {
+        try std.testing.expect(evidence.observe(try .parseLiteral(text), honest, 1) == null);
+    }
+    try std.testing.expect(evidence.observe(try .parseLiteral("13.0.0.1:1"), honest, 1) != null);
+    for ([_][]const u8{ "21.0.0.1:1", "22.0.0.1:1", "23.0.0.1:1" }) |text| {
+        try std.testing.expect(evidence.observe(try .parseLiteral(text), forged, 2) == null);
+    }
+    try std.testing.expect(evidence.observe(try .parseLiteral("14.0.0.1:1"), honest, 3) != null);
 }

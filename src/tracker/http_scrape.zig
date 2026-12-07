@@ -73,7 +73,8 @@ pub fn write_query(writer: *std.Io.Writer, target: []const u8, hashes: []const [
 }
 
 pub fn parse(source: []const u8, nodes: []bencode.Node, files: []File) Error!Response {
-    const tree = bencode.parse_with_buffer(source, nodes, .{}) catch |err| {
+    const options: bencode.ParseOptions = .{ .key_order = .unordered };
+    const tree = bencode.parse_with_buffer(source, nodes, options) catch |err| {
         if (err == error.BufferTooSmall) return error.HttpResponseTooLarge;
         return error.HttpInvalidResponse;
     };

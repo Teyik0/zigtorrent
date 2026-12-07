@@ -174,16 +174,13 @@ pub const Server = struct {
     }
 
     fn verified_source(self: *const Server, query: Query, options: Options) bool {
-        if (query.tree.get(query.arguments, "token") != null) {
-            const token = string(query.tree, query.arguments, "token") catch return false;
-            if (self.peers.check_token(.{
-                .source = options.source,
-                .token = token,
-                .now_ms = options.now_ms,
-            })) return true;
-        }
-        const table = options.routing orelse return false;
-        return responded_recently(table, options.source, options.now_ms);
+        if (query.tree.get(query.arguments, "token") == null) return false;
+        const token = string(query.tree, query.arguments, "token") catch return false;
+        return self.peers.check_token(.{
+            .source = options.source,
+            .token = token,
+            .now_ms = options.now_ms,
+        });
     }
 
     fn write_id(self: *const Server, writer: *Io.Writer) !void {
@@ -371,13 +368,6 @@ pub const Server = struct {
             context.workspace.withheld = true;
     }
 };
-
-fn responded_recently(table: *const routing.Table, source: Io.net.IpAddress, now_ms: u64) bool {
-    const index = (table.find(source) catch return false) orelse return false;
-    const node = &table.entries[index];
-    if (node.failures >= 2 or now_ms < node.last_response_ms) return false;
-    return now_ms - node.last_response_ms < routing.good_interval_ms;
-}
 
 fn item_tail_bytes(found: ?*const items.Item, include: bool) usize {
     const item = found orelse return 0;
@@ -837,6 +827,7 @@ test "DHT server protocol: IPv6 sixteen peers fit bounded response" {
     var workspace: Workspace = .{};
     var source: Io.net.IpAddress = .{ .ip6 = .{ .bytes = @splat(1), .port = 6881 } };
     for (0..16) |i| {
+        source.ip6.bytes[7] = @intCast(i + 1);
         source.ip6.bytes[15] = @intCast(i + 1);
         const token = server.peers.token(1000, source);
         try server.peers.announce(.{
@@ -867,7 +858,8 @@ test "DHT server protocol: IPv6 sixteen peers fit bounded response" {
     for (decoded.success.peers) |peer| {
         try std.testing.expect(peer == .ip6);
         try std.testing.expectEqual(@as(u16, 6881), peer.getPort());
-        try std.testing.expectEqualSlices(u8, source.ip6.bytes[0..15], peer.ip6.bytes[0..15]);
+        try std.testing.expectEqualSlices(u8, source.ip6.bytes[0..7], peer.ip6.bytes[0..7]);
+        try std.testing.expectEqual(peer.ip6.bytes[7], peer.ip6.bytes[15]);
     }
     try expect_rotation(&server, &workspace, .{
         .source = source,
@@ -1051,11 +1043,14 @@ test "DHT server protocol: full hash bucket maps to server error without evictio
     var workspace: Workspace = .{};
     const token = server.peers.token(1000, test_source);
     for (0..16) |i| {
+        var source = test_source;
+        source.ip4.bytes[2] = @intCast(i);
+        const source_token = server.peers.token(1000, source);
         try server.peers.announce(.{
-            .source = test_source,
+            .source = source,
             .info_hash = test_hash,
             .port = @intCast(1000 + i),
-            .token = &token,
+            .token = &source_token,
             .now_ms = 1000,
         });
     }
@@ -1522,7 +1517,7 @@ test "DHT amplification: unverified get withholds v but keeps token nodes and se
     try std.testing.expect(harness.workspace.extended);
 }
 
-test "DHT amplification: unverified mutable get keeps seq and recent responders are verified" {
+test "DHT amplification: a recently responding address is not verified without a token" {
     const harness = try item_harness();
     defer std.testing.allocator.destroy(harness);
     const key_pair = try Ed25519.KeyPair.generateDeterministic(@splat(8));
@@ -1544,10 +1539,6 @@ test "DHT amplification: unverified mutable get keeps seq and recent responders 
     table.init(.{ .node_id = @splat(0x7f), .ipv6 = false, .now_ms = 0 });
     const contact: message.Contact = .{ .id = @splat(0x01), .address = test_source };
     _ = try table.admit(.{ .contact = contact, .now_ms = 900 });
-    try std.testing.expect(responded_recently(table, test_source, 1000));
-    try std.testing.expect(!responded_recently(table, test_source, 900 + routing.good_interval_ms));
-    const other: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 127, 0, 0, 1 }, .port = 6882 } };
-    try std.testing.expect(!responded_recently(table, other, 1000));
     var packet: [256]u8 = undefined;
     const query = try item_message.encode_get(.{
         .id = test_id,
@@ -1563,8 +1554,12 @@ test "DHT amplification: unverified mutable get keeps seq and recent responders 
         .routing = table,
         .items = &harness.store,
     }, &harness.workspace)).?;
+    try std.testing.expect(!harness.workspace.extended);
+    try std.testing.expect(harness.workspace.withheld);
+    try std.testing.expect(std.mem.indexOf(u8, reply, "1:v1:m") == null);
+    const verified = try harness.get_with_token(.{ .target = target }, &harness.token());
     try std.testing.expect(harness.workspace.extended);
-    try std.testing.expect(std.mem.indexOf(u8, reply, "1:v1:m") != null);
+    try std.testing.expectEqualStrings("1:m", verified.item.?.value);
 }
 
 test "DHT amplification: unverified scrape and samples stay within three times the query" {

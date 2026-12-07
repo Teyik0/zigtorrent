@@ -22,6 +22,7 @@ pub const Options = struct {
     proxy: ?proxy_route.Config = null,
     tls_root_der: []const u8 = &.{},
     deadline: Io.Clock.Timestamp,
+    local_network_allowed: bool = true,
 };
 
 pub const Expected = struct {
@@ -51,6 +52,7 @@ pub fn fetch(io: Io, options: Options, workspace: *Workspace, output: []u8) ![]c
         .proxy = options.proxy,
         .deadline = options.deadline,
         .tls_root_der = options.tls_root_der,
+        .local_network_allowed = options.local_network_allowed,
     }, url, &workspace.tls);
     defer connection.close();
     const request = std.fmt.bufPrint(&workspace.http.request, "GET {s} HTTP/1.1\r\n" ++

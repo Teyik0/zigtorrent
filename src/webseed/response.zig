@@ -1,42 +1,72 @@
 const std = @import("std");
 
 pub const Range = struct { start: u64, length: u32, total: u64 };
-pub const Decoder = struct {
+pub const single_request_bytes_max = 16384;
+
+pub const Stream = struct {
     header: [8192]u8 = undefined,
     header_len: usize = 0,
-    received: usize = 0,
+    received: u64 = 0,
     headers_done: bool = false,
     range: Range,
+
+    pub fn init(range: Range) !Stream {
+        if (range.length == 0 or range.start >= range.total or
+            range.length > range.total - range.start) return error.InvalidRange;
+        return .{ .range = range };
+    }
+
+    pub fn feed(self: *Stream, bytes: []const u8, sink: anytype) !void {
+        var offset: usize = 0;
+        while (!self.headers_done and offset < bytes.len) : (offset += 1) {
+            if (self.header_len == self.header.len) return error.HeaderTooLarge;
+            self.header[self.header_len] = bytes[offset];
+            self.header_len += 1;
+            const header = self.header[0..self.header_len];
+            if (std.mem.endsWith(u8, header, "\r\n\r\n")) {
+                try validate(header, self.range);
+                self.headers_done = true;
+            }
+        }
+        const body = bytes[offset..];
+        if (body.len == 0) return;
+        if (body.len > self.range.length - self.received) return error.ExcessBody;
+        try sink.write(body);
+        self.received += body.len;
+    }
+
+    pub fn complete(self: *const Stream) bool {
+        return self.received == self.range.length;
+    }
+
+    pub fn finish(self: *const Stream) !void {
+        if (!self.headers_done or !self.complete()) return error.TruncatedBody;
+    }
+};
+
+pub const Decoder = struct {
+    stream: Stream,
     output: []u8,
+    received: usize = 0,
 
     pub fn init(range: Range, output: []u8) !Decoder {
-        if (range.length == 0 or range.length > 16384 or output.len != range.length or
-            range.start >= range.total or range.length > range.total - range.start)
+        if (range.length > single_request_bytes_max or output.len != range.length)
             return error.InvalidRange;
-        return .{ .range = range, .output = output };
+        return .{ .stream = try .init(range), .output = output };
     }
 
     pub fn feed(self: *Decoder, bytes: []const u8) !void {
-        for (bytes) |byte| {
-            if (!self.headers_done) {
-                if (self.header_len == self.header.len) return error.HeaderTooLarge;
-                self.header[self.header_len] = byte;
-                self.header_len += 1;
-                const header = self.header[0..self.header_len];
-                if (std.mem.endsWith(u8, header, "\r\n\r\n")) {
-                    try validate(header, self.range);
-                    self.headers_done = true;
-                }
-            } else {
-                if (self.received == self.output.len) return error.ExcessBody;
-                self.output[self.received] = byte;
-                self.received += 1;
-            }
-        }
+        return self.stream.feed(bytes, self);
     }
 
-    pub fn finish(self: Decoder) !void {
-        if (!self.headers_done or self.received != self.output.len) return error.TruncatedBody;
+    pub fn write(self: *Decoder, bytes: []const u8) !void {
+        if (bytes.len > self.output.len - self.received) return error.ExcessBody;
+        @memcpy(self.output[self.received..][0..bytes.len], bytes);
+        self.received += bytes.len;
+    }
+
+    pub fn finish(self: *const Decoder) !void {
+        return self.stream.finish();
     }
 };
 
@@ -142,4 +172,37 @@ test "webseed HTTP status controls reject and extension field token characters a
     const framing = "\r\nContent-Length: 3\r\nContent-Range: bytes 0-2/3\r\n\r\n";
     try std.testing.expectError(error.InvalidResponse, validate("HTTP/1.1 206 OK\nInjected" ++ framing, range));
     try validate("HTTP/1.1 206 OK\r\nX_Origin: local" ++ framing, range);
+}
+
+const CountingSink = struct {
+    bytes: u64 = 0,
+    writes: u32 = 0,
+
+    pub fn write(self: *CountingSink, bytes: []const u8) !void {
+        self.bytes += bytes.len;
+        self.writes += 1;
+    }
+};
+
+test "webseed range stream forwards bodies larger than one block without buffering" {
+    const length: u32 = 3 * single_request_bytes_max + 5;
+    const range: Range = .{ .start = 7, .length = length, .total = length + 10 };
+    var stream = try Stream.init(range);
+    var sink: CountingSink = .{};
+    var header_bytes: [160]u8 = undefined;
+    const header = try std.fmt.bufPrint(&header_bytes, "HTTP/1.1 206 Partial Content\r\n" ++
+        "Content-Length: {d}\r\nContent-Range: bytes 7-{d}/{d}\r\n\r\nab", .{
+        length, 7 + length - 1, length + 10,
+    });
+    try stream.feed(header, &sink);
+    try std.testing.expectEqual(@as(u64, 2), sink.bytes);
+    const chunk: [4096]u8 = @splat('z');
+    while (sink.bytes + chunk.len <= length) try stream.feed(&chunk, &sink);
+    try std.testing.expectError(error.TruncatedBody, stream.finish());
+    const remaining: usize = @intCast(length - sink.bytes);
+    try std.testing.expectError(error.ExcessBody, stream.feed(chunk[0 .. remaining + 1], &sink));
+    try stream.feed(chunk[0..remaining], &sink);
+    try stream.finish();
+    try std.testing.expectEqual(@as(u64, length), sink.bytes);
+    try std.testing.expectError(error.InvalidRange, Decoder.init(range, &.{}));
 }

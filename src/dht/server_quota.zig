@@ -4,6 +4,8 @@ const Address = std.Io.net.IpAddress;
 
 pub const sources_max = 64;
 pub const source_idle_ms_max = 30000;
+const ipv6_source_prefix_bytes = 8;
+const ipv4_mapped_prefix = [12]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
 pub const Settings = struct { packets_per_second: u32, burst_packets: u32 };
 pub const global_settings: Settings = .{ .packets_per_second = 64, .burst_packets = 128 };
 pub const source_settings: Settings = .{ .packets_per_second = 16, .burst_packets = 32 };
@@ -79,12 +81,7 @@ pub const Quota = struct {
             self.snapshot.global_denied +|= 1;
             return false;
         }
-        var key = address;
-        key.setPort(0);
-        const index = self.find(key, now_ms) orelse {
-            self.snapshot.sources_full +|= 1;
-            return false;
-        };
+        const index = self.find(source_key(address), now_ms);
         const source = &self.sources[index];
         source.last_ms = now_ms;
         if (now_ms < source.blocked_until_ms) {
@@ -103,8 +100,9 @@ pub const Quota = struct {
         return true;
     }
 
-    fn find(self: *Quota, key: Address, now_ms: u64) ?usize {
+    fn find(self: *Quota, key: Address, now_ms: u64) usize {
         var available: ?usize = null;
+        var least_recent: usize = 0;
         for (&self.sources, 0..) |*source, index| {
             if (source.active and source.address.eql(&key)) return index;
             const idle = now_ms - source.last_ms >= source_idle_ms_max and
@@ -112,8 +110,12 @@ pub const Quota = struct {
             if (!source.active or idle) {
                 if (available == null) available = index;
             }
+            if (source.last_ms < self.sources[least_recent].last_ms) least_recent = index;
         }
-        const index = available orelse return null;
+        const index = available orelse evicted: {
+            self.snapshot.sources_full +|= 1;
+            break :evicted least_recent;
+        };
         self.sources[index] = .{
             .address = key,
             .bucket = .init(now_ms, self.limits.source),
@@ -123,6 +125,21 @@ pub const Quota = struct {
         return index;
     }
 };
+
+fn source_key(address: Address) Address {
+    var key = address;
+    key.setPort(0);
+    switch (key) {
+        .ip4 => {},
+        .ip6 => |*ip6| {
+            if (std.mem.eql(u8, ip6.bytes[0..12], &ipv4_mapped_prefix)) return key;
+            @memset(ip6.bytes[ipv6_source_prefix_bytes..], 0);
+            ip6.flow = 0;
+            ip6.interface = .none;
+        },
+    }
+    return key;
+}
 
 fn test_address(index: u8) Address {
     return .{ .ip4 = .{ .bytes = .{ 127, 0, 0, index }, .port = 6881 } };
@@ -167,15 +184,55 @@ test "DHT server quota: global burst rate and large elapsed time remain bounded"
     try std.testing.expect(quota.global.credit_milli <= global_settings.burst_packets * 1000);
 }
 
-test "DHT server quota: source saturation recovers only after a bounded idle expiry" {
+test "DHT server quota: a full source table evicts the least recently used source" {
     var quota: Quota = .init(0);
     for (1..sources_max + 1) |index| {
-        try std.testing.expect(try quota.admit(test_address(@intCast(index)), 0));
+        try std.testing.expect(try quota.admit(test_address(@intCast(index)), index));
     }
-    try std.testing.expect(!try quota.admit(test_address(65), 0));
+    try std.testing.expect(try quota.admit(test_address(65), 100));
     try std.testing.expectEqual(@as(u64, 1), quota.snapshot.sources_full);
-    try std.testing.expect(!try quota.admit(test_address(65), source_idle_ms_max - 1));
-    try std.testing.expect(try quota.admit(test_address(65), source_idle_ms_max));
+    for (quota.sources) |source| {
+        try std.testing.expect(!source.address.eql(&source_key(test_address(1))));
+    }
+    try std.testing.expect(try quota.admit(test_address(2), 100));
+    try std.testing.expectEqual(@as(u64, 1), quota.snapshot.sources_full);
+}
+
+test "DHT server quota: spoofed source churn cannot lock out a returning source" {
+    var quota: Quota = .init(0);
+    var now_ms: u64 = 0;
+    for (0..4) |_| {
+        for (100..100 + sources_max) |index| {
+            now_ms += 1;
+            _ = try quota.admit(test_address(@intCast(index)), now_ms);
+        }
+        now_ms += 1000;
+        try std.testing.expect(try quota.admit(test_address(1), now_ms));
+    }
+}
+
+test "DHT server quota: IPv6 sources in one /64 share one budget" {
+    var quota: Quota = .init(0);
+    var address: Address = .{ .ip6 = .{ .bytes = @splat(0x20), .port = 6881 } };
+    for (0..source_settings.burst_packets) |index| {
+        address.ip6.bytes[15] = @intCast(index);
+        address.ip6.bytes[8] = @intCast(index);
+        try std.testing.expect(try quota.admit(address, 0));
+    }
+    address.ip6.bytes[12] = 0x99;
+    try std.testing.expect(!try quota.admit(address, 0));
+    address.ip6.bytes[7] = 0x99;
+    try std.testing.expect(try quota.admit(address, 0));
+}
+
+test "DHT server quota: IPv4-mapped IPv6 sources keep per-address budgets" {
+    var quota: Quota = .init(0);
+    const mapped_bytes = ipv4_mapped_prefix ++ [4]u8{ 1, 2, 3, 4 };
+    var address: Address = .{ .ip6 = .{ .bytes = mapped_bytes, .port = 1 } };
+    for (0..source_settings.burst_packets) |_| try std.testing.expect(try quota.admit(address, 0));
+    try std.testing.expect(!try quota.admit(address, 0));
+    address.ip6.bytes[15] = 5;
+    try std.testing.expect(try quota.admit(address, 0));
 }
 
 test "DHT server quota: backwards time and invalid addresses preserve admission state" {

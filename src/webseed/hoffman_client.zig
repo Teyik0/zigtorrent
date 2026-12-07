@@ -28,6 +28,7 @@ pub const Options = struct {
     proxy: ?proxy_route.Config = null,
     deadline: Io.Clock.Timestamp,
     tls_root_der: []const u8 = &.{},
+    local_network_allowed: bool = false,
 };
 
 pub const Outcome = union(enum) {
@@ -187,6 +188,7 @@ fn connect_stream(
         .address = options.address,
         .host = url.host,
         .timeout = timeout,
+        .local_network_allowed = options.local_network_allowed,
     });
 }
 
@@ -330,6 +332,7 @@ test "hoffman client: loopback seed serves whole pieces 503 retries and wrong le
     const options: Options = .{
         .address = listener.socket.address,
         .deadline = .{ .clock = .awake, .raw = .fromNanoseconds(finish) },
+        .local_network_allowed = true,
     };
     const request: hoffman.Request = .{
         .base_url = base,
@@ -402,6 +405,7 @@ test "hoffman client: configured socks5 proxy tunnels the seed request and denia
         .address = listener.socket.address,
         .proxy = .{ .address = relay.address(), .policy = .{ .kind = .socks5 } },
         .deadline = .{ .clock = .awake, .raw = .fromNanoseconds(finish) },
+        .local_network_allowed = true,
     };
     const request: hoffman.Request = .{
         .base_url = base,

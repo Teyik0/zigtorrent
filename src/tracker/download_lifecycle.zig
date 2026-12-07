@@ -253,11 +253,21 @@ pub const Service = struct {
             const finish_ms = @min(deadline_ms, self.work_deadline());
             if (record.schedule.next_ms >= finish_ms) return error.Timeout;
             const delay_ms = record.schedule.next_ms -| now_ms(self.io);
-            if (delay_ms > 0) try self.io.sleep(.fromMilliseconds(delay_ms), .awake);
+            if (delay_ms > 0) {
+                try self.sleep_unlocked(delay_ms);
+                if (self.workspace.service_active.load(.acquire)) return;
+                if (record.query == null or record.schedule.retired) continue;
+            }
             self.refresh_locked(record, finish_ms) catch |err| {
                 if (err == error.Canceled) return err;
             };
         }
+    }
+
+    fn sleep_unlocked(self: Service, delay_ms: i64) !void {
+        self.workspace.mutex.unlock(self.io);
+        defer self.workspace.mutex.lockUncancelable(self.io);
+        try self.io.sleep(.fromMilliseconds(delay_ms), .awake);
     }
 
     pub fn refresh_waiting(self: Service, deadline_ms: i64) !void {

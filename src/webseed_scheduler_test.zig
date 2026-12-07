@@ -81,6 +81,7 @@ fn transfer_sources(corrupt_first: bool) !void {
     const setup = try std.testing.allocator.create(Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.catalog), &setup.catalog);
+    setup.catalog.local_network_allowed = true;
     const torrent = setup.torrent();
     var stage = try staging.Stage.open(io, &setup.stage_workspace);
     defer stage.close();
@@ -180,6 +181,7 @@ fn transfer_v2(hybrid: bool) !void {
     const setup = try std.testing.allocator.create(V2Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.catalog), &setup.catalog);
+    setup.catalog.local_network_allowed = true;
     const torrent = try setup.torrent(hybrid);
     var stage = try staging.Stage.open(io, &setup.stage);
     defer stage.close();
@@ -234,6 +236,7 @@ test "webseed cached magnet forwards admitted source with no discovered peers" {
     const setup = try std.testing.allocator.create(Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.catalog), &setup.catalog);
+    setup.catalog.local_network_allowed = true;
     const torrent = setup.torrent();
     var stage = try staging.Stage.open(io, &setup.stage_workspace);
     defer stage.close();

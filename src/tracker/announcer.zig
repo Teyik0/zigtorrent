@@ -143,6 +143,7 @@ pub const Task = struct {
     fanout: tiers.Fanout = .{},
     dns_policy: ?*dns_policy.Resolver = null,
     scrape_interval_ms: u32 = 0,
+    announce_interval_s_min: u32 = schedule_module.announce_interval_s_min_default,
     external_address: ?*external_address.ExternalAddress = null,
     network: announce_network.Network = .{},
     alert_sink: ?*const alerts.Sink = null,
@@ -248,11 +249,16 @@ pub const Task = struct {
         resolver: *discovery.Source,
         schedule: *schedule_module.Schedule,
     ) !void {
-        if (try self.round(resolver)) |interval| {
-            return schedule.succeeded(now_ms(self.io), interval);
-        }
+        if (try self.round(resolver)) |interval| return self.succeeded(schedule, interval);
         try schedule.failed(now_ms(self.io));
         schedule.next_ms = self.retry_wake_ms();
+    }
+
+    fn succeeded(self: Task, schedule: *schedule_module.Schedule, interval: u32) !void {
+        return schedule.succeeded_interval(now_ms(self.io), .{
+            .interval_seconds = interval,
+            .floor_seconds = self.announce_interval_s_min,
+        });
     }
 
     fn retry_wake_ms(self: Task) i64 {
@@ -1138,6 +1144,23 @@ test "tracker announcer: UDP failures back off per tracker and the round wakes a
     workspace.resolver.http.retry_hint = .{ .minutes = 9 };
     try std.testing.expect(task.retry_hint("udp://a.example:1") == .unspecified);
     try std.testing.expect(task.retry_hint("http://b.example/announce") == .minutes);
+}
+
+test "tracker announcer: a one second tracker interval is floored for the whole seed round" {
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    var schedule: schedule_module.Schedule = .{};
+    const before_ms = now_ms(std.testing.io);
+    try task.succeeded(&schedule, 1);
+    const floor_ms: i64 = schedule_module.announce_interval_s_min_default * 1000;
+    try std.testing.expect(schedule.next_ms >= before_ms + floor_ms);
+    try task.succeeded(&schedule, 0);
+    try std.testing.expect(schedule.next_ms >= before_ms + floor_ms);
+    task.announce_interval_s_min = 0;
+    try task.succeeded(&schedule, 1);
+    try std.testing.expect(schedule.next_ms < before_ms + floor_ms);
 }
 
 test "tracker announcer: BEP 34 cached policy denies orders and substitutes tracker ports" {

@@ -6,6 +6,9 @@ const Hmac = std.crypto.auth.hmac.sha2.HmacSha256;
 
 pub const peers_max = 256;
 pub const peers_per_hash_max = 16;
+pub const peers_per_source_max = 8;
+const ipv6_source_prefix_bytes = 8;
+const ipv4_mapped_prefix = [12]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
 pub const peer_ttl_ms = 30 * std.time.ms_per_min;
 pub const token_epoch_ms = 5 * std.time.ms_per_min;
 pub const token_bytes = 24;
@@ -61,6 +64,8 @@ pub const Store = struct {
     last_now_ms: ?u64 = null,
     torrents_limit: u16 = peers_max,
     peers_per_hash_limit: u8 = peers_per_hash_max,
+    peers_per_source_limit: u8 = peers_per_source_max,
+    distinct_hashes: u16 = 0,
 
     pub fn init(secret: [32]u8) Store {
         var result: Store = .{ .secret = secret, .entries = undefined };
@@ -85,24 +90,18 @@ pub const Store = struct {
             return error.DhtTimerOverflow;
         var address = options.source;
         address.setPort(options.port);
-        var free: ?usize = null;
-        var duplicate: ?usize = null;
-        var count: usize = 0;
-        for (&self.entries, 0..) |*entry, index| {
-            if (!entry.live(options.now_ms)) {
-                if (free == null) free = index;
-                continue;
-            }
-            if (!entry.matches(options.info_hash, address == .ip6)) continue;
-            count += 1;
-            if (entry.address.eql(&address)) duplicate = index;
-        }
-        if (duplicate == null and count >= self.peers_per_hash_limit) return error.DhtPeerHashFull;
-        if (!self.tracks(options.info_hash, options.now_ms) and
-            self.torrents_count(options.now_ms) >= self.torrents_limit)
-            return error.DhtPeerStoreFull;
-        const index = duplicate orelse free orelse return error.DhtPeerStoreFull;
         self.expire(options.now_ms);
+        self.last_now_ms = options.now_ms;
+        const counted = self.census(options.info_hash, address);
+        if (counted.duplicate == null and counted.same_hash >= self.peers_per_hash_limit)
+            return error.DhtPeerHashFull;
+        if (counted.duplicate == null and counted.same_source >= self.peers_per_source_limit)
+            return error.DhtPeerStoreFull;
+        const tracked = counted.tracked;
+        if (!tracked and self.distinct_hashes >= self.torrents_limit)
+            return error.DhtPeerStoreFull;
+        const index = counted.duplicate orelse counted.free orelse return error.DhtPeerStoreFull;
+        if (!tracked) self.distinct_hashes += 1;
         self.entries[index] = .{
             .active = true,
             .info_hash = options.info_hash,
@@ -111,6 +110,31 @@ pub const Store = struct {
             .seed = options.seed,
         };
         self.last_now_ms = options.now_ms;
+    }
+
+    const Census = struct {
+        free: ?usize = null,
+        duplicate: ?usize = null,
+        same_hash: usize = 0,
+        same_source: usize = 0,
+        tracked: bool = false,
+    };
+
+    fn census(self: *const Store, info_hash: [20]u8, address: IpAddress) Census {
+        var result: Census = .{};
+        for (&self.entries, 0..) |*entry, index| {
+            if (!entry.active) {
+                if (result.free == null) result.free = index;
+                continue;
+            }
+            if (same_source(entry.address, address)) result.same_source += 1;
+            if (!std.mem.eql(u8, &entry.info_hash, &info_hash)) continue;
+            result.tracked = true;
+            if (!entry.matches(info_hash, address == .ip6)) continue;
+            result.same_hash += 1;
+            if (entry.address.eql(&address)) result.duplicate = index;
+        }
+        return result;
     }
 
     pub fn torrents_count(self: *const Store, now_ms: u64) usize {
@@ -124,14 +148,6 @@ pub const Store = struct {
             count += @intFromBool(first);
         }
         return count;
-    }
-
-    fn tracks(self: *const Store, info_hash: [20]u8, now_ms: u64) bool {
-        for (&self.entries) |*entry| {
-            if (entry.live(now_ms) and std.mem.eql(u8, &entry.info_hash, &info_hash))
-                return true;
-        }
-        return false;
     }
 
     pub fn lookup(self: *Store, options: Lookup) Error![]const IpAddress {
@@ -166,8 +182,17 @@ pub const Store = struct {
 
     fn expire(self: *Store, now_ms: u64) void {
         for (&self.entries) |*entry| {
-            if (entry.active and entry.expires_ms <= now_ms) entry.active = false;
+            if (!entry.active or entry.expires_ms > now_ms) continue;
+            entry.active = false;
+            if (!self.tracks_active(entry.info_hash)) self.distinct_hashes -= 1;
         }
+    }
+
+    fn tracks_active(self: *const Store, info_hash: [20]u8) bool {
+        for (&self.entries) |*entry| {
+            if (entry.active and std.mem.eql(u8, &entry.info_hash, &info_hash)) return true;
+        }
+        return false;
     }
 
     pub fn scrape(
@@ -255,6 +280,19 @@ pub const Store = struct {
     }
 };
 
+fn same_source(left: IpAddress, right: IpAddress) bool {
+    return switch (left) {
+        .ip4 => |value| right == .ip4 and std.mem.eql(u8, &value.bytes, &right.ip4.bytes),
+        .ip6 => |value| right == .ip6 and same_ipv6_source(value.bytes, right.ip6.bytes),
+    };
+}
+
+fn same_ipv6_source(left: [16]u8, right: [16]u8) bool {
+    const mapped = std.mem.eql(u8, left[0..12], &ipv4_mapped_prefix);
+    const prefix_bytes: usize = if (mapped) left.len else ipv6_source_prefix_bytes;
+    return std.mem.eql(u8, left[0..prefix_bytes], right[0..prefix_bytes]);
+}
+
 fn overlap(first: []const u8, second: []const u8) bool {
     if (first.len == 0 or second.len == 0) return false;
     const left = @intFromPtr(first.ptr);
@@ -264,6 +302,21 @@ fn overlap(first: []const u8, second: []const u8) bool {
 
 fn test_address(ipv6: bool, port: u16) IpAddress {
     return if (ipv6) .{ .ip6 = .loopback(port) } else .{ .ip4 = .loopback(port) };
+}
+
+fn distinct_address(ipv6: bool, index: usize) IpAddress {
+    var address: IpAddress = if (ipv6)
+        .{ .ip6 = .{ .bytes = @splat(0), .port = 6881 } }
+    else
+        .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 0 }, .port = 6881 } };
+    switch (address) {
+        .ip4 => |*value| std.mem.writeInt(u16, value.bytes[2..4], @intCast(index + 1), .big),
+        .ip6 => |*value| {
+            value.bytes[0] = 0x20;
+            std.mem.writeInt(u16, value.bytes[6..8], @intCast(index + 1), .big);
+        },
+    }
+    return address;
 }
 
 fn announce_test(store: *Store, info_hash: [20]u8, address: IpAddress, now_ms: u64) !void {
@@ -419,6 +472,46 @@ test "DHT server store: max_torrents bounds distinct info hashes not peers per h
         });
     }
     try std.testing.expectEqual(@as(usize, 2), store.torrents_count(now_ms));
+    try std.testing.expectEqual(@as(u16, 2), store.distinct_hashes);
+}
+
+test "DHT server store: one source cannot occupy more than its share of the store" {
+    var store = Store.init(@splat(3));
+    const attacker = distinct_address(false, 1);
+    for (0..peers_per_source_max) |index| {
+        var hash: [20]u8 = @splat(0);
+        hash[0] = @intCast(index);
+        try announce_test(&store, hash, attacker, 0);
+    }
+    try std.testing.expectError(
+        error.DhtPeerStoreFull,
+        announce_test(&store, @splat(0xee), attacker, 0),
+    );
+    var other_port = attacker;
+    other_port.setPort(7000);
+    try std.testing.expectError(
+        error.DhtPeerStoreFull,
+        announce_test(&store, @splat(0), other_port, 0),
+    );
+    try announce_test(&store, @splat(0), attacker, 1);
+    var neighbour = distinct_address(true, 1);
+    try announce_test(&store, @splat(0xee), neighbour, 1);
+    for (1..peers_per_source_max) |index| {
+        neighbour.ip6.bytes[15] = @intCast(index);
+        var hash: [20]u8 = @splat(0x80);
+        hash[0] = @intCast(index);
+        try announce_test(&store, hash, neighbour, 1);
+    }
+    neighbour.ip6.bytes[15] = 0xff;
+    try std.testing.expectError(
+        error.DhtPeerStoreFull,
+        announce_test(&store, @splat(0xdd), neighbour, 1),
+    );
+    try announce_test(&store, @splat(0xdd), distinct_address(false, 2), 1);
+    try std.testing.expectEqual(store.torrents_count(1), store.distinct_hashes);
+    var output: [16]IpAddress = undefined;
+    _ = try lookup_test(&store, @splat(0), false, peer_ttl_ms + 1, &output);
+    try std.testing.expectEqual(@as(u16, 0), store.distinct_hashes);
 }
 
 test "DHT server store: duplicate refresh extends expiry without adding an endpoint" {
@@ -446,17 +539,17 @@ test "DHT server store: per hash limits are separate for IPv4 and IPv6 and refre
     var store = Store.init(@splat(1));
     const hash: [20]u8 = @splat(1);
     for (0..peers_per_hash_max) |index| {
-        try announce_test(&store, hash, test_address(false, @intCast(1000 + index)), 0);
-        try announce_test(&store, hash, test_address(true, @intCast(1000 + index)), 0);
+        try announce_test(&store, hash, distinct_address(false, index), 0);
+        try announce_test(&store, hash, distinct_address(true, index), 0);
     }
-    try announce_test(&store, hash, test_address(false, 1000), 1);
+    try announce_test(&store, hash, distinct_address(false, 0), 1);
     try std.testing.expectError(
         error.DhtPeerHashFull,
-        announce_test(&store, hash, test_address(false, 9999), 1),
+        announce_test(&store, hash, distinct_address(false, 999), 1),
     );
     try std.testing.expectError(
         error.DhtPeerHashFull,
-        announce_test(&store, hash, test_address(true, 9999), 1),
+        announce_test(&store, hash, distinct_address(true, 999), 1),
     );
     var output: [16]IpAddress = undefined;
     for ([_]bool{ false, true }) |ipv6| {
@@ -474,21 +567,21 @@ test "DHT server store: global saturation preserves live entries and expires wit
     for (0..peers_max) |index| {
         var hash: [20]u8 = @splat(0);
         hash[0] = @intCast(index);
-        try announce_test(&store, hash, test_address(false, 6881), 0);
+        try announce_test(&store, hash, distinct_address(false, index), 0);
     }
     var hash: [20]u8 = @splat(0);
     hash[1] = 1;
     try std.testing.expectError(
         error.DhtPeerStoreFull,
-        announce_test(&store, hash, test_address(false, 6881), 1),
+        announce_test(&store, hash, distinct_address(false, 999), 1),
     );
-    try announce_test(&store, @splat(0), test_address(false, 6881), 1);
+    try announce_test(&store, @splat(0), distinct_address(false, 0), 1);
     var output: [16]IpAddress = undefined;
     try std.testing.expectEqual(
         @as(usize, 1),
         (try lookup_test(&store, @splat(0), false, 1, &output)).len,
     );
-    try announce_test(&store, hash, test_address(false, 6881), peer_ttl_ms);
+    try announce_test(&store, hash, distinct_address(false, 999), peer_ttl_ms);
     try std.testing.expectEqual(
         @as(usize, 1),
         (try lookup_test(&store, hash, false, peer_ttl_ms, &output)).len,
@@ -610,7 +703,7 @@ const StackCheck = struct {
         for (0..peers_max) |index| {
             var hash: [20]u8 = @splat(0);
             hash[0] = @intCast(index);
-            try announce_test(&store, hash, test_address(index % 2 == 0, 6881), 0);
+            try announce_test(&store, hash, distinct_address(index % 2 == 0, index), 0);
         }
         var output: [16]IpAddress = undefined;
         try std.testing.expectEqual(

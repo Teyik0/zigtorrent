@@ -27,7 +27,7 @@ pub fn download_v1(
         request.piece_index,
         &source,
         stage,
-        request.options,
+        admitted_options(catalog, request.options),
         workspace,
     );
     try catalog.ban_corrupted(request.source_index, source.disabled);
@@ -51,7 +51,7 @@ fn download_http_seed_v1(
         request.piece_index,
         &source,
         stage,
-        request.options,
+        admitted_options(catalog, request.options),
         workspace,
     );
     try catalog.ban_corrupted(request.source_index, source.disabled);
@@ -88,7 +88,7 @@ pub fn download_v2(
         request.piece_index,
         &source,
         stage,
-        request.options,
+        admitted_options(catalog, request.options),
         workspace,
     );
     try catalog.ban_corrupted(request.source_index, source.disabled);
@@ -112,7 +112,7 @@ fn download_http_seed_v2(
         request.piece_index,
         &source,
         stage,
-        request.options,
+        admitted_options(catalog, request.options),
         workspace,
     );
     try record_http_seed(catalog, request.source_index, .{
@@ -144,6 +144,13 @@ fn record_http_seed(
         return err;
     try catalog.record_http_seed(index, .{ .now_ms = outcome.now_ms, .result = report });
     try outcome.result;
+}
+
+fn admitted_options(catalog: *const catalog_module.Catalog, options: api.Options) api.Options {
+    var admitted = options;
+    admitted.local_network_allowed = options.local_network_allowed or
+        catalog.local_network_allowed;
+    return admitted;
 }
 
 fn source_for(catalog: *catalog_module.Catalog, index: u32) !api.Source {

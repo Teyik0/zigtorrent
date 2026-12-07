@@ -32,6 +32,7 @@ pub const Options = struct {
     deadline: Io.Clock.Timestamp,
     tls_root_der: []const u8 = &.{},
     metadata_authenticated: bool,
+    local_network_allowed: bool = false,
 };
 pub const Workspace = struct {
     http: client.Workspace = .{},
@@ -59,47 +60,38 @@ pub fn download_v1(
         .sha1_length_bytes = info.length_bytes,
     });
     const name = try span_bytes(torrent.source, torrent.name);
-    for (0..stage.block_count()) |block_index| {
-        const request = try stage.request(@intCast(block_index));
-        var filled: u32 = 0;
-        while (filled < request.length_bytes) {
-            const global = @as(u64, index) * torrent.piece_length_bytes +
-                request.begin_bytes + filled;
-            const segment = try mapping.locate(
-                torrent.files,
-                global,
-                request.length_bytes - filled,
-            );
-            const file = torrent.files[segment.file_index];
-            const paths = try file_paths(torrent.path_components, file);
-            const target = try mapping.file_url(
-                source.url,
-                name,
-                paths,
-                torrent.source,
-                torrent.multi_file,
-                &workspace.url,
-            );
-            try fetch(
-                io,
-                target,
-                .{
-                    .start = segment.offset_bytes,
-                    .length = segment.length_bytes,
-                    .total = file.length_bytes,
-                },
-                options,
-                workspace,
-                workspace.block[filled..][0..segment.length_bytes],
-            );
-            filled += segment.length_bytes;
-        }
-        try stage.write_block(
-            request,
-            workspace.block[0..request.length_bytes],
-            deadline_ms(options),
+    const admitted = admitted_options(source.*, options);
+    var sink: StageSink = .{
+        .stage = stage,
+        .block = &workspace.block,
+        .deadline_ms = deadline_ms(options),
+    };
+    const piece_start_bytes = @as(u64, index) * torrent.piece_length_bytes;
+    var filled: u32 = 0;
+    while (filled < info.length_bytes) {
+        const segment = try mapping.locate(
+            torrent.files,
+            piece_start_bytes + filled,
+            info.length_bytes - filled,
         );
+        const file = torrent.files[segment.file_index];
+        const paths = try file_paths(torrent.path_components, file);
+        const target = try mapping.file_url(
+            source.url,
+            name,
+            paths,
+            torrent.source,
+            torrent.multi_file,
+            &workspace.url,
+        );
+        try fetch(io, target, .{
+            .start = segment.offset_bytes,
+            .length = segment.length_bytes,
+            .total = file.length_bytes,
+        }, admitted, workspace, &sink);
+        filled += segment.length_bytes;
     }
+    try sink.finish();
     try authenticate(stage, source, options);
 }
 
@@ -134,6 +126,7 @@ pub fn download_http_seed_v1(
         .proxy = options.proxy,
         .deadline = options.deadline,
         .tls_root_der = options.tls_root_der,
+        .local_network_allowed = local_network_allowed(source.*, options),
     }, .{
         .base_url = source.url,
         .info_hash = torrent.info_hash,
@@ -187,6 +180,7 @@ pub fn download_http_seed_v2(
         .proxy = options.proxy,
         .deadline = options.deadline,
         .tls_root_der = options.tls_root_der,
+        .local_network_allowed = local_network_allowed(source.*, options),
     }, .{
         .base_url = source.url,
         .info_hash = http_seed_hash_v2(torrent),
@@ -278,17 +272,28 @@ pub fn download_v2(
         &workspace.url,
     );
     try stage.begin(expected);
-    for (0..stage.block_count()) |block_index| {
-        const request = try stage.request(@intCast(block_index));
-        const bytes = workspace.block[0..request.length_bytes];
-        try fetch(io, target, .{
-            .start = info.file_piece_index * torrent.piece_length_bytes + request.begin_bytes,
-            .length = request.length_bytes,
-            .total = file.length_bytes,
-        }, options, workspace, bytes);
-        try stage.write_block(request, bytes, deadline_ms(options));
-    }
+    var sink: StageSink = .{
+        .stage = stage,
+        .block = &workspace.block,
+        .deadline_ms = deadline_ms(options),
+    };
+    try fetch(io, target, .{
+        .start = info.file_piece_index * torrent.piece_length_bytes,
+        .length = expected.data_length_bytes,
+        .total = file.length_bytes,
+    }, admitted_options(source.*, options), workspace, &sink);
+    try sink.finish();
     try authenticate(stage, source, options);
+}
+
+fn admitted_options(source: Source, options: Options) Options {
+    var admitted = options;
+    admitted.local_network_allowed = local_network_allowed(source, options);
+    return admitted;
+}
+
+fn local_network_allowed(source: Source, options: Options) bool {
+    return options.local_network_allowed or source.provenance == .explicit_user;
 }
 
 fn admit(source: Source, options: Options) !void {
@@ -342,9 +347,9 @@ fn fetch(
     range: client.response.Range,
     options: Options,
     workspace: *Workspace,
-    output: []u8,
+    sink: *StageSink,
 ) !void {
-    try client.fetch(
+    try client.fetch_stream(
         io,
         .{
             .address = options.address,
@@ -355,9 +360,10 @@ fn fetch(
             .range = range,
             .deadline = options.deadline,
             .tls_root_der = options.tls_root_der,
+            .local_network_allowed = options.local_network_allowed,
         },
         &workspace.http,
-        output,
+        sink,
     );
 }
 
@@ -457,6 +463,7 @@ fn proxied_transfer(kind: @import("../net/proxy/test_relay.zig").Kind) !void {
         .proxy = .{ .address = relay.address(), .policy = .{ .kind = proxy_kind } },
         .metadata_authenticated = true,
         .deadline = .{ .clock = .awake, .raw = .fromNanoseconds(finish) },
+        .local_network_allowed = true,
     };
     try download_v1(io, torrent, 0, &source, &stage, options, workspace);
     try std.testing.expect(stage.ready());

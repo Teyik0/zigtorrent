@@ -7,6 +7,7 @@ pub const retry_in_minutes_min: u32 = 1;
 pub const retry_in_minutes_max: u32 = 24 * 60;
 pub const manual_delay_ms_min: i64 = 1000;
 pub const backoff_pct_default: u32 = 250;
+pub const announce_interval_s_min_default: u32 = 300;
 
 pub const RetryHint = union(enum) {
     unspecified,

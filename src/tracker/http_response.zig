@@ -25,7 +25,8 @@ pub fn parse_detailed(
     nodes: []bencode.Node,
     peers: []udp.Peer,
 ) !Parsed {
-    const tree = bencode.parse_with_buffer(source, nodes, .{}) catch |err| {
+    const options: bencode.ParseOptions = .{ .key_order = .unordered };
+    const tree = bencode.parse_with_buffer(source, nodes, options) catch |err| {
         if (err == error.BufferTooSmall) return error.HttpResponseTooLarge;
         return error.HttpInvalidResponse;
     };
@@ -123,9 +124,8 @@ fn optional_count(tree: bencode.Tree, name: []const u8) !u32 {
 fn compact(bytes: []const u8, family: udp.Family, peers: []udp.Peer, count: *usize) !void {
     const size: usize = if (family == .ipv4) 6 else 18;
     if (bytes.len % size != 0) return error.HttpInvalidResponse;
-    if (bytes.len / size > peers.len - count.*) return error.HttpResponseTooLarge;
     var offset: usize = 0;
-    while (offset < bytes.len) : (offset += size) {
+    while (offset < bytes.len and count.* < peers.len) : (offset += size) {
         const port = std.mem.readInt(u16, bytes[offset + size - 2 ..][0..2], .big);
         if (port == 0) continue;
         peers[count.*] = if (family == .ipv4)
@@ -137,27 +137,32 @@ fn compact(bytes: []const u8, family: udp.Family, peers: []udp.Peer, count: *usi
 }
 
 fn dictionary(tree: bencode.Tree, list: bencode.Node, peers: []udp.Peer, count: *usize) !void {
-    if (list.child_count > peers.len - count.*) return error.HttpResponseTooLarge;
     var current = list.first_child;
     for (0..list.child_count) |_| {
+        if (count.* == peers.len) return;
         const node = tree.get_node(current) orelse return error.HttpInvalidResponse;
-        if (node.data != .dict) return error.HttpInvalidResponse;
-        const ip = field(tree, current, "ip") orelse return error.HttpInvalidResponse;
-        const port = field(tree, current, "port") orelse return error.HttpInvalidResponse;
-        if (ip.data != .string or port.data != .integer or port.data.integer < 0 or
-            port.data.integer > 65535) return error.HttpInvalidResponse;
+        const index = current;
         current = node.next_sibling;
-        if (port.data.integer == 0) continue;
-        const host = tree.bytes(ip.data.string) orelse return error.HttpInvalidResponse;
-        const address = std.Io.net.IpAddress.parseIp4(host, @intCast(port.data.integer)) catch
-            std.Io.net.IpAddress.parseIp6(host, @intCast(port.data.integer)) catch
-            return error.HttpInvalidResponse;
-        peers[count.*] = switch (address) {
-            .ip4 => |value| .{ .ipv4 = .{ .address = value.bytes, .port = value.port } },
-            .ip6 => |value| .{ .ipv6 = .{ .address = value.bytes, .port = value.port } },
-        };
+        if (node.data != .dict) continue;
+        const peer = dictionary_peer(tree, index) orelse continue;
+        peers[count.*] = peer;
         count.* += 1;
     }
+}
+
+fn dictionary_peer(tree: bencode.Tree, index: bencode.NodeIndex) ?udp.Peer {
+    const ip = field(tree, index, "ip") orelse return null;
+    const port = field(tree, index, "port") orelse return null;
+    if (ip.data != .string or port.data != .integer) return null;
+    if (port.data.integer <= 0 or port.data.integer > 65535) return null;
+    const host = tree.bytes(ip.data.string) orelse return null;
+    const port_number: u16 = @intCast(port.data.integer);
+    const address = std.Io.net.IpAddress.parseIp4(host, port_number) catch
+        std.Io.net.IpAddress.parseIp6(host, port_number) catch return null;
+    return switch (address) {
+        .ip4 => |value| .{ .ipv4 = .{ .address = value.bytes, .port = value.port } },
+        .ip6 => |value| .{ .ipv6 = .{ .address = value.bytes, .port = value.port } },
+    };
 }
 
 test "HTTP response: peers with port zero are skipped and the others are kept" {
@@ -203,11 +208,33 @@ test "HTTP response: invalid fields peers capacities and truncation reject" {
     }) |source| {
         if (parse(source, &nodes, &peers)) |_| return error.TestUnexpectedResult else |_| {}
     }
-    try std.testing.expectError(error.HttpResponseTooLarge, parse(
-        "d8:intervali1e5:peers6:\x7f\x00\x00\x01\x00\x50e",
-        &nodes,
-        peers[0..0],
-    ));
+    const single_peer = "d8:intervali1e5:peers6:\x7f\x00\x00\x01\x00\x50e";
+    const truncated = try parse(single_peer, &nodes, peers[0..0]);
+    try std.testing.expectEqual(@as(usize, 0), truncated.success.peers.len);
+}
+
+test "HTTP response: unsorted keys hostnames and surplus peers are tolerated" {
+    var nodes: [64]bencode.Node = undefined;
+    var peers: [2]udp.Peer = undefined;
+    const unsorted = try parse("d5:peers6:\x7f\x00\x00\x01\x1a\xe18:intervali60e" ++
+        "8:completei3ee", &nodes, &peers);
+    try std.testing.expectEqual(@as(u32, 60), unsorted.success.interval_seconds);
+    try std.testing.expectEqual(@as(u32, 3), unsorted.success.seeders);
+    try std.testing.expectEqual(@as(usize, 1), unsorted.success.peers.len);
+    const listed = try parse("d8:intervali60e5:peersl" ++
+        "d2:ip16:peer.example.org4:porti80ee" ++
+        "i7e" ++
+        "d4:porti81e2:ip8:10.0.0.1e" ++
+        "d2:ip8:10.0.0.24:porti82ee" ++
+        "d2:ip8:10.0.0.34:porti83ee" ++
+        "ee", &nodes, &peers);
+    try std.testing.expectEqual(@as(usize, 2), listed.success.peers.len);
+    try std.testing.expectEqual(@as(u16, 81), listed.success.peers[0].ipv4.port);
+    try std.testing.expectEqual(@as(u16, 82), listed.success.peers[1].ipv4.port);
+    const three_compact_peers = "d8:intervali60e5:peers18:" ++
+        "\x0a\x00\x00\x01\x00\x01\x0a\x00\x00\x02\x00\x02\x0a\x00\x00\x03\x00\x03e";
+    const compacted = try parse(three_compact_peers, &nodes, &peers);
+    try std.testing.expectEqual(@as(usize, 2), compacted.success.peers.len);
 }
 
 test "HTTP response: warning message and tracker id are borrowed and bounded" {

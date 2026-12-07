@@ -114,9 +114,9 @@ pub fn announce_response(
     const peers = source[20..];
     if (peers.len % stride != 0) return error.InvalidPeers;
     const count = peers.len / stride;
-    if (count > output.len) return error.BufferTooSmall;
     var admitted: usize = 0;
     for (0..count) |index| {
+        if (admitted == output.len) break;
         const peer = peers[index * stride ..][0..stride];
         const port = get(u16, peer[stride - 2 ..]);
         if (port == 0) continue;
@@ -285,10 +285,9 @@ test "tracker UDP: IPv4 and IPv6 responses and caller buffer exhaustion" {
                 try std.testing.expectEqual(@as(u16, 6881), peer.port);
             },
         }
-        try std.testing.expectError(
-            error.BufferTooSmall,
-            announce_response(source, expected, peers[0..0]),
-        );
+        const truncated = (try announce_response(source, expected, peers[0..0])).success;
+        try std.testing.expectEqual(@as(usize, 0), truncated.peers.len);
+        try std.testing.expectEqual(@as(u32, 1800), truncated.interval_seconds);
     }
 }
 

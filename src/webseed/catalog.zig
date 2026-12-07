@@ -18,6 +18,7 @@ pub const Catalog = struct {
     removed: [capacity]bool = @splat(false),
     count: u32 = 0,
     ban_corrupt: bool = true,
+    local_network_allowed: bool = false,
     wait_retry_sec: u32 = hoffman.retry_sec_default,
     name_lookup_retry_sec: u32 = name_lookup_retry_sec_default,
     bytes: [capacity][url_bytes_max]u8 = undefined,

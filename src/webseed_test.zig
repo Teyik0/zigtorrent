@@ -119,11 +119,17 @@ fn crossing_transfer(corrupt: bool) !void {
         .provenance = .metainfo,
     };
     const finish = Io.Clock.awake.now(io).nanoseconds + 5000 * std.time.ns_per_ms;
-    const options: webseed.Options = .{
+    var options: webseed.Options = .{
         .address = server.socket.address,
         .metadata_authenticated = true,
         .deadline = .{ .clock = .awake, .raw = .fromNanoseconds(finish) },
     };
+    try std.testing.expectError(
+        error.SsrfRejected,
+        webseed.download_v1(io, torrent, 0, &source, &stage, options, workspace),
+    );
+    try std.testing.expect(!source.disabled);
+    options.local_network_allowed = true;
     const result = webseed.download_v1(io, torrent, 0, &source, &stage, options, workspace);
     if (corrupt) {
         try std.testing.expectError(error.HashMismatch, result);

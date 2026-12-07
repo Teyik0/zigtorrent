@@ -22,6 +22,7 @@ pub const packets_per_turn_max = 32;
 pub const turn_pause_ms = 1;
 pub const send_timeout_ms_max = 100;
 pub const amplification_factor_max = 3;
+pub const identity_change_interval_ms_min = 30 * std.time.ms_per_min;
 pub const maintenance_interval_ms = 1000;
 pub const checkpoint_interval_ms = 5000;
 pub const AddressFilter = struct {
@@ -295,6 +296,7 @@ const Service = struct {
     relay_route: ?*udp_relay.Route = null,
     relay_revision: u64 = 0,
     shared: ?*udp_share.Channel = null,
+    last_identity_change_ms: ?u64 = null,
 
     fn rebootstrap_on_reopen(self: *Service) void {
         const route = self.relay_route orelse return;
@@ -511,7 +513,6 @@ const Service = struct {
         }
         const received_ms = try now_ms(self.io);
         if (try self.receive_search(source, bytes, received_ms)) return;
-        if (!try self.workspace.quota.admit(source, received_ms)) return;
         if (try self.workspace.routes.receive(.{
             .source = source,
             .packet = bytes,
@@ -522,6 +523,7 @@ const Service = struct {
             self.snapshot.routing_responses +|= 1;
             return;
         }
+        if (!try self.workspace.quota.admit(source, received_ms)) return;
         if (self.workspace.routes.read_only) return;
         const response = try self.workspace.state.handle(.{
             .source = source,
@@ -636,6 +638,9 @@ const Service = struct {
     fn update_identity(self: *Service, current_ms: u64) !void {
         if (self.public_address != null) return;
         const address = self.workspace.routes.public_address orelse return;
+        if (self.last_identity_change_ms) |changed_ms| {
+            if (current_ms -| changed_ms < identity_change_interval_ms_min) return;
+        }
         try self.apply_identity(address, current_ms);
     }
 
@@ -652,22 +657,22 @@ const Service = struct {
         const previous = self.workspace.state.node_id;
         const next = identity.create(.{ .address = address, .random = previous });
         if (std.mem.eql(u8, &previous, &next)) return;
-        const secret = self.workspace.routes.secret;
-        const evidence = self.workspace.routes.evidence;
-        const read_only = self.workspace.routes.read_only;
-        const policy = self.workspace.table.policy;
+        const routes = &self.workspace.routes;
+        const evidence = routes.evidence;
+        const read_only = routes.read_only;
+        const secret = routes.secret;
         self.workspace.state.node_id = next;
-        initialize_routes(self.workspace, .{
-            .node_id = next,
-            .ipv6 = address == .ip6,
-            .now_ms = current_ms,
-            .secret = secret,
-            .policy = policy,
-        });
-        self.workspace.routes.read_only = read_only;
+        _ = try self.workspace.table.rebase(next, current_ms);
+        routes.* = .init(.{ .node_id = next, .ipv6 = address == .ip6, .secret = secret });
+        routes.read_only = read_only;
+        routes.evidence = evidence;
+        self.last_identity_change_ms = current_ms;
         if (self.torrents != null) try self.reset_searches(next, current_ms);
-        for (evidence.votes[0..evidence.count]) |vote|
-            try self.workspace.routes.add(.{ .address = vote.observer });
+        for (evidence.votes[0..evidence.count]) |vote| {
+            routes.add(.{ .address = vote.observer }) catch |err| {
+                if (!route_refusal(err)) return err;
+            };
+        }
         self.bootstrap_state.next_ms = 0;
         self.router_state.next_ms = 0;
         self.snapshot.identity_changes +|= 1;
@@ -925,6 +930,91 @@ test "DHT server routing: query identity or readonly flags cannot evict a live c
     try std.testing.expectEqual(@as(u8, 1), workspace.routes.snapshot().queued);
     const retained = try workspace.table.contact_at(admitted.added);
     try std.testing.expectEqualSlices(u8, &peer.id, &retained.id);
+}
+
+test "DHT server quota: replies to our routing queries bypass a saturated inbound quota" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const initial_ms = try now_ms(std.testing.io);
+    workspace.state = .init(.{ .node_id = @splat(3), .secret = @splat(4) });
+    workspace.quota = .init_limited(initial_ms, .{
+        .global = .{ .packets_per_second = 1, .burst_packets = 1 },
+    });
+    initialize_routes(workspace, .{
+        .node_id = workspace.state.node_id,
+        .ipv6 = false,
+        .now_ms = initial_ms,
+        .secret = @splat(5),
+    });
+    var service: Service = .{
+        .io = std.testing.io,
+        .socket = undefined,
+        .workspace = workspace,
+        .finish_ms = initial_ms + 60_000,
+        .last_maintenance_ms = initial_ms,
+    };
+    const router: Io.net.IpAddress = .{ .ip4 = .loopback(7000) };
+    try workspace.routes.add(.{ .address = router });
+    const outbound = (try workspace.routes.take(.{
+        .now_ms = initial_ms,
+        .table = &workspace.table,
+        .output = &workspace.outgoing,
+    })).?;
+    var nodes: [64]@import("../bencode.zig").Node = undefined;
+    const parsed = try message.envelope(outbound.data, &nodes);
+    const responder_id: [20]u8 = @splat(9);
+    var reply_bytes: [128]u8 = undefined;
+    const reply = try std.fmt.bufPrint(&reply_bytes, "d1:rd2:id20:{s}e1:t8:{s}1:y1:re", .{
+        &responder_id,
+        parsed.transaction[0..8],
+    });
+    try std.testing.expect(try workspace.quota.admit(.{ .ip4 = .loopback(7001) }, initial_ms));
+    try std.testing.expect(!try workspace.quota.admit(router, initial_ms));
+    try service.process(router, reply);
+    try std.testing.expectEqual(@as(u64, 1), service.snapshot.routing_responses);
+    try std.testing.expectEqual(@as(u64, 1), workspace.routes.snapshot().verified);
+}
+
+test "DHT server identity: votes change the node ID at a bounded rate and keep contacts" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.state = .init(.{ .node_id = @splat(1), .secret = @splat(4) });
+    initialize_routes(workspace, .{
+        .node_id = workspace.state.node_id,
+        .ipv6 = false,
+        .now_ms = 0,
+        .secret = @splat(5),
+    });
+    for (0..6) |index| {
+        var id: [20]u8 = @splat(0x40);
+        id[0] = @intCast(0x80 + index * 7);
+        _ = try workspace.table.admit(.{
+            .contact = .{ .id = id, .address = .{ .ip4 = .loopback(@intCast(3000 + index)) } },
+            .now_ms = 0,
+        });
+    }
+    const contacts_before = try workspace.table.good_count(0);
+    var service: Service = .{
+        .io = std.testing.io,
+        .socket = undefined,
+        .workspace = workspace,
+        .finish_ms = std.math.maxInt(u64),
+        .last_maintenance_ms = 0,
+    };
+    workspace.routes.public_address = try Io.net.IpAddress.parseLiteral("8.8.8.8:1");
+    try service.update_identity(10);
+    try std.testing.expectEqual(@as(u32, 1), service.snapshot.identity_changes);
+    const first_id = workspace.state.node_id;
+    try std.testing.expectEqualSlices(u8, &first_id, &workspace.table.node_id);
+    try std.testing.expectEqual(contacts_before, try workspace.table.good_count(10));
+    workspace.routes.public_address = try Io.net.IpAddress.parseLiteral("9.9.9.9:1");
+    try service.update_identity(20);
+    try std.testing.expectEqual(@as(u32, 1), service.snapshot.identity_changes);
+    try std.testing.expectEqualSlices(u8, &first_id, &workspace.state.node_id);
+    try service.update_identity(10 + identity_change_interval_ms_min);
+    try std.testing.expectEqual(@as(u32, 2), service.snapshot.identity_changes);
+    try std.testing.expect(!std.mem.eql(u8, &first_id, &workspace.state.node_id));
+    try std.testing.expectEqual(contacts_before, workspace.table.node_count);
 }
 
 test "DHT routing cache: replay cursor respects candidate saturation without trusting hints" {
