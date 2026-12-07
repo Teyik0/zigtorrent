@@ -1,0 +1,91 @@
+src/peer/holepunch/message.zig
+  s_5c0b282ceb219f::t_7637d1af99e70b 107
+  s_5c0b282ceb219f::t_889f916a7a9318 245-248
+  s_5c0b282ceb219f::t_da8ed265908b48 249-250
+src/torrent/create.zig
+  s_5c0b282ceb219f::t_fff9115fb74744 4,341
+src/storage/files.zig
+  s_5c0b282ceb219f::t_cd8bb4d6a6ab91 830,832-836
+  s_5c0b282ceb219f::t_956488a9b5662f 3320-3337
+  s_5c0b282ceb219f::t_8cf43de58f87f1 1405-1409
+  s_5c0b282ceb219f::t_cf492d3fadbf7f 905,3305-3319,3338
+  s_5c0b282ceb219f::t_2dc468f5537736 370,382,404,410,795,1134,1138,1342-1345
+  s_5c0b282ceb219f::t_81b1e9b158d7a6 2,887-888,890-892,899,902-903
+  s_5c0b282ceb219f::t_266bdaf84829ac 845-886,889,893-898,900-901
+  s_5c0b282ceb219f::t_5e19912511e885 1233-1235,1242,1258-1264,1266,1268,1278
+  s_5c0b282ceb219f::t_00ed289290637b 904,1721-1724
+  s_5c0b282ceb219f::t_b7f0a6410233d5 906,3339
+src/peer/extension.zig
+  s_5c0b282ceb219f::t_7637d1af99e70b 45
+  s_5c0b282ceb219f::t_601edc4594df6b 299-311
+  s_2a5d8afe3b6201::t_ab214b295b3894 312-313
+src/bencode.zig
+  s_5c0b282ceb219f::t_76700c304ff9fc 32-38
+src/tracker/ssrf.zig
+  s_5c0b282ceb219f::t_b2190c7034c3d4 1-100
+src/storage/move.zig
+  s_5c0b282ceb219f::t_415b21b30a838c 16,61
+  s_5c0b282ceb219f::t_386f909176b660 74,225,256-278,285,289-291,293-309
+src/peer/pex.zig
+  s_5c0b282ceb219f::t_151c56e01095ec 306-314
+  s_5c0b282ceb219f::t_7637d1af99e70b 156
+  s_5c0b282ceb219f::t_5e09eb9f6f31e9 315-316
+src/storage/verified_piece.zig
+  s_5c0b282ceb219f::t_ee68d1ace7c2ad 275,279
+  s_5c0b282ceb219f::t_b14d149636f4ba 35,39,48-81,268-274,276-278,280-283,286-301
+  s_5c0b282ceb219f::t_7e0ada8db1260e 284-285
+  s_5c0b282ceb219f::t_e057488d3f8a18 302
+src/storage/full_check.zig
+  s_5c0b282ceb219f::t_89638370d92baa 444-465
+  s_5c0b282ceb219f::t_54b640c71ab240 345-347
+  s_5c0b282ceb219f::t_adf8f0868d968d 466-468
+src/storage/file_paths.zig
+  s_5c0b282ceb219f::t_263b547e76f53c 339-347
+  s_5c0b282ceb219f::t_5046f510aff124 397-398,402-413
+  s_5c0b282ceb219f::t_2dc468f5537736 160-161
+  s_5c0b282ceb219f::t_6c94f0a3c3961e 399-401
+  s_5c0b282ceb219f::t_e685e932152033 337,414-479
+  s_5c0b282ceb219f::t_18758459893329 168,170,172-228,230
+  s_5c0b282ceb219f::t_ca77ab72e0a5bb 311-336
+  s_5c0b282ceb219f::t_ad15de35422e49 338,480
+src/torrent/metainfo.zig
+  s_5c0b282ceb219f::t_d7a5697c5e4da6 9,132-133,413-414,418-430
+  s_5c0b282ceb219f::t_fff9115fb74744 358
+src/peer/tracker_exchange.zig
+  s_5c0b282ceb219f::t_1b3da6f13c8255 127-131,133-142
+  s_5c0b282ceb219f::t_555836950fdeb3 242,369-381,383-407,420,424,428-439,441-443,445-446,451
+  s_5c0b282ceb219f::t_b586fa3e4eddfa 440,444,447-450
+  s_5c0b282ceb219f::t_fe77fe74f26723 114
+  s_5c0b282ceb219f::t_7637d1af99e70b 26
+  s_5c0b282ceb219f::t_bec335a41287d8 469
+  s_5c0b282ceb219f::t_5cc74eb5ace42a 122-125
+  s_5c0b282ceb219f::t_4d04fb2cfe89e6 382,408-419,421-423,425-427
+  s_5c0b282ceb219f::t_2d8d4b48c1d673 101-104
+  s_5c0b282ceb219f::t_67412d3114ed52 91-100,105-113,115-121,126,143-144
+  s_5c0b282ceb219f::t_e1231b5cc565a5 3,132,174,202,231,239-241
+  s_5c0b282ceb219f::t_1d1103f836df9d 243,452
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f789de79f47073579bf88f3ead11ce63f60a38de",
+  "prompts": {},
+  "sessions": {
+    "s_2a5d8afe3b6201": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7cd776cc-a9d3-4d51-891e-8a4d98250daa",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
