@@ -1,0 +1,23 @@
+sdk/src/error_codes.ts
+  s_5c0b282ceb219f::t_db71023c675e47 2510-2517,5027-5034
+sdk/types/error_codes.d.ts
+  s_5c0b282ceb219f::t_db71023c675e47 2510-2517
+src/bindings/errors.zig
+  s_5c0b282ceb219f::t_db71023c675e47 2513-2519
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "87728e4e540b410dafe0ab1e4af7d5e66acb7a3e",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
