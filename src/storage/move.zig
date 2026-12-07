@@ -13,6 +13,7 @@ pub const Options = struct {
     source_path: []const u8,
     target_path: []const u8,
     flags: MoveFlags = .always_replace_files,
+    order: []u32 = &.{},
 };
 
 pub const Report = struct {
@@ -57,7 +58,7 @@ const path_bytes_max = files.path_bytes_max;
 
 pub fn move_storage(io: Io, options: Options) !Report {
     try validate(options);
-    try files.validate(options.torrent);
+    try files.validate_scaled(options.torrent, options.order);
     if (options.file_paths) |mapping| try mapping.validate_layout(options.torrent);
     var report: Report = .{};
     const roots = try open_roots(io, options);
@@ -70,7 +71,7 @@ pub fn move_storage(io: Io, options: Options) !Report {
         var bytes: [path_bytes_max]u8 = undefined;
         const item = try item_paths(options, &names, index, &bytes);
         move_item(io, roots, item, options.flags, &report) catch |err| {
-            rollback(io, roots, options, &names, index);
+            try rollback(io, roots, options, &names, index);
             return err;
         };
     }
@@ -221,6 +222,7 @@ fn move_item(io: Io, roots: Roots, item: Item, flags: MoveFlags, report: *Report
     Io.Dir.rename(source.dir, source.name, target.dir, target.name, io) catch |err| {
         if (err != error.CrossDevice) return err;
         try copy_entry(io, source, target, stat.kind);
+        if (stat.kind == .file) try sync_copied(io, target);
         try source.dir.deleteFile(io, source.name);
         report.copied_files += 1;
         return;
@@ -251,23 +253,60 @@ fn copy_entry(io: Io, source: files.Parent, target: files.Parent, kind: Io.File.
     });
 }
 
-fn rollback(io: Io, roots: Roots, options: Options, names: *const Names, failed: usize) void {
+fn sync_copied(io: Io, target: files.Parent) !void {
+    const file = try target.dir.openFile(io, target.name, .{
+        .mode = .read_write,
+        .follow_symlinks = false,
+    });
+    defer file.close(io);
+    try file.sync(io);
+}
+
+fn ErrorSetOf(comptime function: anytype) type {
+    const return_type = @typeInfo(@TypeOf(function)).@"fn".return_type.?;
+    return @typeInfo(return_type).error_union.error_set;
+}
+
+const RollbackError = ErrorSetOf(item_paths) || ErrorSetOf(exists) || ErrorSetOf(move_item);
+
+fn rollback(
+    io: Io,
+    roots: Roots,
+    options: Options,
+    names: *const Names,
+    failed: usize,
+) RollbackError!void {
     const reverse: Roots = .{
         .source = roots.target,
         .target = roots.source,
         .source_owned = false,
         .target_owned = false,
     };
+    var first_failure: ?RollbackError = null;
     var index = failed;
     while (index > 0) {
         index -= 1;
-        var bytes: [path_bytes_max]u8 = undefined;
-        const item = item_paths(options, names, index, &bytes) catch continue;
-        if (exists(io, roots.source, item.source) catch true) continue;
-        var ignored: Report = .{};
-        const back: Item = .{ .source = item.target, .target = item.source };
-        move_item(io, reverse, back, .fail_if_exist, &ignored) catch {};
+        rollback_item(io, roots, reverse, options, names, index) catch |err| {
+            if (first_failure == null) first_failure = err;
+        };
     }
+    if (first_failure) |err| return err;
+}
+
+fn rollback_item(
+    io: Io,
+    roots: Roots,
+    reverse: Roots,
+    options: Options,
+    names: *const Names,
+    index: usize,
+) RollbackError!void {
+    var bytes: [path_bytes_max]u8 = undefined;
+    const item = try item_paths(options, names, index, &bytes);
+    if (try exists(io, roots.source, item.source)) return;
+    var ignored: Report = .{};
+    const back: Item = .{ .source = item.target, .target = item.source };
+    try move_item(io, reverse, back, .fail_if_exist, &ignored);
 }
 
 fn remove_source_tree(

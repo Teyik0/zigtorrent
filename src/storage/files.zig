@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const lazy_memory = @import("../io/lazy_memory.zig");
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
@@ -366,6 +367,7 @@ fn acquire_file(io: Io, workspace: *Workspace, index: usize) !Io.File {
     }
     if (!entry.materialized) return error.InvalidStorage;
     const torrent = workspace.pool_torrent orelse return error.InvalidStorage;
+    std.debug.assert(workspace.pool_count <= workspace.pool_limit);
     if (workspace.pool_count == workspace.pool_limit) evict_one(io, workspace);
     entry.file = try open_entry_mode(io, workspace.root.?, torrent, index, .{
         .path = "",
@@ -377,6 +379,7 @@ fn acquire_file(io: Io, workspace: *Workspace, index: usize) !Io.File {
     entry.last_used = workspace.pool_clock;
     workspace.pool_slots[workspace.pool_count] = @intCast(index);
     workspace.pool_count += 1;
+    std.debug.assert(workspace.pool_count <= workspace.pool_limit);
     return entry.file;
 }
 
@@ -398,11 +401,13 @@ fn evict_one(io: Io, workspace: *Workspace) void {
 fn admit_handle(io: Io, workspace: *Workspace, index: usize) void {
     if (!workspace.pooled()) return;
     const entries = workspace.active_entries();
+    std.debug.assert(workspace.pool_count <= workspace.pool_limit);
     if (workspace.pool_count == workspace.pool_limit) evict_one(io, workspace);
     workspace.pool_clock += 1;
     entries[index].last_used = workspace.pool_clock;
     workspace.pool_slots[workspace.pool_count] = @intCast(index);
     workspace.pool_count += 1;
+    std.debug.assert(workspace.pool_count <= workspace.pool_limit);
 }
 
 fn release_handle(io: Io, workspace: *Workspace, index: usize) void {
@@ -787,6 +792,7 @@ fn open_entries(
     for (torrent.files, 0..) |file, index| {
         const wanted = selection.wanted(index);
         const virtual = try virtual_entry(io, workspace.root.?, torrent, index, options);
+        std.debug.assert(workspace.count < table.len);
         const opened: Io.File = if (virtual)
             undefined
         else if (wanted)
@@ -821,13 +827,80 @@ fn allocate_entries(io: Io, workspace: *Workspace) !void {
 const zero_chunk: [16384]u8 = @splat(0);
 
 pub fn allocate_file(io: Io, file: Io.File, length_bytes: u64) !void {
-    var offset = (try file.stat(io)).size;
+    var offset = try file.length(io);
     if (offset >= length_bytes) return;
+    try io.checkCancel();
+    if (try reserve_blocks(file, offset, length_bytes)) {
+        try file.setLength(io, length_bytes);
+        return;
+    }
     while (offset < length_bytes) {
         try io.checkCancel();
         const count: usize = @intCast(@min(zero_chunk.len, length_bytes - offset));
         try file.writePositionalAll(io, zero_chunk[0..count], offset);
         offset += count;
+    }
+}
+
+fn reserve_blocks(file: Io.File, current_bytes: u64, length_bytes: u64) !bool {
+    std.debug.assert(current_bytes < length_bytes);
+    const offset = std.math.cast(i64, current_bytes) orelse return false;
+    const length = std.math.cast(i64, length_bytes - current_bytes) orelse return false;
+    if (comptime builtin.os.tag == .linux) return reserve_blocks_linux(file, offset, length);
+    if (comptime builtin.os.tag.isDarwin()) return reserve_blocks_darwin(file, length);
+    return false;
+}
+
+fn reserve_blocks_linux(file: Io.File, offset: i64, length: i64) !bool {
+    const linux = std.os.linux;
+    while (true) {
+        switch (linux.errno(linux.fallocate(file.handle, 0, offset, length))) {
+            .SUCCESS => return true,
+            .INTR => continue,
+            .NOSPC => return error.NoSpaceLeft,
+            .FBIG => return error.FileTooBig,
+            else => return false,
+        }
+    }
+}
+
+const DarwinStore = extern struct {
+    flags: c_uint,
+    position_mode: c_int,
+    offset: i64,
+    length: i64,
+    allocated_bytes: i64,
+};
+
+const darwin_allocate_contiguous: c_uint = 0x2;
+const darwin_allocate_all: c_uint = 0x4;
+const darwin_physical_end_mode: c_int = 3;
+
+fn reserve_blocks_darwin(file: Io.File, length: i64) !bool {
+    var store: DarwinStore = .{
+        .flags = darwin_allocate_contiguous | darwin_allocate_all,
+        .position_mode = darwin_physical_end_mode,
+        .offset = 0,
+        .length = length,
+        .allocated_bytes = 0,
+    };
+    var failure = darwin_preallocate(file, &store);
+    if (failure == .SUCCESS) return true;
+    store.flags = darwin_allocate_all;
+    failure = darwin_preallocate(file, &store);
+    return switch (failure) {
+        .SUCCESS => true,
+        .NOSPC => error.NoSpaceLeft,
+        .FBIG => error.FileTooBig,
+        else => false,
+    };
+}
+
+fn darwin_preallocate(file: Io.File, store: *DarwinStore) std.c.E {
+    while (true) {
+        const result = std.c.fcntl(file.handle, std.c.F.PREALLOCATE, @intFromPtr(store));
+        const failure = std.c.errno(result);
+        if (failure != .INTR) return failure;
     }
 }
 
@@ -1058,9 +1131,11 @@ fn read_multi(io: Io, workspace: *Workspace, output: []u8, offset_bytes: u64) !u
         const count: usize = @intCast(@min(wanted - copied, end - position));
         const chunk = output[copied..][0..count];
         const received = try read_segment(io, workspace, index, chunk, position);
+        std.debug.assert(received <= count);
         copied += received;
         if (received != count) return copied;
     }
+    std.debug.assert(copied <= wanted);
     return copied;
 }
 
@@ -1155,14 +1230,16 @@ fn write_part(io: Io, part: *part_file.PartFile, chunk: []const u8, position: u6
 }
 
 pub fn begin_transaction(io: Io, source: *Workspace, target: *Workspace) !void {
-    target.* = source.*;
+    std.debug.assert(source != target);
+    target.pool_lock = .init;
+    copy_unlocked_fields(target, source);
     if (!source.large) return;
     if (source.staged_entries.len < source.count) return error.BufferTooSmall;
     if (source.pooled() and source.staged_pool_slots.len < source.pool_limit)
         return error.BufferTooSmall;
     if (source.pooled()) close_pool(io, source);
     @memcpy(source.staged_entries[0..source.count], source.external_entries[0..source.count]);
-    target.* = source.*;
+    copy_unlocked_fields(target, source);
     target.external_entries = source.staged_entries;
     if (source.pooled()) target.pool_slots = source.staged_pool_slots;
 }
@@ -1178,9 +1255,17 @@ fn close_pool(io: Io, workspace: *Workspace) void {
     workspace.pool_count = 0;
 }
 
+fn copy_unlocked_fields(target: *Workspace, source: *const Workspace) void {
+    inline for (@typeInfo(Workspace).@"struct".field_names) |name| {
+        if (comptime std.mem.eql(u8, name, "pool_lock")) continue;
+        @field(target, name) = @field(source, name);
+    }
+}
+
 pub fn commit_transaction(source: *Workspace, target: *const Workspace) void {
+    std.debug.assert(source != target);
     if (!source.large) {
-        source.* = target.*;
+        copy_unlocked_fields(source, target);
         return;
     }
     const entries = source.external_entries;
@@ -1190,7 +1275,7 @@ pub fn commit_transaction(source: *Workspace, target: *const Workspace) void {
     if (target.pooled()) @memcpy(slots[0..pooled_count], target.pool_slots[0..pooled_count]);
     const staged_entries = source.staged_entries;
     const staged_slots = source.staged_pool_slots;
-    source.* = target.*;
+    copy_unlocked_fields(source, target);
     source.external_entries = entries;
     source.pool_slots = slots;
     source.staged_entries = staged_entries;
@@ -1254,6 +1339,10 @@ pub fn first_entry_at(entries: []const Entry, offset_bytes: u64) usize {
         else
             high = middle;
     }
+    std.debug.assert(low == 0 or low == entries.len or
+        entries[low - 1].offset_bytes <= entries[low].offset_bytes);
+    std.debug.assert(low == entries.len or
+        entries[low].offset_bytes + entries[low].length_bytes > offset_bytes);
     return low;
 }
 
@@ -1313,8 +1402,11 @@ pub fn validate_scaled(torrent: torrent_module.Torrent, order: []u32) !void {
     }
     if (total_bytes != torrent.length_bytes) return error.InvalidMetadata;
     if (!torrent.multi_file) return;
-    if (torrent.files.len <= files_inline_max or order.len < torrent.files.len)
-        return check_conflicts_pairwise(torrent);
+    if (torrent.files.len <= files_inline_max) {
+        var inline_order: [files_inline_max]u32 = undefined;
+        return check_conflicts_sorted(torrent, inline_order[0..torrent.files.len]);
+    }
+    if (order.len < torrent.files.len) return check_conflicts_pairwise(torrent);
     return check_conflicts_sorted(torrent, order[0..torrent.files.len]);
 }
 
@@ -1626,7 +1718,10 @@ pub fn apply_attributes(
     torrent: torrent_module.Torrent,
     storage: Storage,
 ) !AttributeReport {
-    try validate(torrent);
+    switch (storage) {
+        .single => try validate(torrent),
+        .multi => |workspace| try validate_scaled(torrent, workspace.order),
+    }
     var report: AttributeReport = .{};
     for (torrent.files) |file| report.hidden_files += @intFromBool(file.attributes.hidden);
     switch (storage) {
@@ -3205,6 +3300,41 @@ test "storage files: full allocation extends files with zeros and keeps existing
     const sparse = try open(io, test_torrent(), .{ .path = sparse_output }, &sparse_workspace);
     defer sparse.close(io);
     try std.testing.expectEqual(@as(u64, 0), (try entry_stat(io, &sparse_workspace, 2)).size);
+}
+
+test "storage files: transactions never copy or overwrite the pool lock" {
+    var source: Workspace = .{ .count = 3 };
+    var target: Workspace = .{};
+    try std.testing.expect(source.pool_lock.tryLock());
+    try begin_transaction(std.testing.io, &source, &target);
+    try std.testing.expectEqual(@as(usize, 3), target.count);
+    try std.testing.expect(target.pool_lock.tryLock());
+    target.count = 5;
+    commit_transaction(&source, &target);
+    try std.testing.expectEqual(@as(usize, 5), source.count);
+    try std.testing.expect(!source.pool_lock.tryLock());
+    source.pool_lock.unlock(std.testing.io);
+    try std.testing.expect(source.pool_lock.tryLock());
+}
+
+test "storage files: allocate_file reserves a large length and keeps the existing prefix" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "large", .{ .read = true });
+    defer file.close(io);
+    try file.writePositionalAll(io, "prefix", 0);
+    const length_bytes: u64 = 3 * 1024 * 1024 + 7;
+    try allocate_file(io, file, length_bytes);
+    try std.testing.expectEqual(length_bytes, try file.length(io));
+    var tail: [16]u8 = undefined;
+    try std.testing.expectEqual(tail.len, try file.readPositionalAll(io, &tail, length_bytes - 16));
+    try std.testing.expectEqualSlices(u8, &@as([16]u8, @splat(0)), &tail);
+    var head: [6]u8 = undefined;
+    _ = try file.readPositionalAll(io, &head, 0);
+    try std.testing.expectEqualStrings("prefix", &head);
+    try allocate_file(io, file, 4);
+    try std.testing.expectEqual(length_bytes, try file.length(io));
 }
 
 test "storage files: rename_file moves bytes and rejects hostile names" {

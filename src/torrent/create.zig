@@ -1,6 +1,7 @@
 const std = @import("std");
 const bencode = @import("../bencode.zig");
 const metainfo = @import("metainfo.zig");
+const file_attributes = @import("file_attributes.zig");
 const tracker_tiers = @import("../tracker/tiers.zig");
 const Sha1 = @import("../crypto/sha1.zig").Sha1;
 
@@ -337,11 +338,7 @@ fn paths_conflict(options: Options, first: metainfo.File, second: metainfo.File)
 }
 
 fn validate_component(bytes: []const u8) !void {
-    if (bytes.len == 0 or !std.unicode.utf8ValidateSlice(bytes) or
-        std.mem.eql(u8, bytes, ".") or std.mem.eql(u8, bytes, "..")) return error.InvalidPath;
-    for (bytes) |byte| {
-        if (byte == 0 or byte == '/' or byte == '\\' or byte == ':') return error.InvalidPath;
-    }
+    return file_attributes.validate_component(bytes);
 }
 
 fn validate_piece_length(length_bytes: u32) !void {

@@ -104,7 +104,7 @@ pub fn encode_frame(frame: Frame, output: []u8) ![]const u8 {
 
 pub fn parse_handshake_id(source: []const u8, nodes: []bencode.Node) !?u8 {
     if (source.len > handshake_bytes_max) return error.HandshakeTooLarge;
-    const tree = try bencode.parse_with_buffer(source, nodes, .{});
+    const tree = try bencode.parse_with_buffer(source, nodes, bencode.peer_message_options);
     const root = tree.root() orelse return error.InvalidFieldType;
     if (root.data != .dict) return error.InvalidFieldType;
     const mapping_index = tree.get(tree.root_index, "m") orelse return null;
@@ -240,6 +240,12 @@ test "extension handshake exposes ut_holepunch identifier and rejects invalid va
     );
     try testing.expectError(error.InvalidFieldType, parse_handshake_id("d1:mi1ee", &nodes));
     try testing.expectError(error.InvalidFieldType, parse_handshake_id("le", &nodes));
+}
+
+test "extension handshake with unsorted keys still exposes ut_holepunch" {
+    var nodes: [32]bencode.Node = undefined;
+    const handshake = "d1:pi6881e1:md6:ut_pexi1e12:ut_holepunchi4eee";
+    try testing.expectEqual(@as(?u8, 4), try parse_handshake_id(handshake, &nodes));
 }
 
 test "local address classification matches libtorrent bridging rule" {

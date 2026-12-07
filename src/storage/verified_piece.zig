@@ -32,21 +32,51 @@ pub fn capture(
     deadline_ms: i64,
 ) ![]const u8 {
     errdefer @memset(output[0..@min(output.len, range_bytes_max)], 0);
-    if (output.len > range_bytes_max or range.length_bytes == 0 or
-        range.length_bytes > range_bytes_max or range.length_bytes > output.len)
-        return error.InvalidBlockRange;
+    try validate_request(range, output);
     if (overlaps(output, scratch) or overlaps(output, torrent.source))
         return error.OverlappingBuffers;
     const info = try prepare(torrent, range.piece_index, scratch);
-    if (range.begin_bytes >= info.length_bytes or
-        range.length_bytes > info.length_bytes - range.begin_bytes)
-        return error.InvalidBlockRange;
+    try validate_within(info, range);
     const target = output[0..range.length_bytes];
     try scan(io, storage, torrent, info, scratch, .{
         .range = range,
         .output = target,
     }, deadline_ms);
     return target;
+}
+
+pub fn read_trusted(
+    io: Io,
+    storage: files.Storage,
+    torrent: metainfo.Torrent,
+    range: Range,
+    output: []u8,
+) ![]const u8 {
+    try validate_request(range, output);
+    if (overlaps(output, torrent.source)) return error.OverlappingBuffers;
+    if (torrent.piece_length_bytes == 0) return error.InvalidPieceLength;
+    if (torrent.piece_length_bytes > piece_bytes_max) return error.PieceTooLarge;
+    const info = try piece.info(torrent, range.piece_index);
+    try validate_within(info, range);
+    const piece_start = std.math.mul(u64, info.index, torrent.piece_length_bytes) catch
+        return error.InvalidRange;
+    const start = std.math.add(u64, piece_start, range.begin_bytes) catch
+        return error.InvalidRange;
+    const target = output[0..range.length_bytes];
+    if (try storage.read(io, target, start) != target.len) return error.FileLengthMismatch;
+    return target;
+}
+
+fn validate_request(range: Range, output: []const u8) !void {
+    if (output.len > range_bytes_max or range.length_bytes == 0 or
+        range.length_bytes > range_bytes_max or range.length_bytes > output.len)
+        return error.InvalidBlockRange;
+}
+
+fn validate_within(info: piece.Info, range: Range) !void {
+    if (range.begin_bytes >= info.length_bytes or
+        range.length_bytes > info.length_bytes - range.begin_bytes)
+        return error.InvalidBlockRange;
 }
 
 fn prepare(torrent: metainfo.Torrent, index: u32, scratch: []u8) !piece.Info {
@@ -233,6 +263,41 @@ test "verified piece: cross file capture detects mutation outside the requested 
         deadline,
     ));
     try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0 }, &output);
+}
+
+test "verified piece: trusted reads return the range without hashing the whole piece" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "source", .{ .read = true });
+    defer file.close(io);
+    try file.writePositionalAll(io, "abcdefgh", 0);
+    const hash: [20]u8 = @splat(0);
+    var torrent = test_torrent(&hash, 8);
+    torrent.piece_length_bytes = 4;
+    torrent.pieces = .{ .start = 0, .end = 40 };
+    const both: [40]u8 = @splat(0);
+    torrent.source = &both;
+    const storage: files.Storage = .{ .single = file };
+    var output: [4]u8 = undefined;
+    const range: Range = .{ .piece_index = 1, .begin_bytes = 1, .length_bytes = 2 };
+    const trusted = try read_trusted(io, storage, torrent, range, &output);
+    try std.testing.expectEqualStrings("fg", trusted);
+    const past_end: Range = .{ .piece_index = 1, .begin_bytes = 3, .length_bytes = 2 };
+    try std.testing.expectError(
+        error.InvalidBlockRange,
+        read_trusted(io, storage, torrent, past_end, &output),
+    );
+    try std.testing.expectError(error.InvalidBlockRange, read_trusted(io, storage, torrent, .{
+        .piece_index = 0,
+        .begin_bytes = 0,
+        .length_bytes = 0,
+    }, &output));
+    try file.setLength(io, 6);
+    try std.testing.expectError(
+        error.FileLengthMismatch,
+        read_trusted(io, storage, torrent, range, &output),
+    );
 }
 
 test "verified piece: invalid metadata ranges and overlapping buffers fail before storage access" {

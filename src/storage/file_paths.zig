@@ -157,25 +157,77 @@ pub const Mapping = struct {
         self.spans[position] = .{ .start = start, .end = self.length };
         self.count = @intCast(count + 1);
         self.mask |= mask_bit(index);
+        std.debug.assert(position == 0 or self.indices[position - 1] < index);
+        std.debug.assert(position == count or self.indices[position + 1] > index);
     }
 
     pub fn validate_layout(self: *const Mapping, torrent: metainfo.Torrent) !void {
         try validate_file_count(torrent);
         const count = self.mapped_count();
         if (count == 0) return;
-        for (self.indices[0..count]) |index| {
+        for (self.indices[0..count], 0..) |index, position| {
             if (index >= torrent.files.len) return error.InvalidFileIndex;
+            _ = try self.path_at(position);
         }
-        var first_bytes: [path_bytes_max]u8 = undefined;
-        var second_bytes: [path_bytes_max]u8 = undefined;
-        for (self.indices[0..count]) |mapped| {
-            const first = try resolve(torrent, mapped, self, &first_bytes);
-            for (0..torrent.files.len) |other| {
-                if (other == mapped) continue;
-                const second = try resolve(torrent, other, self, &second_bytes);
-                if (conflicts(first, second)) return error.ConflictingPaths;
-            }
+        var order_storage: [entries_max]u16 = undefined;
+        const order = order_storage[0..count];
+        for (order, 0..) |*slot, position| slot.* = @intCast(position);
+        std.mem.sort(u16, order, self, mapped_path_less_than);
+        for (order[0 .. count - 1], order[1..]) |previous, next| {
+            if (conflicts(self.path_unchecked(previous), self.path_unchecked(next)))
+                return error.ConflictingPaths;
         }
+        var bytes: [path_bytes_max]u8 = undefined;
+        for (0..torrent.files.len) |index| {
+            if (self.find(@intCast(index)) != null) continue;
+            const path = try resolve(torrent, index, null, &bytes);
+            if (self.sorted_conflict(order, path)) return error.ConflictingPaths;
+        }
+    }
+
+    fn path_at(self: *const Mapping, position: usize) ![]const u8 {
+        const span = self.spans[position];
+        if (self.length > self.bytes.len or span.start > span.end or span.end > self.length)
+            return error.InvalidPath;
+        const path = self.bytes[span.start..span.end];
+        try validate_path(path);
+        return path;
+    }
+
+    fn path_unchecked(self: *const Mapping, position: usize) []const u8 {
+        const span = self.spans[position];
+        return self.bytes[span.start..span.end];
+    }
+
+    fn mapped_path_less_than(self: *const Mapping, left: u16, right: u16) bool {
+        return path_order(self.path_unchecked(left), self.path_unchecked(right)) == .lt;
+    }
+
+    fn sorted_conflict(self: *const Mapping, order: []const u16, path: []const u8) bool {
+        const lower = self.lower_bound(order, path);
+        if (lower < order.len and conflicts(path, self.path_unchecked(order[lower])))
+            return true;
+        var separator = std.mem.indexOfScalar(u8, path, '/');
+        while (separator) |end| : (separator = std.mem.indexOfScalarPos(u8, path, end + 1, '/')) {
+            const ancestor = path[0..end];
+            const position = self.lower_bound(order, ancestor);
+            if (position < order.len and
+                std.mem.eql(u8, ancestor, self.path_unchecked(order[position]))) return true;
+        }
+        return false;
+    }
+
+    fn lower_bound(self: *const Mapping, order: []const u16, path: []const u8) usize {
+        var low: usize = 0;
+        var high: usize = order.len;
+        while (low < high) {
+            const middle = low + (high - low) / 2;
+            if (path_order(self.path_unchecked(order[middle]), path) == .lt)
+                low = middle + 1
+            else
+                high = middle;
+        }
+        return low;
     }
 
     pub fn validate_candidate(
@@ -256,6 +308,43 @@ pub fn validate_component(name: []const u8) !void {
         if (byte < 32 or byte == 127 or std.mem.indexOfScalar(u8, "/\\<>:\"|?*", byte) != null)
             return error.InvalidPath;
     }
+    if (is_windows_device_name(name)) return error.InvalidPath;
+}
+
+const windows_device_names = [_][]const u8{
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$",
+};
+const windows_port_prefixes = [_][]const u8{ "COM", "LPT" };
+const windows_superscript_digits = [_][]const u8{ "\u{b9}", "\u{b2}", "\u{b3}" };
+
+fn is_windows_device_name(name: []const u8) bool {
+    const stem_end = std.mem.indexOfScalar(u8, name, '.') orelse name.len;
+    const stem = std.mem.trimEnd(u8, name[0..stem_end], " ");
+    for (windows_device_names) |device| {
+        if (std.ascii.eqlIgnoreCase(stem, device)) return true;
+    }
+    if (stem.len < 4) return false;
+    const prefix_known = for (windows_port_prefixes) |prefix| {
+        if (std.ascii.eqlIgnoreCase(stem[0..3], prefix)) break true;
+    } else false;
+    if (!prefix_known) return false;
+    const suffix = stem[3..];
+    if (suffix.len == 1 and std.ascii.isDigit(suffix[0])) return true;
+    for (windows_superscript_digits) |digit| {
+        if (std.mem.eql(u8, suffix, digit)) return true;
+    }
+    return false;
+}
+
+fn path_order(left: []const u8, right: []const u8) std.math.Order {
+    const length = @min(left.len, right.len);
+    for (left[0..length], right[0..length]) |a, b| {
+        if (a == b) continue;
+        const a_rank: u8 = if (a == '/') 0 else a;
+        const b_rank: u8 = if (b == '/') 0 else b;
+        return std.math.order(a_rank, b_rank);
+    }
+    return std.math.order(left.len, right.len);
 }
 
 fn conflicts(first: []const u8, second: []const u8) bool {
@@ -303,6 +392,90 @@ test "file mapping: owned paths and invalid updates preserve existing mappings" 
         .file_index = 0,
         .path = (try mapping.get(0)).?,
     }}));
+}
+
+test "file paths: Windows device names are rejected on every platform" {
+    for ([_][]const u8{
+        "CON",         "con",    "Con.txt",   "NUL",      "nul.txt",  "nul.tar.gz",
+        "PRN",         "aux.c",  "COM1",      "com9.log", "Lpt1",     "lpt5.txt",
+        "COM0",        "CONIN$", "conout$.x", "CLOCK$",   "NUL .txt", "COM\u{b9}",
+        "lpt\u{b3}.a",
+    }) |device| {
+        try std.testing.expectError(error.InvalidPath, validate_component(device));
+    }
+    for ([_][]const u8{
+        "CONSOLE", "nully", "com10", "COM", "lpt", "auxiliary.txt", "con_1", "a.con", "xNUL",
+        "COMA",    "COM1x",
+    }) |allowed| try validate_component(allowed);
+    try std.testing.expectError(error.InvalidPath, validate_path("dir/Nul.txt"));
+    try validate_path("con_files/nul_x.txt");
+}
+
+fn layout_test_torrent(files: []const metainfo.File) metainfo.Torrent {
+    const components = struct {
+        const spans = [_]@import("../bencode.zig").Span{
+            .{ .start = 0, .end = 1 }, .{ .start = 1, .end = 2 },
+            .{ .start = 0, .end = 1 }, .{ .start = 2, .end = 3 },
+            .{ .start = 3, .end = 4 },
+        };
+    };
+    return .{
+        .source = "abcd",
+        .files = files,
+        .path_components = &components.spans,
+        .announce = .{},
+        .info = .{},
+        .name = .{},
+        .pieces = .{},
+        .length_bytes = 3,
+        .piece_length_bytes = 4,
+        .info_hash = @splat(1),
+        .multi_file = true,
+    };
+}
+
+test "file mapping: layout conflicts are found against mapped and original paths" {
+    const files = [_]metainfo.File{
+        .{ .length_bytes = 1, .path_components_start = 0, .path_components_count = 2 },
+        .{ .length_bytes = 1, .path_components_start = 2, .path_components_count = 2 },
+        .{ .length_bytes = 1, .path_components_start = 4, .path_components_count = 1 },
+    };
+    const torrent = layout_test_torrent(&files);
+    const Case = struct { entries: []const Entry, conflict: bool };
+    const cases = [_]Case{
+        .{ .entries = &.{.{ .file_index = 2, .path = "a/b" }}, .conflict = true },
+        .{ .entries = &.{.{ .file_index = 2, .path = "a" }}, .conflict = true },
+        .{ .entries = &.{.{ .file_index = 2, .path = "a/b/x" }}, .conflict = true },
+        .{ .entries = &.{.{ .file_index = 2, .path = "a.txt" }}, .conflict = false },
+        .{ .entries = &.{.{ .file_index = 2, .path = "a/bc" }}, .conflict = false },
+        .{ .entries = &.{.{ .file_index = 0, .path = "d" }}, .conflict = true },
+        .{ .entries = &.{
+            .{ .file_index = 0, .path = "a/c" }, .{ .file_index = 1, .path = "a/b" },
+        }, .conflict = false },
+        .{ .entries = &.{
+            .{ .file_index = 0, .path = "x/y" }, .{ .file_index = 2, .path = "x/y" },
+        }, .conflict = true },
+        .{ .entries = &.{
+            .{ .file_index = 0, .path = "x" },
+            .{ .file_index = 1, .path = "x.y" },
+            .{ .file_index = 2, .path = "x/z" },
+        }, .conflict = true },
+        .{ .entries = &.{
+            .{ .file_index = 0, .path = "x" }, .{ .file_index = 1, .path = "x.y" },
+        }, .conflict = false },
+    };
+    var mapping: Mapping = undefined;
+    in_place.assign_defaults(Mapping, &mapping);
+    for (cases) |case| {
+        try mapping.prepare(case.entries);
+        if (case.conflict) {
+            try std.testing.expectError(error.ConflictingPaths, mapping.validate_layout(torrent));
+        } else {
+            try mapping.validate_layout(torrent);
+        }
+    }
+    try mapping.prepare(&.{.{ .file_index = 3, .path = "z" }});
+    try std.testing.expectError(error.InvalidFileIndex, mapping.validate_layout(torrent));
 }
 
 test "file mapping: path and arena exhaustion reject without changing mappings" {

@@ -6,6 +6,7 @@ pub const LocalDataHints = file_attributes.LocalDataHints;
 pub const StringIterator = file_attributes.StringIterator;
 
 pub const hash_bytes_len: u32 = 20;
+pub const piece_length_bytes_max: u64 = 64 * 1024 * 1024;
 
 pub const ParseError = bencode.ParseError || file_attributes.Error || error{
     MissingField,
@@ -128,7 +129,8 @@ fn parse_info_tree(
     const length_bytes = layout.length_bytes;
 
     const piece_length = try integer_field(tree, info_index, "piece length");
-    if (piece_length <= 0) return error.InvalidPieceLength;
+    if (piece_length <= 0 or piece_length > piece_length_bytes_max)
+        return error.InvalidPieceLength;
     const piece_length_bytes: u64 = @intCast(piece_length);
 
     const pieces = try string_field(tree, info_index, "pieces");
@@ -353,17 +355,7 @@ fn validate_path_component(
 ) ParseError!void {
     try validate_text(tree, span);
     const bytes = tree.bytes(span) orelse return error.InvalidPath;
-
-    if (std.mem.eql(u8, bytes, ".") or std.mem.eql(u8, bytes, "..")) {
-        return error.InvalidPath;
-    }
-
-    for (bytes) |byte| {
-        switch (byte) {
-            0, '/', '\\', ':' => return error.InvalidPath,
-            else => {},
-        }
-    }
+    try file_attributes.validate_component(bytes);
 }
 
 test "torrent: metadata borrows source and outlives node scratch" {
@@ -418,11 +410,24 @@ test "torrent: empty file and maximum supported integer" {
     );
     try std.testing.expectEqual(@as(u32, 0), empty.piece_count());
     const large = try parse(
-        "d8:announce1:x4:infod6:lengthi9223372036854775807e4:name1:x" ++
-            "12:piece lengthi9223372036854775807e6:pieces20:01234567890123456789ee",
+        "d8:announce1:x4:infod6:lengthi67108864e4:name1:x" ++
+            "12:piece lengthi67108864e6:pieces20:01234567890123456789ee",
         .{ .nodes = &nodes, .files = &files, .path_components = &path_components },
     );
     try std.testing.expectEqual(@as(u32, 1), large.piece_count());
+    try std.testing.expectEqual(piece_length_bytes_max, large.piece_length_bytes);
+    for ([_][]const u8{
+        "d8:announce1:x4:infod6:lengthi67108865e4:name1:x" ++
+            "12:piece lengthi67108865e6:pieces20:01234567890123456789ee",
+        "d8:announce1:x4:infod6:lengthi9223372036854775807e4:name1:x" ++
+            "12:piece lengthi9223372036854775807e6:pieces20:01234567890123456789ee",
+    }) |oversized| {
+        try std.testing.expectError(error.InvalidPieceLength, parse(oversized, .{
+            .nodes = &nodes,
+            .files = &files,
+            .path_components = &path_components,
+        }));
+    }
 }
 
 test "torrent: rejects invalid schema" {

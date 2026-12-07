@@ -153,7 +153,7 @@ fn write_flags(
 
 pub fn decode(source: []const u8, nodes: []bencode.Node, options: Options) Error!Message {
     if (source.len > payload_bytes_max) return error.PexMessageTooLarge;
-    const tree = try bencode.parse_with_buffer(source, nodes, .{});
+    const tree = try bencode.parse_with_buffer(source, nodes, bencode.peer_message_options);
     const root = tree.root() orelse return error.PexInvalidMessage;
     if (root.data != .dict) return error.PexInvalidMessage;
     var message: Message = .{};
@@ -301,6 +301,17 @@ test "PEX codec: malformed dictionaries lists flags and conflicts reject" {
     }
     const empty = try decode("d5:added0:1:xi9ee", &nodes, .{});
     try std.testing.expectEqual(@as(usize, 0), empty.added_count());
+}
+
+test "PEX codec: unsorted keys are accepted and duplicate keys reject" {
+    var nodes: [32]bencode.Node = undefined;
+    const unsorted = "d7:dropped0:5:added6:\x7f\x00\x00\x01\x1a\xe1e";
+    const message = try decode(unsorted, &nodes, .{});
+    try std.testing.expectEqual(@as(usize, 1), message.added_count());
+    try std.testing.expectError(
+        error.DuplicateKey,
+        decode("d5:added0:7:dropped0:5:added0:e", &nodes, .{}),
+    );
 }
 
 test "PEX codec: truncation fixed parser storage and packet capacity reject" {

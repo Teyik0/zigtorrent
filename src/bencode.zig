@@ -29,6 +29,13 @@ pub const ParseOptions = struct {
     key_order: KeyOrder = .sorted,
 };
 
+pub const peer_message_dict_keys_max: u32 = 128;
+
+pub const peer_message_options: ParseOptions = .{
+    .dict_keys_max = peer_message_dict_keys_max,
+    .key_order = .unordered,
+};
+
 pub const Node = struct {
     key: Span,
     raw: Span,

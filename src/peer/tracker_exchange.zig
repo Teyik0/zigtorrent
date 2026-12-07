@@ -1,5 +1,6 @@
 const std = @import("std");
 const bencode = @import("../bencode.zig");
+const ssrf = @import("../tracker/ssrf.zig");
 
 pub const extension_name = "lt_tex";
 pub const message_bytes_max = 8192;
@@ -22,7 +23,7 @@ pub fn decode(
     output: [][]const u8,
 ) DecodeError![]const []const u8 {
     if (payload.len > message_bytes_max) return error.MessageTooLarge;
-    const tree = try bencode.parse_with_buffer(payload, nodes, .{});
+    const tree = try bencode.parse_with_buffer(payload, nodes, bencode.peer_message_options);
     const root = tree.root() orelse return error.InvalidFieldType;
     if (root.data != .dict) return error.InvalidFieldType;
     const index = tree.get(tree.root_index, "added") orelse return output[0..0];
@@ -87,6 +88,60 @@ pub fn is_valid_url(url: []const u8) bool {
     return true;
 }
 
+pub fn is_exchangeable_url(url: []const u8) bool {
+    if (!is_valid_url(url)) return false;
+    const scheme = scheme_of(url) orelse return false;
+    const start = scheme.prefix.len;
+    const authority = url[start..authority_end(url, start)];
+    const colon = std.mem.lastIndexOfScalar(u8, authority, ':') orelse authority.len;
+    return !is_local_host(authority[0..colon]);
+}
+
+fn is_local_host(host_text: []const u8) bool {
+    const host = if (std.mem.endsWith(u8, host_text, "."))
+        host_text[0 .. host_text.len - 1]
+    else
+        host_text;
+    if (host.len == 0) return true;
+    if (std.ascii.eqlIgnoreCase(host, "localhost")) return true;
+    if (std.ascii.endsWithIgnoreCase(host, ".localhost")) return true;
+    if (host[0] == '[') {
+        if (host[host.len - 1] != ']') return true;
+        const address = std.Io.net.IpAddress.parseIp6(host[1 .. host.len - 1], 0) catch
+            return true;
+        return is_local_address(address);
+    }
+    for (host) |byte| if (!is_host_name_byte(byte)) return true;
+    const label_start = if (std.mem.lastIndexOfScalar(u8, host, '.')) |dot| dot + 1 else 0;
+    if (label_start == host.len) return true;
+    if (!std.ascii.isDigit(host[label_start])) return false;
+    const address = std.Io.net.IpAddress.parseIp4(host, 0) catch return true;
+    return is_local_address(address);
+}
+
+fn is_host_name_byte(byte: u8) bool {
+    return std.ascii.isAlphanumeric(byte) or byte == '-' or byte == '.' or byte == '_';
+}
+
+fn is_local_address(address: std.Io.net.IpAddress) bool {
+    const effective = unmapped_address(address);
+    const unspecified = switch (effective) {
+        .ip4 => |value| value.bytes[0] == 0,
+        .ip6 => |value| std.mem.allEqual(u8, &value.bytes, 0),
+    };
+    return unspecified or ssrf.local(effective);
+}
+
+fn unmapped_address(address: std.Io.net.IpAddress) std.Io.net.IpAddress {
+    const value = switch (address) {
+        .ip4 => return address,
+        .ip6 => |value| value,
+    };
+    const mapped_prefix: [12]u8 = .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
+    if (!std.mem.eql(u8, value.bytes[0..12], &mapped_prefix)) return address;
+    return .{ .ip4 = .{ .bytes = value.bytes[12..16].*, .port = 0 } };
+}
+
 pub fn urls_equal(a: []const u8, b: []const u8) bool {
     if (a.len != b.len) return false;
     const scheme = scheme_of(a) orelse return std.mem.eql(u8, a, b);
@@ -116,6 +171,7 @@ pub const List = struct {
     sources: [trackers_max]Source = @splat(.metainfo),
     contacted: SentSet = .empty,
     len: u32 = 0,
+    local_hosts_allowed: bool = false,
 
     pub fn url(self: *const List, index: usize) []const u8 {
         std.debug.assert(index < self.len);
@@ -143,7 +199,7 @@ pub const List = struct {
         if (urls.len > urls_per_message_max) return error.TooManyTrackers;
         var result: MergeResult = .{};
         for (urls) |candidate| {
-            if (!is_valid_url(candidate)) {
+            if (!self.admits(candidate)) {
                 result.rejected += 1;
             } else if (self.find(candidate) != null) {
                 result.duplicate += 1;
@@ -172,11 +228,17 @@ pub const List = struct {
         for (0..self.len) |index| {
             if (count == limit) break;
             if (!self.contacted.isSet(index) or sent.isSet(index)) continue;
+            if (!self.admits(self.url(index))) continue;
             output[count] = self.url(index);
             sent.set(index);
             count += 1;
         }
         return output[0..count];
+    }
+
+    fn admits(self: *const List, candidate: []const u8) bool {
+        if (self.local_hosts_allowed) return is_valid_url(candidate);
+        return is_exchangeable_url(candidate);
     }
 
     fn append(self: *List, candidate: []const u8, source: Source) usize {
@@ -304,6 +366,90 @@ test "tracker exchange: sender only offers contacted trackers once per peer" {
     try std.testing.expect(!send_due(.{ .now_ms = 0, .last_sent_ms = 10 }));
 }
 
+test "tracker exchange: local network hosts are neither adopted nor re-shared" {
+    const local_urls = [_][]const u8{
+        "http://192.168.1.1/cgi-bin/x?cmd=1", "http://127.0.0.1:8080/announce",
+        "udp://10.0.0.1:6969",                "http://localhost/announce",
+        "http://LOCALHOST./announce",         "http://tracker.localhost/announce",
+        "http://169.254.169.254/latest",      "http://172.16.0.1/a",
+        "http://0.0.0.0:80/a",                "http://[::1]:80/a",
+        "http://[fe80::1]:80/a",              "http://[fd00::1]:80/a",
+        "http://[::]:80/a",                   "http://[::ffff:127.0.0.1]:80/a",
+        "http://2130706433/a",                "http://0x7f.0.0.1/a",
+        "http://127.1/a",                     "http://0177.0.0.1/a",
+        "http://127.0.0.1./a",                "http://%31%32%37.0.0.1/a",
+        "http://[fe80::1%25en0]:80/a",        "http://::1:80/a",
+        "http://100.64.0.1/a",
+    };
+    for (local_urls) |url| {
+        if (is_exchangeable_url(url)) {
+            std.debug.print("accepted local url {s}\n", .{url});
+            return error.TestUnexpectedResult;
+        }
+    }
+    for ([_][]const u8{
+        "http://tracker.example/announce", "udp://8.8.8.8:6969",
+        "http://[2001:db8::1]:80/a",       "https://t1.example.org:443/a",
+        "http://172.32.0.1/a",             "http://my_tracker.example/a",
+    }) |url| try std.testing.expect(is_exchangeable_url(url));
+    var list: List = .{};
+    const result = try list.merge(.{ .private_torrent = false }, &local_urls);
+    try std.testing.expectEqual(@as(u32, local_urls.len), result.rejected);
+    try std.testing.expectEqual(@as(u32, 0), list.len);
+    _ = try list.add_local("http://192.168.1.1/announce");
+    _ = try list.add_local("http://tracker.example/announce");
+    list.contacted.set(0);
+    list.contacted.set(1);
+    var sent: SentSet = .empty;
+    var output: [urls_per_message_max][]const u8 = undefined;
+    const shared = list.collect_sendable(&sent, &output);
+    try std.testing.expectEqual(@as(usize, 1), shared.len);
+    try std.testing.expectEqualStrings("http://tracker.example/announce", shared[0]);
+}
+
+test "tracker exchange: local hosts are adopted and shared only after an explicit opt-in" {
+    var list: List = .{ .local_hosts_allowed = true };
+    const urls = [_][]const u8{ "udp://127.0.0.1:9/announce", "http://192.168.1.1/a", "bogus" };
+    const result = try list.merge(.{ .private_torrent = false }, &urls);
+    try std.testing.expectEqualDeep(MergeResult{ .added = 2, .rejected = 1 }, result);
+    try list.mark_contacted("udp://127.0.0.1:9/announce");
+    var sent: SentSet = .empty;
+    var output: [urls_per_message_max][]const u8 = undefined;
+    const shared = list.collect_sendable(&sent, &output);
+    try std.testing.expectEqual(@as(usize, 1), shared.len);
+    var payload: [128]u8 = undefined;
+    try std.testing.expectEqualStrings(
+        "d5:addedl26:udp://127.0.0.1:9/announceee",
+        try encode(shared, &payload),
+    );
+    list.local_hosts_allowed = false;
+    var resent: SentSet = .empty;
+    try std.testing.expectEqual(@as(usize, 0), list.collect_sendable(&resent, &output).len);
+}
+
+test "tracker exchange: decode accepts unsorted keys and bounds dictionary size" {
+    var nodes: [256]bencode.Node = undefined;
+    var decoded: [urls_per_message_max][]const u8 = undefined;
+    const unsorted = "d5:addedl19:https://t.example/ae1:xi1ee";
+    const urls = try decode(unsorted, &nodes, &decoded);
+    try std.testing.expectEqual(@as(usize, 1), urls.len);
+    try std.testing.expectError(
+        error.DuplicateKey,
+        decode("d1:xi1e5:addedle1:xi2ee", &nodes, &decoded),
+    );
+    var source: [2 + 9 * (bencode.peer_message_dict_keys_max + 1)]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&source);
+    try writer.writeAll("d");
+    for (0..bencode.peer_message_dict_keys_max + 1) |index| {
+        try writer.print("4:k{d:0>3}i0e", .{index});
+    }
+    try writer.writeAll("e");
+    try std.testing.expectError(
+        error.TooManyKeys,
+        decode(writer.buffered(), &nodes, &decoded),
+    );
+}
+
 test "tracker exchange: fuzz decode and merge stay bounded" {
     try std.testing.fuzz({}, fuzz_decode_merge, .{});
 }
@@ -320,5 +466,5 @@ fn fuzz_decode_merge(_: void, smith: *std.testing.Smith) !void {
     try std.testing.expect(list.len <= trackers_max);
     try std.testing.expectEqual(urls.len, result.added + result.duplicate + result.rejected +
         result.dropped_full);
-    for (0..list.len) |index| try std.testing.expect(is_valid_url(list.url(index)));
+    for (0..list.len) |index| try std.testing.expect(is_exchangeable_url(list.url(index)));
 }

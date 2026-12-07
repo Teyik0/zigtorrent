@@ -342,7 +342,9 @@ const Reader = struct {
             self.request.file_paths,
             &path_bytes,
         );
-        return dir.openFile(self.io, path, options);
+        const parent = try files_module.open_parent_mode(self.io, dir, path, false);
+        defer parent.close(self.io);
+        return parent.dir.openFile(self.io, parent.name, options);
     }
 };
 
@@ -436,6 +438,31 @@ test "full check: every piece is verified read-only past corruption and missing 
         .scratch = &scratch,
     });
     try std.testing.expectEqual(@as(u32, 0), partial.pieces_verified);
+    try std.testing.expectEqual(@as(u8, 0), verified[0]);
+}
+
+test "full check: a symlinked intermediate directory is not followed" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var fixture: TestTorrent = .{};
+    const torrent = fixture.init("abcdefgh");
+    try temporary.dir.createDirPath(io, "elsewhere");
+    try temporary.dir.createDirPath(io, "output");
+    try write_test_file(temporary.dir, "elsewhere/left", "abcd");
+    try write_test_file(temporary.dir, "elsewhere/right", "efgh");
+    try temporary.dir.symLink(io, "../elsewhere", "output/dir", .{ .is_directory = true });
+    var path: [files_module.path_bytes_max]u8 = undefined;
+    const root = try test_root(temporary.dir, &path);
+    var verified: [1]u8 = undefined;
+    var scratch: [block_bytes_max]u8 = undefined;
+    const result = try scan(io, .{
+        .torrent = torrent,
+        .root_path = root,
+        .verified = &verified,
+        .scratch = &scratch,
+    });
+    try std.testing.expectEqual(@as(u32, 0), result.pieces_verified);
     try std.testing.expectEqual(@as(u8, 0), verified[0]);
 }
 

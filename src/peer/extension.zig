@@ -42,7 +42,7 @@ pub const State = struct {
 
     pub fn apply(self: *State, source: []const u8, nodes: []bencode.Node) Error!void {
         if (source.len > handshake_bytes_max) return error.HandshakeTooLarge;
-        const tree = try bencode.parse_with_buffer(source, nodes, .{});
+        const tree = try bencode.parse_with_buffer(source, nodes, bencode.peer_message_options);
         const root = tree.root() orelse return error.InvalidFieldType;
         if (root.data != .dict) return error.InvalidFieldType;
         var next = self.*;
@@ -294,6 +294,21 @@ test "extension: truncation, fixed capacity and disabled unknown extensions" {
     try std.testing.expectError(error.HandshakeTooLarge, state.apply(&oversized, &nodes));
     try state.apply("d1:md1:ai0e1:bi0eee", &nodes);
     try std.testing.expectEqual(@as(u8, 0), state.metadata_id);
+}
+
+test "extension: handshake with unsorted keys is accepted and duplicates still reject" {
+    var nodes: [32]bencode.Node = undefined;
+    var state: State = .{};
+    try state.apply("d1:pi6881e1:md6:ut_pexi2e11:ut_metadatai1ee1:v3:abce", &nodes);
+    try std.testing.expectEqual(@as(u8, 1), state.metadata_id);
+    try std.testing.expectEqual(@as(u8, 2), state.pex_id);
+    try std.testing.expectEqual(@as(?u16, 6881), state.listen_port);
+    const before = state;
+    try std.testing.expectError(
+        error.DuplicateKey,
+        state.apply("d1:pi1e1:md6:ut_pexi3ee1:pi2ee", &nodes),
+    );
+    try std.testing.expectEqualDeep(before, state);
 }
 
 test "extension: fuzz transactional bounded negotiation" {
