@@ -1,0 +1,21 @@
+sdk/tests/retarget_storm_network.ts
+  s_d345bc228d92da::t_0ea1f41992169f 1-268
+build.zig
+  s_d345bc228d92da::t_dc1715f55a52e2 1197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7c51cbef02e7a207d08c95ab04532984ae1628b9",
+  "prompts": {},
+  "sessions": {
+    "s_d345bc228d92da": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "79aa4f96-ea0a-4841-9795-25841eacd20d",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
