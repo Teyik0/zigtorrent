@@ -68,7 +68,7 @@ function connect(socket: Socket, bytes: Buffer, remote: RemoteInfo): void {
 }
 
 function announcer(tracker: Tracker, bytes: Buffer, remote: RemoteInfo, hash: Buffer) {
-    const mirror = tracker.mirror;
+    const { mirror } = tracker;
     if (!mirror) {
         return { hash, target: tracker };
     }

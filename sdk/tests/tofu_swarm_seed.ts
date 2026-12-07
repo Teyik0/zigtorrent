@@ -9,9 +9,7 @@ const addon = resolve(
 );
 const torrent_path = process.argv.find((arg) => arg.startsWith("--torrent="))?.slice(10);
 const source_path = process.argv.find((arg) => arg.startsWith("--source="))?.slice(9);
-const seeds_count = Number(
-    process.argv.find((arg) => arg.startsWith("--seeds="))?.slice(8) ?? "1"
-);
+const seeds_count = Number(process.argv.find((arg) => arg.startsWith("--seeds="))?.slice(8) ?? "1");
 const ports = (process.argv.find((arg) => arg.startsWith("--ports="))?.slice(8) ?? "")
     .split(",")
     .filter((port) => port.length > 0)
@@ -26,10 +24,14 @@ async function listening(engine: import("../src/index.ts").Engine, handle: numbe
         if (snapshot.state === "failed") {
             throw new Error(`SeedFailed:${JSON.stringify(snapshot.error)}`);
         }
-        if (snapshot.listening && snapshot.bound_address !== null && snapshot.mode === "seed") {
-            if (snapshot.verified_bytes === snapshot.total_bytes && snapshot.total_bytes > 0n) {
-                return snapshot.bound_address;
-            }
+        if (
+            snapshot.listening &&
+            snapshot.bound_address !== null &&
+            snapshot.mode === "seed" &&
+            snapshot.verified_bytes === snapshot.total_bytes &&
+            snapshot.total_bytes > 0n
+        ) {
+            return snapshot.bound_address;
         }
         if (Date.now() > deadline) {
             throw new Error("SeedListenTimeout");
@@ -45,9 +47,9 @@ async function run(): Promise<void> {
     const torrent = new Uint8Array(await readFile(torrent_path));
     const engine = unwrap(
         await module.create_engine({
-            network_autostart: false,
             capacity: { active_transfers_max: 4, seed_peers_max: 16, transfers_max: 4 },
             native_path: addon,
+            network_autostart: false,
         })
     );
     const addresses: string[] = [];

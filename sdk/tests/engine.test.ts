@@ -71,7 +71,7 @@ test("package engine selects Bun FFI and rejects parallel Node-API ownership", a
         zt_async_open: { args: [], returns: "u32" },
         zt_async_token: { args: [], returns: "u32" },
     });
-    const engine = unwrap(await create_engine({ network_autostart: false, native_path }));
+    const engine = unwrap(await create_engine({ native_path, network_autostart: false }));
     try {
         const status = library.symbols.zt_async_open();
         if (status === 0) {

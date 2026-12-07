@@ -18,7 +18,7 @@ const module: typeof import("../src/index.ts") = await import(entry);
 const reference = process.argv.find((arg) => arg.startsWith("--reference="))?.slice(12);
 const root = await mkdtemp(join(tmpdir(), `zt-file-paths-${runtime}-`));
 console.log(JSON.stringify({ phase: "starting", root, runtime }));
-const engine = unwrap(await module.create_engine({ network_autostart: false, native_path: addon }));
+const engine = unwrap(await module.create_engine({ native_path: addon, network_autostart: false }));
 const inspector = unwrap(await module.create_inspector({ native_path: addon }));
 const results: string[] = [];
 const mappings = names.map((_name, file_index) => ({

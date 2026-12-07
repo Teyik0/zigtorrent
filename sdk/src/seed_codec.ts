@@ -26,15 +26,7 @@ export function encode_seed_command(
     const peer_timeout_ms = timeout(options.peer_timeout_ms, 30_000);
     const connections_limit = options.connections_limit ?? 0;
     const tracker_timeout_ms = timeout(options.tracker_timeout_ms, 3000);
-    const announce_trackers = options.announce_trackers ?? true;
-    const super_seeding = options.super_seeding === undefined ? false : options.super_seeding;
-    if (typeof announce_trackers !== "boolean" || typeof super_seeding !== "boolean") {
-        throw new TypeError("InvalidSeedOptions");
-    }
-    const check_mode = options.check_mode ?? "fast";
-    if (check_mode !== "fast" && check_mode !== "full") {
-        throw new TypeError("InvalidSeedOptions");
-    }
+    const flags = seed_flags(options, transport_bits);
     if (!Number.isInteger(connections_limit) || connections_limit < 0 || connections_limit > 128) {
         throw new RangeError("InvalidConnectionLimit");
     }
@@ -58,14 +50,7 @@ export function encode_seed_command(
     view.setUint32(12, peer_timeout_ms, true);
     view.setUint32(16, connections_limit, true);
     view.setUint32(20, tracker_timeout_ms, true);
-    view.setUint32(
-        24,
-        (announce_trackers ? 1 : 0) +
-            transport_bits +
-            (super_seeding ? 4 : 0) +
-            (check_mode === "full" ? 8 : 0),
-        true
-    );
+    view.setUint32(24, flags, true);
     view.setUint32(28, source_len, true);
     view.setUint32(32, path.byteLength, true);
     view.setUint32(36, session_id, true);
@@ -86,6 +71,24 @@ export function encode_seed_command(
         header_bytes + source_len + path.byteLength + address.byteLength + bootstrap.byteLength
     );
     return bytes;
+}
+
+function seed_flags(options: SeedOptions, transport_bits: number): number {
+    const announce_trackers = options.announce_trackers ?? true;
+    const super_seeding = options.super_seeding === undefined ? false : options.super_seeding;
+    if (typeof announce_trackers !== "boolean" || typeof super_seeding !== "boolean") {
+        throw new TypeError("InvalidSeedOptions");
+    }
+    const check_mode = options.check_mode ?? "fast";
+    if (check_mode !== "fast" && check_mode !== "full") {
+        throw new TypeError("InvalidSeedOptions");
+    }
+    return (
+        (announce_trackers ? 1 : 0) +
+        transport_bits +
+        (super_seeding ? 4 : 0) +
+        (check_mode === "full" ? 8 : 0)
+    );
 }
 
 function validate_options(options: unknown): void {

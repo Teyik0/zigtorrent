@@ -167,10 +167,10 @@ const kind_categories: Readonly<Partial<Record<AlertType, readonly AlertCategory
     dht_put: ["dht"],
     dht_reply: ["dht", "tracker"],
     dht_stats: [],
+    fastresume_rejected: ["error", "status"],
     file_completed: ["file_progress"],
     file_error: ["error", "status"],
     file_prio: ["storage"],
-    fastresume_rejected: ["error", "status"],
     file_rename_failed: ["error", "storage"],
     file_renamed: ["storage"],
     i2p: ["error"],
@@ -530,7 +530,7 @@ function payload(type: AlertType, record: Uint8Array, tail: Uint8Array): Record<
         case "alerts_dropped":
             return {
                 dropped_count: wide(32),
-                dropped_types: dropped_types(wide(40) + (wide(48) << 64n)),
+                dropped_types: dropped_types(wide(40) + wide(48) * 2n ** 64n),
             };
         default:
             return {};

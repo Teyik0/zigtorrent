@@ -247,7 +247,7 @@ async function attempt(name, run) {
     try {
         log.results[name] = await run();
     } catch (error) {
-        log.results[name] = { error: String(error?.stack ?? error), passed: false };
+        log.results[name] = { error: String(new Object(error).stack ?? error), passed: false };
     }
 }
 

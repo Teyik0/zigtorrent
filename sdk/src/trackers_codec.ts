@@ -165,7 +165,7 @@ function error_of(code: number): ErrorCode | null {
 }
 
 function endpoint_of(record: Uint8Array, view: DataView): TrackerEndpoint | null {
-    const family = record[76];
+    const family = record[76] ?? 0xff;
     if (family === 0) {
         return null;
     }
@@ -187,14 +187,15 @@ function decode_entry(record: Uint8Array, url: string, message: string): Announc
     if (kind === undefined || flags > 0x7f || word(92) !== 0) {
         throw new Error("InvalidTrackerListing");
     }
-    const scraped = (flags & 32) !== 0;
+    const flag = (bit: number) => Math.floor(flags / bit) % 2 === 1;
+    const scraped = flag(32);
     return Object.freeze({
         announces: word(28),
-        completed_sent: (flags & 16) !== 0,
+        completed_sent: flag(16),
         endpoint: endpoint_of(record, view),
         failed_rounds: word(72),
         fails: word(12),
-        info_hash_version: (flags & 64) === 0 ? "v1" : "v2",
+        info_hash_version: flag(64) ? "v2" : "v1",
         interval_s: word(44),
         last_error: error_of(word(16)),
         leechers: word(40),
@@ -204,7 +205,7 @@ function decode_entry(record: Uint8Array, url: string, message: string): Announc
         min_interval_s: word(48),
         next_announce_s: word(20),
         num_peers: word(32),
-        retired: (flags & 8) !== 0,
+        retired: flag(8),
         scrape: scraped
             ? Object.freeze({ complete: word(52), downloaded: word(60), incomplete: word(56) })
             : null,
@@ -213,10 +214,10 @@ function decode_entry(record: Uint8Array, url: string, message: string): Announc
         seeders: word(36),
         tier: record[8] ?? 0,
         tracker_index: record[9] === tier_max ? null : (record[9] ?? 0),
-        updating: (flags & 4) !== 0,
+        updating: flag(4),
         url,
-        verified: (flags & 1) !== 0,
-        working: (flags & 2) !== 0,
+        verified: flag(1),
+        working: flag(2),
     });
 }
 

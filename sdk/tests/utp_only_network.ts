@@ -24,9 +24,9 @@ const unlimited_ms = 4_294_967_295;
 async function open_utp_only(): Promise<{ engine: Engine; address: string }> {
     const engine = unwrap(
         await module.create_engine({
-            network_autostart: false,
             capacity: { active_transfers_max: 4, seed_peers_max: 16, transfers_max: 4 },
             native_path: addon,
+            network_autostart: false,
         })
     );
     unwrap(

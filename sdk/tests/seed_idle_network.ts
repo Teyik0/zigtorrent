@@ -32,11 +32,8 @@ const addon = resolve(
         : (option("addon") ??
               new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname)
 );
-const entry = pkg
-    ? join(resolve(pkg), runtime === "node" ? "dist/index.js" : "src/index.ts")
-    : runtime === "node"
-      ? "../dist/index.js"
-      : "../src/index.ts";
+const entry_file = runtime === "node" ? "dist/index.js" : "src/index.ts";
+const entry = pkg ? join(resolve(pkg), entry_file) : `../${entry_file}`;
 const api: typeof import("../src/index.ts") = await import(entry);
 const capacity = {
     active_transfers_max: 32,
@@ -44,6 +41,10 @@ const capacity = {
     seed_peers_max: 128,
     transfers_max: 4096,
 };
+
+const footprint_pattern = /Footprint: (?<amount>[\d.]+) (?<unit>KB|MB|GB)/u;
+const vm_allocate_pattern =
+    /^VM_ALLOCATE\s+[0-9a-f]+-[0-9a-f]+\s+\[\s*(?<virtual>[\d.]+)(?<virtual_unit>[KMG])\s+[\d.]+[KMG]\s+(?<dirty>[\d.]+)(?<dirty_unit>[KMG])\s+(?<swapped>[\d.]+)(?<swapped_unit>[KMG])/gmu;
 
 type Usage = { footprint_mb: number; threads: number };
 type Dirty = { dirty_mb: number; large_dirty_mb: number };
@@ -59,11 +60,12 @@ async function capture(command: string, args: readonly string[]): Promise<string
 
 async function usage(): Promise<Usage> {
     const pid = String(process.pid);
-    const footprint = /Footprint: ([\d.]+) (KB|MB|GB)/u.exec(await capture("footprint", [pid]));
-    assert(footprint);
-    const scale = { GB: 1024, KB: 1 / 1024, MB: 1 }[footprint[2] as "GB" | "KB" | "MB"];
+    const footprint = footprint_pattern.exec(await capture("footprint", [pid]));
+    assert(footprint?.groups);
+    const { amount, unit } = footprint.groups;
+    const scale = { GB: 1024, KB: 1 / 1024, MB: 1 }[unit as "GB" | "KB" | "MB"];
     const threads = (await capture("ps", ["-M", pid])).trim().split("\n").length - 1;
-    return { footprint_mb: Math.round(Number(footprint[1]) * scale), threads };
+    return { footprint_mb: Math.round(Number(amount) * scale), threads };
 }
 
 function kilobytes(text: string, unit: string): number {
@@ -72,16 +74,15 @@ function kilobytes(text: string, unit: string): number {
 
 async function dirty(): Promise<Dirty> {
     const output = await capture("vmmap", [String(process.pid)]);
-    const pattern =
-        /^VM_ALLOCATE\s+[0-9a-f]+-[0-9a-f]+\s+\[\s*([\d.]+)([KMG])\s+[\d.]+[KMG]\s+([\d.]+)([KMG])\s+([\d.]+)([KMG])/gmu;
     let all = 0;
     let large = 0;
-    for (const match of output.matchAll(pattern)) {
+    for (const match of output.matchAll(vm_allocate_pattern)) {
+        const groups = match.groups ?? {};
         const value =
-            kilobytes(match[3] ?? "0", match[4] ?? "K") +
-            kilobytes(match[5] ?? "0", match[6] ?? "K");
+            kilobytes(groups.dirty ?? "0", groups.dirty_unit ?? "K") +
+            kilobytes(groups.swapped ?? "0", groups.swapped_unit ?? "K");
         all += value;
-        if (kilobytes(match[1] ?? "0", match[2] ?? "K") > 32 * 1024) {
+        if (kilobytes(groups.virtual ?? "0", groups.virtual_unit ?? "K") > 32 * 1024) {
             large += value;
         }
     }

@@ -762,7 +762,13 @@ test("tracker codec frames requests and decodes announce entries", async () => {
                 message: "busy",
                 url: "http://t/announce",
             },
-            { fill: (_view, record) => (record[9] = 0xff), message: "", url: "udp://x:1" },
+            {
+                fill: (_view, record) => {
+                    record[9] = 0xff;
+                },
+                message: "",
+                url: "udp://x:1",
+            },
         ])
     );
     expect(decoded.added).toBe(true);
@@ -779,18 +785,71 @@ test("tracker codec frames requests and decodes announce entries", async () => {
     expect(first?.info_hash_version).toBe("v1");
     expect(second?.tracker_index).toBeNull();
     expect(second?.message).toBeNull();
-    const truncated = tracker_listing([{ fill: () => {}, message: "", url: "udp://x:1" }]);
+    const truncated = tracker_listing([{ fill: () => undefined, message: "", url: "udp://x:1" }]);
     expect(() => codec.decode_trackers(truncated.subarray(0, truncated.length - 1))).toThrow(
         "InvalidTrackerListing"
     );
     const mirrored = tracker_listing([
-        { fill: (_view, record) => (record[11] = 0x40), message: "", url: "u" },
+        {
+            fill: (_view, record) => {
+                record[11] = 0x40;
+            },
+            message: "",
+            url: "u",
+        },
     ]);
     expect(codec.decode_trackers(mirrored).trackers[0]?.info_hash_version).toBe("v2");
     const flagged = tracker_listing([
-        { fill: (_view, record) => (record[11] = 0x80), message: "", url: "u" },
+        {
+            fill: (_view, record) => {
+                record[11] = 0x80;
+            },
+            message: "",
+            url: "u",
+        },
     ]);
     expect(() => codec.decode_trackers(flagged)).toThrow("InvalidTrackerListing");
+    const [all_flags, no_flags] = codec.decode_trackers(
+        tracker_listing([
+            {
+                fill: (_view, record) => {
+                    record[11] = 0x7f;
+                },
+                message: "",
+                url: "u",
+            },
+            { fill: () => undefined, message: "", url: "v" },
+        ])
+    ).trackers;
+    expect(all_flags).toMatchObject({
+        completed_sent: true,
+        info_hash_version: "v2",
+        retired: true,
+        scrape: { complete: 0, downloaded: 0, incomplete: 0 },
+        updating: true,
+        verified: true,
+        working: true,
+    });
+    expect(no_flags).toMatchObject({
+        completed_sent: false,
+        endpoint: null,
+        info_hash_version: "v1",
+        retired: false,
+        scrape: null,
+        updating: false,
+        verified: false,
+        working: false,
+    });
+    const unknown_family = tracker_listing([
+        {
+            fill: (_view, record) => {
+                record[76] = 5;
+            },
+            message: "",
+            url: "u",
+        },
+    ]);
+    expect(() => codec.decode_trackers(unknown_family)).toThrow("InvalidTrackerListing");
 });
 
 test("similar torrents codec frames requests and validates reasons", async () => {

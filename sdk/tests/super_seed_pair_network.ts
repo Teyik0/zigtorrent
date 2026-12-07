@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import type { Engine } from "../src/types.ts";
 
 const payload_bytes = 512 * 1024;
 const piece_bytes = 16_384;
@@ -27,7 +28,9 @@ type Context = {
     shared: string;
 };
 type Outcome<T> = { data: T; error: null } | { data: null; error: { message: string } };
-type AnyEngine = Record<string, (...values: never[]) => Promise<Outcome<never>>>;
+type AnyEngine = {
+    readonly [Name in keyof Engine]: (...values: never[]) => Promise<Outcome<never>>;
+};
 type PeerRow = {
     endpoint: { address: string; port: number } | null;
     pieces_count: number;

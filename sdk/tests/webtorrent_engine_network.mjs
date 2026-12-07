@@ -11,7 +11,9 @@ const option = (name, fallback) =>
 const addon = resolve(option("addon", "zig-out/lib/zigtorrent.node"));
 const modules = resolve(option("modules", "node_modules"));
 const bundle_path = resolve(option("webtorrent-reference", ""));
-const root = resolve(option("output", `/tmp/zt-webtorrent-engine-${randomBytes(8).toString("hex")}`));
+const root = resolve(
+    option("output", `/tmp/zt-webtorrent-engine-${randomBytes(8).toString("hex")}`)
+);
 const bundle_sha256 = "db4dca98cd135c732eeffdede3cf5f8febd0585a0eba4dc4d1effa1b901f4c3d";
 const direction_ms_max = 60_000;
 const piece_bytes = 32_768;
@@ -50,25 +52,38 @@ const client_options = {
 };
 
 function unwrap(result) {
-    assert.equal(result.error, null, JSON.stringify(result.error, (_, value) =>
-        typeof value === "bigint" ? String(value) : value));
+    assert.equal(
+        result.error,
+        null,
+        JSON.stringify(result.error, (_, value) =>
+            typeof value === "bigint" ? String(value) : value
+        )
+    );
     return result.data;
 }
 
 function pattern(length, salt) {
     const data = Buffer.alloc(length);
-    for (let i = 0; i < data.length; i++) data[i] = (i * 13 + salt) % 251;
+    for (let i = 0; i < data.length; i++) {
+        data[i] = (i * 13 + salt) % 251;
+    }
     return data;
 }
 
 function encode_torrent(data, name) {
     const pieces = [];
     for (let i = 0; i < data.length; i += piece_bytes) {
-        pieces.push(createHash("sha1").update(data.subarray(i, i + piece_bytes)).digest());
+        pieces.push(
+            createHash("sha1")
+                .update(data.subarray(i, i + piece_bytes))
+                .digest()
+        );
     }
     const info = Buffer.concat([
-        Buffer.from(`d6:lengthi${data.length}e4:name${name.length}:${name}` +
-            `12:piece lengthi${piece_bytes}e6:pieces${pieces.length * 20}:`),
+        Buffer.from(
+            `d6:lengthi${data.length}e4:name${name.length}:${name}` +
+                `12:piece lengthi${piece_bytes}e6:pieces${pieces.length * 20}:`
+        ),
         ...pieces,
         Buffer.from("e"),
     ]);
@@ -87,7 +102,9 @@ function bounded(promise, label) {
 async function wait_swarm(info_hash, count) {
     for (let i = 0; i < 1500; i++) {
         const swarm = tracker.torrents[info_hash];
-        if (swarm && swarm.peers.length >= count) return;
+        if (swarm && swarm.peers.length >= count) {
+            return;
+        }
         await delay(20);
     }
     throw new Error("SwarmRegistrationTimeout");
@@ -118,34 +135,37 @@ async function engine_seed() {
         const seed = unwrap(await engine.start_seed({ source_path, torrent }));
         await wait_swarm(info_hash, 1);
         let seen = false;
-        const watching = { active: true };
+        const watching = new AbortController();
         const watcher = (async () => {
-            while (watching.active) {
+            while (!watching.signal.aborted) {
                 seen ||= await rtc_peer(engine, seed);
                 await delay(20);
             }
         })();
-        const received = await bounded(new Promise((accept, reject) => {
-            client.add(torrent, { announce: [tracker_url] }, (handle) => {
-                handle.on("error", reject);
-                handle.on("done", async () => {
-                    accept(Buffer.from(await handle.files[0].arrayBuffer()));
+        const received = await bounded(
+            new Promise((accept, reject) => {
+                client.add(torrent, { announce: [tracker_url] }, (handle) => {
+                    handle.on("error", reject);
+                    handle.on("done", async () => {
+                        accept(Buffer.from(await handle.files[0].arrayBuffer()));
+                    });
                 });
-            });
-        }), "WebTorrentDownload");
+            }),
+            "WebTorrentDownload"
+        );
         await delay(200);
-        watching.active = false;
+        watching.abort();
         await watcher;
         const rtc = unwrap(await engine.rtc_snapshot());
         const snapshot = unwrap(await engine.snapshot(seed));
         unwrap(await engine.remove(seed));
         return {
-            expected_sha256: sha256(data),
-            received_sha256: sha256(received),
             engine_rtc_peer: seen,
             engine_uploaded_bytes: String(snapshot.uploaded_bytes),
-            rtc_bytes_outbound: String(rtc.bytes_outbound),
+            expected_sha256: sha256(data),
             passed: received.equals(data) && seen && rtc.bytes_outbound >= BigInt(data.length),
+            received_sha256: sha256(received),
+            rtc_bytes_outbound: String(rtc.bytes_outbound),
         };
     } finally {
         await new Promise((accept) => client.destroy(accept));
@@ -154,10 +174,16 @@ async function engine_seed() {
 }
 
 async function seeded_by_webtorrent(client, data) {
-    return bounded(new Promise((accept) =>
-        client.seed(new File([data], "webtorrent-seed.bin"),
-            { announce: [tracker_url], pieceLength: piece_bytes }, accept)
-    ), "WebTorrentSeed");
+    return await bounded(
+        new Promise((accept) =>
+            client.seed(
+                new File([data], "webtorrent-seed.bin"),
+                { announce: [tracker_url], pieceLength: piece_bytes },
+                accept
+            )
+        ),
+        "WebTorrentSeed"
+    );
 }
 
 async function engine_download() {
@@ -169,11 +195,13 @@ async function engine_download() {
         const seeded = await seeded_by_webtorrent(client, data);
         await wait_swarm(seeded.infoHash, 1);
         const output_path = join(root, "engine-download.bin");
-        const handle = unwrap(await engine.start({
-            magnet: `magnet:?xt=urn:btih:${seeded.infoHash}`,
-            output_path,
-            torrent: new Uint8Array(seeded.torrentFile),
-        }));
+        const handle = unwrap(
+            await engine.start({
+                magnet: `magnet:?xt=urn:btih:${seeded.infoHash}`,
+                output_path,
+                torrent: new Uint8Array(seeded.torrentFile),
+            })
+        );
         let seen = false;
         const finish = Date.now() + direction_ms_max;
         for (;;) {
@@ -183,25 +211,32 @@ async function engine_download() {
                 const rtc = unwrap(await engine.rtc_snapshot());
                 const batch = unwrap(await engine.pop_alerts());
                 log.alerts = JSON.stringify(batch, (_, value) =>
-                    typeof value === "bigint" ? String(value) : value).slice(0, 6000);
-                throw new Error(`EngineDownloadFailed ${snapshot.error?.message} ` +
-                    `started=${rtc.sessions_started} connected=${rtc.sessions_connected} ` +
-                    `failed=${rtc.sessions_failed} last=${rtc.last_failure?.code}`);
+                    typeof value === "bigint" ? String(value) : value
+                ).slice(0, 6000);
+                throw new Error(
+                    `EngineDownloadFailed ${snapshot.error?.message} ` +
+                        `started=${rtc.sessions_started} connected=${rtc.sessions_connected} ` +
+                        `failed=${rtc.sessions_failed} last=${rtc.last_failure?.code}`
+                );
             }
-            if (snapshot.state === "complete" || snapshot.phase === "seeding") break;
-            if (Date.now() > finish) throw new Error(`EngineDownloadTimeout ${snapshot.verified_bytes}`);
+            if (snapshot.state === "complete" || snapshot.phase === "seeding") {
+                break;
+            }
+            if (Date.now() > finish) {
+                throw new Error(`EngineDownloadTimeout ${snapshot.verified_bytes}`);
+            }
             await delay(20);
         }
         const received = await readFile(output_path);
         const rtc = unwrap(await engine.rtc_snapshot());
         unwrap(await engine.remove(handle));
         return {
-            expected_sha256: sha256(data),
-            received_sha256: sha256(received),
             engine_rtc_peer: seen,
-            webtorrent_uploaded: seeded.uploaded,
-            rtc_bytes_inbound: String(rtc.bytes_inbound),
+            expected_sha256: sha256(data),
             passed: received.equals(data) && seen && rtc.bytes_inbound >= BigInt(data.length),
+            received_sha256: sha256(received),
+            rtc_bytes_inbound: String(rtc.bytes_inbound),
+            webtorrent_uploaded: seeded.uploaded,
         };
     } finally {
         await new Promise((accept) => client.destroy(accept));
@@ -213,7 +248,7 @@ async function attempt(name, run) {
     try {
         log.results[name] = await run();
     } catch (error) {
-        log.results[name] = { error: String(error?.stack ?? error), passed: false };
+        log.results[name] = { error: String(new Object(error).stack ?? error), passed: false };
     }
 }
 
@@ -227,11 +262,19 @@ await new Promise((accept) => tracker.close(accept));
 const passed = Object.values(log.results).every((result) => result.passed);
 log.passed = passed;
 await writeFile(join(root, "result.json"), JSON.stringify(log, null, 2));
-console.log(JSON.stringify({
-    passed,
-    results: Object.fromEntries(Object.entries(log.results).map(([key, value]) =>
-        [key, { error: value.error, passed: value.passed }])),
-    root,
-}));
-if (passed) await rm(root, { force: true, recursive: true });
+console.log(
+    JSON.stringify({
+        passed,
+        results: Object.fromEntries(
+            Object.entries(log.results).map(([key, value]) => [
+                key,
+                { error: value.error, passed: value.passed },
+            ])
+        ),
+        root,
+    })
+);
+if (passed) {
+    await rm(root, { force: true, recursive: true });
+}
 process.exit(passed ? 0 : 1);

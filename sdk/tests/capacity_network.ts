@@ -23,7 +23,9 @@ for (let index = 0; index < data.length; index += 1) {
     data[index] = (index * 37 + Math.floor(index / 251)) % 256;
 }
 await writeFile(source, data);
-const engine = unwrap(await module.create_engine({ network_autostart: false, native_path: addon, transfers_limit: 5 }));
+const engine = unwrap(
+    await module.create_engine({ native_path: addon, network_autostart: false, transfers_limit: 5 })
+);
 const handles: number[] = [];
 
 async function reference_download(address: string, index: number): Promise<void> {

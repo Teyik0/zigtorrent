@@ -60,6 +60,13 @@ function turn_field(value: unknown, limit: number): Uint8Array {
     return bytes;
 }
 
+function turn_server(value: unknown): RtcTurnServer {
+    if (value === null || typeof value !== "object") {
+        throw new TypeError("InvalidTurnUrl");
+    }
+    return value as RtcTurnServer;
+}
+
 function turn_bytes(servers: unknown): Uint8Array {
     if (!Array.isArray(servers)) {
         throw new TypeError("InvalidTurnUrl");
@@ -67,10 +74,8 @@ function turn_bytes(servers: unknown): Uint8Array {
     if (servers.length > turn_servers_max) {
         throw new RangeError("TurnServersFull");
     }
-    const parts = servers.flatMap((server: RtcTurnServer) => {
-        if (server === null || typeof server !== "object") {
-            throw new TypeError("InvalidTurnUrl");
-        }
+    const parts = servers.flatMap((entry: unknown) => {
+        const server = turn_server(entry);
         const url = text(server.url, url_bytes_max, "InvalidTurnUrl");
         if (url.includes(10)) {
             throw new TypeError("InvalidTurnUrl");

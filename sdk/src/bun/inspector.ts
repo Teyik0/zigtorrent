@@ -21,9 +21,7 @@ function load(path: string) {
     });
 }
 
-export function create_bun_inspector(
-    library_path?: string | URL
-): Result<Inspector> {
+export function create_bun_inspector(library_path?: string | URL): Result<Inspector> {
     return capture(() => {
         const path = resolve_native_library(library_path);
         let library = libraries.get(path);

@@ -33,7 +33,9 @@ await mkdir(source);
 for (let index = 0; index < files_count; index += 1) {
     await writeFile(join(source, file_name(index)), file_data(index));
 }
-const engine = unwrap(await module.create_engine({ network_autostart: false, native_path: addon, transfers_limit: 3 }));
+const engine = unwrap(
+    await module.create_engine({ native_path: addon, network_autostart: false, transfers_limit: 3 })
+);
 try {
     const torrent = unwrap(
         await engine.create_torrent({ path: source, piece_length_bytes: 16_384, version: "v2" })

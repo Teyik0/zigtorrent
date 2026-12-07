@@ -1069,9 +1069,9 @@ function torrent_limit_methods(
         return command(handle, { ...current, ...patch });
     };
     return {
-        torrent_limits: (handle) => command(handle),
         set_max_connections: (handle, max_connections) => update(handle, { max_connections }),
         set_max_uploads: (handle, max_uploads) => update(handle, { max_uploads }),
+        torrent_limits: (handle) => command(handle),
     };
 }
 
@@ -1230,6 +1230,8 @@ export function wrap_engine(backend: EngineBackend): Engine {
         post_session_stats: () => capture_async(() => backend.post_session_stats()),
         post_torrent_updates: () => capture_async(() => backend.post_torrent_updates()),
         prioritize: (handle, range) => capture_async(() => backend.prioritize(handle, range)),
+        publish_mutable_torrent: (options) =>
+            capture_async(() => backend.publish_mutable_torrent(options)),
         queue_position_bottom: (handle) =>
             capture_async(() => backend.queue_position_bottom(handle)),
         queue_position_down: (handle) => capture_async(() => backend.queue_position_down(handle)),
@@ -1237,11 +1239,6 @@ export function wrap_engine(backend: EngineBackend): Engine {
         queue_position_up: (handle) => capture_async(() => backend.queue_position_up(handle)),
         queue_status: (handle) => capture_async(() => backend.queue_status(handle)),
         rate_limits: (handle) => capture_async(() => backend.rate_limits(handle)),
-        torrent_limits: (handle) => capture_async(() => backend.torrent_limits(handle)),
-        set_max_connections: (handle, max_connections) =>
-            capture_async(() => backend.set_max_connections(handle, max_connections)),
-        set_max_uploads: (handle, max_uploads) =>
-            capture_async(() => backend.set_max_uploads(handle, max_uploads)),
         read: (handle, range) => capture_async(() => backend.read(handle, range)),
         read_fence: (handle, ticket) => capture_async(() => backend.read_fence(handle, ticket)),
         read_reserved: (handle, range) => capture_async(() => backend.read_reserved(handle, range)),
@@ -1275,6 +1272,10 @@ export function wrap_engine(backend: EngineBackend): Engine {
         set_file_priorities: (handle, priorities, options) =>
             capture_async(() => backend.set_file_priorities(handle, priorities, options)),
         set_ip_filter: (rules) => capture_async(() => backend.set_ip_filter(rules)),
+        set_max_connections: (handle, max_connections) =>
+            capture_async(() => backend.set_max_connections(handle, max_connections)),
+        set_max_uploads: (handle, max_uploads) =>
+            capture_async(() => backend.set_max_uploads(handle, max_uploads)),
         set_peer_class: (name, options) =>
             capture_async(() => backend.set_peer_class(name, options)),
         set_port_filter: (rules) => capture_async(() => backend.set_port_filter(rules)),
@@ -1295,11 +1296,10 @@ export function wrap_engine(backend: EngineBackend): Engine {
         start_v2: (options) => capture_async(() => backend.start_v2(options)),
         super_seeding: (handle) => capture_async(() => backend.super_seeding(handle)),
         torrent_is_i2p: (handle) => capture_async(() => backend.torrent_is_i2p(handle)),
+        torrent_limits: (handle) => capture_async(() => backend.torrent_limits(handle)),
         torrent_status: (handle) => capture_async(() => backend.torrent_status(handle)),
         torrent_update_url: (torrent) => capture_async(() => backend.torrent_update_url(torrent)),
         trackers: (handle) => capture_async(() => backend.trackers(handle)),
-        publish_mutable_torrent: (options) =>
-            capture_async(() => backend.publish_mutable_torrent(options)),
         watch_mutable_torrent: (uri, options) =>
             capture_async(() => backend.watch_mutable_torrent(uri, options)),
         web_seeds: (handle) => capture_async(() => backend.web_seeds(handle)),

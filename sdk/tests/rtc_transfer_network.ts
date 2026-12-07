@@ -61,7 +61,10 @@ async function rtc_peer(api: Engine, handle: number): Promise<boolean> {
     return peers.some((peer) => peer.connection_type === "rtc");
 }
 
-async function seed_child(addon: string, args: Record<string, string>): Promise<void> {
+async function seed_child(
+    addon: string,
+    args: Readonly<Partial<Record<string, string>>>
+): Promise<void> {
     const api = await open(args.runtime as Runtime, addon);
     let seen = false;
     try {

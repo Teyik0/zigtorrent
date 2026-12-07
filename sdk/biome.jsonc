@@ -30,7 +30,13 @@
   },
   "overrides": [
     {
-      "includes": ["src/alerts.ts", "src/creation.ts", "src/dht_operations.ts"],
+      "includes": [
+        "src/alerts.ts",
+        "src/creation.ts",
+        "src/dht_operations.ts",
+        "src/engine.ts",
+        "src/node/index.ts"
+      ],
       "linter": {
         "rules": {
           "performance": {

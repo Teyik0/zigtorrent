@@ -92,7 +92,9 @@ const addon = resolve(
 );
 const entry = runtime === "node" ? "../dist/index.js" : "../src/index.ts";
 const module: typeof import("../src/index.ts") = await import(entry);
-const engine = await plaintext(unwrap(await module.create_engine({ network_autostart: false, native_path: addon })));
+const engine = await plaintext(
+    unwrap(await module.create_engine({ native_path: addon, network_autostart: false }))
+);
 try {
     for (const ipv6 of [false, true]) {
         for (const hybrid of [false, true]) {

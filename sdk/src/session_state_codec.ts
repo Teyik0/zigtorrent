@@ -576,10 +576,14 @@ function lookup(table: Readonly<Record<string, number>>, value: unknown, error: 
     return table[value] as number;
 }
 
-export function encode_session_settings(settings: SessionSettings): Uint8Array<ArrayBuffer> {
+function validate_settings(settings: unknown): void {
     if (settings === null || typeof settings !== "object") {
         throw new TypeError("InvalidSessionSettings");
     }
+}
+
+export function encode_session_settings(settings: SessionSettings): Uint8Array<ArrayBuffer> {
+    validate_settings(settings);
     const parts: Uint8Array[] = [encoder.encode("d8:settingsd")];
     for (const name of Object.keys(settings).sort()) {
         if (!Object.hasOwn(fields, name)) {
@@ -704,6 +708,16 @@ function reverse<T extends string>(table: Readonly<Record<T, number>>, code: Sca
     return entry[0] as T;
 }
 
+function canonical_proxy_code(value: Scalar): Scalar {
+    if (value === 3) {
+        return 2;
+    }
+    if (value === 5) {
+        return 4;
+    }
+    return value;
+}
+
 function decode_field(field: Field, value: Scalar): unknown {
     const text_or_number = typeof value === "number" ? null : decoder.decode(value);
     switch (field.kind) {
@@ -712,7 +726,7 @@ function decode_field(field: Field, value: Scalar): unknown {
         case "level":
             return reverse(level_codes, value);
         case "proxy":
-            return reverse(proxy_codes, value === 3 ? 2 : value === 5 ? 4 : value);
+            return reverse(proxy_codes, canonical_proxy_code(value));
         case "storage_mode":
             return reverse(storage_mode_codes, value);
         case "choking":

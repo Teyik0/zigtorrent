@@ -5,13 +5,13 @@ import { join, resolve } from "node:path";
 import { create_bun_engine } from "../src/bun/index.ts";
 import { create_torrent } from "../src/creation";
 import { encode_creation_start } from "../src/creation_codec";
-import { create_inspector } from "../src/index.ts";
-import { create_native_engine } from "../src/node/index.ts";
-import type { CreateTorrentOptions } from "../src/types.ts";
-import { unwrap } from "./unwrap.ts";
 import type { EngineCommand } from "../src/engine_codec";
 import { error_code_names } from "../src/error_codes";
+import { create_inspector } from "../src/index.ts";
+import { create_native_engine } from "../src/node/index.ts";
 import { capture_async, native_error } from "../src/result";
+import type { CreateTorrentOptions } from "../src/types.ts";
+import { unwrap } from "./unwrap.ts";
 
 function response(phase: number, job = 3, payload = new Uint8Array()): Uint8Array {
     const bytes = new Uint8Array(24 + payload.length);
@@ -211,7 +211,10 @@ async function many_file_source(): Promise<string> {
 }
 
 for (const [name, create] of [
-    ["bun-entry", () => create_bun_engine(native_path, { creation_jobs: 4, network_autostart: false })],
+    [
+        "bun-entry",
+        () => create_bun_engine(native_path, { creation_jobs: 4, network_autostart: false }),
+    ],
     ["node-api", () => create_native_engine(native_path, { creation_jobs: 4 })],
 ] as const) {
     test(`${name} creates v2 and hybrid torrents beyond the former 64 file cap`, async () => {

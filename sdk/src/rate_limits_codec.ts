@@ -82,7 +82,8 @@ export function encode_torrent_limits(
     const bytes = new Uint8Array(40);
     bytes.set([0x5a, 0x54, 0x45, 0x31]);
     const view = new DataView(bytes.buffer);
-    const operation = limits === undefined ? torrent_limits_operation : set_torrent_limits_operation;
+    const operation =
+        limits === undefined ? torrent_limits_operation : set_torrent_limits_operation;
     view.setUint32(4, operation, true);
     view.setUint32(8, handle, true);
     if (limits !== undefined) {

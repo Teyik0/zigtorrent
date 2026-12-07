@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import type { Engine } from "../src/types.ts";
 
 const payload_bytes = 512 * 1024;
 const transfer_ms_max = 30_000;
@@ -19,7 +20,9 @@ const quiet_alerts: ReadonlySet<string> = new Set([
 ]);
 type Context = { runtime: string; sdk: string; addon: string | undefined; shared: string };
 type Outcome<T> = { data: T; error: null } | { data: null; error: { message: string } };
-type AnyEngine = Record<string, (...values: never[]) => Promise<Outcome<never>>>;
+type AnyEngine = {
+    readonly [Name in keyof Engine]: (...values: never[]) => Promise<Outcome<never>>;
+};
 
 function argument(name: string): string | undefined {
     return process.argv.find((value) => value.startsWith(`--${name}=`))?.slice(name.length + 3);

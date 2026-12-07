@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createSocket } from "node:dgram";
 import { createServer } from "node:http";
 
+const info_hash_pattern = /[?&]info_hash=(?<hash>[^&]*)/u;
+
 function wanted_peers(event: number): number {
     if (event === 2) {
         return 64;
@@ -15,7 +17,7 @@ export class Tracker {
             const url = new URL(request.url ?? "", "http://127.0.0.1");
             const event = url.searchParams.get("event");
             const code = event_code(event);
-            const hash = /[?&]info_hash=([^&]*)/u.exec(request.url ?? "")?.[1] ?? "";
+            const hash = info_hash_pattern.exec(request.url ?? "")?.groups?.hash ?? "";
             const peers = this.contacts(hash, code, Number(url.searchParams.get("numwant")));
             response.end(
                 Buffer.concat([

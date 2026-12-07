@@ -4,6 +4,7 @@ import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import type { Engine } from "../src/types.ts";
 
 const payload_bytes =
     Number(process.argv.find((value) => value.startsWith("--mib="))?.slice(6) ?? "4") * 1024 * 1024;
@@ -14,7 +15,9 @@ const settle_ms = 500;
 type Outcome<T> =
     | { data: T; error: null }
     | { data: null; error: { code?: string; message: string } };
-type AnyEngine = Record<string, (...values: never[]) => Promise<Outcome<never>>>;
+type AnyEngine = {
+    readonly [Name in keyof Engine]: (...values: never[]) => Promise<Outcome<never>>;
+};
 type Status = { state: string; is_finished: boolean; pieces_verified: number };
 
 function argument(name: string): string | undefined {

@@ -125,7 +125,7 @@ function seed_peers_field(options: EngineCapacity): number {
     if (legacy !== 0 && peers !== 0 && legacy !== peers) {
         throw new RangeError("InvalidEngineRequest");
     }
-    return peers !== 0 ? peers : legacy;
+    return peers === 0 ? legacy : peers;
 }
 
 function download_peers_field(options: EngineCapacity, v2_peers: number): number {
@@ -184,15 +184,19 @@ function network_autostart_bit(value: unknown): number {
 
 export const piece_deadlines_capacity_max = 4096;
 
+function validate_capacity(options: unknown): void {
+    if (options === null || typeof options !== "object") {
+        throw new TypeError("InvalidEngineRequest");
+    }
+}
+
 export function encode_engine_open(capacity?: number | EngineCapacity): Uint8Array {
     if (capacity === undefined) {
         return encode_command(0);
     }
     const options: EngineCapacity =
         typeof capacity === "number" ? { transfers_limit: capacity } : capacity;
-    if (options === null || typeof options !== "object") {
-        throw new TypeError("InvalidEngineRequest");
-    }
+    validate_capacity(options);
     const autostart = dht_autostart_bytes(options.dht_autostart);
     const bytes = new Uint8Array(autostart.length === 0 ? 40 : 44 + autostart.length);
     bytes.set(encoder.encode("ZTE1"));
@@ -205,7 +209,8 @@ export function encode_engine_open(capacity?: number | EngineCapacity): Uint8Arr
     const transfers = capacity_field(options.transfers_max, 1, transfers_capacity_max);
     const limit = capacity_field(options.transfers_limit, 1, transfers_capacity_max);
     const slots = capacity_field(options.transfers_capacity, 1, transfers_capacity_max);
-    view.setUint32(12, limit !== 0 ? limit : transfers !== 0 ? transfers : transfers_default, true);
+    const loaded = limit === 0 ? transfers : limit;
+    view.setUint32(12, loaded === 0 ? transfers_default : loaded, true);
     view.setUint32(16, capacity_field(options.files_capacity, 1, 65_536), true);
     view.setUint32(
         20,

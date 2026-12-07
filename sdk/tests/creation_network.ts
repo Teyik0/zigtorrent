@@ -225,7 +225,7 @@ await writeFile(single, data);
 await writeFile(join(source, "a"), data.subarray(0, 65_537));
 await writeFile(join(source, "dir", "b"), data.subarray(65_537));
 await writeFile(join(source, "dir", "empty"), "");
-const engine = unwrap(await module.create_engine({ network_autostart: false, native_path: addon }));
+const engine = unwrap(await module.create_engine({ native_path: addon, network_autostart: false }));
 const inspector = unwrap(await module.create_inspector({ native_path: addon }));
 const options: CreateTorrentOptions = {
     comment: "créé pour Tofu",
@@ -311,7 +311,9 @@ try {
     const pending = engine.create_torrent(folder_options);
     unwrap(await engine.close());
     assert.equal((await pending).error?.code, "EngineClosed");
-    const replacement = unwrap(await module.create_engine({ network_autostart: false, native_path: addon }));
+    const replacement = unwrap(
+        await module.create_engine({ native_path: addon, network_autostart: false })
+    );
     try {
         assert.deepEqual(unwrap(await replacement.create_torrent(options)), bytes);
     } finally {

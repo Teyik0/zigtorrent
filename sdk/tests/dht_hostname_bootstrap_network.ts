@@ -20,7 +20,7 @@ const router = createSocket("udp4");
 try {
     const query = new Promise<Buffer>((done) => router.once("message", (bytes) => done(bytes)));
     await new Promise<void>((done) => router.bind(0, "127.0.0.1", done));
-    const port = router.address().port;
+    const { port } = router.address();
     for (const bootstrap of ["bad_host:1", "localhost", "localhost:0"]) {
         const refused = await api.dht_start({ bootstrap, listen_address: "127.0.0.1:0" });
         assert.equal(refused.error?.code, "InvalidDhtBootstrap", bootstrap);

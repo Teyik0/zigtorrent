@@ -146,14 +146,12 @@ test("TCP listener snapshots reject truncation reserved bytes hostile geometry a
     ipv6.fill(0, 24, 40);
     ipv6[39] = 1;
     new DataView(ipv6.buffer).setUint32(20, 6, true);
-    expect(decode_tcp_listener_snapshot(ipv6).snapshot.bound_address).toBe(
-        "[::1]:6881"
-    );
+    expect(decode_tcp_listener_snapshot(ipv6).snapshot.bound_address).toBe("[::1]:6881");
 });
 
 test("TCP listener facade checks session identity lifecycle and returned readiness", async () => {
     const operations: number[] = [];
-    const state = {
+    const state: Record<"active" | "invalid_start" | "invalid_stop" | "wrong_session", boolean> = {
         active: false,
         invalid_start: false,
         invalid_stop: false,

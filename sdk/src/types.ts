@@ -1064,10 +1064,10 @@ export interface Engine extends AsyncDisposable {
     connect_peer(handle: number, address: string): Promise<Result<TransferSnapshot>>;
     create_torrent(options: CreateTorrentOptions): Promise<Result<Uint8Array<ArrayBuffer>>>;
     dht_get_item(options: DhtGetItemOptions): Promise<Result<DhtItem>>;
-    dht_put_item(options: DhtPutItemOptions): Promise<Result<DhtPutResult>>;
     dht_publish_mutable_torrent(
         options: DhtPublishMutableTorrentOptions
     ): Promise<Result<MutableTorrentPublication>>;
+    dht_put_item(options: DhtPutItemOptions): Promise<Result<DhtPutResult>>;
     dht_resolve_mutable_torrent(
         options: DhtResolveMutableTorrentOptions
     ): Promise<Result<MutableTorrentResolution>>;
@@ -1135,13 +1135,15 @@ export interface Engine extends AsyncDisposable {
     post_torrent_updates(): Promise<Result<number>>;
     prioritize(handle: number, range: PriorityRange): Promise<Result<void, PriorityError>>;
     prioritize_pieces(handle: number, priorities: readonly number[]): Promise<Result<void>>;
+    publish_mutable_torrent(
+        options: PublishMutableTorrentOptions
+    ): Promise<Result<MutableTorrentPublisher>>;
     queue_position_bottom(handle: number): Promise<Result<QueueStatus>>;
     queue_position_down(handle: number): Promise<Result<QueueStatus>>;
     queue_position_top(handle: number): Promise<Result<QueueStatus>>;
     queue_position_up(handle: number): Promise<Result<QueueStatus>>;
     queue_status(handle: number): Promise<Result<QueueStatus>>;
     rate_limits(handle?: number): Promise<Result<RateLimits>>;
-    torrent_limits(handle: number): Promise<Result<TorrentLimits>>;
     read(handle: number, range: ReadRange): Promise<Result<Uint8Array<ArrayBuffer>, ReadError>>;
     read_fence(handle: number, ticket: bigint): Promise<Result<ReadFenceSnapshot>>;
     read_piece(handle: number, piece_index: number): Promise<Result<void>>;
@@ -1181,6 +1183,8 @@ export interface Engine extends AsyncDisposable {
         options?: FilePriorityOptions
     ): Promise<Result<FilePolicySnapshot>>;
     set_ip_filter(rules: readonly IpFilterRule[]): Promise<Result<IpFilterSnapshot>>;
+    set_max_connections(handle: number, max_connections: number): Promise<Result<TorrentLimits>>;
+    set_max_uploads(handle: number, max_uploads: number): Promise<Result<TorrentLimits>>;
     set_peer_class(name: PeerClassName, options: PeerClassOptions): Promise<Result<PeerClassInfo>>;
     set_piece_deadline(
         handle: number,
@@ -1194,8 +1198,6 @@ export interface Engine extends AsyncDisposable {
         priority: number
     ): Promise<Result<void>>;
     set_port_filter(rules: readonly PortFilterRule[]): Promise<Result<IpFilterSnapshot>>;
-    set_max_connections(handle: number, max_connections: number): Promise<Result<TorrentLimits>>;
-    set_max_uploads(handle: number, max_uploads: number): Promise<Result<TorrentLimits>>;
     set_rate_limits(limits: RateLimits, handle?: number): Promise<Result<RateLimits>>;
     set_resume_directory(path: string | null): Promise<Result<void>>;
     set_rtc_trackers(options: RtcOptions): Promise<Result<RtcSnapshot>>;
@@ -1214,13 +1216,11 @@ export interface Engine extends AsyncDisposable {
     start_v2(options: StartV2Options): Promise<Result<number, StartError>>;
     super_seeding(handle: number): Promise<Result<boolean>>;
     torrent_is_i2p(handle: number): Promise<Result<boolean>>;
+    torrent_limits(handle: number): Promise<Result<TorrentLimits>>;
     torrent_status(handle: number): Promise<Result<TorrentStatus>>;
     torrent_update_url(torrent: Uint8Array): Promise<Result<TorrentUpdateUrl>>;
     trackers(handle: number): Promise<Result<readonly AnnounceEntry[]>>;
     upload_mode(handle: number): Promise<Result<boolean>>;
-    publish_mutable_torrent(
-        options: PublishMutableTorrentOptions
-    ): Promise<Result<MutableTorrentPublisher>>;
     watch_mutable_torrent(
         uri: string,
         options: WatchMutableTorrentOptions

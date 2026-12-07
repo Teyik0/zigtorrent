@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import type { Engine } from "../src/types.ts";
 
 const payload_bytes = 1024 * 1024;
 const piece_bytes = 16_384;
@@ -34,7 +35,9 @@ type Context = {
     priorities: boolean;
 };
 type Outcome<T> = { data: T; error: null } | { data: null; error: { message: string } };
-type AnyEngine = Record<string, (...values: never[]) => Promise<Outcome<never>>>;
+type AnyEngine = {
+    readonly [Name in keyof Engine]: (...values: never[]) => Promise<Outcome<never>>;
+};
 type Probe = { answered: boolean; elapsed_ms: number; received_bytes: number; detail: string };
 
 function argument(name: string): string | undefined {
@@ -339,7 +342,7 @@ async function round(engine: AnyEngine, context: Context, port: number, index: n
         ]);
         const cancelled = await report(engine, "leech", handle);
         const peers = await engine.peer_info(handle as never);
-        const count = peers.data?.length ?? null;
+        const count = (peers.data as readonly unknown[] | null)?.length ?? null;
         log("leech", `round ${index}: ${json(result)} peers=${count} cancelled=${cancelled}`);
         if (!result.answered) {
             const listener = await engine.listen_tcp_snapshot();

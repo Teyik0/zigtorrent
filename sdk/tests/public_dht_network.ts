@@ -19,18 +19,20 @@ const request_timeout_ms = 30_000;
 
 if (flag("public-network") !== "true") {
     console.log(
-        JSON.stringify({ step: "test-public-dht", verdict: "skipped", reason: "public-network" })
+        JSON.stringify({ reason: "public-network", step: "test-public-dht", verdict: "skipped" })
     );
     process.exit(0);
 }
 
+const ipv4_pattern = /^\d+\.\d+\.\d+\.\d+$/u;
+
 function system_resolver(): string {
-    const server = getServers().find((address) => /^\d+\.\d+\.\d+\.\d+$/u.test(address));
+    const server = getServers().find((address) => ipv4_pattern.test(address));
     assert(server, "No IPv4 system DNS resolver");
     return `${server}:53`;
 }
 
-const report: Record<string, unknown> = { runtime, resolver: system_resolver() };
+const report: Record<string, unknown> = { resolver: system_resolver(), runtime };
 const api = await engine(runtime, addon);
 try {
     const started = unwrap(
@@ -62,11 +64,9 @@ try {
         queried: samples.queried,
         responded: samples.responded,
     };
-    const info_hash = samples.infohashes[0];
+    const [info_hash] = samples.infohashes;
     assert(info_hash, `No BEP 51 sample: ${JSON.stringify(report)}`);
-    const scrape = unwrap(
-        await api.dht_scrape({ info_hash, timeout_ms: request_timeout_ms })
-    );
+    const scrape = unwrap(await api.dht_scrape({ info_hash, timeout_ms: request_timeout_ms }));
     report.get_peers = { info_hash, ...scrape };
     assert(scrape.responders > 0, JSON.stringify(report));
     unwrap(await api.dht_stop());

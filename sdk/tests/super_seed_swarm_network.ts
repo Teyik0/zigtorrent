@@ -60,7 +60,10 @@ async function line(child: Downloader, prefix: string): Promise<string> {
     }
 }
 
-async function downloader_child(addon: string, args: Record<string, string>): Promise<void> {
+async function downloader_child(
+    addon: string,
+    args: Readonly<Partial<Record<string, string>>>
+): Promise<void> {
     const api = await open(args.runtime as Runtime, addon);
     try {
         const listener = unwrap(await api.listen_tcp({ listen_address: "127.0.0.1:0" }));

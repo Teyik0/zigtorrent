@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Alert, Engine, TorrentStatus } from "../src/index.ts";
-import { type Misbehavior, MisbehavingPeer, type PeerLayout } from "./tofu_swarm_peer.ts";
+import { MisbehavingPeer, type Misbehavior, type PeerLayout } from "./tofu_swarm_peer.ts";
 import { unwrap } from "./unwrap.ts";
 
 const runtime = process.argv[2] ?? "bun";
@@ -163,7 +163,9 @@ async function finished(progress: Progress, until_bytes: bigint): Promise<Torren
         }
         if (Date.now() - moved_ms >= stall_ms_max) {
             const snapshot = unwrap(await engine.snapshot(handle));
-            console.error(JSON.stringify(snapshot, (_k, v) => (typeof v === "bigint" ? `${v}` : v)));
+            console.error(
+                JSON.stringify(snapshot, (_k, v) => (typeof v === "bigint" ? `${v}` : v))
+            );
             console.error(JSON.stringify(alerts.slice(-80)));
         }
         assert(Date.now() - moved_ms < stall_ms_max, `TransferStalled:${brief(status)}`);
@@ -254,17 +256,29 @@ async function run(): Promise<void> {
     const root = await mkdtemp(join(tmpdir(), `zt-tofu-swarm-${runtime}-`));
     const engine = unwrap(
         await module.create_engine({
-            network_autostart: false,
             capacity: { active_transfers_max: 4, seed_peers_max: 16, transfers_max: 4 },
             native_path: addon,
+            network_autostart: false,
         })
     );
     const alerts: Alert[] = [];
     try {
         unwrap(
             await engine.apply_settings({
+                alert_mask: module.alert_mask(
+                    process.argv.includes("--verbose")
+                        ? [
+                              "error",
+                              "status",
+                              "storage",
+                              "peer",
+                              "connect",
+                              "torrent_log",
+                              "peer_log",
+                          ]
+                        : ["error", "status", "storage"]
+                ),
                 allow_multiple_connections_per_ip: true,
-                alert_mask: module.alert_mask(process.argv.includes("--verbose") ? ["error", "status", "storage", "peer", "connect", "torrent_log", "peer_log"] : ["error", "status", "storage"]),
             })
         );
         await swarm(root, engine, alerts);

@@ -15,7 +15,7 @@ const addon = resolve(
 const entry = runtime === "node" ? "../dist/index.js" : "../src/index.ts";
 const module: typeof import("../src/index.ts") = await import(entry);
 const root = await mkdtemp(join(tmpdir(), `zt-lsd-auto-${runtime}-`));
-const engine = unwrap(await module.create_engine({ network_autostart: false, native_path: addon }));
+const engine = unwrap(await module.create_engine({ native_path: addon, network_autostart: false }));
 const stages: string[] = [];
 
 async function polled(engine: Engine, cycles: bigint): Promise<LsdSnapshot> {

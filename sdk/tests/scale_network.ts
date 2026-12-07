@@ -61,7 +61,6 @@ async function run(): Promise<void> {
     await writeFile(source_path, "abc");
     const engine = unwrap(
         await module.create_engine({
-            network_autostart: false,
             capacity: {
                 active_transfers_max: active,
                 files_capacity: 16,
@@ -70,6 +69,7 @@ async function run(): Promise<void> {
                 transfers_max: loaded,
             },
             native_path: addon,
+            network_autostart: false,
         })
     );
     try {
@@ -90,7 +90,7 @@ async function run(): Promise<void> {
         assert.equal(counts.get("paused"), loaded - active);
         const stats = unwrap(await engine.session_stats());
         assert.equal(stats["ses.num_queued_seeding_torrents"], BigInt(loaded - active));
-        const running = [];
+        const running: number[] = [];
         for (const handle of handles) {
             if (unwrap(await engine.snapshot(handle)).state === "running") {
                 running.push(handle);

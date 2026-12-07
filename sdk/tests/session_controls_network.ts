@@ -213,7 +213,7 @@ async function run(addon: string): Promise<void> {
     const directory = await mkdtemp(join(tmpdir(), "zt-session-controls-"));
     let engine: Engine | undefined;
     try {
-        engine = unwrap(await create_engine({ network_autostart: false, native_path: addon }));
+        engine = unwrap(await create_engine({ native_path: addon, network_autostart: false }));
         await filters(engine);
         await classes(engine);
         await state_filters(engine);

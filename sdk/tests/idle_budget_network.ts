@@ -9,6 +9,8 @@ import { unwrap } from "./unwrap.ts";
 
 type Usage = { footprint_mb: number; threads: number };
 
+const footprint_pattern = /Footprint: (?<amount>[\d.]+) (?<unit>KB|MB|GB)/u;
+
 const argument = (name: string) =>
     process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 const pkg = resolve(argument("package") ?? new URL("..", import.meta.url).pathname);
@@ -44,11 +46,12 @@ async function capture(...command: string[]): Promise<string> {
 
 async function usage(): Promise<Usage> {
     const pid = String(process.pid);
-    const footprint = /Footprint: ([\d.]+) (KB|MB|GB)/.exec(await capture("footprint", pid));
-    assert(footprint);
-    const scale = { GB: 1024, KB: 1 / 1024, MB: 1 }[footprint[2] as "GB" | "KB" | "MB"];
+    const footprint = footprint_pattern.exec(await capture("footprint", pid));
+    assert(footprint?.groups);
+    const { amount, unit } = footprint.groups;
+    const scale = { GB: 1024, KB: 1 / 1024, MB: 1 }[unit as "GB" | "KB" | "MB"];
     const threads = (await capture("ps", "-M", pid)).trim().split("\n").length - 1;
-    return { footprint_mb: Math.round(Number(footprint[1]) * scale), threads };
+    return { footprint_mb: Math.round(Number(amount) * scale), threads };
 }
 
 function report(phase: string, value: Usage, extra: object = {}): void {
@@ -56,19 +59,23 @@ function report(phase: string, value: Usage, extra: object = {}): void {
 }
 
 function within(value: Usage, limit: Usage): void {
-    if (!enforce) return;
+    if (!enforce) {
+        return;
+    }
     assert(value.threads <= limit.threads, `threads ${value.threads} > ${limit.threads}`);
     assert(value.footprint_mb <= limit.footprint_mb, `footprint ${value.footprint_mb} MB`);
 }
 
 async function open(shape: EngineCapacity) {
     return unwrap(
-        await api.create_engine({ network_autostart: false, native_path: addon, capacity: shape })
+        await api.create_engine({ capacity: shape, native_path: addon, network_autostart: false })
     );
 }
 
 async function remove_all(engine: Engine, handles: readonly number[]): Promise<void> {
-    for (const handle of handles) unwrap(await engine.remove(handle));
+    for (const handle of handles) {
+        unwrap(await engine.remove(handle));
+    }
 }
 
 async function idle(shape: EngineCapacity): Promise<void> {
@@ -165,7 +172,9 @@ async function peers_heavy(root: string): Promise<void> {
     };
     const server = createServer((socket) => {
         hold(socket);
-        socket.once("data", (data: Buffer) => socket.write(handshake(data.subarray(28, 48), "peer")));
+        socket.once("data", (data: Buffer) =>
+            socket.write(handshake(data.subarray(28, 48), "peer"))
+        );
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     const address = server.address();
@@ -195,7 +204,9 @@ async function peers_heavy(root: string): Promise<void> {
             const socket = createConnection(port, "127.0.0.1");
             hold(socket);
             socket.write(handshake(info_hash(torrent), `s${index}p${peer}`));
-            if (peer % 10 === 9) await Bun.sleep(5);
+            if (peer % 10 === 9) {
+                await Bun.sleep(5);
+            }
         }
     }
     for (let index = 0; index < 4; index += 1) {
@@ -211,15 +222,20 @@ async function peers_heavy(root: string): Promise<void> {
             })
         );
         handles.push(handle);
-        for (let peer = 0; peer < 64; peer += 1)
+        for (let peer = 0; peer < 64; peer += 1) {
             await engine.connect_peer(handle, `127.0.0.1:${address.port}`);
+        }
     }
     await Bun.sleep(4000);
     report("heavy", await usage(), { sockets: sockets.size });
-    for (const socket of sockets) socket.destroy();
+    for (const socket of sockets) {
+        socket.destroy();
+    }
     server.close();
     await Bun.sleep(1000);
-    for (const handle of handles) unwrap(await engine.pause(handle));
+    for (const handle of handles) {
+        unwrap(await engine.pause(handle));
+    }
     await Bun.sleep(12_000);
     report("heavy ended, all paused", await usage());
     await remove_all(engine, handles);
@@ -238,16 +254,24 @@ try {
     await mkdir(root, { recursive: true });
     report("bun alone", await usage());
     const only = argument("only");
-    if (!only || only === "idle") for (const shape of shapes) await idle(shape);
+    if (!only || only === "idle") {
+        for (const shape of shapes) {
+            await idle(shape);
+        }
+    }
     if (!only || only === "loaded") {
         await load(root, 10, "download");
         await load(root, 200, "download");
         await load(root, 10, "seed");
         await load(root, 200, "seed");
     }
-    if (!only || only === "heavy") await peers_heavy(root);
+    if (!only || only === "heavy") {
+        await peers_heavy(root);
+    }
     const full = argument("loaded");
-    if (full) await load(root, Number(full), "download");
+    if (full) {
+        await load(root, Number(full), "download");
+    }
 } finally {
     await rm(root, { force: true, recursive: true });
 }

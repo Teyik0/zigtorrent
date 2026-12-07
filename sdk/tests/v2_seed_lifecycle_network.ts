@@ -194,7 +194,7 @@ async function seed_ready(engine: Engine, fixture: Content, resume_data?: Uint8A
 async function disabled_pex(engine: Engine, root: string, version: "v2" | "hybrid") {
     const fixture = await content(engine, join(root, `pex-${version}`), version, 5);
     const open = await seed_ready(engine, fixture);
-    const info_hash = unwrap(await engine.metadata(open.handle)).info_hash;
+    const { info_hash } = unwrap(await engine.metadata(open.handle));
     assert.equal(await offers_pex(open.address, info_hash), true);
     const saved = unwrap(await engine.save_resume_data(open.handle));
     unwrap(await engine.remove(open.handle));
@@ -289,7 +289,6 @@ async function run(): Promise<void> {
     const root = await mkdtemp(join(tmpdir(), `zt-v2-seed-lifecycle-${runtime}-`));
     const engine = unwrap(
         await module.create_engine({
-            network_autostart: false,
             capacity: {
                 active_transfers_max: 2,
                 files_capacity: 16,
@@ -297,6 +296,7 @@ async function run(): Promise<void> {
                 transfers_max: 8,
             },
             native_path: addon,
+            network_autostart: false,
         })
     );
     try {

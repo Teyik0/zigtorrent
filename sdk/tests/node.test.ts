@@ -94,7 +94,9 @@ test("package root selects Node-API under Node and includes native artifacts", a
 });
 
 test("compiled engine selects Node-API and releases its exclusive native session", async () => {
-    const engine = unwrap(await create_engine({ network_autostart: false, native_path: addon_path }));
+    const engine = unwrap(
+        await create_engine({ native_path: addon_path, network_autostart: false })
+    );
     try {
         await assert.rejects(async () => unwrap(await create_native_engine(addon_path)), {
             message: "EngineAlreadyOpen",

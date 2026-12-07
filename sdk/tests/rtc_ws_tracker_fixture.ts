@@ -3,11 +3,13 @@ import { createServer, type Server, type Socket } from "node:net";
 
 const guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const header_bytes_max = 8192;
-const message_bytes_max = 1 << 20;
+const message_bytes_max = 2 ** 20;
 const candidates_max = 32;
 const sdp_line_break = /\r?\n/u;
 
 type Peer = { socket: Socket; info_hash: string; peer_id: string; left: number };
+
+type Connection = { pending: Buffer; upgraded: boolean; message: Buffer[] };
 
 type Announce = {
     action?: unknown;
@@ -29,21 +31,73 @@ function binary(text: string): string {
     return `${output}"`;
 }
 
-function frame(opcode: number, payload: Buffer): Buffer {
-    const length = payload.length;
-    const header =
-        length < 126 ? Buffer.alloc(2) : length <= 0xff_ff ? Buffer.alloc(4) : Buffer.alloc(10);
-    header[0] = 0x80 | opcode;
+function xor(left: number, right: number): number {
+    let result = 0;
+    for (let bit = 0; bit < 8; bit += 1) {
+        const value = (Math.floor(left / 2 ** bit) + Math.floor(right / 2 ** bit)) % 2;
+        result += value * 2 ** bit;
+    }
+    return result;
+}
+
+function length_header(length: number): Buffer {
     if (length < 126) {
-        header[1] = length;
-    } else if (length <= 0xff_ff) {
+        return Buffer.from([0, length]);
+    }
+    if (length <= 0xff_ff) {
+        const header = Buffer.alloc(4);
         header[1] = 126;
         header.writeUInt16BE(length, 2);
-    } else {
-        header[1] = 127;
-        header.writeBigUInt64BE(BigInt(length), 2);
+        return header;
     }
+    const header = Buffer.alloc(10);
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(length), 2);
+    return header;
+}
+
+function frame(opcode: number, payload: Buffer): Buffer {
+    const header = length_header(payload.length);
+    header[0] = 0x80 + opcode;
     return Buffer.concat([header, payload]);
+}
+
+function send(socket: Socket, text: string): void {
+    socket.write(frame(1, Buffer.from(text, "utf8")));
+}
+
+function upgrade(socket: Socket, head: string): void {
+    const line = head
+        .split("\r\n")
+        .find((value) => value.toLowerCase().startsWith("sec-websocket-key:"));
+    if (!line) {
+        throw new Error("RtcFixtureMissingKey");
+    }
+    const key = line.slice(line.indexOf(":") + 1).trim();
+    const accept = createHash("sha1")
+        .update(key + guid)
+        .digest("base64");
+    socket.write(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
+            `Connection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`
+    );
+}
+
+function upgraded(socket: Socket, connection: Connection): boolean {
+    if (connection.upgraded) {
+        return true;
+    }
+    const end = connection.pending.indexOf("\r\n\r\n");
+    if (end < 0) {
+        if (connection.pending.length > header_bytes_max) {
+            socket.destroy();
+        }
+        return false;
+    }
+    upgrade(socket, connection.pending.subarray(0, end).toString("latin1"));
+    connection.pending = connection.pending.subarray(end + 4);
+    connection.upgraded = true;
+    return true;
 }
 
 type Parsed = { opcode: number; final: boolean; payload: Buffer; used: number };
@@ -54,10 +108,10 @@ function parse_frame(bytes: Buffer): Parsed | null {
     }
     const first = bytes[0] ?? 0;
     const second = bytes[1] ?? 0;
-    if ((second & 0x80) === 0) {
+    if (second < 0x80) {
         throw new Error("RtcFixtureUnmaskedFrame");
     }
-    let length = second & 0x7f;
+    let length = second % 0x80;
     let offset = 2;
     if (length === 126) {
         if (bytes.length < 4) {
@@ -81,11 +135,11 @@ function parse_frame(bytes: Buffer): Parsed | null {
     const mask = bytes.subarray(offset, offset + 4);
     const payload = Buffer.from(bytes.subarray(offset + 4, offset + 4 + length));
     for (let index = 0; index < payload.length; index += 1) {
-        payload[index] = (payload[index] ?? 0) ^ (mask[index % 4] ?? 0);
+        payload[index] = xor(payload[index] ?? 0, mask[index % 4] ?? 0);
     }
     return {
-        final: (first & 0x80) !== 0,
-        opcode: first & 0x0f,
+        final: first >= 0x80,
+        opcode: first % 0x10,
         payload,
         used: offset + 4 + length,
     };
@@ -130,44 +184,14 @@ export class RtcWsTracker {
     }
 
     #accept(socket: Socket): void {
-        let pending = Buffer.alloc(0);
-        let upgraded = false;
-        let message: Buffer[] = [];
+        const connection: Connection = { message: [], pending: Buffer.alloc(0), upgraded: false };
         socket.on("error", () => socket.destroy());
         socket.on("close", () => this.peers.delete(socket));
         socket.on("data", (chunk: Buffer) => {
-            pending = Buffer.concat([pending, chunk]);
+            connection.pending = Buffer.concat([connection.pending, chunk]);
             try {
-                if (!upgraded) {
-                    const end = pending.indexOf("\r\n\r\n");
-                    if (end < 0) {
-                        if (pending.length > header_bytes_max) {
-                            socket.destroy();
-                        }
-                        return;
-                    }
-                    this.#upgrade(socket, pending.subarray(0, end).toString("latin1"));
-                    pending = pending.subarray(end + 4);
-                    upgraded = true;
-                }
-                for (let parsed = parse_frame(pending); parsed; parsed = parse_frame(pending)) {
-                    pending = pending.subarray(parsed.used);
-                    if (parsed.opcode === 8) {
-                        socket.end(frame(8, parsed.payload));
-                        return;
-                    }
-                    if (parsed.opcode === 9) {
-                        socket.write(frame(10, parsed.payload));
-                        continue;
-                    }
-                    if (parsed.opcode > 1) {
-                        continue;
-                    }
-                    message.push(parsed.payload);
-                    if (parsed.final) {
-                        this.#handle(socket, Buffer.concat(message).toString("utf8"));
-                        message = [];
-                    }
+                if (upgraded(socket, connection)) {
+                    this.#drain(socket, connection);
                 }
             } catch {
                 socket.destroy();
@@ -175,25 +199,30 @@ export class RtcWsTracker {
         });
     }
 
-    #upgrade(socket: Socket, head: string): void {
-        const line = head
-            .split("\r\n")
-            .find((value) => value.toLowerCase().startsWith("sec-websocket-key:"));
-        if (!line) {
-            throw new Error("RtcFixtureMissingKey");
+    #drain(socket: Socket, connection: Connection): void {
+        for (
+            let parsed = parse_frame(connection.pending);
+            parsed;
+            parsed = parse_frame(connection.pending)
+        ) {
+            connection.pending = connection.pending.subarray(parsed.used);
+            if (parsed.opcode === 8) {
+                socket.end(frame(8, parsed.payload));
+                return;
+            }
+            if (parsed.opcode === 9) {
+                socket.write(frame(10, parsed.payload));
+                continue;
+            }
+            if (parsed.opcode > 1) {
+                continue;
+            }
+            connection.message.push(parsed.payload);
+            if (parsed.final) {
+                this.#handle(socket, Buffer.concat(connection.message).toString("utf8"));
+                connection.message = [];
+            }
         }
-        const key = line.slice(line.indexOf(":") + 1).trim();
-        const accept = createHash("sha1")
-            .update(key + guid)
-            .digest("base64");
-        socket.write(
-            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
-                `Connection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`
-        );
-    }
-
-    #send(socket: Socket, text: string): void {
-        socket.write(frame(1, Buffer.from(text, "utf8")));
     }
 
     #handle(socket: Socket, text: string): void {
@@ -232,7 +261,7 @@ export class RtcWsTracker {
             complete += other.left === 0 ? 1 : 0;
             incomplete += other.left === 0 ? 0 : 1;
         }
-        this.#send(
+        send(
             peer.socket,
             `{"action":"announce","info_hash":${binary(peer.info_hash)},"interval":120,` +
                 `"complete":${complete},"incomplete":${incomplete}}`
@@ -286,7 +315,7 @@ export class RtcWsTracker {
         message: { kind: "offer" | "answer"; offer_id: unknown; signal: unknown }
     ): void {
         this.#record_candidates(message.kind, message.signal);
-        this.#send(
+        send(
             to.socket,
             `{"action":"announce","info_hash":${binary(from.info_hash)},` +
                 `"peer_id":${binary(from.peer_id)},"offer_id":${JSON.stringify(message.offer_id)},` +

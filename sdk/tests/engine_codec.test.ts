@@ -528,13 +528,13 @@ test("engine startup capacity is bounded and keeps the legacy default request", 
 
 test("engine startup sizes download peers in the high byte of the peer word", () => {
     const explicit = new DataView(encode_engine_open({ download_peers_max: 200 }).buffer);
-    expect(explicit.getUint32(32, true) >>> 24).toBe(200);
-    expect(explicit.getUint32(32, true) & 0xff_ff_ff).toBe(0);
+    expect(explicit.getUint8(35)).toBe(200);
+    expect(explicit.getUint32(32, true) % 2 ** 24).toBe(0);
     const derived = new DataView(encode_engine_open({ v2_peers_max: 64 }).buffer);
-    expect(derived.getUint32(32, true) >>> 24).toBe(64);
-    expect((derived.getUint32(32, true) >>> 8) & 0xff).toBe(64);
+    expect(derived.getUint8(35)).toBe(64);
+    expect(derived.getUint8(33)).toBe(64);
     const legacy = new DataView(encode_engine_open({ v2_peers_max: 16 }).buffer);
-    expect(legacy.getUint32(32, true) >>> 24).toBe(0);
+    expect(legacy.getUint8(35)).toBe(0);
     const full = new DataView(
         encode_engine_open({
             creation_jobs: 16,
@@ -554,7 +554,7 @@ test("engine startup separates loaded transfers from active workspaces and seed 
     expect(view.getUint32(12, true)).toBe(1000);
     expect(view.getUint32(24, true)).toBe(1000);
     expect(view.getUint32(36, true)).toBe(32);
-    expect(view.getUint32(32, true) & 0xff).toBe(200);
+    expect(view.getUint8(32)).toBe(200);
     const explicit = new DataView(
         encode_engine_open({ transfers_capacity: 900, transfers_limit: 3, transfers_max: 600 })
             .buffer

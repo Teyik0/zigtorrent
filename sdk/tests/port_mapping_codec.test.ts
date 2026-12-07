@@ -69,7 +69,11 @@ function packet(options: { vote_error?: string; provider_error?: string } = {}):
         view.setUint32(base, 1, true);
         view.setUint32(base + 4, 3, true);
         view.setUint32(base + 16, 718, true);
-        view.setUint32(base + 20, error_code_names().indexOf(options.provider_error as never) + 1, true);
+        view.setUint32(
+            base + 20,
+            error_code_names().indexOf(options.provider_error as never) + 1,
+            true
+        );
         view.setUint32(base + 24, options.provider_error.length, true);
         bytes.set(new TextEncoder().encode(options.provider_error), cursor);
     }

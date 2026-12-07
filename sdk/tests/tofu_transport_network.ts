@@ -31,12 +31,19 @@ type Relay = Readonly<{
 
 function endpoint_bytes(address: string, port: number, family: string): Buffer {
     if (family === "IPv4") {
-        return Buffer.from([1, ...address.split(".").map(Number), port >> 8, port & 255]);
+        return Buffer.from([
+            1,
+            ...address.split(".").map(Number),
+            Math.floor(port / 256),
+            port % 256,
+        ]);
     }
     const groups = expand_ipv6(address);
     const bytes = Buffer.alloc(19);
     bytes[0] = 4;
-    groups.forEach((group, index) => bytes.writeUInt16BE(group, 1 + index * 2));
+    for (const [index, group] of groups.entries()) {
+        bytes.writeUInt16BE(group, 1 + index * 2);
+    }
     bytes.writeUInt16BE(port, 17);
     return bytes;
 }
@@ -128,8 +135,10 @@ async function socks5_udp_relay(): Promise<Relay> {
                 return;
             }
             counters.associations += 1;
-            const port = relay4.address().port;
-            socket.write(Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, port >> 8, port & 255]));
+            const { port } = relay4.address();
+            socket.write(
+                Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, Math.floor(port / 256), port % 256])
+            );
         });
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -150,7 +159,9 @@ async function socks5_udp_relay(): Promise<Relay> {
 }
 
 async function open_engine(capacity?: EngineCapacity): Promise<Engine> {
-    return unwrap(await module.create_engine({ network_autostart: false, capacity, native_path: addon }));
+    return unwrap(
+        await module.create_engine({ capacity, native_path: addon, network_autostart: false })
+    );
 }
 
 async function until_finished(engine: Engine, handle: number, label: string): Promise<void> {
@@ -181,9 +192,9 @@ async function check_capacity(): Promise<void> {
         unwrap(await engine.close());
     }
     const refused = await module.create_engine({
-        network_autostart: false,
         capacity: { active_transfers_max: 8, transfers_max: 2 },
         native_path: addon,
+        network_autostart: false,
     });
     assert.equal(refused.error?.code, "ActiveTransfersAboveLoaded");
 }

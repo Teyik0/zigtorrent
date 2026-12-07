@@ -859,7 +859,9 @@ async function main(): Promise<void> {
         const { addon, binary, bundle } = frozen;
         const binding: Pick<typeof import("../src/node/index.ts"), "create_native_engine"> =
             await import(pathToFileURL(bundle).href);
-        engine = unwrap(await bounded(binding.create_native_engine(addon, { network_autostart: false }), 5000));
+        engine = unwrap(
+            await bounded(binding.create_native_engine(addon, { network_autostart: false }), 5000)
+        );
         assert(engine);
         process.stdout.write(
             `${JSON.stringify({

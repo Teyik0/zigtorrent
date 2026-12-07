@@ -21,7 +21,7 @@ const root = await mkdtemp(join(tmpdir(), `zt-seed-outgoing-${runtime}-`));
 console.log(JSON.stringify({ phase: "starting", root, runtime }));
 const entry = runtime === "node" ? "../dist/index.js" : "../src/index.ts";
 const module: typeof import("../src/index.ts") = await import(entry);
-const engine = unwrap(await module.create_engine({ network_autostart: false, native_path: addon }));
+const engine = unwrap(await module.create_engine({ native_path: addon, network_autostart: false }));
 const inspector = unwrap(await module.create_inspector({ native_path: addon }));
 const results: { family: string; format: string; mode: string; transport: string }[] = [];
 

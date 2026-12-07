@@ -417,7 +417,7 @@ test("alert codec resolves tracker index url and message from the text tail", ()
     bytes.set(message, head.length + url.length);
     new DataView(bytes.buffer).setUint32(24, url.length + message.length, true);
     const decoded = decode_alerts(bytes);
-    const warning = decoded.alerts[0];
+    const [warning, scrape] = decoded.alerts;
     expect(warning?.type).toBe("tracker_warning");
     if (warning?.type === "tracker_warning") {
         expect(warning.tracker_index).toBe(3);
@@ -426,7 +426,6 @@ test("alert codec resolves tracker index url and message from the text tail", ()
         expect(warning.announces).toBe(2);
         expect([warning.seeds, warning.leechers, warning.interval_s]).toEqual([12, 3, 1800]);
     }
-    const scrape = decoded.alerts[1];
     if (scrape?.type === "scrape_reply") {
         expect(scrape.tracker_index).toBe(1);
         expect(scrape.tracker_url).toBeNull();
@@ -550,7 +549,7 @@ test("alert codec decodes block, DHT item, connection and service alerts", () =>
             }),
             record(kind("incoming_connection"), 0, (view, bytes) => {
                 bytes[48] = 4;
-                view.setUint16(50, 51000, true);
+                view.setUint16(50, 51_000, true);
                 bytes.set([10, 0, 0, 2], 52);
             }),
             record(kind("url_seed"), 5, (view) => view.setUint32(20, 1, true)),

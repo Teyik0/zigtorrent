@@ -273,7 +273,9 @@ function torrent_for(url: string, name = "data"): Uint8Array {
 }
 
 async function open_engine(): Promise<Engine> {
-    const engine = unwrap(await module.create_engine({ network_autostart: false, native_path: addon }));
+    const engine = unwrap(
+        await module.create_engine({ native_path: addon, network_autostart: false })
+    );
     unwrap(await engine.apply_settings({ enable_dht: false, enable_lsd: false }));
     return engine;
 }

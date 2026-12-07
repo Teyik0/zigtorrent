@@ -162,8 +162,7 @@ async function missing_root(fixture: Fixture): Promise<void> {
             status: unwrap(await engine.torrent_status(handle)),
         }),
         (value) =>
-            value.status.error !== null ||
-            (value.created && value.status.state === "downloading")
+            value.status.error !== null || (value.created && value.status.state === "downloading")
     );
     const status = unwrap(await engine.torrent_status(handle));
     assert.equal(status.error, null);
@@ -293,9 +292,9 @@ async function run(): Promise<void> {
     await writeFile(join(source, "b"), second);
     const engine = unwrap(
         await module.create_engine({
-            network_autostart: false,
             capacity: { active_transfers_max: 6, seed_peers_max: 16, transfers_max: 8 },
             native_path: addon,
+            network_autostart: false,
         })
     );
     const alerts: Alert[] = [];

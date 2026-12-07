@@ -366,7 +366,9 @@ test("root codec helpers return results and root factories capture loading failu
         data: null,
         error: { code: "NativeFailure" },
     });
-    expect(await create_engine({ network_autostart: false, native_path: "/missing/zigtorrent.node" })).toMatchObject({
+    expect(
+        await create_engine({ native_path: "/missing/zigtorrent.node", network_autostart: false })
+    ).toMatchObject({
         data: null,
         error: { code: "NativeFailure" },
     });

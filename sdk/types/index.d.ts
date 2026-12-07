@@ -130,8 +130,8 @@ export type {
     RtcOptions,
     RtcSnapshot,
     RtcTurnServer,
-    SeedChokingAlgorithm,
     SeedCheckMode,
+    SeedChokingAlgorithm,
     SeedOptions,
     SessionSettings,
     SimilarReason,
@@ -176,6 +176,5 @@ export declare function decode_metadata(
 ): Result<TorrentMetadata>;
 export declare function create_engine(options?: EngineOptions): Promise<Result<Engine>>;
 
-export type { RateLimits } from "./types.d.ts";
-export type { TorrentLimits } from "./types.d.ts";
+export type { RateLimits, TorrentLimits } from "./types.d.ts";
 export declare function alert_mask(categories: readonly AlertCategory[]): number;

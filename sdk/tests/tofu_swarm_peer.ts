@@ -23,7 +23,7 @@ function bitfield(layout: PeerLayout): Buffer {
     const count = Math.ceil(layout.total_bytes / layout.piece_bytes);
     const bytes = Buffer.alloc(Math.ceil(count / 8), 0xff);
     const spare = bytes.length * 8 - count;
-    bytes[bytes.length - 1] = (0xff << spare) & 0xff;
+    bytes[bytes.length - 1] = 256 - 2 ** spare;
     return Buffer.concat([Buffer.from([5]), bytes]);
 }
 
@@ -33,7 +33,7 @@ class Connection {
     readonly behavior: Misbehavior;
     readonly counts: PeerCounts;
     pending = Buffer.alloc(0);
-    hello = false;
+    hello: boolean;
     served = 0;
     choked = false;
 
@@ -42,8 +42,12 @@ class Connection {
         this.layout = layout;
         this.behavior = behavior;
         this.counts = counts;
-        socket.on("error", () => socket.destroy());
-        socket.on("data", (bytes: Buffer) => this.receive(bytes));
+        this.hello = false;
+    }
+
+    start(): void {
+        this.socket.on("error", () => this.socket.destroy());
+        this.socket.on("data", (bytes: Buffer) => this.receive(bytes));
     }
 
     private receive(bytes: Buffer): void {
@@ -60,7 +64,7 @@ class Connection {
         }
         while (this.pending.length >= 4) {
             const length = this.pending.readUInt32BE(0);
-            if (length > 1 << 20) {
+            if (length > 2 ** 20) {
                 this.socket.destroy();
                 return;
             }
@@ -70,7 +74,11 @@ class Connection {
             const payload = this.pending.subarray(4, 4 + length);
             this.pending = this.pending.subarray(4 + length);
             if (payload.length === 13 && payload[0] === 6) {
-                this.request(payload.readUInt32BE(1), payload.readUInt32BE(5), payload.readUInt32BE(9));
+                this.request(
+                    payload.readUInt32BE(1),
+                    payload.readUInt32BE(5),
+                    payload.readUInt32BE(9)
+                );
             }
         }
     }
@@ -108,7 +116,7 @@ class Connection {
             this.socket.write(frame(Buffer.from([0])));
             return;
         }
-        void this.block(index, begin, length, offset);
+        this.block(index, begin, length, offset);
     }
 
     private async block(index: number, begin: number, length: number, offset: number) {
@@ -131,7 +139,7 @@ class Connection {
 
 export class MisbehavingPeer {
     readonly server: Server;
-    readonly counts: PeerCounts = { connections: 0, requests: 0, blocks: 0 };
+    readonly counts: PeerCounts = { blocks: 0, connections: 0, requests: 0 };
     readonly sockets = new Set<Socket>();
 
     constructor(layout: PeerLayout, behavior: Misbehavior) {
@@ -139,7 +147,7 @@ export class MisbehavingPeer {
             this.counts.connections += 1;
             this.sockets.add(socket);
             socket.on("close", () => this.sockets.delete(socket));
-            new Connection(socket, layout, behavior, this.counts);
+            new Connection(socket, layout, behavior, this.counts).start();
         });
     }
 

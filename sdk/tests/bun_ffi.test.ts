@@ -61,7 +61,7 @@ test("Bun dispatch owns the direct FFI actor and pending work leaves the event l
         ticks += 1;
     }, 1);
     try {
-        const engine = unwrap(await create_engine({ network_autostart: false, native_path }));
+        const engine = unwrap(await create_engine({ native_path, network_autostart: false }));
         try {
             const status = library.symbols.zt_async_open();
             if (status === 0) {
@@ -78,7 +78,9 @@ test("Bun dispatch owns the direct FFI actor and pending work leaves the event l
         } finally {
             unwrap(await engine.close());
         }
-        const replacement = unwrap(await create_bun_engine(native_path, { network_autostart: false }));
+        const replacement = unwrap(
+            await create_bun_engine(native_path, { network_autostart: false })
+        );
         unwrap(await replacement.close());
     } finally {
         clearInterval(timer);
@@ -207,7 +209,7 @@ test("Bun FFI keeps cleanup off the event loop while a raw ABI lease is held", a
 });
 
 test("native engine session state applies libtorrent settings and fails closed under a proxy", async () => {
-    const engine = unwrap(await create_engine({ network_autostart: false, native_path }));
+    const engine = unwrap(await create_engine({ native_path, network_autostart: false }));
     try {
         expect((await engine.session_settings()).data).toMatchObject({
             active_checking: 1,
@@ -260,7 +262,10 @@ test("Bun process exit closes the engine before the process ends", async () => {
         [process.execPath, new URL("bun_exit_child.ts", import.meta.url).pathname, native_path],
         { stderr: "pipe", stdout: "pipe" }
     );
-    const [exit_code, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+    const [exit_code, output] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+    ]);
     expect(exit_code).toBe(0);
     expect(output.trim()).toBe("token=0");
 });

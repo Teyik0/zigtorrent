@@ -66,7 +66,7 @@ async function background_tick(engine: Engine, handles: readonly number[]): Prom
         unwrap(await engine.set_auto_managed(handle, true));
     }
     assert.equal(await running(engine, handles), seeds);
-    await delay(2_500);
+    await delay(2500);
     assert.equal(await running(engine, handles), 2);
 }
 
@@ -118,7 +118,6 @@ async function run(): Promise<void> {
     await writeFile(source_path, "abc");
     const engine = unwrap(
         await module.create_engine({
-            network_autostart: false,
             capacity: {
                 active_transfers_max: seeds,
                 files_capacity: 16,
@@ -127,6 +126,7 @@ async function run(): Promise<void> {
                 transfers_max: 8,
             },
             native_path: addon,
+            network_autostart: false,
         })
     );
     try {

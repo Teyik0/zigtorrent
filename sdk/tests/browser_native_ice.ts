@@ -571,7 +571,9 @@ try {
                         assert(received.fault_used === true);
                     }
                     if (send_data) {
-                        const acked = probe.events.find((event) => event.event === "data-acked");
+                        const acked: Event | undefined = probe.events.find(
+                            (event) => event.event === "data-acked"
+                        );
                         assert(acked && acked.bytes === 524_288 && acked.messages === 8);
                         assert(acked.sha256 === result.report?.send_sha256);
                         if (
@@ -667,7 +669,7 @@ try {
                     );
                     assert(shutdown.some((event) => event.kind === 7));
                     assert(shutdown.some((event) => event.kind === 14));
-                    assert(shutdown.every((event) => event.acked_messages === 8));
+                    assert(shutdown.every((event: Event) => event.acked_messages === 8));
                     if (
                         sctp_mode.endsWith("shutdown-loss") ||
                         sctp_mode.endsWith("complete-loss")
@@ -678,7 +680,9 @@ try {
                         assert(shutdown.filter((event) => event.kind === 14).length >= 2);
                     }
                     if (sctp_mode.endsWith("data-loss")) {
-                        const acked = probe.events.find((event) => event.event === "data-acked");
+                        const acked: Event | undefined = probe.events.find(
+                            (event) => event.event === "data-acked"
+                        );
                         assert(acked?.fault_used === true && Number(acked.retransmitted) > 0);
                     }
                 }

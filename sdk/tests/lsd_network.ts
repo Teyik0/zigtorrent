@@ -51,7 +51,7 @@ function fixture(private_torrent = false): { torrent: Buffer; hash: string } {
 }
 
 async function create(): Promise<Engine> {
-    return unwrap(await module.create_engine({ network_autostart: false, native_path: addon }));
+    return unwrap(await module.create_engine({ native_path: addon, network_autostart: false }));
 }
 
 async function metadata_ready(engine: Engine, handle: number): Promise<void> {

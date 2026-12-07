@@ -34,7 +34,7 @@ const api: typeof import("../src/index.ts") = await import(
 );
 const root = await mkdtemp(join(tmpdir(), `zt-shared-tcp-${runtime}-`));
 console.log(JSON.stringify({ addon, phase: "starting", reference, root, runtime }));
-const engine = unwrap(await api.create_engine({ network_autostart: false, native_path: addon }));
+const engine = unwrap(await api.create_engine({ native_path: addon, network_autostart: false }));
 const transfers: number[] = [];
 const downloads: string[] = [];
 let endpoint = "";

@@ -155,7 +155,7 @@ async function lifecycle(addon: string) {
     await gateway.open();
     let api: Engine | undefined;
     try {
-        api = unwrap(await create_engine({ network_autostart: false, native_path: addon }));
+        api = unwrap(await create_engine({ native_path: addon, network_autostart: false }));
         assert.equal(unwrap(await api.natpmp_snapshot()).phase, "stopped");
         const options = { ...gateway.options() };
         unwrap(await api.natpmp_start(options));
@@ -195,7 +195,7 @@ async function refusal(addon: string) {
     await gateway.open();
     let api: Engine | undefined;
     try {
-        api = unwrap(await create_engine({ network_autostart: false, native_path: addon }));
+        api = unwrap(await create_engine({ native_path: addon, network_autostart: false }));
         unwrap(await api.natpmp_start(gateway.options()));
         const failed = await until(
             api,
@@ -227,7 +227,7 @@ async function renewal_expiry(addon: string) {
     await gateway.open();
     let api: Engine | undefined;
     try {
-        api = unwrap(await create_engine({ network_autostart: false, native_path: addon }));
+        api = unwrap(await create_engine({ native_path: addon, network_autostart: false }));
         unwrap(await api.natpmp_start(gateway.options()));
         const initial = await until(api, gateway, (value) => value.phase === "mapped");
         validate_mapped(initial);
