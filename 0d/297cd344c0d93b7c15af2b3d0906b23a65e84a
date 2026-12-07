@@ -1,0 +1,101 @@
+src/dht/server.zig
+  s_5c0b282ceb219f::t_fb9b5156a6a0c3 25,299,526,641-643,660-663,665-669,671-675
+  s_5c0b282ceb219f::t_426c23a07264c7 1017
+  s_5c0b282ceb219f::t_630c2c83d5d606 935-1016,1018-1019
+src/tracker/http_scrape.zig
+  s_5c0b282ceb219f::t_cd513d2f68ddf4 77
+  s_5c0b282ceb219f::t_7f5b4e0b9b09ff 76
+src/webseed_test.zig
+  s_5c0b282ceb219f::t_a6fc924e595f1a 122,127-132
+src/webseed/response.zig
+  s_5c0b282ceb219f::t_2bf454f774127d 4-6,9,12-48,50,53,55,59-65,68-69,176-207
+  s_5c0b282ceb219f::t_b94a1395c6f30b 208
+src/webseed_scheduler_test.zig
+  s_5c0b282ceb219f::t_b84c34cf45a526 84,184,239
+src/lsd/service.zig
+  s_5c0b282ceb219f::t_6c49143c942ea1 10,296,299-303,305,343,345,349-353,361,417-426
+  s_5c0b282ceb219f::t_44ef322750b931 427
+src/webseed/hoffman_client.zig
+  s_5c0b282ceb219f::t_790195e21363b1 31,191
+  s_5c0b282ceb219f::t_339add343079e9 335,408
+src/dht/lookup.zig
+  s_5c0b282ceb219f::t_eaf04c3e4c972a 446-449
+  s_5c0b282ceb219f::t_df8c38efe68062 181-184,190,437-445,450-463
+src/dht/routing_table.zig
+  s_5c0b282ceb219f::t_ee68d1ace7c2ad 121-148
+src/dht/server_protocol.zig
+  s_5c0b282ceb219f::t_3319ea3a55ddb0 861-862
+  s_5c0b282ceb219f::t_f94506a3294edc 1046-1048,1050,1053
+  s_5c0b282ceb219f::t_ee68d1ace7c2ad 177-183,1520,1557-1560,1562
+  s_5c0b282ceb219f::t_b69d2bbfff2583 830
+src/dht/public_identity.zig
+  s_5c0b282ceb219f::t_ee68d1ace7c2ad 6,38-39,79-91
+  s_5c0b282ceb219f::t_f1a0f013c14452 92
+src/tracker/udp.zig
+  s_5c0b282ceb219f::t_5ca17ee9fc53a6 119
+  s_5c0b282ceb219f::t_9c9f9640ee1aed 288-290
+src/tracker/download_lifecycle.zig
+  s_5c0b282ceb219f::t_1b70f8a46bd7ca 256-260,267-270
+  s_5c0b282ceb219f::t_1c775a9d17f02f 271-272
+src/tracker/announcer.zig
+  s_5c0b282ceb219f::t_5e2db442e2c872 146,252,257-263,1149-1163
+  s_5c0b282ceb219f::t_f6eec5447156d5 1164-1165
+src/tracker/schedule.zig
+  s_5c0b282ceb219f::t_5e2db442e2c872 10
+src/tracker/http_client.zig
+  s_5c0b282ceb219f::t_f0ac7f79f41ede 185
+  s_5c0b282ceb219f::t_9c4fd6afced8d3 48,51,627,1027-1046
+  s_5c0b282ceb219f::t_5cf1259778fa2c 647
+  s_5c0b282ceb219f::t_6ae066c8234d67 651
+  s_5c0b282ceb219f::t_31f43e5e53ae3a 28,36,49-50,52,60
+  s_5c0b282ceb219f::t_917613f67657f4 219
+  s_5c0b282ceb219f::t_c386fb7fa9de20 682
+  s_5c0b282ceb219f::t_daa80141f05642 17,79,85-92,626,628-646,648-650
+src/dht/server_quota.zig
+  s_5c0b282ceb219f::t_affbcc279d6da0 230-231
+  s_5c0b282ceb219f::t_1b2bcc0768b41c 8,84,103,105,113,115-118,129-143,187,190,192,194-229,232-235
+  s_5c0b282ceb219f::t_475819c9d31b1c 7
+src/webseed/root.zig
+  s_5c0b282ceb219f::t_790195e21363b1 35,63-85,87-92,94,129,183
+  s_5c0b282ceb219f::t_f159ca1661fe48 275-285,289-298,350,352,363,366,466
+src/dht/server_store.zig
+  s_5c0b282ceb219f::t_ce46c078abebc3 9-11,67-68,97-104,115-139,185-193,195,283-294
+  s_5c0b282ceb219f::t_cb886d3f95a838 94,307-321,475-514,542-543,545,548,552,570,576,578,584,706
+  s_5c0b282ceb219f::t_3d8ad94e3090b9 95-96,295
+src/webseed/client.zig
+  s_5c0b282ceb219f::t_790195e21363b1 13,17,29,35-39,54-55,59,62,65-66,70-72,75,80,83,152
+src/webseed/dial.zig
+  s_5c0b282ceb219f::t_790195e21363b1 6,15,45,125-140
+  s_5c0b282ceb219f::t_2a5aa13cf5a549 141
+src/webseed/catalog.zig
+  s_5c0b282ceb219f::t_6cdb9d64fb52ce 21
+src/tracker/http_response.zig
+  s_5c0b282ceb219f::t_d112a668d719ab 29
+  s_5c0b282ceb219f::t_164f9fccda2f08 211-212
+  s_5c0b282ceb219f::t_36aa9402836935 234-236
+  s_5c0b282ceb219f::t_7f5b4e0b9b09ff 28
+  s_5c0b282ceb219f::t_5ca17ee9fc53a6 128,142,144,146-148,153-166,213-233,237
+  s_5c0b282ceb219f::t_d36c4aec614bc4 167
+src/dht/message.zig
+  s_5c0b282ceb219f::t_7f0f605fd5aa55 159,161,167,271-281
+src/webseed/adapter.zig
+  s_5c0b282ceb219f::t_a9fa35fa562f15 30,54,91,115,149-155
+src/webseed/exact_source.zig
+  s_5c0b282ceb219f::t_8d1ef091e2a4d6 25,55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0d297cd344c0d93b7c15af2b3d0906b23a65e84a",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
