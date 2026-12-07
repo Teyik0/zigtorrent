@@ -1,0 +1,58 @@
+src/net/dns.zig
+  s_5c0b282ceb219f::t_0bb5a3ba59fcbd 114-116,118,144,147,152-172,183,206,231,251,260,415-418
+src/io/runtime.zig
+  s_5c0b282ceb219f::t_626c749b89ed66 22-23,216-217,222-233,606-625
+  s_5c0b282ceb219f::t_0a2be8eee5aab2 24
+  s_5c0b282ceb219f::t_ab031271ed0518 626-627
+src/net/ip_filter_controller.zig
+  s_5c0b282ceb219f::t_d094441147e967 482-500
+  s_5c0b282ceb219f::t_000ee572efe8a1 73,208,212-216,220,240,261-262,573,583,590
+  s_5c0b282ceb219f::t_ef696d1ed91f18 29-30,32-46,195,198,221-225,229-230,236,241-243,264-265,282
+  s_5c0b282ceb219f::t_b1ed5d00503907 501-502
+src/net/utp/multiplexer.zig
+  s_5c0b282ceb219f::t_1048abf8f2dfa8 1553
+  s_5c0b282ceb219f::t_a6953f4cf198de 441,1264,3400-3495,3497,3499-3501
+  s_5c0b282ceb219f::t_5e40f5a611dd96 432-440
+  s_5c0b282ceb219f::t_6f92182004a534 1220
+  s_5c0b282ceb219f::t_59784548f3baa0 325-328,330-331,334-335
+  s_5c0b282ceb219f::t_9f260c106c86e1 1389
+  s_5c0b282ceb219f::t_c602b9397be873 1064
+  s_5c0b282ceb219f::t_6525757ea8da6c 19
+  s_5c0b282ceb219f::t_a66686283cabe3 489-492
+  s_5c0b282ceb219f::t_72eaaa07199859 3496,3498
+  s_5c0b282ceb219f::t_de46b3049b64e4 601-606
+  s_5c0b282ceb219f::t_af32ee1979005a 324,329,332-333,336-337,342-347,349
+  s_5c0b282ceb219f::t_9e6c24e13c7a44 1143
+  s_5c0b282ceb219f::t_b547ea723e8d5a 816
+  s_5c0b282ceb219f::t_9855b57ffb0e9e 468,475
+  s_5c0b282ceb219f::t_fdef3868ea6762 1085
+  s_5c0b282ceb219f::t_88490de7205de8 2310,2312-2314,2316
+  s_5c0b282ceb219f::t_e1586d78838fce 1251,1253,1259-1263
+  s_5c0b282ceb219f::t_9967bff4e6ba99 442,1197,1203,1265,2122,2127,2141,3502
+src/net/dns_srv.zig
+  s_5c0b282ceb219f::t_5912a592f17f6c 17-18,44-45
+src/net/utp/connection.zig
+  s_5c0b282ceb219f::t_0be8f73288e338 78-79,101-102,393,512-517,625,760-762,767,778-784,787-788,2652-2653,2701-2702,2733,2735-2738,2745
+  s_5c0b282ceb219f::t_af4640c6cb5f81 14,148,453,482,518,599,603-609,715
+  s_5c0b282ceb219f::t_32ab8b1317cb2e 1136-1180
+  s_5c0b282ceb219f::t_8a6dcf7db0bfd0 217-220
+  s_5c0b282ceb219f::t_72eaaa07199859 483-485
+  s_5c0b282ceb219f::t_686e80c8b7d0c2 466-469,473
+  s_5c0b282ceb219f::t_719e50cf468e91 519,1181
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0b75074820d86911d610d7dfab6de543f573b9ec",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
