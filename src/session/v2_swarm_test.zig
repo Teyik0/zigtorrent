@@ -682,6 +682,67 @@ test "v2 swarm smart ban: merkle leaves blame only the contributor of the corrup
     try std.testing.expectEqual(@as(?hash_wire.Request, null), try bench.shared.take_query(0));
 }
 
+fn open_mixed_query(bench: *Bench) !void {
+    var first: [1]block_picker.Block = undefined;
+    var second: [1]block_picker.Block = undefined;
+    const honest = try bench.pick(0, &first);
+    const corrupt = try bench.pick(1, &second);
+    try std.testing.expectEqual(v2_swarm.Received.stored, try bench.deliver(0, honest[0], false));
+    try std.testing.expectEqual(v2_swarm.Received.failed, try bench.deliver(1, corrupt[0], true));
+}
+
+test "v2 swarm smart ban: hash queries track every worker index up to the peer capacity" {
+    var bench: Bench = undefined;
+    try bench.init(.{});
+    defer bench.deinit();
+    try open_mixed_query(&bench);
+    var worker: u8 = 0;
+    while (worker < v2_swarm.peers_capacity) : (worker += 1) {
+        const request = (try bench.shared.take_query(worker)) orelse
+            return error.TestQueryMissing;
+        try std.testing.expect(try bench.shared.reject_query(worker, request));
+    }
+    try std.testing.expectEqual(@as(?hash_wire.Request, null), try bench.shared.take_query(200));
+    try std.testing.expectEqual(@as(?hash_wire.Request, null), try bench.shared.take_query(5));
+    bench.shared.release_worker(5);
+    try std.testing.expect(try bench.shared.take_query(5) != null);
+    try std.testing.expectEqual(@as(?hash_wire.Request, null), try bench.shared.take_query(200));
+}
+
+test "v2 swarm smart ban: stale hash queries expire and free their slot" {
+    var bench: Bench = undefined;
+    try bench.init(.{});
+    defer bench.deinit();
+    try open_mixed_query(&bench);
+    const query = &bench.workspace.queries[0].?;
+    query.opened_ms -= v2_swarm.query_ms_max - 1000;
+    try std.testing.expect(try bench.shared.take_query(0) != null);
+    query.opened_ms -= v2_swarm.query_ms_max;
+    try std.testing.expect(try bench.shared.take_query(1) == null);
+    try std.testing.expect(bench.workspace.queries[0] != null);
+    query.opened_ms -= v2_swarm.query_ms_max;
+    try std.testing.expect(try bench.shared.take_query(1) == null);
+    try std.testing.expect(bench.workspace.queries[0] == null);
+}
+
+test "v2 swarm smart ban: a recycled candidate slot is never banned for an old contribution" {
+    var bench: Bench = undefined;
+    try bench.init(.{});
+    defer bench.deinit();
+    try open_mixed_query(&bench);
+    const request = (try bench.shared.take_query(0)) orelse return error.TestQueryMissing;
+    const stale = bench.pool.peer_key(1);
+    bench.pool.generations[1] +%= 1;
+    try std.testing.expectEqual(@as(?u8, null), bench.pool.key_index(stale));
+    var hashes: [64]u8 = undefined;
+    try leaves_for(bench.fixture, request, &hashes);
+    const resolved = try bench.shared.resolve_query(0, .{ .request = request, .hashes = &hashes });
+    try std.testing.expect(resolved.matched and !resolved.banned_self);
+    try std.testing.expectEqual(@as(u32, 0), bench.shared.banned_peers);
+    try std.testing.expectEqual(candidates_module.Status.active, bench.pool.records[1].status);
+    try std.testing.expect(!bench.shared.evicted(1));
+}
+
 test "v2 swarm smart ban: forged leaf hashes are rejected against the piece layer" {
     var bench: Bench = undefined;
     try bench.init(.{});
@@ -1154,6 +1215,34 @@ test "v2 swarm live pieces: priority zero pieces are skipped and remaining exclu
     try fixture.live.pieces.reset_priorities(io);
     try std.testing.expectEqual(@as(u32, 9), try pick_piece(&bench, 0));
     try std.testing.expectEqual(@as(u32, piece_count), bench.shared.remaining);
+}
+
+test "v2 swarm live pieces: a piece under verification is never reaped from its slot" {
+    const io = std.testing.io;
+    const fixture = try LiveFixture.create();
+    defer std.testing.allocator.destroy(fixture);
+    var bench: Bench = undefined;
+    try bench.init(.{ .live = &fixture.live, .sequential = true });
+    defer bench.deinit();
+    var first: [1]block_picker.Block = undefined;
+    const picked = try bench.pick(0, &first);
+    try std.testing.expectEqual(@as(usize, 1), picked.len);
+    const index = picked[0].piece_index;
+    const picker = &bench.shared.workspace.picker;
+    _ = try picker.mark_writing(0, picked[0]);
+    _ = try picker.mark_finished(picked[0]);
+    try std.testing.expect(picker.idle(index));
+    const slot = picker.slot_index(index) orelse return error.TestSlotMissing;
+    bench.shared.verifying[slot] = index;
+    var table: [piece_count]u8 = @splat(4);
+    table[index] = 0;
+    try fixture.live.pieces.set_priorities(io, &table);
+    var output: [1]block_picker.Block = undefined;
+    _ = try bench.pick(1, &output);
+    try std.testing.expectEqual(@as(?usize, slot), picker.slot_index(index));
+    bench.shared.verifying[slot] = null;
+    _ = try bench.pick(1, &output);
+    try std.testing.expectEqual(@as(?usize, null), picker.slot_index(index));
 }
 
 test "v2 swarm live pieces: sequential and deadlines apply mid-download and progress publishes" {

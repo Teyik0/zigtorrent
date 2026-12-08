@@ -179,6 +179,7 @@ pub fn next_selected_piece(
 ) !?u32 {
     const count = torrent.piece_count;
     if (count > stream.pieces_max or bits.len < (count + 7) / 8) return error.InvalidMetadata;
+    try selection.validate_native(torrent, selected_files);
     const first: u32 = @intCast(window >> 32);
     const end: u32 = @truncate(window);
     if (first > end or end > count) return error.InvalidRange;
@@ -203,7 +204,7 @@ fn find_selected(
         const index: u32 = @intCast(position);
         const shift: u3 = @intCast(index % 8);
         if (bits[index / 8] & (@as(u8, 0x80) >> shift) != 0) continue;
-        if (try selection.piece_wanted_native(torrent, index, selected_files)) return index;
+        if (try selection.piece_wanted_validated(torrent, index, selected_files)) return index;
     }
     return null;
 }

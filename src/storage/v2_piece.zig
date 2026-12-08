@@ -16,6 +16,10 @@ pub const leaves_max = stage.blocks_max;
 
 pub fn expected(torrent: metainfo.Torrent, index: u32) !stage.Expected {
     try layout.validate_native(torrent);
+    return expected_validated(torrent, index);
+}
+
+pub fn expected_validated(torrent: metainfo.Torrent, index: u32) !stage.Expected {
     const piece = try layout.info_native(torrent, index);
     const file = torrent.files[piece.file_index];
     const blocks = piece.length_bytes / block_bytes_max +

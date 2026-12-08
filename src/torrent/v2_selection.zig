@@ -124,8 +124,12 @@ pub fn piece_wanted_native(torrent: metainfo.Torrent, index: u32, files: u64) !b
     return piece_wanted_with_limit(torrent, index, files, layout.native_piece_bytes_max);
 }
 
-fn piece_wanted_with_limit(torrent: metainfo.Torrent, index: u32, files: u64, limit: u32) !bool {
-    try validate(torrent, limit);
+pub fn validate_native(torrent: metainfo.Torrent, files: u64) !void {
+    try validate(torrent, layout.native_piece_bytes_max);
+    try validate_mask(torrent.files.len, files);
+}
+
+pub fn piece_wanted_validated(torrent: metainfo.Torrent, index: u32, files: u64) !bool {
     try validate_mask(torrent.files.len, files);
     if (index >= torrent.piece_count) return error.InvalidPieceIndex;
     var low: usize = 0;
@@ -136,6 +140,11 @@ fn piece_wanted_with_limit(torrent: metainfo.Torrent, index: u32, files: u64, li
         if (file.piece_start + file.piece_count <= index) low = middle + 1 else high = middle;
     }
     return selection.mask_selects(files, low);
+}
+
+fn piece_wanted_with_limit(torrent: metainfo.Torrent, index: u32, files: u64, limit: u32) !bool {
+    try validate(torrent, limit);
+    return piece_wanted_validated(torrent, index, files);
 }
 
 fn validate(torrent: metainfo.Torrent, limit: u32) !void {

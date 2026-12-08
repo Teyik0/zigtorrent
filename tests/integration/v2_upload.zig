@@ -91,7 +91,13 @@ fn run(options: Options) !void {
     defer child.kill(io);
     if (corrupt) try mutate_after_have(&state, &peer);
     const result = try process.finish(io, &child, 7000, &state.stdout, &state.stderr);
-    try context.expect_result(result, if (corrupt or bad_sha1) "HashMismatch" else null);
+    const expected: ?[]const u8 = if (corrupt)
+        "HashMismatch"
+    else if (bad_sha1)
+        "HybridInconsistent"
+    else
+        null;
+    try context.expect_result(result, expected);
     if (!corrupt and !bad_sha1) {
         try transfer.compare_file(&state, "a");
         try transfer.compare_file(&state, "nested/c");

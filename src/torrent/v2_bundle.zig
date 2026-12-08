@@ -2,7 +2,7 @@ const std = @import("std");
 const metainfo = @import("metainfo_v2.zig");
 const merkle = @import("merkle.zig");
 
-pub const layers_max = 64;
+pub const layers_max = metainfo.files_max;
 pub const path_components_scaled_max = metainfo.files_scaled_max * 4;
 pub const bytes_max = metainfo.source_bytes_scaled_max;
 const prefix = "d4:info";
@@ -70,14 +70,7 @@ pub fn encode(
     hashes: []const u8,
     output: []u8,
 ) ![]const u8 {
-    var layers: [layers_max]Layer = undefined;
-    const expected = try plan(torrent, &layers, .{});
-    if (layout.layers.len != expected.layers.len or
-        layout.hashes_bytes_len != expected.hashes_bytes_len or
-        layout.metainfo_bytes_len != expected.metainfo_bytes_len) return error.InvalidMetadata;
-    for (layout.layers, expected.layers) |actual, entry| {
-        if (!std.meta.eql(actual, entry)) return error.InvalidMetadata;
-    }
+    try check_layout(torrent, layout);
     if (hashes.len < layout.hashes_bytes_len or output.len < layout.metainfo_bytes_len)
         return error.BufferTooSmall;
     const destination = output[0..layout.metainfo_bytes_len];
@@ -95,6 +88,59 @@ pub fn encode(
         });
     }
     return write_bundle(info, layout, hashes, destination);
+}
+
+fn check_layout(torrent: metainfo.Torrent, layout: Plan) !void {
+    const info = try validate(torrent);
+    if (layout.layers.len > layers_max) return error.InvalidMetadata;
+    var hashes_bytes_len: usize = 0;
+    var metainfo_bytes_len: usize = prefix.len + info.len + layer_prefix.len + 2;
+    for (layout.layers, 0..) |layer, index| {
+        if (index != 0 and std.mem.order(u8, &layout.layers[index - 1].root, &layer.root) != .lt)
+            return error.InvalidMetadata;
+        const length_bytes = std.math.mul(u32, layer.piece_count, 32) catch
+            return error.InvalidMetadata;
+        if (layer.offset_bytes != hashes_bytes_len or layer.length_bytes != length_bytes)
+            return error.InvalidMetadata;
+        hashes_bytes_len += layer.length_bytes;
+        metainfo_bytes_len += 36 + decimal_digits(layer.length_bytes) + layer.length_bytes;
+    }
+    if (layout.hashes_bytes_len != hashes_bytes_len or
+        layout.metainfo_bytes_len != metainfo_bytes_len) return error.InvalidMetadata;
+    if (hashes_bytes_len > bytes_max) return error.BufferTooSmall;
+    if (metainfo_bytes_len > bytes_max) return error.MetainfoTooLarge;
+    try check_layers_used(torrent, layout.layers);
+}
+
+fn check_layers_used(torrent: metainfo.Torrent, layers: []const Layer) !void {
+    var used: [(layers_max + 7) / 8]u8 = @splat(0);
+    for (torrent.files) |file| {
+        if (file.length_bytes <= torrent.piece_length_bytes) continue;
+        const root = try file_root(torrent, file);
+        const index = find_layer(layers, root) orelse return error.InvalidMetadata;
+        const layer = layers[index];
+        if (layer.file_length_bytes != file.length_bytes or layer.piece_count != file.piece_count)
+            return error.InvalidPieceLayers;
+        used[index / 8] |= @as(u8, 1) << @intCast(index % 8);
+    }
+    for (0..layers.len) |index| {
+        if (used[index / 8] & (@as(u8, 1) << @intCast(index % 8)) == 0)
+            return error.InvalidMetadata;
+    }
+}
+
+fn find_layer(layers: []const Layer, root: [32]u8) ?usize {
+    var low: usize = 0;
+    var high = layers.len;
+    while (low < high) {
+        const middle = low + (high - low) / 2;
+        switch (std.mem.order(u8, &layers[middle].root, &root)) {
+            .lt => low = middle + 1,
+            .gt => high = middle,
+            .eq => return middle,
+        }
+    }
+    return null;
 }
 
 fn validate(torrent: metainfo.Torrent) ![]const u8 {
@@ -347,6 +393,49 @@ test "v2 bundle: short output altered plans roots hashes and aliases are rejecte
     );
     fixture.source[0] = 'l';
     try std.testing.expectError(error.InvalidMetadata, plan(torrent, &layers, .{}));
+}
+
+test "v2 bundle: more than sixty four distinct layers plan and encode within files_max" {
+    const piece_length: u64 = 16384;
+    const files_count = 80;
+    var source: [files_count * 32 + 2]u8 = undefined;
+    source[0] = 'd';
+    source[source.len - 1] = 'e';
+    var files: [files_count]metainfo.File = undefined;
+    for (&files, 0..) |*file, index| {
+        const start = 1 + index * 32;
+        @memset(source[start..][0..32], @intCast(files_count - index));
+        file.* = .{
+            .length_bytes = 2 * piece_length,
+            .piece_start = @intCast(index * 2),
+            .piece_count = 2,
+            .path_components_start = 0,
+            .path_components_count = 1,
+            .pieces_root = .{ .start = @intCast(start), .end = @intCast(start + 32) },
+        };
+    }
+    var torrent: metainfo.Torrent = .{
+        .source = &source,
+        .files = &files,
+        .path_components = &.{},
+        .info = .{ .start = 0, .end = source.len },
+        .name = .{},
+        .announce = .{},
+        .info_hash = undefined,
+        .piece_length_bytes = piece_length,
+        .length_bytes = files_count * 2 * piece_length,
+        .aligned_length_bytes = files_count * 2 * piece_length,
+        .piece_count = files_count * 2,
+        .private_torrent = false,
+    };
+    std.crypto.hash.sha2.Sha256.hash(&source, &torrent.info_hash, .{});
+    const layers = try std.testing.allocator.alloc(Layer, layers_max);
+    defer std.testing.allocator.free(layers);
+    const layout = try plan(torrent, layers, .{});
+    try std.testing.expectEqual(@as(usize, files_count), layout.layers.len);
+    try check_layout(torrent, layout);
+    layers[3].root[0] ^= 0xff;
+    try std.testing.expectError(error.InvalidMetadata, check_layout(torrent, layout));
 }
 
 test "v2 bundle: bounded hostile catalogues cannot escape caller capacities" {

@@ -33,6 +33,7 @@ pub const staged_slots_max = 2;
 pub const arena_bytes = 8 * 1024 * 1024;
 pub const leaves_max = tcp.piece_bytes_max / wire.block_bytes_max;
 pub const queries_max = 4;
+pub const query_ms_max = 60_000;
 pub const Picker = block_picker.Picker(.{
     .downloading_max = piece_slots_max,
     .blocks_max = piece_stage.blocks_max,
@@ -56,9 +57,10 @@ pub const Query = struct {
     expected: merkle.Hash,
     block_count: u32,
     leaves: [leaves_max]merkle.Hash,
-    contributors: [leaves_max]?u8,
+    contributors: [leaves_max]?candidates_module.PeerKey,
     sent_by: ?u8 = null,
-    tried: u64 = 0,
+    tried: block_picker.PeerMask = 0,
+    opened_ms: i64 = 0,
 };
 
 pub const Workspace = struct {
@@ -67,13 +69,15 @@ pub const Workspace = struct {
     picker: Picker,
     availability: availability.SwarmWorkspace,
     block_counts: [tcp.pieces_max]u16,
-    contributors: [piece_slots_max][leaves_max]?u8,
+    contributors: [piece_slots_max][leaves_max]?candidates_module.PeerKey,
     deadlines: [block_picker.deadlines_max]block_picker.Deadline,
     live_deadlines: [block_picker.deadlines_max]block_picker.Deadline,
     queries: [queries_max]?Query,
     share_allowed: [bitmap_bytes_max]u8,
     share_mask: [bitmap_bytes_max]u8,
     share_have: [bitmap_bytes_max]u8,
+    upload_checked: [bitmap_bytes_max]u8,
+    slot_info: [piece_slots_max]?layout_module.Piece,
     live_priorities: [tcp.pieces_max]u8,
     live_queue: [piece_slots_max]piece_controls.QueueEntry,
     unfinished: [piece_slots_max]UnfinishedPiece,
@@ -161,9 +165,11 @@ pub const Shared = struct {
     stages: [staged_slots_max]?piece_stage.Stage = @splat(null),
     stage_mutex: [staged_slots_max]Io.Mutex = @splat(.init),
     slot_pieces: [piece_slots_max]?u32 = @splat(null),
-    slot_sole: [piece_slots_max]?u8 = @splat(null),
+    slot_sole: [piece_slots_max]?candidates_module.PeerKey = @splat(null),
     slot_mixed: [piece_slots_max]bool = @splat(false),
     slot_cancel: [piece_slots_max]block_picker.PeerMask = @splat(0),
+    verifying: [piece_slots_max]?u32 = @splat(null),
+    verified_generation: std.atomic.Value(u64) = .init(0),
     assigned: [peers_capacity]?u8 = @splat(null),
     evict: [peers_capacity]std.atomic.Value(bool) = @splat(.init(false)),
     cancel_hint: [peers_capacity]std.atomic.Value(bool) = @splat(.init(false)),
@@ -212,7 +218,9 @@ pub const Shared = struct {
         workspace.picker.block_counts = workspace.block_counts[0..torrent.piece_count];
         try workspace.availability.reset_with(torrent.piece_count, bitmaps);
         workspace.queries = @splat(null);
+        workspace.slot_info = @splat(null);
         @memset(workspace.share_allowed[0..bitmap_length(torrent.piece_count)], 0);
+        @memset(workspace.upload_checked[0..bitmap_length(torrent.piece_count)], 0);
         var shared: Shared = .{
             .io = options.io,
             .torrent = torrent,
@@ -375,7 +383,7 @@ pub const Shared = struct {
         for (0..self.slots_active) |slot| {
             const index = self.workspace.picker.slot_piece(slot) orelse continue;
             if (self.piece_wanted(index) or has(self.verified, index)) continue;
-            if (!self.workspace.picker.idle(index)) continue;
+            if (self.verifying[slot] == index or !self.workspace.picker.idle(index)) continue;
             self.workspace.picker.drop(index);
             self.slot_pieces[slot] = null;
         }
@@ -544,6 +552,7 @@ pub const Shared = struct {
         for (&self.workspace.queries) |*slot| {
             const query = if (slot.*) |*value| value else continue;
             if (query.sent_by == worker) query.sent_by = null;
+            query.tried &= ~worker_bit(worker);
         }
         if (self.choker.connected(worker)) {
             self.choker.disconnect(worker, .{
@@ -832,9 +841,17 @@ pub const Shared = struct {
 
     fn open_slot(self: *Shared, slot: u8, index: u32) !void {
         self.reset_attribution(slot);
+        const cached = &self.workspace.slot_info[slot];
+        cached.* = null;
+        cached.* = try layout_module.info_native(self.torrent, index);
         if (!self.staged) return;
         const stage = try self.slot_stage(slot);
-        try stage.begin(try v2_piece.expected(self.torrent, index));
+        try stage.begin(try v2_piece.expected_validated(self.torrent, index));
+    }
+
+    fn piece_info(self: *const Shared, slot: usize, index: u32) !layout_module.Piece {
+        if (self.workspace.slot_info[slot]) |info| if (info.index == index) return info;
+        return layout_module.info_native(self.torrent, index);
     }
 
     fn reset_attribution(self: *Shared, slot: u8) void {
@@ -874,7 +891,15 @@ pub const Shared = struct {
             return err;
         };
         if (!try self.finish_block(writing)) return .stored;
+        defer self.end_verifying(writing);
         return self.finish_piece(worker, writing);
+    }
+
+    fn end_verifying(self: *Shared, writing: Writing) void {
+        self.lock_uncancelable();
+        defer self.unlock();
+        if (self.verifying[writing.slot] == writing.piece.index)
+            self.verifying[writing.slot] = null;
     }
 
     fn begin_block(self: *Shared, worker: u8, block: wire.Piece) !?Writing {
@@ -884,7 +909,7 @@ pub const Shared = struct {
         if (block.piece_index >= self.torrent.piece_count) return error.InvalidBlock;
         const slot = self.workspace.picker.slot_index(block.piece_index) orelse return null;
         if (block.begin_bytes % wire.block_bytes_max != 0) return error.InvalidBlock;
-        const piece = try layout_module.info_native(self.torrent, block.piece_index);
+        const piece = try self.piece_info(slot, block.piece_index);
         if (block.begin_bytes >= piece.length_bytes) return error.InvalidBlock;
         const expected = @min(wire.block_bytes_max, piece.length_bytes - block.begin_bytes);
         if (block.block.len != expected) return error.InvalidBlock;
@@ -898,11 +923,24 @@ pub const Shared = struct {
         };
         if (received.duplicate) return null;
         self.slot_cancel[slot] |= received.cancel_peers;
-        self.record_contributor(@intCast(slot), target.block_index, self.assigned[worker]);
+        self.hint_cancels(@intCast(slot));
+        const key = self.contributor_key(worker);
+        self.record_contributor(@intCast(slot), target.block_index, key);
         return .{ .slot = @intCast(slot), .block = target, .piece = piece };
     }
 
-    fn record_contributor(self: *Shared, slot: u8, block_index: u32, key: ?u8) void {
+    fn contributor_key(self: *const Shared, worker: u8) ?candidates_module.PeerKey {
+        const index = self.assigned[worker] orelse return null;
+        if (index >= self.candidates.len) return null;
+        return self.candidates.peer_key(index);
+    }
+
+    fn record_contributor(
+        self: *Shared,
+        slot: u8,
+        block_index: u32,
+        key: ?candidates_module.PeerKey,
+    ) void {
         if (block_index < leaves_max) self.workspace.contributors[slot][block_index] = key;
         if (self.slot_mixed[slot]) return;
         const previous = self.slot_sole[slot] orelse {
@@ -931,7 +969,9 @@ pub const Shared = struct {
     fn finish_block(self: *Shared, writing: Writing) !bool {
         try self.lock();
         defer self.unlock();
-        return self.workspace.picker.mark_finished(writing.block);
+        const complete_piece = try self.workspace.picker.mark_finished(writing.block);
+        if (complete_piece) self.verifying[writing.slot] = writing.piece.index;
+        return complete_piece;
     }
 
     fn finish_piece(self: *Shared, worker: u8, writing: Writing) !Received {
@@ -939,6 +979,7 @@ pub const Shared = struct {
         if (self.staged) {
             const stage = try self.slot_stage(writing.slot);
             stage.verify(self.finish_ms) catch |err| {
+                if (err == error.HybridInconsistent) return self.local_failure(err);
                 if (err != error.MerkleRootMismatch and err != error.HashMismatch) return err;
                 return self.piece_failed(worker, writing.slot, piece, null);
             };
@@ -948,6 +989,7 @@ pub const Shared = struct {
         }
         const bytes = self.slot_bytes(writing.slot, piece.length_bytes);
         layout_module.verify(self.torrent, piece, bytes) catch |err| {
+            if (err == error.HybridInconsistent) return self.local_failure(err);
             if (err != error.HashMismatch) return err;
             return self.piece_failed(worker, writing.slot, piece, bytes);
         };
@@ -978,8 +1020,9 @@ pub const Shared = struct {
         defer self.unlock();
         if (self.failure) |failure| return failure;
         try self.io.checkCancel();
-        if (!has(self.verified, index)) return true;
-        if (self.workspace.picker.slot_piece(slot) == index) {
+        const owned = self.workspace.picker.slot_piece(slot) == index;
+        if (!has(self.verified, index)) return owned;
+        if (owned) {
             self.workspace.picker.drop(index);
             self.slot_pieces[slot] = null;
             self.hint_cancels(slot);
@@ -992,6 +1035,7 @@ pub const Shared = struct {
         defer self.unlock();
         if (self.failure) |failure| return failure;
         mark(self.verified, piece.index);
+        _ = self.verified_generation.fetchAdd(1, .acq_rel);
         if (self.piece_wanted(piece.index) and self.remaining != 0) self.remaining -= 1;
         if (self.workspace.picker.slot_piece(slot) == piece.index) {
             try self.workspace.picker.piece_passed(piece.index);
@@ -1027,12 +1071,12 @@ pub const Shared = struct {
             defer self.unlock();
             try self.workspace.picker.piece_failed(piece.index);
             if (!self.slot_mixed[slot]) {
-                if (self.slot_sole[slot]) |key| add_ban(&bans, key);
+                if (self.slot_sole[slot]) |key| self.add_key(&bans, key);
             } else if (bytes) |data| try self.open_query(slot, piece, data);
             self.reset_attribution(slot);
             if (self.staged) {
                 const stage = try self.slot_stage(slot);
-                try stage.begin(try v2_piece.expected(self.torrent, piece.index));
+                try stage.begin(try v2_piece.expected_validated(self.torrent, piece.index));
             }
             banned_self = try self.apply_bans(worker, &bans);
         }
@@ -1047,6 +1091,8 @@ pub const Shared = struct {
         bytes: []const u8,
     ) !void {
         const request = try leaf_request(self.torrent, piece) orelse return;
+        const time_ms: i64 = @intCast(clock_ms(self.io));
+        self.expire_queries(time_ms);
         const target = free_query(&self.workspace.queries) orelse return;
         const block_count = (piece.length_bytes + wire.block_bytes_max - 1) / wire.block_bytes_max;
         if (block_count > leaves_max) return;
@@ -1057,6 +1103,7 @@ pub const Shared = struct {
             .block_count = block_count,
             .leaves = undefined,
             .contributors = self.workspace.contributors[slot],
+            .opened_ms = time_ms,
         };
         const query = &target.*.?;
         for (0..block_count) |index| {
@@ -1064,6 +1111,11 @@ pub const Shared = struct {
             const end = @min(begin + wire.block_bytes_max, bytes.len);
             Sha256.hash(bytes[begin..end], &query.leaves[index], .{});
         }
+    }
+
+    fn add_key(self: *const Shared, bans: *Bans, key: candidates_module.PeerKey) void {
+        const index = self.candidates.key_index(key) orelse return;
+        add_ban(bans, index);
     }
 
     fn apply_bans(self: *Shared, worker: u8, bans: *const Bans) !bool {
@@ -1121,7 +1173,9 @@ pub const Shared = struct {
     pub fn take_query(self: *Shared, worker: u8) !?hash_wire.Request {
         try self.lock();
         defer self.unlock();
-        const bit = @as(u64, 1) << @intCast(worker);
+        if (worker >= peers_capacity) return error.InvalidPeerIndex;
+        self.expire_queries(@intCast(clock_ms(self.io)));
+        const bit = worker_bit(worker);
         for (&self.workspace.queries) |*slot| {
             const query = if (slot.*) |*value| value else continue;
             if (query.sent_by != null or query.tried & bit != 0) continue;
@@ -1168,13 +1222,20 @@ pub const Shared = struct {
             for (0..query.block_count) |index| {
                 const trusted = response.hashes[index * 32 ..][0..32];
                 if (std.mem.eql(u8, trusted, &query.leaves[index])) continue;
-                if (query.contributors[index]) |key| add_ban(&bans, key);
+                if (query.contributors[index]) |key| self.add_key(&bans, key);
             }
             self.clear_query(query);
             banned_self = try self.apply_bans(worker, &bans);
         }
         try self.filter_bans(&bans);
         return .{ .matched = true, .banned_self = banned_self };
+    }
+
+    fn expire_queries(self: *Shared, time_ms: i64) void {
+        for (&self.workspace.queries) |*slot| {
+            const query = slot.* orelse continue;
+            if (query_expired(query, time_ms)) slot.* = null;
+        }
     }
 
     fn clear_query(self: *Shared, query: *Query) void {
@@ -1247,6 +1308,20 @@ pub const Shared = struct {
         if (output.len < count) return error.BufferTooSmall;
         @memcpy(output[0..count], self.verified[0..count]);
         return output[0..count];
+    }
+
+    pub fn upload_checked(self: *Shared, index: u32) !bool {
+        try self.lock();
+        defer self.unlock();
+        if (index >= self.torrent.piece_count) return false;
+        return has(&self.workspace.upload_checked, index) and has(self.verified, index);
+    }
+
+    pub fn mark_upload_checked(self: *Shared, index: u32) !void {
+        try self.lock();
+        defer self.unlock();
+        if (index >= self.torrent.piece_count) return error.InvalidPieceIndex;
+        mark(&self.workspace.upload_checked, index);
     }
 
     pub fn piece_verified(self: *Shared, index: u32) !bool {
@@ -1345,6 +1420,16 @@ fn leaf_request(torrent: torrent_module.Torrent, piece: layout_module.Piece) !?h
     };
 }
 
+fn query_expired(query: Query, time_ms: i64) bool {
+    const age_ms = time_ms -| query.opened_ms;
+    const limit_ms: i64 = if (query.sent_by == null) query_ms_max else 2 * query_ms_max;
+    return age_ms >= limit_ms;
+}
+
+fn worker_bit(worker: u8) block_picker.PeerMask {
+    return @as(block_picker.PeerMask, 1) << worker;
+}
+
 fn free_query(queries: *[queries_max]?Query) ?*?Query {
     for (queries) |*slot| if (slot.* == null) return slot;
     return null;
@@ -1390,14 +1475,14 @@ pub fn block_request(
     torrent: torrent_module.Torrent,
     block: block_picker.Block,
 ) !wire.Request {
-    const piece = try layout_module.info_native(torrent, block.piece_index);
+    const length_bytes = try layout_module.piece_length_native(torrent, block.piece_index);
     const begin = std.math.mul(u32, block.block_index, wire.block_bytes_max) catch
         return error.InvalidBlock;
-    if (begin >= piece.length_bytes) return error.InvalidBlock;
+    if (begin >= length_bytes) return error.InvalidBlock;
     return .{
         .piece_index = block.piece_index,
         .begin_bytes = begin,
-        .length_bytes = @min(wire.block_bytes_max, piece.length_bytes - begin),
+        .length_bytes = @min(wire.block_bytes_max, length_bytes - begin),
     };
 }
 

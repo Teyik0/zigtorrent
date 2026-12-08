@@ -200,7 +200,7 @@ test "integration v2 hybrid: complete metadata falls back to a SHA1-only data pe
 }
 
 test "integration v2 hybrid: SHA1-only transfer still rejects an inconsistent piece hash" {
-    try transfer(.{ .peer_mode = "wrong_sha1_v1", .expected = "HashMismatch" });
+    try transfer(.{ .peer_mode = "wrong_sha1_v1", .expected = "HybridInconsistent" });
 }
 
 test "integration v2 hybrid: Zig seeding supplies a complete dual magnet" {

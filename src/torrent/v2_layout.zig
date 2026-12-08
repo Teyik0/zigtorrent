@@ -121,6 +121,34 @@ fn info_with_limit(torrent: metainfo.Torrent, index: u32, limit: u32) !Piece {
     return error.InvalidMetadata;
 }
 
+pub fn file_of_piece(torrent: metainfo.Torrent, index: u32) !u32 {
+    if (index >= torrent.piece_count) return error.InvalidPieceIndex;
+    var low: usize = 0;
+    var high = torrent.files.len;
+    while (low < high) {
+        const middle = low + (high - low) / 2;
+        const file = torrent.files[middle];
+        const end: u64 = @as(u64, file.piece_start) + file.piece_count;
+        if (end <= index) low = middle + 1 else high = middle;
+    }
+    if (low == torrent.files.len) return error.InvalidMetadata;
+    const file = torrent.files[low];
+    if (index < file.piece_start or index - file.piece_start >= file.piece_count)
+        return error.InvalidMetadata;
+    return @intCast(low);
+}
+
+pub fn piece_length_native(torrent: metainfo.Torrent, index: u32) !u32 {
+    _ = try merkle.piece_height(torrent.piece_length_bytes);
+    if (torrent.piece_length_bytes > native_piece_bytes_max) return error.PieceTooLarge;
+    const file = torrent.files[try file_of_piece(torrent, index)];
+    const local: u64 = index - file.piece_start;
+    const offset = std.math.mul(u64, local, torrent.piece_length_bytes) catch
+        return error.Overflow;
+    if (offset >= file.length_bytes) return error.InvalidMetadata;
+    return @intCast(@min(torrent.piece_length_bytes, file.length_bytes - offset));
+}
+
 pub fn verify(torrent: metainfo.Torrent, piece: Piece, bytes: []const u8) !void {
     const checked = try info(torrent, piece.index);
     if (!std.meta.eql(checked, piece)) return error.InvalidMetadata;
@@ -214,7 +242,7 @@ fn verify_hybrid_piece(torrent: metainfo.Torrent, piece: Piece, bytes: []const u
     const first = hybrid.pieces.start + @as(usize, piece.index) * 20;
     var actual: [20]u8 = undefined;
     digest.final(&actual);
-    if (!std.mem.eql(u8, &actual, torrent.source[first..][0..20])) return error.HashMismatch;
+    if (!std.mem.eql(u8, &actual, torrent.source[first..][0..20])) return error.HybridInconsistent;
 }
 
 fn root_hash(torrent: metainfo.Torrent, file: metainfo.File) !merkle.Hash {
@@ -384,10 +412,13 @@ test "v2 layout: hybrid integrity checks SHA1 zero padding and SHA256 independen
     try verify(torrent, try info(torrent, 0), "abc");
     try verify(torrent, try info(torrent, 1), "de");
     source[64] ^= 1;
-    try std.testing.expectError(error.HashMismatch, verify(torrent, try info(torrent, 0), "abc"));
+    const first = try info(torrent, 0);
+    try std.testing.expectError(error.HybridInconsistent, verify(torrent, first, "abc"));
+    try std.testing.expectError(error.HashMismatch, verify(torrent, first, "abd"));
     source[64] ^= 1;
     torrent.hybrid.?.length_bytes = 32768;
-    try std.testing.expectError(error.HashMismatch, verify(torrent, try info(torrent, 1), "de"));
+    const last = try info(torrent, 1);
+    try std.testing.expectError(error.HybridInconsistent, verify(torrent, last, "de"));
     _ = try std.fmt.hexToBytes(source[84..104], "6f26623a8698bbb40df488c2f08c4e06fe661446");
     try validate(torrent);
     try verify(torrent, try info(torrent, 1), "de");
@@ -396,6 +427,21 @@ test "v2 layout: hybrid integrity checks SHA1 zero padding and SHA256 independen
     torrent.hybrid.?.pieces.end = 104;
     torrent.hybrid.?.length_bytes = 16385;
     try std.testing.expectError(error.InvalidMetadata, validate(torrent));
+}
+
+test "v2 layout: binary file lookup matches the linear piece table across empty files" {
+    var fixture: TestFixture = .{};
+    var torrent = try fixture.init();
+    for (0..torrent.piece_count) |position| {
+        const index: u32 = @intCast(position);
+        const linear = try info_native(torrent, index);
+        try std.testing.expectEqual(linear.file_index, try file_of_piece(torrent, index));
+        try std.testing.expectEqual(linear.length_bytes, try piece_length_native(torrent, index));
+    }
+    try std.testing.expectError(error.InvalidPieceIndex, file_of_piece(torrent, 2));
+    try std.testing.expectError(error.InvalidPieceIndex, piece_length_native(torrent, 2));
+    torrent.piece_count = 3;
+    try std.testing.expectError(error.InvalidMetadata, file_of_piece(torrent, 2));
 }
 
 test "v2 layout: explicit native geometry keeps portable admission at one MiB" {

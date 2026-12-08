@@ -384,12 +384,7 @@ pub const Context = struct {
             progress.set_verified_bytes(self.state.counters.verified_bytes);
         }
         if (self.global_progress) |progress| {
-            var verified_bytes: u64 = 0;
-            for (0..self.torrent.piece_count) |index| {
-                if (bitmap.has_piece(self.verified, @intCast(index)))
-                    verified_bytes += (try layout.info_native(self.torrent, @intCast(index)))
-                        .length_bytes;
-            }
+            const verified_bytes = try verified_length(self.torrent, self.verified);
             progress.metadata(self.torrent.length_bytes, self.torrent.piece_count);
             progress.set_verified_bytes(verified_bytes);
         }
@@ -400,6 +395,23 @@ pub const Context = struct {
         if (Io.Clock.awake.now(self.io).toMilliseconds() >= self.deadline_ms) return error.Timeout;
     }
 };
+
+fn verified_length(torrent: metainfo.Torrent, verified: []const u8) !u64 {
+    const piece_length = torrent.piece_length_bytes;
+    var total_bytes: u64 = 0;
+    for (torrent.files) |file| {
+        for (0..file.piece_count) |local| {
+            const index = std.math.add(u64, file.piece_start, local) catch
+                return error.InvalidMetadata;
+            if (index >= torrent.piece_count) return error.InvalidMetadata;
+            if (!bitmap.has_piece(verified, @intCast(index))) continue;
+            const offset = std.math.mul(u64, local, piece_length) catch return error.Overflow;
+            if (offset >= file.length_bytes) return error.InvalidMetadata;
+            total_bytes += @min(piece_length, file.length_bytes - offset);
+        }
+    }
+    return total_bytes;
+}
 
 fn priority_words(priorities: []const u8, output: []u64) void {
     @memset(output, 0);

@@ -61,9 +61,12 @@ const rate_meter = @import("../peer/rate_meter.zig");
 const incoming_tcp = @import("incoming_tcp.zig");
 const tracker_exchange = @import("../peer/tracker_exchange.zig");
 const TrackerExchange = @import("swarm.zig").TrackerExchange;
+const local_failure = @import("swarm.zig").local_failure;
 
 pub const requests_max = 8;
 pub const upload_requests_max = 64;
+pub const upload_window_ms = 1000;
+pub const hash_window_ms = 1000;
 pub const peers_capacity = v2_swarm.peers_capacity;
 pub const peers_default = v2_swarm.peers_default;
 pub const peers_inline_max = download_peers.peers_inline_max;
@@ -182,13 +185,15 @@ pub const Options = struct {
 pub fn fetch(io: Io, torrent: torrent_module.Torrent, options: Options, scratch: *Workspace) !void {
     if (options.policy != null) return fetch_controlled(io, torrent, options, scratch);
     try validate_all(torrent, options, scratch);
-    const selected_files = try uncontrolled_bits(torrent, options);
-    const plan = try v2_selection.Plan.init_native(torrent, .{
+    const selected_files = uncontrolled_bits(torrent, options) catch |err|
+        return local_failure(err);
+    const plan = v2_selection.Plan.init_native(torrent, .{
         .bits = selected_files orelse 0,
         .explicit = selected_files != null,
-    });
-    try storage_module.validate_native(torrent);
-    const layout = try layout_module.layout_for_native(torrent);
+    }) catch |err| return local_failure(err);
+    storage_module.validate_native(torrent) catch |err| return local_failure(err);
+    const layout = layout_module.layout_for_native(torrent) catch |err|
+        return local_failure(err);
     if (options.live) |live| live.publish_metadata_v2_selected(torrent, plan.files);
     const finish_ms = try transfer_deadline.finish_ms(.{
         .now_ms = now_ms(io),
@@ -196,19 +201,21 @@ pub fn fetch(io: Io, torrent: torrent_module.Torrent, options: Options, scratch:
     });
     if (options.progress) |progress| progress.metadata(plan.length_bytes, plan.piece_count);
     if (options.live) |live| try live.wait_for_admission(io, finish_ms);
-    const storage = try storage_module.open_native(io, torrent, options.storage.apply(false, .{
+    const storage = storage_module.open_native(io, torrent, options.storage.apply(false, .{
         .path = options.output_path,
         .file_paths = options.file_paths,
         .resume_existing = options.resume_existing,
         .selected_files = selected_files,
         .output_opened = if (options.progress) |progress| &progress.output_opened else null,
-    }), &scratch.storage);
+    }), &scratch.storage) catch |err| return local_failure(err);
     defer if (options.live == null) storage.close(io);
     if (options.live) |live| live.publish_storage(storage);
     if (options.handoff) |stash| stash.reset();
     errdefer if (options.handoff) |stash| stash.close_stored(io);
     @memset(&scratch.verified, 0);
-    try resume_scan(io, torrent, storage, options, scratch, finish_ms, .{ .mask = plan.files });
+    const scope: ScanSelection = .{ .mask = plan.files };
+    resume_scan(io, torrent, storage, options, scratch, finish_ms, scope) catch |err|
+        return local_failure(err);
     if (try complete(torrent, scratch, plan.files)) {
         return finish_storage(io, .{
             .torrent = torrent,
@@ -434,24 +441,27 @@ fn fetch_controlled(
     scratch: *Workspace,
 ) !void {
     try validate_all(torrent, options, scratch);
-    try storage_module.validate_native(torrent);
+    storage_module.validate_native(torrent) catch |err| return local_failure(err);
     const policy = options.policy.?;
-    const selected = try configure_controlled(io, torrent, options, policy);
+    const selected = configure_controlled(io, torrent, options, policy) catch |err|
+        return local_failure(err);
     if (options.live) |live| live.publish_metadata_v2_selected(torrent, selected);
     const admission_finish_ms = try transfer_deadline.finish_ms(.{
         .now_ms = now_ms(io),
         .timeout_ms = options.timeout_ms,
     });
     if (options.live) |live| try live.wait_for_admission(io, admission_finish_ms);
-    const storage = try storage_module.open_native(io, torrent, options.storage.apply(false, .{
+    const selected_set = storage_words(io, torrent, policy) catch |err|
+        return local_failure(err);
+    const storage = storage_module.open_native(io, torrent, options.storage.apply(false, .{
         .path = options.output_path,
         .file_paths = options.file_paths,
         .resume_existing = options.resume_existing,
         .dynamic_selection = true,
         .selected_files = if (torrent.files.len > file_selection.files_max) null else selected,
-        .selected_set = try storage_words(io, torrent, policy),
+        .selected_set = selected_set,
         .output_opened = if (options.progress) |progress| &progress.output_opened else null,
-    }), &scratch.storage);
+    }), &scratch.storage) catch |err| return local_failure(err);
     defer if (options.live == null) storage.close(io);
     if (options.live) |live| live.publish_storage(storage);
     var controlled: Controlled = .{
@@ -470,7 +480,7 @@ fn fetch_controlled(
     var scan = options;
     scan.resume_existing = true;
     scan.progress = null;
-    try resume_scan(
+    resume_scan(
         io,
         torrent,
         storage,
@@ -478,7 +488,7 @@ fn fetch_controlled(
         scratch,
         controlled.finish_ms,
         .materialized,
-    );
+    ) catch |err| return local_failure(err);
     const bitmap_length = (torrent.piece_count + 7) / 8;
     controlled.streams = try stream_plan.Plan.init(.{
         .piece_count = torrent.piece_count,
@@ -911,7 +921,7 @@ const Connection = struct {
             if (index >= self.torrent.piece_count) return error.InvalidPieceIndex;
             return self.scratch.priorities[index] != 0;
         }
-        return v2_selection.piece_wanted_native(self.torrent, index, selected);
+        return v2_selection.piece_wanted_validated(self.torrent, index, selected);
     }
 
     fn complete_selected(self: *const Connection, selected: u64) !bool {
@@ -999,7 +1009,7 @@ const Connection = struct {
         try self.lock_pool();
         defer self.unlock_pool();
         const pool = &self.scratch.candidates;
-        const index = try pool.admit_direct(address);
+        const index = try admit_discovered(pool, address) orelse return false;
         const status = pool.records[index].status;
         if (status == .banned or status == .active) return false;
         try pool.activate(index);
@@ -1139,7 +1149,7 @@ const Connection = struct {
         const address = try self.next_discovered(work) orelse return false;
         try self.lock_pool();
         defer self.unlock_pool();
-        _ = try self.scratch.candidates.admit_direct(address);
+        _ = try admit_discovered(&self.scratch.candidates, address);
         return true;
     }
 
@@ -1563,7 +1573,7 @@ const Connection = struct {
             const address = try self.next_discovered(work) orelse return false;
             try self.lock_pool();
             defer self.unlock_pool();
-            _ = try self.scratch.candidates.admit_direct(address);
+            _ = try admit_discovered(&self.scratch.candidates, address);
         }
     }
 
@@ -1632,7 +1642,8 @@ const Connection = struct {
         if (self.current_candidate != null or self.options.address.getPort() == 0) return;
         try self.lock_pool();
         defer self.unlock_pool();
-        const index = try self.scratch.candidates.admit_direct(self.options.address);
+        const pool = &self.scratch.candidates;
+        const index = try admit_discovered(pool, self.options.address) orelse return;
         if (self.scratch.candidates.records[index].status == .banned) return;
         try self.scratch.candidates.activate(index);
         self.current_candidate = index;
@@ -2026,7 +2037,10 @@ const SwarmRun = struct {
                 }
             }
             const current_ms = now_ms(io);
-            if (current_ms >= self.primary.finish_ms) return error.Timeout;
+            if (current_ms >= self.primary.finish_ms) {
+                if (self.primary_done.isSet()) if (self.primary_failure) |failure| return failure;
+                return error.Timeout;
+            }
             const wait_ms = @min(self.primary.finish_ms - current_ms, seed_receive.poll_ms);
             try io.sleep(.fromMilliseconds(wait_ms), .awake);
         }
@@ -2066,10 +2080,19 @@ const SwarmRun = struct {
     }
 };
 
+fn admit_discovered(pool: *candidates_module.Pool, address: Io.net.IpAddress) !?u8 {
+    return pool.admit_direct(address) catch |err| switch (err) {
+        error.TooManyPeers => null,
+        else => err,
+    };
+}
+
 fn fill_priorities(torrent: torrent_module.Torrent, scratch: *Workspace, selected: u64) !void {
-    for (0..torrent.piece_count) |index| {
-        const wanted = try v2_selection.piece_wanted_native(torrent, @intCast(index), selected);
-        scratch.priorities[index] = if (wanted) block_picker.priority_default else 0;
+    try v2_selection.validate_native(torrent, selected);
+    for (torrent.files, 0..) |file, file_index| {
+        const wanted = file_selection.mask_selects(selected, file_index);
+        const priority: u8 = if (wanted) block_picker.priority_default else 0;
+        @memset(scratch.priorities[file.piece_start..][0..file.piece_count], priority);
     }
 }
 
@@ -2313,7 +2336,10 @@ const Transfer = struct {
     packets: u32 = 0,
     packet_limit: u32 = packets_max,
     hash_requests: u32 = 0,
+    hash_window_start_ms: i64 = 0,
     upload_requests: u16 = 0,
+    upload_window_start_ms: i64 = 0,
+    advertised_generation: ?u64 = null,
     protocol_v2: bool = true,
     selected_files: u64 = std.math.maxInt(u64),
     progress: ?*progress_module.Progress = null,
@@ -2565,9 +2591,13 @@ const Transfer = struct {
 
     fn advertise_turn(self: *Transfer) !bool {
         const shared = self.shared orelse return false;
+        const generation = shared.verified_generation.load(.acquire);
+        if (self.advertised_generation == generation) return false;
         for (0..haves_per_turn_max) |_| {
-            const change = try shared.next_advertisement(&self.space.advertised) orelse
+            const change = try shared.next_advertisement(&self.space.advertised) orelse {
+                self.advertised_generation = generation;
                 return false;
+            };
             switch (change) {
                 .have => |index| {
                     if (self.send_redundant_have or !self.peer.has_piece(index))
@@ -2862,16 +2892,19 @@ const Transfer = struct {
         try self.check_activity(accepted_ms);
         if (block.piece_index >= self.torrent.piece_count or
             block.begin_bytes % wire.block_bytes_max != 0) return error.UnsolicitedBlock;
-        const info = try layout_module.info_native(self.torrent, block.piece_index);
-        if (block.begin_bytes >= info.length_bytes) return error.InvalidBlock;
-        const length = @min(wire.block_bytes_max, info.length_bytes - block.begin_bytes);
+        const piece_bytes = try layout_module.piece_length_native(self.torrent, block.piece_index);
+        if (block.begin_bytes >= piece_bytes) return error.InvalidBlock;
+        const length = @min(wire.block_bytes_max, piece_bytes - block.begin_bytes);
         if (block.block.len != length) return error.InvalidBlock;
         const request: wire.Request = .{
             .piece_index = block.piece_index,
             .begin_bytes = block.begin_bytes,
             .length_bytes = @intCast(block.block.len),
         };
-        if (!self.peer.remove_request(request)) return error.UnsolicitedBlock;
+        if (!self.peer.remove_request(request)) {
+            if (!self.peer.fast_enabled) return;
+            return error.UnsolicitedBlock;
+        }
         const shared = self.shared orelse return error.InvalidSwarmState;
         const received = try shared.accept(self.worker, block);
         try self.download_meter.record(@intCast(@max(accepted_ms, 0)), block.block.len);
@@ -2896,12 +2929,22 @@ const Transfer = struct {
             self.rate_gate.waiting = false;
             self.peer.remote_choking = true;
             self.peer.received_message = true;
+            if (!self.peer.fast_enabled) self.drop_pending();
             if (rate_idle) try self.arm_useful_deadline(now_ms(self.io));
             return;
         }
         _ = try self.peer.receive(message);
         if (self.shared) |shared| try shared.observe(self.worker, message, self.peer.available);
         if (message == .not_interested or message == .interested) try self.update_choke();
+    }
+
+    fn drop_pending(self: *Transfer) void {
+        for (self.peer.pending) |*entry| {
+            const pending = entry.* orelse continue;
+            entry.* = null;
+            if (self.shared) |shared| shared.abort_request(self.worker, pending.request);
+        }
+        self.update_channel_timeout();
     }
 
     fn fast_reject(self: *Transfer, request: wire.Request) !void {
@@ -2935,13 +2978,29 @@ const Transfer = struct {
         if (!self.uploads.gate.limited()) return self.serve_upload(request);
         self.peer.received_message = true;
         if (!try self.upload_admissible(request)) return self.refuse_upload(request);
-        try self.uploads.push(try self.upload_layout(), request);
+        self.uploads.push(try self.upload_layout(), request) catch |err| switch (err) {
+            error.UploadRequestsFull => return self.refuse_upload(request),
+            else => return err,
+        };
     }
 
     fn upload_admissible(self: *Transfer, request: wire.Request) !bool {
         return !self.peer.local_choking and self.peer.remote_interested and
-            self.upload_requests < upload_requests_max and
+            self.upload_quota_open(now_ms(self.io)) and
             try self.upload_valid(request) and try self.verified_piece(request.piece_index);
+    }
+
+    fn upload_quota_open(self: *const Transfer, current_ms: i64) bool {
+        if (current_ms -| self.upload_window_start_ms >= upload_window_ms) return true;
+        return self.upload_requests < upload_requests_max;
+    }
+
+    fn consume_upload_quota(self: *Transfer, current_ms: i64) void {
+        if (current_ms -| self.upload_window_start_ms >= upload_window_ms) {
+            self.upload_window_start_ms = current_ms;
+            self.upload_requests = 0;
+        }
+        self.upload_requests += 1;
     }
 
     fn flush_uploads(self: *Transfer) !void {
@@ -2954,11 +3013,12 @@ const Transfer = struct {
 
     fn serve_upload(self: *Transfer, request: wire.Request) !void {
         self.peer.received_message = true;
+        const current_ms = now_ms(self.io);
         if (self.peer.local_choking or !self.peer.remote_interested or
-            self.upload_requests == upload_requests_max) return self.refuse_upload(request);
+            !self.upload_quota_open(current_ms)) return self.refuse_upload(request);
         if (!try self.upload_valid(request) or !try self.verified_piece(request.piece_index))
             return self.refuse_upload(request);
-        self.upload_requests += 1;
+        self.consume_upload_quota(current_ms);
         const bytes = try self.upload_bytes(request);
         const output = &self.space.outgoing;
         std.mem.writeInt(u32, output[0..4], @intCast(9 + bytes.len), .big);
@@ -2976,6 +3036,26 @@ const Transfer = struct {
             .begin_bytes = request.begin_bytes,
             .length_bytes = request.length_bytes,
         };
+        const shared = self.shared orelse return self.upload_bytes_checked(request, range);
+        if (try shared.upload_checked(request.piece_index)) return verified_storage.read_trusted(
+            self.io,
+            self.storage,
+            self.torrent,
+            request.piece_index,
+            range,
+            self.space.outgoing[13..],
+            self.active_finish_ms(),
+        );
+        const bytes = try self.upload_bytes_checked(request, range);
+        try shared.mark_upload_checked(request.piece_index);
+        return bytes;
+    }
+
+    fn upload_bytes_checked(
+        self: *Transfer,
+        request: wire.Request,
+        range: verified_storage.Request,
+    ) ![]const u8 {
         if (self.torrent.piece_length_bytes > tcp.piece_bytes_max) {
             return verified_storage.read_block_native(
                 self.io,
@@ -3132,16 +3212,25 @@ const Transfer = struct {
 
     fn receive_hash_request(self: *Transfer, frame: []const u8) !?wire.Message {
         self.peer.received_message = true;
-        if (self.hash_requests == hash_service.requests_max) return error.TooManyPackets;
-        self.hash_requests += 1;
         const request = switch (try hash_wire.decode(frame)) {
             .request => |value| value,
             else => return error.InvalidHashRequest,
         };
+        if (!self.take_hash_quota(now_ms(self.io))) return error.TooManyPackets;
         const response = try self.hash_response(request);
         try self.check_activity(now_ms(self.io));
         try write_raw(self.channel, response);
         return null;
+    }
+
+    fn take_hash_quota(self: *Transfer, current_ms: i64) bool {
+        if (current_ms -| self.hash_window_start_ms >= hash_window_ms) {
+            self.hash_window_start_ms = current_ms;
+            self.hash_requests = 0;
+        }
+        if (self.hash_requests >= hash_service.requests_max) return false;
+        self.hash_requests += 1;
+        return true;
     }
 
     fn receive_hashes(self: *Transfer, frame: []const u8) !?wire.Message {
@@ -3298,8 +3387,9 @@ const Transfer = struct {
             try self.fast_reject(request);
             return null;
         }
-        if (!self.peer.remove_request(request)) return error.UnsolicitedBlock;
-        if (self.shared) |shared| shared.abort_request(self.worker, request);
+        if (self.peer.remove_request(request)) {
+            if (self.shared) |shared| shared.abort_request(self.worker, request);
+        }
         return error.RequestRejected;
     }
 };
@@ -3344,6 +3434,7 @@ pub const SessionFatal = peer_failure.Storage ||
     InvalidSlotIndex,
     PieceAlreadyDownloading,
     InvalidTimeout,
+    HybridInconsistent,
 };
 
 pub fn session_scope(err: anyerror) peer_failure.Scope {
@@ -3365,6 +3456,10 @@ test "v2 download: remote peer errors end one session while local faults end the
         error.NoPeers,
     });
     try std.testing.expectEqual(peer_failure.Scope.transfer, session_scope(error.NoSpaceLeft));
+    try std.testing.expectEqual(
+        peer_failure.Scope.transfer,
+        session_scope(error.HybridInconsistent),
+    );
     try std.testing.expectEqual(peer_failure.Scope.transfer, session_scope(error.Canceled));
 }
 
@@ -3377,14 +3472,12 @@ fn mark(bits: []u8, index: u32) void {
 }
 
 fn complete(torrent: torrent_module.Torrent, scratch: *Workspace, selected_files: u64) !bool {
-    for (0..torrent.piece_count) |index| {
-        const wanted = try v2_selection.piece_wanted_native(
-            torrent,
-            @intCast(index),
-            selected_files,
-        );
-        if (!wanted) continue;
-        if (!has(&scratch.verified, @intCast(index))) return false;
+    try v2_selection.validate_native(torrent, selected_files);
+    for (torrent.files, 0..) |file, file_index| {
+        if (!file_selection.mask_selects(selected_files, file_index)) continue;
+        for (file.piece_start..file.piece_start + file.piece_count) |index| {
+            if (!has(&scratch.verified, @intCast(index))) return false;
+        }
     }
     return true;
 }
@@ -3588,11 +3681,15 @@ test "v2 download: pipeline bounds out of order blocks and rejects unsolicited d
     });
     try std.testing.expectEqualSlices(u8, &block, scratch.swarm.arena[16384..32768]);
     try std.testing.expectEqual(@as(usize, 1), transfer.free_pending());
+    try transfer.accept(.{ .piece_index = 0, .begin_bytes = 16384, .block = &block });
+    try std.testing.expectEqual(@as(usize, 1), transfer.free_pending());
+    transfer.peer.fast_enabled = true;
     try std.testing.expectError(error.UnsolicitedBlock, transfer.accept(.{
         .piece_index = 0,
         .begin_bytes = 16384,
         .block = &block,
     }));
+    transfer.peer.fast_enabled = false;
     try std.testing.expectError(error.InvalidBlock, transfer.accept(.{
         .piece_index = 0,
         .begin_bytes = 0,
@@ -3603,12 +3700,37 @@ test "v2 download: pipeline bounds out of order blocks and rejects unsolicited d
     try std.testing.expectEqual(@as(usize, 0), transfer.free_pending());
 }
 
-test "v2 download: choke retains requests until explicit matching reject" {
+test "v2 download: choke discards requests of a peer without the fast extension" {
     const scratch = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(scratch);
     var output: [4096]u8 = undefined;
     var writer: Io.Writer = .fixed(&output);
     var transfer = try test_transfer(scratch, &writer);
+    try transfer.request_blocks();
+    try std.testing.expectEqual(@as(usize, 0), transfer.free_pending());
+    try transfer.control(.choke);
+    try std.testing.expectEqual(@as(usize, 8), transfer.free_pending());
+    const picker = &test_swarm.shared.workspace.picker;
+    for (0..8) |index| try std.testing.expectEqual(
+        block_picker.BlockState.none,
+        picker.block_state(.{ .piece_index = 0, .block_index = @intCast(index) }),
+    );
+    var block: [16384]u8 = @splat(0xaa);
+    try transfer.accept(.{ .piece_index = 0, .begin_bytes = 16384, .block = &block });
+    try std.testing.expectEqual(@as(usize, 8), transfer.free_pending());
+    try std.testing.expectEqual(
+        block_picker.BlockState.none,
+        picker.block_state(.{ .piece_index = 0, .block_index = 1 }),
+    );
+}
+
+test "v2 download: choke retains fast extension requests until explicit matching reject" {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var output: [4096]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    var transfer = try test_transfer(scratch, &writer);
+    transfer.peer.fast_enabled = true;
     try transfer.request_blocks();
     try transfer.control(.choke);
     try std.testing.expectEqual(@as(usize, 0), transfer.free_pending());
@@ -3618,7 +3740,7 @@ test "v2 download: choke retains requests until explicit matching reject" {
     std.mem.writeInt(u32, rejected[0..4], 13, .big);
     rejected[4] = 16;
     std.mem.writeInt(u32, rejected[13..17], 16384, .big);
-    try std.testing.expectError(error.RequestRejected, transfer.reject(&rejected));
+    try std.testing.expect(try transfer.reject(&rejected) == null);
     try std.testing.expectEqual(@as(usize, 1), transfer.free_pending());
     try std.testing.expectError(error.UnsolicitedBlock, transfer.reject(&rejected));
     const previous_length = writer.buffered().len;
@@ -3828,7 +3950,7 @@ fn test_fallback_transport(scenario: FallbackCase, fallback: bool) !void {
         .network = &monitor,
     }, scratch);
     if (scenario == .hybrid) try result else if (scenario == .bad_sha1) {
-        try std.testing.expectError(error.HashMismatch, result);
+        try std.testing.expectError(error.HybridInconsistent, result);
     } else try std.testing.expectError(error.EndOfStream, result);
     try future.await(io);
     try std.testing.expectEqual(@as(u8, if (scenario == .pure_v2) 1 else 2), peer.accepted);
@@ -4015,6 +4137,7 @@ test "v2 download: uploads require verified pieces interest and bounded quota" {
     });
     try std.testing.expectEqual(@as(u16, 0), fixture.transfer.upload_requests);
     fixture.transfer.upload_requests = upload_requests_max;
+    fixture.transfer.upload_window_start_ms = now_ms(std.testing.io);
     try expect_upload_reject(&fixture, upload_first);
     try std.testing.expectEqual(@as(u64, 0), fixture.monitor.uploaded_bytes.load(.acquire));
     fixture.transfer.protocol_v2 = false;
@@ -4026,6 +4149,115 @@ test "v2 download: uploads require verified pieces interest and bounded quota" {
     fixture.reset_output();
     try fixture.transfer.control(.{ .request = upload_first });
     try std.testing.expectEqual(@as(usize, 0), fixture.writer.buffered().len);
+}
+
+test "v2 download: the upload quota is a window that reopens instead of a lifetime cap" {
+    var fixture: UploadFixture = undefined;
+    in_place.assign_defaults(UploadFixture, &fixture);
+    try fixture.init(.hybrid);
+    defer fixture.deinit();
+    mark(&fixture.scratch.verified, 0);
+    try fixture.interested();
+    const current_ms = now_ms(std.testing.io);
+    fixture.transfer.upload_requests = upload_requests_max;
+    fixture.transfer.upload_window_start_ms = current_ms;
+    try expect_upload_reject(&fixture, upload_first);
+    fixture.transfer.upload_window_start_ms = current_ms - upload_window_ms;
+    fixture.reset_output();
+    try fixture.transfer.control(.{ .request = upload_first });
+    const encoded = fixture.writer.buffered();
+    const message = (try wire.decode(encoded, try fixture.transfer.upload_layout())).message;
+    if (message != .piece) return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("abc", message.piece.block);
+    try std.testing.expectEqual(@as(u16, 1), fixture.transfer.upload_requests);
+}
+
+test "v2 download: a full rate limited upload queue refuses the request and keeps the peer" {
+    const io = std.testing.io;
+    var fixture: UploadFixture = undefined;
+    in_place.assign_defaults(UploadFixture, &fixture);
+    try fixture.init(.hybrid);
+    defer fixture.deinit();
+    mark(&fixture.scratch.verified, 0);
+    var controller: transfer_rates.Controller = .{};
+    try controller.configure(io, 1, .{ .upload_limit_bytes_s = 0 });
+    fixture.transfer.uploads = upload_rates.Queue.bounded(io, .{
+        .controller = &controller,
+        .index = 1,
+    }, 1);
+    try fixture.interested();
+    try fixture.transfer.control(.{ .request = upload_first });
+    try std.testing.expectEqual(@as(usize, 0), fixture.writer.buffered().len);
+    try std.testing.expectEqual(@as(u16, 1), fixture.transfer.uploads.count);
+    try expect_upload_reject(&fixture, .{ .piece_index = 0, .begin_bytes = 1, .length_bytes = 2 });
+    try std.testing.expectEqual(@as(u16, 1), fixture.transfer.uploads.count);
+}
+
+test "v2 download: a piece checked once in the swarm is later served by a trusted read" {
+    var fixture: UploadFixture = undefined;
+    in_place.assign_defaults(UploadFixture, &fixture);
+    try fixture.init(.hybrid);
+    defer fixture.deinit();
+    mark(&fixture.scratch.verified, 0);
+    try fixture.attach_shared();
+    try fixture.interested();
+    try std.testing.expect(!try fixture.shared.upload_checked(0));
+    try fixture.transfer.control(.{ .request = upload_first });
+    try std.testing.expect(try fixture.shared.upload_checked(0));
+    try fixture.storage.write(std.testing.io, "X", 0);
+    fixture.reset_output();
+    try fixture.transfer.control(.{ .request = upload_first });
+    const encoded = fixture.writer.buffered();
+    const message = (try wire.decode(encoded, try fixture.transfer.upload_layout())).message;
+    if (message != .piece) return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("Xbc", message.piece.block);
+}
+
+test "v2 download: the hash request budget is a window that reopens instead of a lifetime cap" {
+    var fixture: UploadFixture = undefined;
+    in_place.assign_defaults(UploadFixture, &fixture);
+    try fixture.init(.pure_v2);
+    defer fixture.deinit();
+    const root = fixture.torrent.source[fixture.torrent.files[0].pieces_root.?.start..][0..32];
+    const request: hash_wire.Request = .{
+        .root = root.*,
+        .base_layer = 0,
+        .index = 0,
+        .length = 2,
+        .proof_layers = 0,
+    };
+    var frame: [hash_wire.header_bytes]u8 = undefined;
+    const encoded = try hash_wire.encode(.{ .request = request }, &frame);
+    fixture.transfer.hash_requests = hash_service.requests_max;
+    fixture.transfer.hash_window_start_ms = now_ms(std.testing.io);
+    try std.testing.expectError(
+        error.TooManyPackets,
+        fixture.transfer.receive_hash_request(encoded),
+    );
+    try std.testing.expectEqual(@as(usize, 0), fixture.writer.buffered().len);
+    fixture.transfer.hash_window_start_ms -= hash_window_ms;
+    try std.testing.expect(try fixture.transfer.receive_hash_request(encoded) == null);
+    const reply = try hash_wire.decode(fixture.writer.buffered());
+    if (reply == .request) return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u32, 1), fixture.transfer.hash_requests);
+}
+
+test "v2 download: discovered addresses beyond a full candidate pool are dropped not fatal" {
+    var pool: candidates_module.Pool = .{};
+    for (0..candidates_module.peers_max) |index| {
+        const address: Io.net.IpAddress = .{ .ip4 = .{
+            .bytes = .{ 10, 0, @intCast(index / 250), @intCast(index % 250 + 1) },
+            .port = 6881,
+        } };
+        _ = try pool.admit_direct(address);
+    }
+    const extra: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 9, 9, 9 }, .port = 6881 } };
+    try std.testing.expectError(error.TooManyPeers, pool.admit_direct(extra));
+    try std.testing.expectEqual(@as(?u8, null), try admit_discovered(&pool, extra));
+    const known: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 1 }, .port = 6881 } };
+    try std.testing.expectEqual(@as(?u8, 0), try admit_discovered(&pool, known));
+    const portless: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 9, 9, 9 }, .port = 0 } };
+    try std.testing.expectError(error.InvalidPort, admit_discovered(&pool, portless));
 }
 
 test "v2 download: captured uploads include virtual padding and preserve partial download bytes" {
@@ -4121,7 +4353,7 @@ fn have_order(scenario: FallbackCase) !void {
         break :deliver fixture.transfer.advertise_verified();
     };
     if (scenario == .bad_sha1) {
-        try std.testing.expectError(error.HashMismatch, result);
+        try std.testing.expectError(error.HybridInconsistent, result);
         try std.testing.expectEqual(@as(usize, 17), fixture.writer.buffered().len);
         try std.testing.expect(!has(&fixture.scratch.verified, 0));
     } else {
@@ -4937,7 +5169,8 @@ fn run_utp_transport_case(scenario: UtpCase, ipv6: bool, fallback: bool) !void {
         .network = &monitor,
     }, fixture.scratch);
     switch (scenario) {
-        .bad_sha1, .bad_sha256 => try std.testing.expectError(error.HashMismatch, result),
+        .bad_sha1 => try std.testing.expectError(error.HybridInconsistent, result),
+        .bad_sha256 => try std.testing.expectError(error.HashMismatch, result),
         .bad_hash => try std.testing.expectError(error.InfoHashMismatch, result),
         .stall => {
             try std.testing.expectError(error.Timeout, result);

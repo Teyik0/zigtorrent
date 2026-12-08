@@ -293,7 +293,7 @@ test "v2 pex: full candidate capacity is atomic and retained source identity nev
     const incoming = wire.Extended{ .id = local_id, .payload = try contacts_payload(1, &bytes) };
     const message = (try state.receive(incoming, &nodes, public_options(0))).?;
     const before = pool;
-    try std.testing.expectError(error.TooManyPexPeers, pool.apply(source.index, message));
+    try std.testing.expect(!try pool.apply(source.index, message));
     try std.testing.expectEqualDeep(before, pool);
     try std.testing.expect(state.last_pex_ms == null);
 }

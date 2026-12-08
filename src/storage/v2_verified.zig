@@ -57,6 +57,40 @@ pub fn read_block_native(
     return target;
 }
 
+pub fn read_trusted(
+    io: Io,
+    storage: files.Storage,
+    torrent: metainfo.Torrent,
+    piece_index: u32,
+    request: Request,
+    output: []u8,
+    deadline_ms: i64,
+) ![]const u8 {
+    if (overlaps(output, torrent.source) or
+        overlaps(output, std.mem.sliceAsBytes(torrent.files)) or
+        overlaps(output, std.mem.sliceAsBytes(torrent.path_components)))
+        return error.OverlappingBuffers;
+    errdefer @memset(output[0..@min(output.len, block_bytes_max)], 0);
+    try check_deadline(io, deadline_ms);
+    const piece = try layout.info_native(torrent, piece_index);
+    const logical_length = try layout.upload_length_native(torrent, piece);
+    if (request.length_bytes == 0 or request.length_bytes > block_bytes_max or
+        request.begin_bytes >= logical_length or
+        request.length_bytes > logical_length - request.begin_bytes)
+        return error.InvalidBlockRange;
+    if (request.length_bytes > output.len) return error.BufferTooSmall;
+    const target = output[0..request.length_bytes];
+    @memset(target, 0);
+    if (request.begin_bytes < piece.length_bytes) {
+        const stored = target[0..@min(target.len, piece.length_bytes - request.begin_bytes)];
+        const position = piece.storage_offset_bytes + request.begin_bytes;
+        if (try storage.read(io, stored, position) != stored.len)
+            return error.FileLengthMismatch;
+    }
+    try check_deadline(io, deadline_ms);
+    return target;
+}
+
 pub fn read_hashes_native(
     io: Io,
     storage: files.Storage,
@@ -469,6 +503,49 @@ fn test_file_gaps(hybrid: bool) !void {
             read_block(io, storage, torrent, 1, invalid, &output, deadline),
         );
     }
+}
+
+test "v2 verified: trusted reads copy stored bytes and virtual padding without hashing" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const data: [32769]u8 = @splat(7);
+    var fixture = Fixture{ .data = &data, .piece_length = 32768 };
+    const torrent = try fixture.torrent(true, true);
+    var workspace: @import("v2.zig").Workspace = .{};
+    var path: [4096]u8 = undefined;
+    const storage = try @import("v2.zig").open(io, torrent, .{
+        .path = try test_path(temporary.dir, &path),
+    }, &workspace);
+    defer storage.close(io);
+    try storage.write(io, &data, 0);
+    try storage.write(io, "de", data.len);
+    var output: [block_bytes_max]u8 = @splat(0xa5);
+    const deadline = test_deadline();
+    const padded: Request = .{ .begin_bytes = 0, .length_bytes = 8 };
+    const tail = try read_trusted(io, storage, torrent, 1, padded, &output, deadline);
+    try std.testing.expectEqualSlices(u8, "\x07\x00\x00\x00\x00\x00\x00\x00", tail);
+    try storage.write(io, "X", 0);
+    const head: Request = .{ .begin_bytes = 0, .length_bytes = 2 };
+    const changed = try read_trusted(io, storage, torrent, 0, head, &output, deadline);
+    try std.testing.expectEqualStrings("X\x07", changed);
+    try std.testing.expectError(
+        error.HashMismatch,
+        read_block(io, storage, torrent, 0, head, &output, deadline),
+    );
+    const beyond: Request = .{ .begin_bytes = 32768, .length_bytes = 1 };
+    try std.testing.expectError(
+        error.InvalidBlockRange,
+        read_trusted(io, storage, torrent, 1, beyond, &output, deadline),
+    );
+    try std.testing.expectError(
+        error.InvalidPieceIndex,
+        read_trusted(io, storage, torrent, 3, head, &output, deadline),
+    );
+    try std.testing.expectError(
+        error.Timeout,
+        read_trusted(io, storage, torrent, 0, head, &output, 0),
+    );
 }
 
 test "v2 verified: resume capture survives mutation and failures invalidate outputs" {
