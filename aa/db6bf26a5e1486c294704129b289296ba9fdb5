@@ -1,0 +1,32 @@
+sdk/tests/hybrid_engine_network.ts
+  s_5c0b282ceb219f::t_f870c2262416e4 274
+  s_5c0b282ceb219f::t_070a65564dcb4c 138
+sdk/tests/v2_discovery_fixture.ts
+  s_5c0b282ceb219f::t_c169ad18617ae9 76
+  s_5c0b282ceb219f::t_fa6dfe9c91ed75 103
+  s_5c0b282ceb219f::t_47ae11dfdd0eda 37,40,49-55,61,117-125,128-129,131,133,174,197-198,209
+  s_5c0b282ceb219f::t_c112487570a68f 196
+sdk/tests/v2_upload_network.ts
+  s_5c0b282ceb219f::t_070a65564dcb4c 115-116
+sdk/tests/hybrid_btih_discovery.ts
+  s_5c0b282ceb219f::t_f870c2262416e4 19-31,159-165,181,209-210,226,248-249
+sdk/tests/hybrid_btih.ts
+  s_5c0b282ceb219f::t_c8ffb3d6e7ea4c 140
+  s_5c0b282ceb219f::t_952d79ce2f789e 5,65-74,82-86,301
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "aadb6bf26a5e1486c294704129b289296ba9fdb5",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
