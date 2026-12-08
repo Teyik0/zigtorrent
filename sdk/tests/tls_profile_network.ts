@@ -5,15 +5,32 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { data, Origin } from "./auto_seed_fixture.ts";
+import { plaintext } from "./plaintext_engine.ts";
 import { fixture, names, verify_manifest } from "./tls_profile_fixture.ts";
 import { finish, type Tracker, tracker } from "./tls_profile_remote.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded, stop } from "./v2_peer_fixture.ts";
 
-async function terminal(engine: Engine, handle: number): Promise<TransferSnapshot> {
+const certificate_errors: Record<string, string> = {
+    bad_certificate: "CertificateSignatureInvalid",
+    bad_cv: "CertificateSignatureInvalid",
+    wrong_host: "CertificateHostMismatch",
+    wrong_root: "CertificateUntrusted",
+};
+
+function settled(snapshot: TransferSnapshot, mode: string): boolean {
+    if (mode === "valid") {
+        return snapshot.state === "failed" || snapshot.state === "complete";
+    }
+    assert.notEqual(snapshot.state, "failed", snapshot.error?.message ?? "");
+    assert.notEqual(snapshot.state, "complete");
+    return snapshot.tracker.error?.code === certificate_errors[mode];
+}
+
+async function terminal(engine: Engine, handle: number, mode: string): Promise<TransferSnapshot> {
     for (const end = performance.now() + 8000; performance.now() < end; ) {
         const snapshot = unwrap(await engine.snapshot(handle));
-        if (snapshot.state === "failed" || snapshot.state === "complete") {
+        if (settled(snapshot, mode)) {
             return snapshot;
         }
         await delay(5);
@@ -52,14 +69,10 @@ async function verify_result(
         assert.equal(origin.metadata_count, 1);
         assert.equal(origin.data_count, 1);
     } else {
-        const errors: Record<string, string> = {
-            bad_certificate: "CertificateSignatureInvalid",
-            bad_cv: "CertificateSignatureInvalid",
-            wrong_host: "CertificateHostMismatch",
-            wrong_root: "CertificateUntrusted",
-        };
-        assert.equal(result.state, "failed");
-        assert.equal(result.error?.code, errors[mode]);
+        assert.equal(result.state, "running");
+        assert.equal(result.error, null);
+        assert.equal(result.tracker.error?.code, certificate_errors[mode]);
+        assert(result.tracker.failures >= 1);
         assert.equal(result.verified_bytes, 0n);
         assert.equal(result.written_bytes, 0n);
         assert.equal(result.tracker.announces, 0);
@@ -130,7 +143,7 @@ async function run(engine: Engine, profile: string, mode: string): Promise<void>
                     : new Uint8Array(roots),
             })
         );
-        await verify_result(await terminal(engine, handle), origin, output, mode);
+        await verify_result(await terminal(engine, handle, mode), origin, output, mode);
         unwrap(await engine.remove(handle));
         handle = undefined;
         verify_stats(await finish(remote), origin, mode);
@@ -161,7 +174,7 @@ async function main(): Promise<void> {
     );
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
-    const engine: Engine = unwrap(await create(addon));
+    const engine: Engine = await plaintext(unwrap(await create(addon)));
     try {
         for (const name of names.filter((value) => !profile || value === profile)) {
             for (const mode of modes.filter((value) => !selected || value === selected)) {

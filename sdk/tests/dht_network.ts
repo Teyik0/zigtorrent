@@ -18,11 +18,11 @@ type Connection = {
     pending: Buffer;
     requested: boolean;
     identity?: Buffer;
-    session?: Session;
+    phase: number;
     data: boolean;
 };
 type Query = { identity: Buffer; transaction: Buffer };
-type Session = Query & { source_port: number; hops: number; peer_identity?: Buffer };
+type Session = Query & { source_port: number; hops: number };
 type RunOptions = {
     name: string;
     pause?: boolean;
@@ -61,6 +61,8 @@ class Network {
     readonly waiting = new Set<Socket>();
     readonly sessions: Session[] = [];
     readonly data_identities: Buffer[] = [];
+    readonly peer_identities: Buffer[] = [];
+    phase = 0;
     readonly info: Buffer;
     readonly info_hash: Buffer;
     readonly uri: string;
@@ -149,7 +151,7 @@ class Network {
         assert(bytes.length <= 1024);
         const query = this.parse_query(bytes);
         if (socket === this.bootstrap) {
-            assert(this.sessions.length < 2);
+            assert(this.sessions.length < (this.options.empty_peers ? 4 : 2));
             this.sessions.push({ ...query, hops: 1, source_port: remote.port });
             const nodes = Buffer.concat([leaf_id, compact(this.leaf.address().port)]);
             const response = Buffer.concat([
@@ -226,6 +228,7 @@ class Network {
             hello: false,
             metadata: false,
             pending: Buffer.alloc(0),
+            phase: this.phase,
             requested: false,
         };
         socket.on("close", () => {
@@ -282,12 +285,13 @@ class Network {
         connection.metadata = hello.readUInt8(25) % 32 >= 16;
         const identity = Buffer.from(hello.subarray(48, 68));
         connection.identity = identity;
-        const session = this.sessions.at(-1);
-        assert(session);
-        assert.equal(session.hops, 2);
-        connection.session = session;
-        session.peer_identity ??= identity;
-        assert.deepEqual(identity, session.peer_identity);
+        connection.phase = this.phase;
+        if (this.phase === 0) {
+            assert.equal(this.sessions.length, 1);
+            assert.equal(this.sessions[0]?.hops, 2);
+        }
+        this.peer_identities[this.phase] ??= identity;
+        assert.deepEqual(identity, this.peer_identities[this.phase]);
         if (!connection.metadata) {
             this.data_identity(connection);
         }
@@ -326,9 +330,9 @@ class Network {
     }
 
     private data_identity(connection: Connection): void {
-        assert(connection.identity && connection.session);
-        assert.equal(connection.session, this.sessions.at(-1));
-        assert.deepEqual(connection.identity, connection.session.peer_identity);
+        assert(connection.identity);
+        assert.equal(connection.phase, this.phase);
+        assert.deepEqual(connection.identity, this.peer_identities[this.phase]);
         assert.equal(connection.data, false);
         connection.data = true;
         this.data_identities.push(Buffer.from(connection.identity));
@@ -419,7 +423,7 @@ function check_sessions(network: Network, options: RunOptions): void {
     if (options.silent_contacts) {
         assert.equal(network.silent_queries, 3);
     }
-    assert.equal(network.sessions.length, options.pause ? 2 : 1);
+    assert.equal(network.sessions.length, 1);
     for (const session of network.sessions) {
         assert.equal(session.hops, 2);
     }
@@ -436,8 +440,7 @@ function check_sessions(network: Network, options: RunOptions): void {
     assert.equal(network.data_identities.length, data_connections);
     assert.equal(network.connections, connections);
     if (options.pause) {
-        const original = network.sessions[0]?.peer_identity;
-        const resumed = network.sessions[1]?.peer_identity;
+        const [original, resumed] = network.peer_identities;
         assert(original && resumed);
         assert.notDeepEqual(original, resumed);
         assert.deepEqual(network.data_identities[0], original);
@@ -466,19 +469,40 @@ async function run(engine: Engine, directory: string, options: RunOptions): Prom
             assert.equal(unwrap(await engine.pause(handle)).state, "paused");
             await observe(engine, handle, network, () => network.sockets.size === 0);
             network.release_data = true;
+            network.phase = 1;
             unwrap(await engine.resume(handle));
         }
-        const rejected = options.private_source || options.empty_peers;
+        if (options.empty_peers) {
+            const waiting = await observe(
+                engine,
+                handle,
+                network,
+                (value) =>
+                    value.dht.phase === "waiting" &&
+                    value.dht.lookups >= 1 &&
+                    network.sessions[0]?.hops === 2
+            );
+            assert.equal(waiting.state, "running");
+            assert.equal(waiting.error, null);
+            assert.equal(waiting.written_bytes, 0n);
+            assert.equal(network.requests, 0);
+            assert.equal(network.connections, 0);
+            await assert.rejects(readFile(output), { code: "ENOENT" });
+            assert.equal(network.metadata_requests, 0);
+            assert.equal(network.sessions[0]?.hops, 2);
+            assert.equal(network.failure, null);
+            return;
+        }
         const snapshot = await observe(engine, handle, network, (value) =>
-            rejected ? value.state === "failed" : value.state === "complete"
+            options.private_source ? value.state === "failed" : value.state === "complete"
         );
-        if (rejected) {
-            const expected = options.private_source ? "PrivateTorrentDhtForbidden" : "NoPeers";
+        if (options.private_source) {
+            const expected = "PrivateTorrentDhtForbidden";
             assert.equal(snapshot.error?.message, expected);
             assert.equal(snapshot.error?.code, expected);
             assert.equal(snapshot.written_bytes, 0n);
             assert.equal(network.requests, 0);
-            assert.equal(network.connections, options.private_source ? 1 : 0);
+            assert.equal(network.connections, 1);
             await assert.rejects(readFile(output), { code: "ENOENT" });
         } else {
             await check_output(engine, handle, output);

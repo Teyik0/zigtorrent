@@ -34,8 +34,10 @@ export class Discovery {
     readonly udp = createSocket("udp4");
     readonly http: Server;
     readonly sessions: Session[] = [];
+    readonly mirror_sessions: Session[] = [];
     readonly kind: Kind;
     readonly hash: Buffer;
+    readonly mirror: Buffer | null;
     readonly peer_port: number;
     readonly directory: string;
     failure: unknown = null;
@@ -44,12 +46,19 @@ export class Discovery {
     uri = "";
     private readonly bound = new Set<string>();
 
-    constructor(kind: Kind, hash: Buffer, peer_port: number, directory: string) {
+    constructor(
+        kind: Kind,
+        hash: Buffer,
+        peer_port: number,
+        directory: string,
+        mirror: Buffer | null = null
+    ) {
         const create = kind === "https" ? create_https_tracker : createServer;
         this.http = create((request, response) => this.http_request(request, response));
         this.directory = directory;
         this.kind = kind;
         this.hash = hash.subarray(0, 20);
+        this.mirror = mirror?.subarray(0, 20) ?? null;
         this.peer_port = peer_port;
     }
 
@@ -64,8 +73,7 @@ export class Discovery {
             const address = this.http.address();
             assert(address && typeof address === "object");
             const scheme = this.kind === "https" ? "https" : "http";
-            const host = this.kind === "https" ? "127.0.0.1" : "localhost";
-            this.uri = `${scheme}://${host}:${address.port}/v2?token=frozen`;
+            this.uri = `${scheme}://127.0.0.1:${address.port}/v2/announce?token=frozen`;
             return;
         }
         this.udp.on("message", (bytes, remote) => {
@@ -92,7 +100,7 @@ export class Discovery {
         );
         this.bound.add("udp");
         const { port } = this.udp.address();
-        this.uri = this.kind === "dht" ? `127.0.0.1:${port}` : `udp://localhost:${port}/v2`;
+        this.uri = this.kind === "dht" ? `127.0.0.1:${port}` : `udp://127.0.0.1:${port}/v2`;
     }
 
     async close(): Promise<void> {
@@ -106,14 +114,23 @@ export class Discovery {
         }
     }
 
-    private announce(identity: Buffer, key: string, entry: Announce): void {
+    private tracked(hash: Buffer): Session[] {
+        if (this.mirror && hash.equals(this.mirror)) {
+            return this.mirror_sessions;
+        }
+        assert.deepEqual(hash, this.hash);
+        return this.sessions;
+    }
+
+    private announce(hash: Buffer, identity: Buffer, key: string, entry: Announce): void {
         assert.equal(identity.length, 20);
         assert([2, 0, 1, 3].includes(entry.event));
-        let session = this.sessions.at(-1);
+        const sessions = this.tracked(hash);
+        let session = sessions.at(-1);
         if (!session || session.events.at(-1)?.event === 3) {
-            assert(this.sessions.length < 2);
+            assert(sessions.length < 2);
             session = { events: [], identity: Buffer.from(identity), key };
-            this.sessions.push(session);
+            sessions.push(session);
             assert.equal(entry.event, 2);
         }
         assert.deepEqual(identity, session.identity);
@@ -151,10 +168,10 @@ export class Discovery {
         assert.equal(action, 1);
         assert(bytes.length >= 98);
         assert.equal(bytes.readBigUInt64BE(), 1234n);
-        assert.deepEqual(bytes.subarray(16, 36), this.hash);
         assert.equal(bytes.readBigUInt64BE(72), 0n);
         assert(bytes.readUInt16BE(96) > 0);
         this.announce(
+            bytes.subarray(16, 36),
             bytes.subarray(36, 56),
             `${bytes.readUInt32BE(88)}:${bytes.readUInt16BE(96)}`,
             {
@@ -176,8 +193,9 @@ export class Discovery {
             assert(++this.callbacks <= 128);
             assert.equal(request.method, "GET");
             const url = request.url ?? "";
-            assert(url.startsWith("/v2?token=frozen&"));
-            assert.deepEqual(binary_parameter(url, "info_hash"), this.hash);
+            assert(url.startsWith("/v2/announce?token=frozen&"));
+            const hash = binary_parameter(url, "info_hash");
+            this.tracked(hash);
             if (this.kind === "bad_http") {
                 response.writeHead(503, { "Content-Length": "0" });
                 response.end();
@@ -188,6 +206,7 @@ export class Discovery {
             const event = events[event_name ?? ""] ?? 0;
             assert.equal(raw_parameter(url, "uploaded"), "0");
             this.announce(
+                hash,
                 binary_parameter(url, "peer_id"),
                 `${raw_parameter(url, "key")}:${raw_parameter(url, "port")}`,
                 {

@@ -650,6 +650,27 @@ test "engine network: auto transport uses only the enabled transports" {
     }));
 }
 
+test "engine network: a uTP magnet with an unusable explicit peer is rejected at start" {
+    const engine = try open_engine();
+    defer close_engine(engine);
+    try std.testing.expectError(error.ScopedAddressUnsupported, engine.start(.{
+        .magnet = zero_magnet ++ "&x.pe=%5Bfe80::1%5D:1",
+        .output_path = "unused-scoped-utp-output",
+        .transport = .utp,
+    }));
+    try std.testing.expectError(error.UnsupportedPeerAddress, engine.start(.{
+        .magnet = zero_magnet ++ "&x.pe=127.0.0.1:1&x.pe=%5Bff02::1%5D:1",
+        .output_path = "unused-multicast-utp-output",
+        .transport = .utp,
+    }));
+    for (engine.slots) |*slot| try std.testing.expect(slot.state == .empty);
+    const tcp = try engine.start(.{
+        .magnet = zero_magnet ++ "&x.pe=%5Bff02::1%5D:1",
+        .output_path = "unused-multicast-tcp-output",
+    });
+    try engine.remove(tcp);
+}
+
 test "engine network: a refused SOCKS5 UDP association keeps Engine uTP fail closed" {
     const engine = try open_engine();
     defer close_engine(engine);

@@ -326,8 +326,10 @@ const Service = struct {
         bytes: []const u8,
         timeout: Io.Timeout,
     ) !void {
-        const configured = self.relay orelse
+        const configured = self.relay orelse {
+            if (!reachable(self.socket.address, destination)) return error.NetworkUnreachable;
             return self.socket.sendTimeout(self.io, &destination, bytes, timeout);
+        };
         const relay = self.routed_relay(configured) orelse return error.RelayUnavailable;
         const wrapped = relay.wrap_address(&self.workspace.relay_outgoing, destination, bytes) catch
             return error.RelayEncodingFailed;
@@ -817,6 +819,31 @@ fn deadline(finish_ms: u64) Io.Timeout {
         .clock = .awake,
         .raw = .fromNanoseconds(@as(i96, finish_ms) * std.time.ns_per_ms),
     } };
+}
+
+fn reachable(bound: Io.net.IpAddress, destination: Io.net.IpAddress) bool {
+    return !loopback(bound) or loopback(destination);
+}
+
+fn loopback(address: Io.net.IpAddress) bool {
+    return switch (address) {
+        .ip4 => |value| value.bytes[0] == 127,
+        .ip6 => |value| std.mem.eql(u8, &value.bytes, &Io.net.Ip6Address.loopback(0).bytes),
+    };
+}
+
+test "DHT server: a loopback listener treats non-loopback destinations as unreachable" {
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(6881) };
+    const public = try Io.net.IpAddress.parseLiteral("67.215.246.10:6881");
+    const local6: Io.net.IpAddress = .{ .ip6 = .loopback(6881) };
+    const public6 = try Io.net.IpAddress.parseLiteral("[2001:db8::1]:6881");
+    const wildcard: Io.net.IpAddress = .{ .ip4 = .unspecified(6881) };
+    try std.testing.expect(!reachable(local, public));
+    try std.testing.expect(!reachable(local6, public6));
+    try std.testing.expect(reachable(local, .{ .ip4 = .loopback(7000) }));
+    try std.testing.expect(reachable(local6, .{ .ip6 = .loopback(7000) }));
+    try std.testing.expect(reachable(wildcard, public));
+    try std.testing.expect(peer_failure(error.NetworkUnreachable));
 }
 
 fn peer_failure(failure: anyerror) bool {

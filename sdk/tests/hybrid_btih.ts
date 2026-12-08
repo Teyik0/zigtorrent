@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Engine } from "../src/types.ts";
+import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { catalogue, exact_files, observe } from "./hybrid_checks.ts";
 import { hybrid_peer, stop_hybrid } from "./hybrid_process.ts";
 import { unwrap } from "./unwrap.ts";
@@ -62,7 +62,16 @@ async function successful(engine: Engine, mode = "btih_valid"): Promise<void> {
     }
 }
 
-async function rejected(engine: Engine, mode: string, expected: string): Promise<void> {
+async function dropped(engine: Engine, handle: number, remote: Peer): Promise<TransferSnapshot> {
+    assert.equal(await bounded(remote.closed), 0, remote.stderr());
+    const result = unwrap(await engine.snapshot(handle));
+    assert.equal(result.state, "running", result.error?.message ?? "");
+    assert.equal(result.error, null);
+    assert.equal(result.active_connections, 0);
+    return result;
+}
+
+async function rejected(engine: Engine, mode: string, expected: string | null): Promise<void> {
     const remote = await hybrid_peer(mode);
     let handle: number | undefined;
     try {
@@ -70,8 +79,11 @@ async function rejected(engine: Engine, mode: string, expected: string): Promise
             selected: mode === "btih_selected",
             wrong_hash: mode === "btih_wrong_hash",
         });
-        const result = await observe(engine, handle, true);
-        assert.equal(result.error?.code, expected);
+        const result =
+            expected === null
+                ? await dropped(engine, handle, remote)
+                : await observe(engine, handle, true);
+        assert.equal(result.error?.code ?? null, expected);
         assert.equal(result.written_bytes, 0n);
         assert.equal(result.received_bytes, 0n);
         assert.equal(await bounded(remote.closed), 0, remote.stderr());
@@ -125,7 +137,7 @@ async function wrong_piece(engine: Engine): Promise<void> {
     try {
         handle = await start(engine, remote);
         const result = await observe(engine, handle, true);
-        assert.equal(result.error?.code, "HashMismatch");
+        assert.equal(result.error?.code, "HybridInconsistent");
         assert.equal(result.written_bytes, 0n);
         assert.equal(result.verified_bytes, 0n);
         const output = await readFile(join(remote.directory, "download", "a"));
@@ -286,7 +298,7 @@ async function gate_resume(engine: Engine): Promise<void> {
 export async function check_btih_hybrid(engine: Engine): Promise<void> {
     await successful(engine);
     await successful(engine, "btih_upgrade");
-    await rejected(engine, "btih_bad_upgrade", "InfoHashMismatch");
+    await rejected(engine, "btih_bad_upgrade", null);
     await rejected(engine, "btih_wrong_hash", "HashMismatch");
     await selected(engine);
     await rejected(engine, "btih_no_layers", "HashRequestRejected");

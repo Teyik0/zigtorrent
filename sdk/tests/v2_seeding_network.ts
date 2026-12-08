@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
+import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 import { check_v2_seed_discovery } from "./v2_seed_discovery.ts";
@@ -302,7 +303,8 @@ async function main(): Promise<void> {
     );
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
-    const engine: Engine = unwrap(await create(addon));
+    const engine: Engine = await plaintext(unwrap(await create(addon)));
+    unwrap(await engine.apply_settings({ min_announce_interval: 0 }));
     const directory = await mkdtemp(join(tmpdir(), "zt-v2-seed-"));
     let closed = false;
     try {

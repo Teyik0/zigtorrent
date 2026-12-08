@@ -77,9 +77,10 @@ async function rejected(
     try {
         for (const deadline = Date.now() + 4000; Date.now() < deadline; ) {
             const snapshot = unwrap(await engine.snapshot(handle));
-            if (snapshot.state === "failed") {
-                assert(snapshot.error);
-                assert.equal(snapshot.error.message, expected_error);
+            if (snapshot.tracker.error?.message === expected_error) {
+                assert.equal(snapshot.tracker.error.code, expected_error);
+                assert(snapshot.tracker.failures >= 1);
+                assert.notEqual(snapshot.state, "complete");
                 assert.equal(snapshot.verified_bytes, 0n);
                 assert.equal(snapshot.tracker.announces, 0);
                 await assert.rejects(readFile(path), { code: "ENOENT" });

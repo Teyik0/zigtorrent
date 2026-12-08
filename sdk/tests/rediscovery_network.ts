@@ -161,12 +161,18 @@ async function dht_scenario(api: Engine, base: string, format: Format, transport
         await verify_files(api, handle, value, output_path);
         const final = await until(
             async () => unwrap(await api.snapshot(handle)),
-            (s) => s.dht.announces === 2
+            (s) =>
+                node?.announces === 2 && s.dht.announces === node.announces + node.handoff_announces
         );
         assert.equal(final.listening, true);
         assert.equal(final.dht.failures, 0);
         assert.equal(node.failure, null);
-        assert.equal(node.announces, 2);
+        assert(node.handoff_announces <= 1);
+        assert(final.bound_address);
+        assert.deepEqual(
+            [...node.announced_ports],
+            [Number(final.bound_address.split(":").at(-1))]
+        );
         console.log(`SDK DHT rediscovery ${label}: passed`);
     } finally {
         if (receiver !== undefined) {

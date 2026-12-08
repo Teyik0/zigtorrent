@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
+import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded, type Peer, stop } from "./v2_peer_fixture.ts";
 
@@ -89,6 +90,35 @@ async function mutate(peer: Peer): Promise<void> {
     peer.child.stdin?.write("mutated\n");
 }
 
+function rejected(value: TransferSnapshot, mode: string): void {
+    const expected = mode === "bad_sha1" ? "HybridInconsistent" : "HashMismatch";
+    assert.equal(value.error?.code, expected);
+    assert.equal(value.uploaded_bytes, 0n);
+    if (mode === "bad_sha1") {
+        assert.equal(value.written_bytes, 0n);
+    }
+}
+
+async function completed(
+    value: TransferSnapshot,
+    peer: Peer,
+    mode: string,
+    hybrid: boolean
+): Promise<void> {
+    assert.equal(value.state, "complete", value.error?.message ?? "");
+    assert.equal(value.verified_bytes, 105_538n);
+    assert.equal(value.received_bytes, mode === "resume" ? 72_770n : 105_538n);
+    assert.equal(value.written_bytes, mode === "resume" ? 72_770n : 105_538n);
+    const expected_upload = hybrid ? 32_768n : 16_384n;
+    assert.equal(value.uploaded_bytes, mode === "quota" ? 64n : expected_upload);
+    for (const name of ["a", "nested/c", "nested/empty"]) {
+        assert.deepEqual(
+            await readFile(join(peer.directory, "download", name)),
+            await readFile(join(peer.directory, "expected", name))
+        );
+    }
+}
+
 async function run(engine: Engine, mode: string, hybrid: boolean): Promise<void> {
     const peer = await remote(mode, hybrid);
     let handle: number | undefined;
@@ -111,24 +141,9 @@ async function run(engine: Engine, mode: string, hybrid: boolean): Promise<void>
         const value = await final(engine, handle);
         assert.equal(await bounded(peer.closed), 0, peer.stderr());
         if (mode === "corrupt" || mode === "bad_sha1") {
-            assert.equal(value.error?.code, "HashMismatch");
-            assert.equal(value.uploaded_bytes, 0n);
-            if (mode === "bad_sha1") {
-                assert.equal(value.written_bytes, 0n);
-            }
+            rejected(value, mode);
         } else {
-            assert.equal(value.state, "complete", value.error?.message ?? "");
-            assert.equal(value.verified_bytes, 105_538n);
-            assert.equal(value.received_bytes, mode === "resume" ? 72_770n : 105_538n);
-            assert.equal(value.written_bytes, mode === "resume" ? 72_770n : 105_538n);
-            const expected_upload = hybrid ? 32_768n : 16_384n;
-            assert.equal(value.uploaded_bytes, mode === "quota" ? 64n : expected_upload);
-            for (const name of ["a", "nested/c", "nested/empty"]) {
-                assert.deepEqual(
-                    await readFile(join(peer.directory, "download", name)),
-                    await readFile(join(peer.directory, "expected", name))
-                );
-            }
+            await completed(value, peer, mode, hybrid);
         }
         assert.equal(value.active_connections, 0);
     } finally {
@@ -148,7 +163,7 @@ async function main(): Promise<void> {
     );
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
-    const engine: Engine = unwrap(await create(addon));
+    const engine: Engine = await plaintext(unwrap(await create(addon)));
     try {
         for (const hybrid of [false, true]) {
             await run(engine, "roundtrip", hybrid);

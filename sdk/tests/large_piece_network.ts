@@ -6,6 +6,7 @@ import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { chunk_bytes_max, fill_chunk } from "./large_piece_fixture.ts";
 import { finish, type Remote, remote, untouched, verify_file } from "./large_piece_remote.ts";
 import { seed } from "./large_piece_seed.ts";
+import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
 import { stop } from "./v2_peer_fixture.ts";
 
@@ -222,7 +223,7 @@ async function main(): Promise<void> {
     );
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
-    const engine: Engine = unwrap(await create(addon));
+    const engine: Engine = await plaintext(unwrap(await create(addon)));
     const selected = process.argv.find((value) => value.startsWith("--case="))?.slice(7);
     const cases: Options[] = [
         { mode: "exact", size: 4 },

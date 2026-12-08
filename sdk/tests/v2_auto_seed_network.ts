@@ -6,6 +6,7 @@ import type { Result } from "../src/result.ts";
 import type { DownloadOptions, Engine, StartV2Options, TransferSnapshot } from "../src/types.ts";
 import { exact_files } from "./hybrid_checks.ts";
 import { hybrid_padding_client, hybrid_v1_client } from "./hybrid_process.ts";
+import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
 import {
     cleanup,
@@ -284,7 +285,7 @@ async function main(): Promise<void> {
     );
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
-    const engine: Engine = unwrap(await create(addon));
+    const engine: Engine = await plaintext(unwrap(await create(addon)));
     const state = new Set<string>();
     const cases: readonly [boolean, Route][] = [
         [false, "direct"],

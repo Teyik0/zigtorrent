@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { DownloadOptions, Engine, TransferSnapshot } from "../src/types.ts";
 import { Client, cleanup_clients, data, info_hash, Origin, until } from "./auto_seed_fixture.ts";
+import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
 
 const addon = resolve(
@@ -213,7 +214,7 @@ async function main(): Promise<void> {
     assert(runtime === "bun" || runtime === "node");
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
-    const engine: Engine = unwrap(await create(addon));
+    const engine: Engine = await plaintext(unwrap(await create(addon)));
     const directory = await mkdtemp(join(tmpdir(), "zt-sdk-auto-seed-"));
     try {
         await admission(engine, directory);
