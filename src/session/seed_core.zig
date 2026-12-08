@@ -35,6 +35,11 @@ const failure_scope = @import("../net/peer_failure.zig");
 const mse = @import("../net/mse/root.zig");
 const tcp_peer = @import("../net/tcp_peer.zig");
 const ip_filter = @import("../net/ip_filter_controller.zig");
+const announcer = @import("../tracker/announcer.zig");
+const tracker_monitor = @import("../tracker/monitor.zig");
+const dht_announcer = @import("../dht/announcer.zig");
+const dht_monitor = @import("../dht/monitor.zig");
+const job_pool = @import("../io/job_pool.zig");
 
 pub const active_connections_max = seed_server.active_connections_max;
 pub const StartupNodes = [65536]bencode.Node;
@@ -225,6 +230,211 @@ pub fn Seeder(comptime Format: type) type {
             publication: ?*pex_publish.Registry = null,
             handoff: ?*seed_handoff.Stash = null,
         };
+
+        pub fn bind_server(session: Session) !seed_server.Server {
+            const options = session.options;
+            if (options.incoming_listener) |binding| {
+                if (options.transport != .tcp) return error.InvalidTransportState;
+                const hashes = session_hashes(session.torrent);
+                const route = try binding.owner.acquire(session.io, .{
+                    .handle = binding.handle,
+                    .hashes = hashes.slice(),
+                });
+                return .{ .peer_filter = options.peer_filter, .transport = .{ .routed_tcp = .{
+                    .queue = route.queue,
+                    .ticket = route.ticket,
+                    .address = route.address,
+                    .listener = binding.owner,
+                } } };
+            }
+            if (options.transport == .tcp) return .{
+                .peer_filter = options.peer_filter,
+                .transport = .{
+                    .tcp = try @import("../net/tcp_listener.zig").listen(session.io, .{
+                        .address = seed.listen_address(options),
+                        .kernel_backlog = 1,
+                    }),
+                },
+            };
+            const finish_us: ?u64 = if (options.persistent)
+                null
+            else
+                try finish_us_for(session.io, session.timeout);
+            const multiplexer = &session.workspace.peers().multiplexer;
+            return seed_server.bind_utp(session.io, seed.utp_bind(options, multiplexer, finish_us));
+        }
+
+        pub fn serve_bound(session: Session) !void {
+            var hosted: Hosted = undefined;
+            hosted.session = session;
+            try hosted.open();
+            return hosted.close(hosted.run());
+        }
+
+        pub const Hosted = struct {
+            session: Session,
+            server: seed_server.Server,
+            primary: AnnounceFutures,
+            secondary: AnnounceFutures,
+            registry: Format.HostedRegistry,
+            state: seed_server.State(Session, serve_client),
+
+            pub fn open(self: *Hosted) !void {
+                const io = self.session.io;
+                const options = self.session.options;
+                self.server = try bind_server(self.session);
+                errdefer self.server.stop(io) catch {};
+                const address = try self.server.address(io);
+                if (options.progress) |progress| progress.seeding();
+                if (options.monitor) |monitor| monitor.publish_listening(address);
+                errdefer if (options.monitor) |monitor| monitor.stop_listening();
+                if (options.status) |status| {
+                    try status.print("listening: {f}\n", .{address});
+                    try status.flush();
+                }
+                try self.start_all_announces(address);
+                errdefer self.stop_announces();
+                const published = try Format.published(self.session, &self.registry, address);
+                try seed_server.open(&self.state, published, &self.server);
+            }
+
+            fn start_all_announces(self: *Hosted, address: Io.net.IpAddress) !void {
+                const session = self.session;
+                const monitor = session.options.monitor orelse return error.InvalidSeedOptions;
+                const hashes = announce_hashes(session);
+                const secondary_target = if (hashes.secondary) |hash|
+                    Format.secondary_target(session, hash, address)
+                else
+                    null;
+                self.primary = try start_announces(session, .{
+                    .tracker = &session.workspace.tracker,
+                    .tracker_monitor = &monitor.tracker,
+                    .dht = &session.workspace.dht,
+                    .dht_monitor = &monitor.dht,
+                    .info_hash = hashes.primary,
+                    .address = address,
+                });
+                errdefer self.primary.cancel(session.io);
+                self.secondary = if (secondary_target) |target|
+                    try start_announces(session, target)
+                else
+                    .{};
+                const target = secondary_target orelse return;
+                monitor.tracker.mirror.store(target.tracker_monitor, .release);
+            }
+
+            fn stop_announces(self: *Hosted) void {
+                const io = self.session.io;
+                if (self.session.options.monitor) |monitor|
+                    monitor.tracker.mirror.store(null, .release);
+                self.secondary.cancel(io);
+                self.primary.cancel(io);
+            }
+
+            pub fn step(self: *Hosted, entry: ?*job_pool.Entry) !seed_server.Served {
+                return seed_server.step(&self.state, entry);
+            }
+
+            fn run(self: *Hosted) anyerror!void {
+                const served = try self.step(null);
+                std.debug.assert(served == .finished);
+            }
+
+            pub fn close(self: *Hosted, served: anyerror!void) anyerror!void {
+                const io = self.session.io;
+                seed_server.close(&self.state);
+                self.stop_announces();
+                const drained = if (served) |_| self.server.drain(io) else |_| {};
+                const stopped = self.server.stop(io);
+                if (self.session.options.monitor) |monitor| monitor.stop_listening();
+                try served;
+                try drained;
+                try stopped;
+            }
+        };
+
+        pub const AnnounceHashes = struct { primary: [20]u8, secondary: ?[20]u8 };
+
+        pub fn announce_hashes(session: Session) AnnounceHashes {
+            const own = Format.info_hash(session.torrent);
+            const primary = session.discovery_info_hash orelse own;
+            const alternate = Format.alternate_hash(session.torrent) orelse
+                return .{ .primary = primary, .secondary = null };
+            const secondary = if (std.mem.eql(u8, &primary, &own)) alternate else own;
+            return .{ .primary = primary, .secondary = secondary };
+        }
+
+        pub const AnnounceTarget = struct {
+            tracker: *announcer.Workspace,
+            tracker_monitor: *tracker_monitor.Monitor,
+            dht: *dht_announcer.Workspace,
+            dht_monitor: *dht_monitor.Monitor,
+            info_hash: [20]u8,
+            address: Io.net.IpAddress,
+        };
+
+        pub const AnnounceFutures = struct {
+            tracker: ?announcer.Handle = null,
+            dht: ?Io.Future(void) = null,
+
+            fn cancel(self: *AnnounceFutures, io: Io) void {
+                if (self.dht) |*task| task.cancel(io);
+                if (self.tracker) |*task| task.cancel(io);
+                self.* = .{};
+            }
+        };
+
+        fn start_tracker(session: Session, target: AnnounceTarget) !?announcer.Handle {
+            const options = session.options;
+            if (!options.announce_trackers) return null;
+            const monitor = options.monitor orelse return error.InvalidSeedOptions;
+            const policy = options.tracker_policy;
+            return (announcer.Task{
+                .io = session.io,
+                .workspace = target.tracker,
+                .tls_root_der = options.tls_root_der,
+                .monitor = target.tracker_monitor,
+                .uploaded_bytes = &monitor.uploaded_bytes,
+                .downloaded_bytes = session.downloaded_bytes,
+                .left_bytes = session.left_bytes,
+                .info_hash = target.info_hash,
+                .peer_id = session.peer_id,
+                .address = target.address,
+                .timeout_ms = options.tracker_timeout_ms,
+                .key = session.key orelse std.mem.readInt(u32, session.peer_id[0..4], .little),
+                .fanout = policy.fanout,
+                .dns_policy = policy.dns_policy,
+                .scrape_interval_ms = policy.scrape_interval_ms,
+                .announce_interval_s_min = policy.announce_interval_s_min,
+                .external_address = policy.external_address,
+                .network = policy.network,
+                .ip_filter = seed.tracker_filter(options),
+                .jobs = policy.jobs,
+            }).start();
+        }
+
+        fn start_dht(session: Session, target: AnnounceTarget) !?Io.Future(void) {
+            const bootstrap = session.options.dht_bootstrap orelse return null;
+            var node_id: [20]u8 = undefined;
+            session.io.random(&node_id);
+            return try (dht_announcer.Task{
+                .io = session.io,
+                .workspace = target.dht,
+                .monitor = target.dht_monitor,
+                .info_hash = target.info_hash,
+                .node_id = node_id,
+                .bootstrap = bootstrap,
+                .address = target.address,
+                .timeout_ms = session.options.dht_timeout_ms,
+            }).start();
+        }
+
+        fn start_announces(session: Session, target: AnnounceTarget) !AnnounceFutures {
+            var futures: AnnounceFutures = .{ .tracker = try start_tracker(session, target) };
+            errdefer futures.cancel(session.io);
+            futures.dht = try start_dht(session, target);
+            return futures;
+        }
 
         pub const SessionHashes = struct {
             hashes: [2][20]u8,

@@ -652,154 +652,6 @@ pub fn listen_address(options: Options) Io.net.IpAddress {
     };
 }
 
-fn bind_server(session: Session) !seed_server.Server {
-    if (session.options.incoming_listener) |binding| {
-        if (session.options.transport != .tcp) return error.InvalidTransportState;
-        const route = try binding.owner.acquire(session.io, .{
-            .handle = binding.handle,
-            .hashes = &.{session.torrent.info_hash},
-        });
-        return .{ .peer_filter = session.options.peer_filter, .transport = .{ .routed_tcp = .{
-            .queue = route.queue,
-            .ticket = route.ticket,
-            .address = route.address,
-            .listener = binding.owner,
-        } } };
-    }
-    if (session.options.transport == .tcp) return .{
-        .peer_filter = session.options.peer_filter,
-        .transport = .{
-            .tcp = try @import("../net/tcp_listener.zig").listen(session.io, .{
-                .address = listen_address(session.options),
-                .kernel_backlog = 1,
-            }),
-        },
-    };
-    const finish_us: ?u64 = if (session.options.persistent)
-        null
-    else
-        try finish_us_for(session.io, session.timeout);
-    const multiplexer = &session.workspace.peers().multiplexer;
-    return seed_server.bind_utp(session.io, utp_bind(session.options, multiplexer, finish_us));
-}
-
-fn serve_bound(session: Session) !void {
-    var hosted: Hosted = undefined;
-    hosted.session = session;
-    try hosted.open();
-    return hosted.close(hosted.run());
-}
-
-pub const Hosted = struct {
-    session: Session,
-    server: seed_server.Server,
-    tracker: ?announcer.Handle,
-    dht: ?Io.Future(void),
-    state: seed_server.State(Session, serve_client),
-
-    pub fn open(self: *Hosted) !void {
-        const io = self.session.io;
-        self.server = try bind_server(self.session);
-        errdefer self.server.stop(io) catch {};
-        const address = try self.server.address(io);
-        const options = self.session.options;
-        if (options.progress) |progress| progress.seeding();
-        if (options.monitor) |monitor| monitor.publish_listening(address);
-        errdefer if (options.monitor) |monitor| monitor.stop_listening();
-        if (options.status) |status| {
-            try status.print("listening: {f}\n", .{address});
-            try status.flush();
-        }
-        self.tracker = try start_tracker(self.session, address);
-        errdefer if (self.tracker) |*task| task.cancel(io);
-        self.dht = try start_dht(self.session, address);
-        errdefer if (self.dht) |*task| task.cancel(io);
-        try seed_server.open(&self.state, try self.published(address), &self.server);
-    }
-
-    fn published(self: *Hosted, address: Io.net.IpAddress) !Session {
-        const session = self.session;
-        var result = session;
-        if (!seed_relay.enabled(session.torrent.private_torrent, session.options.proxy != null))
-            return result;
-        const workspace = session.workspace;
-        workspace.relay.init();
-        lazy_memory.reset_defaults(pex_publish.Registry, &workspace.registry);
-        try workspace.registry.set_listener(session.io, address);
-        result.relay = &workspace.relay;
-        result.publication = &workspace.registry;
-        if (session.options.pex) result.service.pex_id = @import("v2_pex.zig").local_id;
-        result.service.holepunch_id = seed_relay.local_holepunch_id;
-        return result;
-    }
-
-    pub fn step(self: *Hosted, entry: ?*@import("../io/job_pool.zig").Entry) !seed_server.Served {
-        return seed_server.step(&self.state, entry);
-    }
-
-    fn run(self: *Hosted) anyerror!void {
-        const served = try self.step(null);
-        std.debug.assert(served == .finished);
-    }
-
-    pub fn close(self: *Hosted, served: anyerror!void) anyerror!void {
-        const io = self.session.io;
-        seed_server.close(&self.state);
-        if (self.dht) |*task| task.cancel(io);
-        if (self.tracker) |*task| task.cancel(io);
-        const drained = if (served) |_| self.server.drain(io) else |_| {};
-        const stopped = self.server.stop(io);
-        if (self.session.options.monitor) |monitor| monitor.stop_listening();
-        try served;
-        try drained;
-        try stopped;
-    }
-};
-
-fn start_tracker(session: Session, address: Io.net.IpAddress) !?announcer.Handle {
-    const monitor = session.options.monitor orelse return error.InvalidSeedOptions;
-    if (!session.options.announce_trackers) return null;
-    return (announcer.Task{
-        .io = session.io,
-        .workspace = &session.workspace.tracker,
-        .tls_root_der = session.options.tls_root_der,
-        .monitor = &monitor.tracker,
-        .uploaded_bytes = &monitor.uploaded_bytes,
-        .downloaded_bytes = session.downloaded_bytes,
-        .left_bytes = session.left_bytes,
-        .info_hash = session.torrent.info_hash,
-        .peer_id = session.peer_id,
-        .address = address,
-        .timeout_ms = session.options.tracker_timeout_ms,
-        .key = session.key orelse std.mem.readInt(u32, session.peer_id[0..4], .little),
-        .fanout = session.options.tracker_policy.fanout,
-        .dns_policy = session.options.tracker_policy.dns_policy,
-        .scrape_interval_ms = session.options.tracker_policy.scrape_interval_ms,
-        .announce_interval_s_min = session.options.tracker_policy.announce_interval_s_min,
-        .external_address = session.options.tracker_policy.external_address,
-        .network = session.options.tracker_policy.network,
-        .ip_filter = tracker_filter(session.options),
-        .jobs = session.options.tracker_policy.jobs,
-    }).start();
-}
-
-fn start_dht(session: Session, address: Io.net.IpAddress) !?Io.Future(void) {
-    const monitor = session.options.monitor orelse return error.InvalidSeedOptions;
-    const bootstrap = session.options.dht_bootstrap orelse return null;
-    var node_id: [20]u8 = undefined;
-    session.io.random(&node_id);
-    return try (dht_announcer.Task{
-        .io = session.io,
-        .workspace = &session.workspace.dht,
-        .monitor = &monitor.dht,
-        .info_hash = session.torrent.info_hash,
-        .node_id = node_id,
-        .bootstrap = bootstrap,
-        .address = address,
-        .timeout_ms = session.options.dht_timeout_ms,
-    }).start();
-}
-
 pub fn listener_origin(
     io: Io,
     options: Options,
@@ -986,6 +838,7 @@ const V1Format = struct {
     pub const Piece = piece_module.Info;
     pub const FrameState = struct {};
     pub const ServeFatal = V1ServeFatal;
+    pub const HostedRegistry = void;
 
     pub fn piece_count(torrent: Torrent) u32 {
         return torrent.piece_count();
@@ -997,6 +850,25 @@ const V1Format = struct {
 
     pub fn alternate_hash(_: Torrent) ?[20]u8 {
         return null;
+    }
+
+    pub fn secondary_target(_: Session, _: [20]u8, _: Io.net.IpAddress) ?Core.AnnounceTarget {
+        return null;
+    }
+
+    pub fn published(session: Session, _: *void, address: Io.net.IpAddress) !Session {
+        var result = session;
+        if (!seed_relay.enabled(session.torrent.private_torrent, session.options.proxy != null))
+            return result;
+        const workspace = session.workspace;
+        workspace.relay.init();
+        lazy_memory.reset_defaults(pex_publish.Registry, &workspace.registry);
+        try workspace.registry.set_listener(session.io, address);
+        result.relay = &workspace.relay;
+        result.publication = &workspace.registry;
+        if (session.options.pex) result.service.pex_id = @import("v2_pex.zig").local_id;
+        result.service.holepunch_id = seed_relay.local_holepunch_id;
+        return result;
     }
 
     pub fn check_channel_layout(torrent: Torrent, layout: wire.Layout) !void {
@@ -1125,6 +997,8 @@ pub const serve_connection = Core.serve_connection;
 pub const Session = Core.Session;
 pub const serve_scope = Core.serve_scope;
 const serve_client = Core.serve_client;
+pub const Hosted = Core.Hosted;
+const serve_bound = Core.serve_bound;
 const with_origin = Core.with_origin;
 
 pub fn send_allowed_fast(
