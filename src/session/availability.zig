@@ -89,12 +89,23 @@ pub fn WorkspaceFor(comptime capacity: Capacity) type {
                 const previous = present(previous_bits, index);
                 const next = present(bits, index);
                 if (previous == next) continue;
-                if (next) self.counts[index] += 1 else self.counts[index] -= 1;
+                if (next) self.count_added(worker, index) else self.count_removed(worker, index);
             }
             @memmove(self.ready(worker)[0..length], bits);
             self.active[worker] = true;
             self.generation = generation;
-            if (changed) self.recount();
+        }
+
+        fn count_added(self: *Self, worker: u8, index: usize) void {
+            self.counts[index] += 1;
+            self.owned_counts[worker] += 1;
+            if (self.counts[index] == 2) self.shared_count += 1;
+        }
+
+        fn count_removed(self: *Self, worker: u8, index: usize) void {
+            if (self.counts[index] == 2) self.shared_count -= 1;
+            self.counts[index] -= 1;
+            self.owned_counts[worker] -= 1;
         }
 
         pub fn have(self: *Self, worker: u8, index: u32) !void {
@@ -141,12 +152,11 @@ pub fn WorkspaceFor(comptime capacity: Capacity) type {
                 }
             }
             for (0..self.piece_count) |index| {
-                if (present(bits, index)) self.counts[index] -= 1;
+                if (present(bits, index)) self.count_removed(worker, index);
             }
             @memset(self.ready(worker), 0);
             self.active[worker] = false;
             self.generation = generation;
-            if (changed) self.recount();
         }
 
         pub fn uniform(self: *const Self, worker: u8) !bool {
@@ -170,18 +180,6 @@ pub fn WorkspaceFor(comptime capacity: Capacity) type {
 
         fn changed_generation(self: *const Self) !u64 {
             return std.math.add(u64, self.generation, 1) catch error.CounterExhausted;
-        }
-
-        fn recount(self: *Self) void {
-            self.owned_counts = @splat(0);
-            self.shared_count = 0;
-            const length = self.bitmap_length();
-            for (self.peers[0..self.peers_ready], 0..) |*peer, worker| {
-                for (peer[0..length]) |byte| self.owned_counts[worker] += @popCount(byte);
-            }
-            for (self.counts[0..self.piece_count]) |count| {
-                self.shared_count += @intFromBool(count >= 2);
-            }
         }
 
         fn bitmap_length(self: *const Self) usize {

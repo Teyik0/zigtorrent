@@ -238,7 +238,8 @@ pub fn Picker(comptime capacity: Capacity) type {
 
         pub fn idle(self: *const Self, piece_index: u32) bool {
             const active = self.entry(piece_index) orelse return true;
-            return active.count(.requested) == 0 and active.count(.writing) == 0;
+            const settling = active.count(.finished) == active.block_count;
+            return !settling and active.count(.requested) == 0 and active.count(.writing) == 0;
         }
 
         pub fn write_failed(self: *Self, block: Block) Error!void {
@@ -289,13 +290,14 @@ pub fn Picker(comptime capacity: Capacity) type {
 
         pub fn abort_peer(self: *Self, peer: u8) Error!void {
             if (peer >= peers_max) return error.InvalidPeerIndex;
+            const bit = peer_bit(peer);
             for (0..self.active_len()) |slot| {
-                const active = self.occupied_at(slot) orelse continue;
-                for (0..active.block_count) |index| {
-                    try self.abort(peer, .{
-                        .piece_index = active.piece_index,
-                        .block_index = @intCast(index),
-                    });
+                const active = self.occupied_at_mut(slot) orelse continue;
+                const blocks = active.states[0..active.block_count];
+                for (blocks, active.requesters[0..active.block_count]) |*state, *mask| {
+                    if (mask.* & bit == 0) continue;
+                    mask.* &= ~bit;
+                    if (mask.* == 0 and state.* == .requested) state.* = .none;
                 }
             }
         }
@@ -873,6 +875,54 @@ test "block picker: aborts free blocks failure resets and passed pieces leave th
     try picker.piece_passed(0);
     try std.testing.expectEqual(@as(u32, 0), picker.downloading_count());
     try std.testing.expectError(error.UnrequestedBlock, picker.mark_writing(4, again[0]));
+}
+
+test "block picker: a fully received piece stays busy until it passes or fails" {
+    var picker = try TestPicker.init(test_layout(1));
+    const all = [_]u8{0x80};
+    var output: [4]Block = undefined;
+    try std.testing.expect(picker.idle(0));
+    const picked = try pick_plain(&picker, 1, &all, &output);
+    try std.testing.expect(!picker.idle(0));
+    try picker.abort_peer(1);
+    try std.testing.expect(picker.idle(0));
+    const again = try pick_plain(&picker, 2, &all, &output);
+    try std.testing.expectEqual(picked.len, again.len);
+    for (again) |block| {
+        _ = try picker.mark_writing(2, block);
+        _ = try picker.mark_finished(block);
+    }
+    try std.testing.expect(!picker.idle(0));
+    try picker.piece_failed(0);
+    try std.testing.expect(picker.idle(0));
+}
+
+test "block picker: aborting a peer keeps blocks other peers still request" {
+    var picker = try TestPicker.init(test_layout(2));
+    const all = [_]u8{0xc0};
+    const none = [_]u8{0};
+    var output: [8]Block = undefined;
+    const first = try pick_plain(&picker, 1, &all, &output);
+    try std.testing.expectEqual(@as(usize, 6), first.len);
+    const shared_block = first[0];
+    var duplicate: [1]Block = undefined;
+    _ = try picker.pick(.{
+        .peer = 2,
+        .available = &all,
+        .have = &none,
+        .endgame = true,
+        .output = &duplicate,
+    });
+    try std.testing.expectEqual(shared_block, duplicate[0]);
+    _ = try picker.mark_writing(1, first[1]);
+    try picker.abort_peer(1);
+    try std.testing.expectEqual(BlockState.requested, picker.block_state(shared_block));
+    try std.testing.expectEqual(peer_bit(2), picker.requesters(shared_block));
+    try std.testing.expectEqual(BlockState.writing, picker.block_state(first[1]));
+    for (first[2..]) |block| {
+        try std.testing.expectEqual(BlockState.none, picker.block_state(block));
+    }
+    try std.testing.expectError(error.InvalidPeerIndex, picker.abort_peer(peers_max));
 }
 
 test "block picker: hostile layouts indices priorities and buffers fail before mutation" {

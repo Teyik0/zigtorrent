@@ -115,6 +115,11 @@ const pex_interval_ms = 60000;
 const pex_publish_bytes_max = 2048;
 const slot_blocks_max = stage_module.blocks_max;
 const ban_blocks_max = tcp.piece_bytes_max / wire.block_bytes_max;
+const trust_points_max = 8;
+const trust_points_ban = -7;
+const trust_points_penalty = 2;
+const staged_bans_max = 8;
+const CandidateSet = std.StaticBitSet(candidates.peers_max);
 const Picker = block_picker.Picker(.{
     .downloading_max = piece_slots_max,
     .blocks_max = slot_blocks_max,
@@ -197,24 +202,47 @@ pub const Workspace = struct {
 };
 
 pub const TrackerExchange = struct {
+    const LocalHosts = enum(u8) { inherited, refused, allowed, _ };
+
     mutex: Io.Mutex = .init,
     list: tracker_exchange.List = .{},
+    local_hosts: std.atomic.Value(LocalHosts) = .init(.inherited),
 
     pub fn reset(self: *TrackerExchange) void {
+        const kept: LocalHosts = switch (self.local_hosts.load(.acquire)) {
+            .refused => .refused,
+            .allowed => .allowed,
+            else => .inherited,
+        };
         self.* = .{};
+        self.local_hosts.store(kept, .release);
+    }
+
+    pub fn allow_local_hosts(self: *TrackerExchange, allowed: bool) void {
+        self.local_hosts.store(if (allowed) .allowed else .refused, .release);
+    }
+
+    fn guarded(self: *TrackerExchange) *tracker_exchange.List {
+        switch (self.local_hosts.load(.acquire)) {
+            .refused => self.list.local_hosts_allowed = false,
+            .allowed => self.list.local_hosts_allowed = true,
+            else => {},
+        }
+        return &self.list;
     }
 
     pub fn record_contacted(self: *TrackerExchange, io: Io, url: []const u8) !void {
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
-        const index = try self.list.add_local(url);
-        self.list.contacted.set(index);
+        const list = self.guarded();
+        const index = try list.add_local(url);
+        list.contacted.set(index);
     }
 
     pub fn snapshot(self: *TrackerExchange, io: Io, output: *tracker_exchange.List) !void {
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
-        output.* = self.list;
+        output.* = self.guarded().*;
     }
 
     pub fn merge(
@@ -224,7 +252,7 @@ pub const TrackerExchange = struct {
     ) !tracker_exchange.MergeResult {
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
-        return self.list.merge(.{ .private_torrent = false }, urls);
+        return self.guarded().merge(.{ .private_torrent = false }, urls);
     }
 
     fn collect(
@@ -236,7 +264,7 @@ pub const TrackerExchange = struct {
     ) ![]const u8 {
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
-        const urls = self.list.collect_sendable(sent, output);
+        const urls = self.guarded().collect_sendable(sent, output);
         if (urls.len == 0) return payload[0..0];
         return tracker_exchange.encode(urls, payload);
     }
@@ -410,6 +438,8 @@ const Shared = struct {
     slot_sole: [piece_slots_max]?smart_ban.PeerKey = @splat(null),
     slot_mixed: [piece_slots_max]bool = @splat(false),
     slot_cancel: [piece_slots_max]block_picker.PeerMask = @splat(0),
+    staged_peers: [staged_slots_max]CandidateSet = @splat(.empty),
+    trust_points: [candidates.peers_max]i8 = @splat(0),
     utp_used: [peers_capacity]bool = @splat(false),
     worker_transport: [workers_max]?u8 = @splat(null),
     holepunch_enabled: bool = false,
@@ -593,6 +623,7 @@ const Shared = struct {
         const live = self.options.live orelse return;
         var addresses: [@import("peer_inbox.zig").peers_max]Io.net.IpAddress = undefined;
         const changed = try live.peers.copy_since(self.io, &self.peer_revision, &addresses);
+        if (changed.len == 0) return;
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
         var updated = self.workspace.candidates;
@@ -897,6 +928,11 @@ const Shared = struct {
         const monitor = self.options.network orelse return cause;
         monitor.peer_failed(self.io) catch |err| return self.record_failure(err);
         return cause;
+    }
+
+    fn outcome(self: *const Shared, err: anyerror) anyerror {
+        const recorded = self.failure orelse return err;
+        return if (recorded == err) local_failure(err) else err;
     }
 
     fn record_failure(self: *Shared, failure: anyerror) anyerror {
@@ -1277,6 +1313,7 @@ const Shared = struct {
         self.slot_sole[slot] = null;
         self.slot_mixed[slot] = false;
         self.slot_cancel[slot] = 0;
+        if (slot < staged_slots_max) self.staged_peers[slot] = .empty;
     }
 
     fn abort_blocks(self: *Shared, worker: u8, blocks: []const block_picker.Block) void {
@@ -1293,13 +1330,6 @@ const Shared = struct {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         self.workspace.picker.abort_peer(worker) catch {};
-    }
-
-    fn requested_by(self: *Shared, worker: u8, request: wire.Request) !bool {
-        try self.mutex.lock(self.io);
-        defer self.mutex.unlock(self.io);
-        const bit = @as(u64, 1) << @intCast(worker);
-        return self.workspace.picker.requesters(block_of(request)) & bit != 0;
     }
 
     fn begin_block(self: *Shared, worker: u8, block: wire.Piece) !?Writing {
@@ -1319,6 +1349,7 @@ const Shared = struct {
         };
         if (received.duplicate) return null;
         self.slot_cancel[slot] |= received.cancel_peers;
+        self.hint_cancels(@intCast(slot));
         self.record_contributor(@intCast(slot), target.block_index, self.assigned[worker]);
         const info = try piece_module.info(self.torrent, block.piece_index);
         return .{
@@ -1330,6 +1361,7 @@ const Shared = struct {
 
     fn record_contributor(self: *Shared, slot: u8, block_index: u32, key: ?u8) void {
         const contributor: ?smart_ban.PeerKey = if (key) |value| value else null;
+        if (key) |value| if (slot < staged_slots_max) self.staged_peers[slot].set(value);
         if (block_index < ban_blocks_max)
             self.workspace.contributors[slot][block_index] = contributor;
         if (self.slot_mixed[slot]) return;
@@ -1440,6 +1472,7 @@ const Shared = struct {
                 if (err != error.HashMismatch) return err;
                 return self.piece_failed(worker, writing.slot, index, null);
             };
+            self.reward_staged(writing.slot);
             return self.commit_staged(writing.slot, info, stage) catch |err|
                 return self.record_failure(err);
         }
@@ -1454,15 +1487,18 @@ const Shared = struct {
 
     fn piece_failed(self: *Shared, worker: u8, slot: u8, index: u32, bytes: ?[]const u8) !bool {
         const own = self.assigned[worker];
+        var struck: StagedBans = .{};
         const banned = ban: {
             try self.mutex.lock(self.io);
             defer self.mutex.unlock(self.io);
             const culprit = try self.slot_culprit(slot, index, bytes);
             try self.workspace.picker.piece_failed(index);
+            if (culprit == null and bytes == null) try self.strike_staged(slot, worker, &struck);
             self.workspace.contributors[slot] = @splat(null);
             self.slot_sole[slot] = null;
             self.slot_mixed[slot] = false;
             self.slot_cancel[slot] = 0;
+            if (slot < staged_slots_max) self.staged_peers[slot] = .empty;
             const key = culprit orelse break :ban null;
             if (key >= self.workspace.candidates.len) break :ban null;
             self.evict_key(key, worker);
@@ -1470,7 +1506,11 @@ const Shared = struct {
             break :ban BanResult{ .address = address, .own = own != null and own.? == key };
         };
         self.hooks().hash_failed(self.io, index);
-        const result = banned orelse return false;
+        for (struck.addresses[0..struck.len]) |address| {
+            self.hooks().banned(self.io, address);
+            try self.ban_address(address);
+        }
+        const result = banned orelse return if (struck.own) error.HashMismatch else false;
         self.hooks().banned(self.io, result.address);
         try self.ban_address(result.address);
         if (result.own) return error.HashMismatch;
@@ -1478,6 +1518,41 @@ const Shared = struct {
     }
 
     const BanResult = struct { address: Io.net.IpAddress, own: bool };
+
+    const StagedBans = struct {
+        addresses: [staged_bans_max]Io.net.IpAddress = undefined,
+        len: u8 = 0,
+        own: bool = false,
+    };
+
+    fn strike_staged(self: *Shared, slot: u8, worker: u8, struck: *StagedBans) !void {
+        if (slot >= staged_slots_max) return;
+        const own = self.assigned[worker];
+        var peers = self.staged_peers[slot].iterator(.{});
+        while (peers.next()) |position| {
+            const key: u8 = @intCast(position);
+            const points = &self.trust_points[key];
+            if (points.* > trust_points_ban) points.* -= trust_points_penalty;
+            if (points.* > trust_points_ban or key >= self.workspace.candidates.len) continue;
+            if (self.workspace.candidates.records[key].status == .banned) continue;
+            if (struck.len == staged_bans_max) continue;
+            self.evict_key(key, worker);
+            struck.addresses[struck.len] = try self.workspace.candidates.ban(key);
+            struck.len += 1;
+            if (own == key) struck.own = true;
+        }
+    }
+
+    fn reward_staged(self: *Shared, slot: u8) void {
+        if (slot >= staged_slots_max) return;
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        var peers = self.staged_peers[slot].iterator(.{});
+        while (peers.next()) |position| {
+            const points = &self.trust_points[position];
+            if (points.* < trust_points_max) points.* += 1;
+        }
+    }
 
     fn slot_culprit(self: *Shared, slot: u8, index: u32, bytes: ?[]const u8) !?smart_ban.PeerKey {
         const piece = bytes orelse return if (self.slot_mixed[slot]) null else self.slot_sole[slot];
@@ -1948,6 +2023,8 @@ const Shared = struct {
 
     fn forget_contributor(self: *Shared, key: u8) void {
         self.workspace.smart_ban.forget_peer(key);
+        self.trust_points[key] = 0;
+        for (&self.staged_peers) |*peers| peers.unset(key);
         for (&self.workspace.contributors, 0..) |*blocks, slot| {
             for (blocks) |*contributor| {
                 if (contributor.* != @as(smart_ban.PeerKey, key)) continue;
@@ -2063,6 +2140,7 @@ const Shared = struct {
         self.slot_sole = @splat(null);
         self.slot_mixed = @splat(false);
         self.slot_cancel = @splat(0);
+        self.staged_peers = @splat(.empty);
         self.utp_used = @splat(false);
         self.worker_transport = @splat(null);
         self.unchoke_bypass = @splat(false);
@@ -2272,7 +2350,39 @@ pub fn transfer(
     options: Options,
     workspace: *Workspace,
 ) !void {
-    const layout = try tcp.layout_for(torrent);
+    const wanted = prepare_transfer(io, torrent, options, workspace) catch |err|
+        return local_failure(err);
+    if (options.handoff) |stash| stash.reset();
+    errdefer if (options.handoff) |stash| stash.close_stored(io);
+    workspace.upload.reset();
+    defer workspace.upload.deinit();
+    workspace.trackers.reset();
+    in_place.assign_defaults(@TypeOf(workspace.smart_ban), &workspace.smart_ban);
+    @memset(&workspace.share_allowed, 0);
+    load_transfer(io, torrent, options, workspace, wanted) catch |err|
+        return local_failure(err);
+    var shared = Shared{
+        .io = io,
+        .torrent = torrent,
+        .options = options,
+        .workspace = workspace,
+        .scheduler = Scheduler.init(torrent.piece_count(), &workspace.verified) catch |err|
+            return local_failure(err),
+        .choker = choker_module.Choker.init(options.choking, random_seed(io)) catch |err|
+            return local_failure(err),
+    };
+    shared.configure() catch |err| return local_failure(err);
+    shared.set_inbound(options.inbound);
+    return run_transfer(&shared, wanted) catch |err| return shared.outcome(err);
+}
+
+fn prepare_transfer(
+    io: Io,
+    torrent: torrent_module.Torrent,
+    options: Options,
+    workspace: *Workspace,
+) !?[]const u8 {
+    _ = try tcp.layout_for(torrent);
     if (options.webseeds) |sources| {
         if (!sources.metadata_authenticated) return error.MetadataNotAuthenticated;
         if (sources.catalog.count > webseed.catalog.capacity or
@@ -2291,14 +2401,17 @@ pub fn transfer(
         progress.metadata(torrent.length_bytes, torrent.piece_count());
         progress.verifying();
     }
-    const wanted = try initial_wanted(torrent, options, workspace);
-    if (options.handoff) |stash| stash.reset();
-    errdefer if (options.handoff) |stash| stash.close_stored(io);
-    workspace.upload.reset();
-    defer workspace.upload.deinit();
-    workspace.trackers.reset();
-    in_place.assign_defaults(@TypeOf(workspace.smart_ban), &workspace.smart_ban);
-    @memset(&workspace.share_allowed, 0);
+    return initial_wanted(torrent, options, workspace);
+}
+
+fn load_transfer(
+    io: Io,
+    torrent: torrent_module.Torrent,
+    options: Options,
+    workspace: *Workspace,
+    wanted: ?[]const u8,
+) !void {
+    const layout = try tcp.layout_for(torrent);
     try load_verified(io, torrent, options, workspace, wanted);
     if (options.live) |live| {
         try live.publish_verified(workspace.verified[0..layout.bitfield_bytes_len()]);
@@ -2312,17 +2425,12 @@ pub fn transfer(
         else
             (try piece_module.info(torrent, torrent.piece_count() - 1)).length_bytes,
     });
-    var shared = Shared{
-        .io = io,
-        .torrent = torrent,
-        .options = options,
-        .workspace = workspace,
-        .scheduler = try Scheduler.init(torrent.piece_count(), &workspace.verified),
-        .choker = try choker_module.Choker.init(options.choking, random_seed(io)),
-    };
-    try shared.configure();
-    shared.set_inbound(options.inbound);
-    return run_transfer(&shared, wanted);
+}
+
+pub fn local_failure(err: anyerror) anyerror {
+    if (err == error.Canceled or err == error.Timeout) return err;
+    if (peer_failure.scope(@import("download.zig").Fatal, err) == .transfer) return err;
+    return error.LocalTransferFailure;
 }
 
 fn run_transfer(shared: *Shared, wanted: ?[]const u8) !void {
@@ -2461,6 +2569,7 @@ pub const WorkerFatal = peer_failure.Storage ||
     InvalidSlotIndex,
     PieceAlreadyDownloading,
     InvalidTimeout,
+    LocalTransferFailure,
 };
 
 pub fn worker_scope(err: anyerror) peer_failure.Scope {
@@ -2998,8 +3107,9 @@ const WebseedWorker = struct {
         try shared.io.checkCancel();
         if (shared.policy_interrupt.load(.acquire)) return .abandoned;
         const info = try piece_module.info(shared.torrent, index);
-        if (try shared.commit_staged(slot, info, sources.stage)) return .completed;
-        return .committed;
+        const completed = shared.commit_staged(slot, info, sources.stage) catch |err|
+            return shared.record_failure(err);
+        return if (completed) .completed else .committed;
     }
 };
 
@@ -4071,7 +4181,7 @@ const Worker = struct {
         const rate_idle = self.rate_gate.idle(self.peer.pending);
         const event = try self.peer.receive(message);
         try self.shared.observe(self.index, message, self.peer.available);
-        try self.update_choke();
+        if (message == .interested or message == .not_interested) try self.update_choke();
         try self.track(message);
         switch (event) {
             .choked => {
@@ -4849,6 +4959,79 @@ test "swarm: remote peer errors end one worker while local faults end the transf
     try std.testing.expectEqual(error.NoSpaceLeft, shared.failed(error.NoSpaceLeft));
     try std.testing.expectEqual(error.InvalidPieceLease, shared.failure.?);
     try std.testing.expectEqual(counted, monitor.snapshot().peer_errors);
+}
+
+test "swarm: a local commit failure ends the transfer whatever its error name" {
+    const peer_wait = @import("peer_wait.zig");
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    @memcpy(fixture.shared.slot_bytes(0, 3), test_pieces[0]);
+    fixture.shared.scheduler.piece_count = 0;
+    const writing: Writing = .{
+        .slot = 0,
+        .block = .{ .piece_index = 0, .block_index = 0 },
+        .piece_length_bytes = 3,
+    };
+    try std.testing.expectError(error.InvalidPieceIndex, fixture.shared.finish_piece(0, writing));
+    try std.testing.expectEqual(peer_failure.Scope.peer, worker_scope(error.InvalidPieceIndex));
+    try std.testing.expectEqual(error.InvalidPieceIndex, fixture.shared.failure.?);
+    try std.testing.expectError(error.InvalidPieceIndex, fixture.shared.complete());
+    const reported = fixture.shared.outcome(error.InvalidPieceIndex);
+    try std.testing.expectEqual(error.LocalTransferFailure, reported);
+    try std.testing.expect(!peer_wait.awaiting(reported));
+    try std.testing.expectEqual(error.NoPeers, fixture.shared.outcome(error.NoPeers));
+}
+
+test "swarm: setup failures stay local even when their name reads as a peer error" {
+    const peer_wait = @import("peer_wait.zig");
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    var options = fixture.shared.options;
+    options.piece_deadlines = &.{.{ .piece_index = 99, .deadline_ms = 0 }};
+    const io = std.testing.io;
+    const torrent = fixture.shared.torrent;
+    const failure = transfer(io, torrent, options, fixture.workspace);
+    try std.testing.expectError(error.LocalTransferFailure, failure);
+    try std.testing.expect(peer_wait.awaiting(error.InvalidPieceIndex));
+    try std.testing.expect(!peer_wait.awaiting(error.LocalTransferFailure));
+    options.piece_deadlines = &.{};
+    options.verified_pieces = &.{ 0xff, 0xff };
+    const resumed = transfer(io, torrent, options, fixture.workspace);
+    try std.testing.expectError(error.InvalidResumeBitfield, resumed);
+    try std.testing.expectEqual(error.Canceled, local_failure(error.Canceled));
+    try std.testing.expectEqual(error.Timeout, local_failure(error.Timeout));
+}
+
+fn startup_failures(comptime function: anytype) []const [:0]const u8 {
+    const returned = @typeInfo(@TypeOf(function)).@"fn".return_type.?;
+    return @typeInfo(@typeInfo(returned).error_union.error_set).error_set.error_names.?;
+}
+
+test "swarm: every startup failure ends the transfer as a local fault" {
+    const peer_wait = @import("peer_wait.zig");
+    const download = @import("download.zig");
+    const sets = comptime .{
+        startup_failures(prepare_transfer),
+        startup_failures(load_transfer),
+        startup_failures(Shared.configure),
+        startup_failures(Scheduler.init),
+        startup_failures(choker_module.Choker.init),
+    };
+    var checked_count: u32 = 0;
+    inline for (sets) |names| {
+        inline for (names) |name| {
+            const err = @field(anyerror, name);
+            const mapped = local_failure(err);
+            if (err != error.Canceled and err != error.Timeout) {
+                try std.testing.expectEqual(peer_failure.Scope.transfer, download.scope(mapped));
+                try std.testing.expect(!peer_wait.awaiting(mapped));
+                checked_count += 1;
+            }
+        }
+    }
+    try std.testing.expect(checked_count > 0);
 }
 
 test "swarm uTP: outgoing PEX flags describe the actual connected transport" {
@@ -5796,6 +5979,27 @@ test "swarm connections per IP: loopback peers are distinct local clients" {
     try std.testing.expectEqual(Identified.drop, shared.identified(0, public));
 }
 
+test "swarm BEP 28: the local tracker opt-in survives reset and guards every merge" {
+    const io = std.testing.io;
+    const book = try std.testing.allocator.create(TrackerExchange);
+    defer std.testing.allocator.destroy(book);
+    book.reset();
+    const local = [_][]const u8{"http://127.0.0.1:6969/announce"};
+    try std.testing.expectEqual(@as(u32, 1), (try book.merge(io, &local)).rejected);
+    book.allow_local_hosts(true);
+    book.reset();
+    try std.testing.expectEqual(@as(u32, 1), (try book.merge(io, &local)).added);
+    const copy = try std.testing.allocator.create(tracker_exchange.List);
+    defer std.testing.allocator.destroy(copy);
+    try book.snapshot(io, copy);
+    try std.testing.expect(copy.local_hosts_allowed);
+    book.allow_local_hosts(false);
+    book.reset();
+    try std.testing.expectEqual(@as(u32, 1), (try book.merge(io, &local)).rejected);
+    book.* = .{ .list = .{ .local_hosts_allowed = true } };
+    try std.testing.expectEqual(@as(u32, 1), (try book.merge(io, &local)).added);
+}
+
 test "swarm BEP 28: lt_tex merges received trackers and shares contacted ones" {
     var fixture: TestSwarm = .{ .workspace = undefined };
     try fixture.init(&test_pieces, &.{});
@@ -6379,6 +6583,61 @@ test "swarm smart ban: two contributors to one piece ban only the corrupt block 
     try std.testing.expectEqual(candidates.Status.banned, records[1].status);
     try std.testing.expect(filter.allows(std.testing.io, peers[0]));
     try std.testing.expect(!filter.allows(std.testing.io, peers[1]));
+}
+
+test "swarm smart ban: staged pieces strike every contributor and ban repeat offenders" {
+    const peers = [_]Io.net.IpAddress{
+        try Io.net.IpAddress.parseLiteral("10.0.0.1:6881"),
+        try Io.net.IpAddress.parseLiteral("10.0.0.2:6881"),
+    };
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &peers);
+    defer fixture.deinit();
+    const filter = try std.testing.allocator.create(ip_filter_module.Controller);
+    defer std.testing.allocator.destroy(filter);
+    in_place.assign_defaults(@TypeOf(filter.*), filter);
+    fixture.shared.options.peer_filter = filter;
+    const shared = &fixture.shared;
+    const corrupt = (try shared.take_candidate(0)).?.index;
+    const honest = (try shared.take_candidate(1)).?.index;
+    try std.testing.expect(try shared.claim_piece(1));
+    const slot: u8 = @intCast(fixture.workspace.picker.slot_index(1).?);
+    for (0..3) |_| {
+        shared.record_contributor(slot, 0, corrupt);
+        shared.record_contributor(slot, 1, honest);
+        try std.testing.expect(!try shared.piece_failed(2, slot, 1, null));
+    }
+    const records = &fixture.workspace.candidates.records;
+    try std.testing.expectEqual(candidates.Status.active, records[corrupt].status);
+    shared.record_contributor(slot, 0, honest);
+    shared.reward_staged(slot);
+    shared.reward_staged(slot);
+    shared.record_contributor(slot, 0, corrupt);
+    shared.record_contributor(slot, 1, honest);
+    try std.testing.expectError(error.HashMismatch, shared.piece_failed(0, slot, 1, null));
+    try std.testing.expectEqual(candidates.Status.banned, records[corrupt].status);
+    try std.testing.expectEqual(candidates.Status.active, records[honest].status);
+    try std.testing.expect(!filter.allows(std.testing.io, peers[0]));
+    try std.testing.expect(filter.allows(std.testing.io, peers[1]));
+    try std.testing.expect(!shared.evict[1].load(.acquire));
+}
+
+test "swarm endgame: a duplicate block hints cancels before its piece completes" {
+    var source = try SharedPieces.init();
+    defer source.deinit();
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init_sized(&source.pieces, &.{}, shared_piece_bytes_len);
+    defer fixture.deinit();
+    try std.testing.expect(try fixture.shared.claim_piece(0));
+    const slot = fixture.workspace.picker.slot_index(0).?;
+    const active = &fixture.workspace.picker.downloading[slot];
+    active.states[0] = .requested;
+    active.requesters[0] = 0b110;
+    const received = try fixture.shared.begin_block(1, shared_block(source.pieces[0], 0));
+    try std.testing.expect(received != null);
+    try std.testing.expect(fixture.shared.cancel_hint[2].load(.acquire));
+    try std.testing.expect(!fixture.shared.cancel_hint[1].load(.acquire));
+    try std.testing.expectEqual(@as(block_picker.PeerMask, 0), fixture.shared.slot_cancel[slot]);
 }
 
 test "swarm endgame: duplicate requests are canceled once another peer delivers the block" {

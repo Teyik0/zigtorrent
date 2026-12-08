@@ -1,5 +1,6 @@
 const std = @import("std");
 const download = @import("download.zig");
+const swarm = @import("swarm.zig");
 
 pub const retry_ms_min = 1000;
 pub const retry_ms_max = 60_000;
@@ -31,6 +32,17 @@ test "peer wait: missing peers are waiting conditions while deadlines and data s
     try std.testing.expect(awaiting(error.TooManyPexPeers));
     try std.testing.expect(!awaiting(error.InvalidPieceLease));
     try std.testing.expect(!awaiting(error.AddressInUse));
+}
+
+test "peer wait: local failures classified at their origin never turn into waiting" {
+    try std.testing.expect(awaiting(error.InvalidPieceIndex));
+    try std.testing.expect(!awaiting(swarm.local_failure(error.InvalidPieceIndex)));
+    try std.testing.expect(!awaiting(swarm.local_failure(error.TooManyPeers)));
+    try std.testing.expectEqual(error.NoSpaceLeft, swarm.local_failure(error.NoSpaceLeft));
+    try std.testing.expectEqual(error.Timeout, swarm.local_failure(error.Timeout));
+    try std.testing.expectEqual(error.Canceled, swarm.local_failure(error.Canceled));
+    const invalid_bitfield = swarm.local_failure(error.InvalidResumeBitfield);
+    try std.testing.expectEqual(error.InvalidResumeBitfield, invalid_bitfield);
 }
 
 test "peer wait: retries back off exponentially up to the maximum" {

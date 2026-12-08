@@ -11,6 +11,8 @@ pub const source_peers_max = pex.changes_max;
 pub const pex_peers_max = 2 * source_peers_max;
 pub const Status = enum { queued, active, done, dropped, transport_skipped, banned };
 pub const Entry = struct { index: u8, address: Io.net.IpAddress };
+pub const PeerKey = u32;
+pub const Generation = u16;
 pub const Record = struct {
     address: Io.net.IpAddress = .{ .ip4 = .loopback(0) },
     status: Status = .queued,
@@ -60,6 +62,26 @@ pub const Pool = struct {
     source_limit: u8 = source_peers_max,
     dial_policy: ?dial_control.Policy = null,
     clock_ms: i64 = 0,
+    generations: [peers_max]Generation = @splat(0),
+
+    fn occupy(self: *Pool, index: u8, record: Record) void {
+        std.debug.assert(index <= self.len and index < peers_max);
+        self.records[index] = record;
+        self.generations[index] +%= 1;
+        if (index == self.len) self.len += 1;
+    }
+
+    pub fn peer_key(self: *const Pool, index: u8) PeerKey {
+        std.debug.assert(index < self.len);
+        return @as(PeerKey, self.generations[index]) << 8 | index;
+    }
+
+    pub fn key_index(self: *const Pool, key: PeerKey) ?u8 {
+        const index: u8 = @truncate(key);
+        if (index >= self.len) return null;
+        if (self.peer_key(index) != key) return null;
+        return index;
+    }
 
     fn dialable(self: *const Pool, record: Record) bool {
         const policy = self.dial_policy orelse return true;
@@ -96,8 +118,7 @@ pub const Pool = struct {
                 continue;
             }
             const index = self.vacancy() orelse continue;
-            self.records[index] = .{ .address = address };
-            if (index == self.len) self.len += 1;
+            self.occupy(index, .{ .address = address });
         }
     }
 
@@ -180,8 +201,7 @@ pub const Pool = struct {
         for (0..initial.len) |offset| {
             const address = initial[(start_index + offset) % initial.len];
             if (pool.find_endpoint(address) != null) continue;
-            pool.records[pool.len] = .{ .address = address };
-            pool.len += 1;
+            pool.occupy(pool.len, .{ .address = address });
         }
         return pool;
     }
@@ -203,8 +223,7 @@ pub const Pool = struct {
         if (self.len == peers_max) return error.TooManyPeers;
         const index = self.len;
         const status: Status = if (self.refused(address)) .banned else .queued;
-        self.records[index] = .{ .address = address, .status = status };
-        self.len += 1;
+        self.occupy(index, .{ .address = address, .status = status });
         return index;
     }
 
@@ -218,13 +237,13 @@ pub const Pool = struct {
             return .{ .index = index, .recycled = false };
         }
         const index = self.len;
+        const record: Record = .{ .address = address, .status = .active, .incoming = true };
         if (index < peers_max) {
-            self.records[index] = .{ .address = address, .status = .active, .incoming = true };
-            self.len += 1;
+            self.occupy(index, record);
             return .{ .index = index, .recycled = false };
         }
         const reusable = self.retired_incoming(address) orelse return error.TooManyPeers;
-        self.records[reusable] = .{ .address = address, .status = .active, .incoming = true };
+        self.occupy(reusable, record);
         return .{ .index = reusable, .recycled = true };
     }
 
@@ -380,20 +399,21 @@ pub const Pool = struct {
         if (self.limited()) return;
         if (self.source_limit < source_peers_max and
             self.records[source_index].source_count >= self.source_limit) return;
-        if (self.len == peers_max or self.pex_len == pex_peers_max) {
-            return error.TooManyPexPeers;
-        }
+        if (self.saturated()) return;
         if (self.records[source_index].source_count == source_peers_max) {
             return error.PexSourceCapacityExceeded;
         }
-        self.records[self.len] = .{
+        self.occupy(self.len, .{
             .address = peer.address,
             .source = source_index,
             .flags = peer.flags,
-        };
+        });
         self.records[source_index].source_count += 1;
-        self.len += 1;
         self.pex_len += 1;
+    }
+
+    pub fn saturated(self: *const Pool) bool {
+        return self.len == peers_max or self.pex_len == pex_peers_max;
     }
 
     fn apply_drops(self: *Pool, source_index: u8, message: pex.Message) !void {
@@ -694,7 +714,7 @@ test "PEX candidates: per-source saturation rolls back additions and drops atomi
     try std.testing.expectEqualDeep(before, pool);
 }
 
-test "PEX candidates: global lifetime and pool saturation never recycle tombstones" {
+test "PEX candidates: global lifetime and pool saturation drop contacts without failing" {
     const sources_full = pex_peers_max / source_peers_max;
     var initial: [peers_max - pex_peers_max + 1]Io.net.IpAddress = undefined;
     for (&initial, 0..) |*address, index| address.* = .{ .ip4 = .loopback(@intCast(index + 1)) };
@@ -713,7 +733,8 @@ test "PEX candidates: global lifetime and pool saturation never recycle tombston
     const before = pool;
     var late_bytes: [6]u8 = undefined;
     const late = test_message(test_contacts(&late_bytes, 250, 1, 1), &.{});
-    try std.testing.expectError(error.TooManyPexPeers, pool.apply(source[sources_full].index, late));
+    try std.testing.expect(pool.saturated());
+    try std.testing.expect(!try pool.apply(source[sources_full].index, late));
     try std.testing.expectEqualDeep(before, pool);
     var full = try Pool.init(&initial, 0);
     const owners: [2]Entry = .{ full.next().?, full.next().? };
@@ -728,8 +749,14 @@ test "PEX candidates: global lifetime and pool saturation never recycle tombston
     ));
     try std.testing.expectEqual(@as(u8, peers_max), full.len);
     const full_before = full;
-    try std.testing.expectError(error.TooManyPexPeers, full.apply(owners[1].index, late));
+    try std.testing.expect(!try full.apply(owners[1].index, late));
     try std.testing.expectEqualDeep(full_before, full);
+    var mixed_bytes: [12]u8 = undefined;
+    const known = test_contacts(&mixed_bytes, 1, 1, 1);
+    const fresh = test_contacts(mixed_bytes[6..], 251, 1, 1);
+    try std.testing.expect(!try full.apply(owners[0].index, test_message(fresh, known)));
+    try std.testing.expectEqual(Status.dropped, full.records[initial.len].status);
+    try std.testing.expectEqual(@as(u8, peers_max), full.len);
 }
 
 test "PEX candidates: IPv6 duplicate IP admission ignores alternate ports" {
@@ -993,8 +1020,7 @@ test "PEX candidates: direct promotions preserve global lifetime and total capac
     var extra: [6]u8 = undefined;
     const next = test_contacts(&extra, 250, 1, 5000);
     const before = pool;
-    const saturated = pool.apply(owners[0].index, test_message(next, &.{}));
-    try std.testing.expectError(error.TooManyPexPeers, saturated);
+    try std.testing.expect(!try pool.apply(owners[0].index, test_message(next, &.{})));
     try std.testing.expectEqualDeep(before, pool);
     while (pool.len < peers_max) {
         _ = try pool.admit_direct(.{ .ip4 = .loopback(40000 + @as(u16, pool.len)) });
@@ -1018,6 +1044,25 @@ test "peer candidates: retried discovery peers beyond a full pool are dropped" {
     pool.finish(first.index);
     try pool.retry_direct(pool.records[first.index].address);
     try std.testing.expectEqual(Status.queued, pool.records[first.index].status);
+}
+
+test "peer candidates: a recycled slot gets a new key so a stale contributor never resolves" {
+    var pool: Pool = .{};
+    const retired = try pool.admit_incoming(.{ .ip4 = .loopback(30000) });
+    const stale = pool.peer_key(retired.index);
+    try std.testing.expectEqual(@as(?u8, retired.index), pool.key_index(stale));
+    pool.finish(retired.index);
+    while (pool.len < peers_max) {
+        _ = try pool.admit_direct(.{ .ip4 = .loopback(40000 + @as(u16, pool.len)) });
+    }
+    const recycled = try pool.admit_incoming(.{ .ip4 = .loopback(30001) });
+    try std.testing.expect(recycled.recycled);
+    try std.testing.expectEqual(retired.index, recycled.index);
+    try std.testing.expectEqual(@as(?u8, null), pool.key_index(stale));
+    const fresh = pool.peer_key(recycled.index);
+    try std.testing.expect(fresh != stale);
+    try std.testing.expectEqual(@as(?u8, recycled.index), pool.key_index(fresh));
+    try std.testing.expectEqual(@as(?u8, null), (Pool{}).key_index(fresh));
 }
 
 test "peer candidates: explicit retries preserve active owners and requeue finished peers" {

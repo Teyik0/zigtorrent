@@ -213,9 +213,7 @@ fn fetch_tracker(
         .private_torrent = torrent.private_torrent,
     });
     var addresses: [peers_max]Io.net.IpAddress = undefined;
-    for (response.success.peers, 0..) |peer, index| {
-        addresses[index] = tracker.peer_address(peer);
-    }
+    const listed = tracker_addresses(response.success.peers, &addresses);
     var future = try tracking.start();
     defer if (future) |*task| task.cancel(io);
     var listen = options.tracker_address;
@@ -230,13 +228,22 @@ fn fetch_tracker(
         .webseeds = options.webseeds,
         .storage = transfer.storage,
         .workspace = transfer.workspace,
-        .peers = addresses[0..response.success.peers.len],
+        .peers = listed,
         .peer_id = transfer.peer_id,
         .deadline_ms = transfer.deadline_ms,
         .peer_timeout_ms = options.peer_timeout_ms,
         .progress = &progress,
         .network = &network,
     });
+}
+
+fn tracker_addresses(
+    peers: []const @import("../tracker/udp.zig").Peer,
+    output: *[peers_max]Io.net.IpAddress,
+) []const Io.net.IpAddress {
+    const listed = peers[0..@min(peers.len, output.len)];
+    for (listed, output[0..listed.len]) |peer, *address| address.* = tracker.peer_address(peer);
+    return output[0..listed.len];
 }
 
 pub const Attempts = struct {
@@ -386,6 +393,19 @@ test "download: a transfer ended by remote peers retries while local faults stop
         error.HashMismatch,
         error.NoPeers,
     });
+}
+
+test "download: tracker answers longer than the peer table are truncated, not overflowed" {
+    var peers: [peers_max + 128]@import("../tracker/udp.zig").Peer = undefined;
+    for (&peers, 0..) |*peer, index| peer.* = .{ .ipv4 = .{
+        .address = .{ 10, 0, @intCast(index / 256), @intCast(index % 256) },
+        .port = 6881,
+    } };
+    var addresses: [peers_max]Io.net.IpAddress = undefined;
+    const listed = tracker_addresses(&peers, &addresses);
+    try std.testing.expectEqual(@as(usize, peers_max), listed.len);
+    try std.testing.expectEqual(@as(u8, peers_max - 1), listed[peers_max - 1].ip4.bytes[3]);
+    try std.testing.expectEqual(@as(usize, 3), tracker_addresses(peers[0..3], &addresses).len);
 }
 
 test "download: completion syncs storage and applies BEP 47 attributes" {

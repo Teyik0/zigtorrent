@@ -504,13 +504,24 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
             previous: ?u32,
         ) !?u32 {
             var selected = previous;
-            if (selected) |index| if (try count_of(rarity, index) == 1) return index;
-            var cursor = range.first;
-            while (self.find(available, cursor, range.end)) |index| {
-                const count = try count_of(rarity, index);
-                if (selected == null or count < rarity[selected.?]) selected = index;
-                if (count == 1) return index;
-                cursor = index + 1;
+            var selected_count: u8 = if (previous) |index| try count_of(rarity, index) else 0;
+            if (selected != null and selected_count == 1) return selected;
+            var leased_buffer: [slots_max]u32 = undefined;
+            const leased = self.active_leases(&leased_buffer);
+            var byte_index = range.first / 8;
+            const bytes_end = (range.end + 7) / 8;
+            while (byte_index < bytes_end) : (byte_index += 1) {
+                var eligible = self.eligible_byte(available, byte_index, range, leased);
+                while (eligible != 0) {
+                    const index = byte_index * 8 + @as(u32, @clz(eligible));
+                    const count = try count_of(rarity, index);
+                    if (count == 1) return index;
+                    if (selected == null or count < selected_count) {
+                        selected = index;
+                        selected_count = count;
+                    }
+                    eligible &= ~piece_mask(index);
+                }
             }
             return selected;
         }
