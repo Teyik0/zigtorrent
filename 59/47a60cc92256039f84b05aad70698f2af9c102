@@ -1,0 +1,24 @@
+sdk/tests/streaming_network.ts
+  s_5c0b282ceb219f::t_044ae8474d1351 353
+  s_5c0b282ceb219f::t_aee740dccfc6a0 16,364-365
+  s_5c0b282ceb219f::t_65822c25b315c2 358
+  s_5c0b282ceb219f::t_4658296e307b08 51-54,61,142-146,347,352,356-357
+  s_5c0b282ceb219f::t_3c48b415f3d7d0 392
+  s_5c0b282ceb219f::t_a25a2f00b1d058 411-412
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5947a60cc92256039f84b05aad70698f2af9c102",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
