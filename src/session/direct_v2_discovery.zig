@@ -78,6 +78,7 @@ pub fn run(
     defer tracking.stop();
     if (buffers.trackers) |book| if (!torrent.private_torrent) {
         book.reset();
+        book.allow_local_hosts(!config.tracker_policy.network.limits.ssrf_mitigation);
         source.tracker_exchange = book;
     };
     var mirrored: discovery_work.Swarm = .{};

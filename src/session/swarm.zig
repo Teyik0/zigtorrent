@@ -207,13 +207,7 @@ pub const TrackerExchange = struct {
     local_hosts: std.atomic.Value(LocalHosts) = .init(.inherited),
 
     pub fn reset(self: *TrackerExchange) void {
-        const kept: LocalHosts = switch (self.local_hosts.load(.acquire)) {
-            .refused => .refused,
-            .allowed => .allowed,
-            else => .inherited,
-        };
         self.* = .{};
-        self.local_hosts.store(kept, .release);
     }
 
     pub fn allow_local_hosts(self: *TrackerExchange, allowed: bool) void {
@@ -5877,23 +5871,28 @@ test "swarm connections per IP: loopback peers are distinct local clients" {
     try std.testing.expectEqual(Identified.drop, shared.identified(0, public));
 }
 
-test "swarm BEP 28: the local tracker opt-in survives reset and guards every merge" {
+test "swarm BEP 28: the local tracker opt-in is per transfer and guards every merge" {
     const io = std.testing.io;
     const book = try std.testing.allocator.create(TrackerExchange);
     defer std.testing.allocator.destroy(book);
+    @memset(std.mem.asBytes(book), 0xff);
+    book.local_hosts.store(.allowed, .release);
     book.reset();
     const local = [_][]const u8{"http://127.0.0.1:6969/announce"};
     try std.testing.expectEqual(@as(u32, 1), (try book.merge(io, &local)).rejected);
     book.allow_local_hosts(true);
-    book.reset();
     try std.testing.expectEqual(@as(u32, 1), (try book.merge(io, &local)).added);
     const copy = try std.testing.allocator.create(tracker_exchange.List);
     defer std.testing.allocator.destroy(copy);
     try book.snapshot(io, copy);
     try std.testing.expect(copy.local_hosts_allowed);
-    book.allow_local_hosts(false);
     book.reset();
     try std.testing.expectEqual(@as(u32, 1), (try book.merge(io, &local)).rejected);
+    book.allow_local_hosts(true);
+    book.allow_local_hosts(false);
+    try std.testing.expectEqual(@as(u32, 1), (try book.merge(io, &.{
+        "http://127.0.0.2:6969/announce",
+    })).rejected);
     book.* = .{ .list = .{ .local_hosts_allowed = true } };
     try std.testing.expectEqual(@as(u32, 1), (try book.merge(io, &local)).added);
 }
