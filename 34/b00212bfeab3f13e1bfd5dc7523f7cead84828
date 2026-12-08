@@ -1,0 +1,27 @@
+sdk/tests/v2_seeding_network.ts
+  s_5c0b282ceb219f::t_299814f82955d2 307
+sdk/tests/tls_profile_network.ts
+  s_5c0b282ceb219f::t_bb478bca2fa00f 14-30,33,72-75,146
+sdk/tests/rediscovery_dht.ts
+  s_5c0b282ceb219f::t_95a7ef15d80005 4-5,42
+sdk/tests/v2_upload_network.ts
+  s_5c0b282ceb219f::t_95a7ef15d80005 93-121,144,146
+sdk/tests/auto_seed_tracker_network.ts
+  s_5c0b282ceb219f::t_299814f82955d2 189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "34b00212bfeab3f13e1bfd5dc7523f7cead84828",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
