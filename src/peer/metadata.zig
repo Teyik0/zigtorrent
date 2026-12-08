@@ -34,7 +34,11 @@ pub const Message = union(enum) { request: u32, data: Data, reject: u32, unknown
 pub fn decode(source: []const u8, nodes: []bencode.Node) Error!Message {
     if (source.len > header_bytes_max + block_bytes) return error.MessageTooLarge;
     const header = source[0..@min(source.len, header_bytes_max)];
-    const tree = bencode.parse_prefix_with_buffer(header, nodes, .{}) catch |err| {
+    const tree = bencode.parse_prefix_with_buffer(
+        header,
+        nodes,
+        bencode.peer_message_options,
+    ) catch |err| {
         if (err == error.UnexpectedEof and source.len > header_bytes_max) {
             return error.HeaderTooLarge;
         }
@@ -269,6 +273,18 @@ test "metadata: known request reject vectors and zero copy binary payload" {
     );
     try std.testing.expectEqualStrings(source, try encode(.{ .data = data }, &output));
     try std.testing.expect((try decode("d8:msg_typei99eeignored", &nodes)) == .unknown);
+}
+
+test "metadata: peer message headers accept unordered keys and reject duplicates" {
+    var nodes: [16]bencode.Node = undefined;
+    const unordered = try decode("d5:piecei3e8:msg_typei0ee", &nodes);
+    try std.testing.expectEqual(@as(u32, 3), unordered.request);
+    const data = (try decode("d10:total_sizei2e8:msg_typei1e5:piecei0eede", &nodes)).data;
+    try std.testing.expectEqualStrings("de", data.block);
+    try std.testing.expectError(
+        error.DuplicateKey,
+        decode("d8:msg_typei0e5:piecei0e8:msg_typei2ee", &nodes),
+    );
 }
 
 test "metadata: hash failure resets receipt and canonical dictionary is required" {

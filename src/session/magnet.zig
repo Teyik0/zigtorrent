@@ -36,6 +36,7 @@ const auto_seed_v2 = @import("auto_seed_v2.zig");
 const discovery_work = @import("v2_discovery_work.zig");
 const peer_metadata = @import("../peer/metadata.zig");
 const exact_source = @import("../webseed/exact_source.zig");
+const webseed_sources = @import("webseed_sources.zig");
 const seed_peers = @import("seed_peers.zig");
 
 pub const SeedAfterDownload = auto_seed.SeedAfterDownload;
@@ -81,6 +82,7 @@ pub const Options = struct {
     proxy: ?proxy.Config = null,
     announce: @import("../tracker/announce_network.zig").Network = .{},
     webseeds: ?download.Webseeds = null,
+    allow_local_web_seeds: bool = false,
     file_paths: ?*const @import("../storage/file_paths.zig").Mapping = null,
 
     incoming_seed: ?*incoming_seed.Manager = null,
@@ -242,6 +244,8 @@ fn with_exact_source(
         .proxy = options.proxy,
         .tls_root_der = options.tls_root_der,
         .timeout_ms = options.timeout_ms,
+        .local_network_allowed = options.allow_local_web_seeds or
+            webseed_sources.local_network_allowed(options.webseeds),
     }, exact_source.Expected{
         .info_hash = magnet.info_hash_v1 orelse return options,
         .buffers = .{
@@ -297,6 +301,7 @@ fn get_with(io: Io, magnet: magnet_module.Magnet, options: Options, workspace: *
     defer source.deinit(io);
     try source.set_network(options.announce);
     workspace.trackers.reset();
+    workspace.trackers.allow_local_hosts(!options.announce.limits.ssrf_mitigation);
     source.tracker_exchange = &workspace.trackers;
     if (options.live) |live| {
         source.peer_inbox = &live.peers;
@@ -598,7 +603,7 @@ fn open_v1_storage(
         .virtual_padding = chosen.mask == null and chosen.words == null and
             options.policy == null,
         .output_opened = if (options.progress) |progress| &progress.output_opened else null,
-    }), &workspace.transfer.legacy().storage);
+    }), &legacy_workspace(workspace).storage);
 }
 
 fn reopen_v1_storage(
@@ -656,7 +661,7 @@ fn v1_attempts(
         .incoming_seed = options.incoming_seed,
         .policy_timeout_ms = options.policy_timeout_ms orelse options.timeout_ms,
         .storage = prepared.storage,
-        .workspace = workspace.transfer.legacy(),
+        .workspace = legacy_workspace(workspace),
         .peers = source.peers(),
         .selected_files = prepared.selected_mask,
         .start_index = resolved.peer_index,
@@ -831,6 +836,11 @@ fn v2_seed_options(options: Options) !auto_seed_v2.Options {
 
 const HybridInfo = struct { bytes: []const u8 = &.{}, address: ?Io.net.IpAddress = null };
 
+fn legacy_workspace(workspace: *Workspace) *download.Workspace {
+    std.debug.assert(workspace.phase != .hybrid_transfer);
+    return workspace.transfer.legacy();
+}
+
 fn hybrid_workspace(workspace: *Workspace) *hybrid_magnet.Workspace {
     std.debug.assert(workspace.phase != .legacy_transfer);
     return workspace.transfer.hybrid();
@@ -846,7 +856,19 @@ fn get_hybrid(
     info: HybridInfo,
 ) !void {
     workspace.phase = .hybrid_transfer;
-    try hybrid_magnet.get(io, info.bytes, source, context, .{
+    const forwarded = try hybrid_options(io, magnet, context, options, workspace, info);
+    try hybrid_magnet.get(io, info.bytes, source, context, forwarded, hybrid_workspace(workspace));
+}
+
+fn hybrid_options(
+    io: Io,
+    magnet: magnet_module.Magnet,
+    context: discovery.Context,
+    options: Options,
+    workspace: *Workspace,
+    info: HybridInfo,
+) !hybrid_magnet.Options {
+    return .{
         .peer_filter = options.peer_filter,
         .encryption = options.encryption,
         .proxy = options.proxy,
@@ -854,7 +876,7 @@ fn get_hybrid(
         .policy = options.policy,
         .incoming_seed = options.incoming_seed,
         .global_progress = options.global_progress,
-        .policy_timeout_ms = options.timeout_ms,
+        .policy_timeout_ms = options.policy_timeout_ms orelse options.timeout_ms,
         .transport = options.transport,
         .transport_fallback = options.transport_fallback,
         .output_path = options.output_path,
@@ -895,7 +917,12 @@ fn get_hybrid(
         .pex = options.swarm_tuning.pex,
         .peer_memory = options.peer_memory,
         .bans = options.bans,
-    }, hybrid_workspace(workspace));
+        .class_limiter = options.class_limiter,
+        .priority_address = try download.priority_address(io, .{
+            .external = options.tracker_policy.external_address,
+            .listen = context.listening_address,
+        }),
+    };
 }
 
 fn resolve_sources(
@@ -1131,7 +1158,7 @@ fn resolve(io: Io, attempts: Attempts, workspace: *Workspace) !Resolved {
             .transport = attempts.transport,
             .transport_fallback = attempts.transport_fallback,
             .utp_workspace = if (attempts.transport == .utp or attempts.transport_fallback)
-                &workspace.transfer.legacy().transports[0]
+                &legacy_workspace(workspace).transports[0]
             else
                 null,
             .address = peer,
@@ -1201,6 +1228,29 @@ test "magnet download: one hostile metadata peer cannot end the resolution" {
         error.InvalidMetadata,
         error.UnsortedKeys,
     });
+}
+
+test "magnet hybrid: transfer-wide limits and deadlines follow the switch to hybrid metadata" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var limiter: @import("class_rates.zig").Limiter = undefined;
+    const listen: Io.net.IpAddress = .{ .ip4 = .loopback(6881) };
+    const forwarded = try hybrid_options(std.testing.io, undefined, .{
+        .listening_address = listen,
+        .info_hash = @splat(1),
+        .peer_id = @splat(2),
+        .key = 3,
+        .deadline_ms = 4,
+        .operation_timeout_ms = 5,
+    }, .{
+        .output_path = "unused-hybrid-forwarding",
+        .class_limiter = &limiter,
+        .policy_timeout_ms = 1234,
+        .timeout_ms = 5678,
+    }, workspace, .{});
+    try std.testing.expect(forwarded.class_limiter == &limiter);
+    try std.testing.expectEqual(@as(u32, 1234), forwarded.policy_timeout_ms);
+    try std.testing.expect(forwarded.priority_address.?.eql(&listen));
 }
 
 test "magnet download: oversized peer budget fails before discovery" {

@@ -116,11 +116,34 @@ pub const Sources = struct {
     }
 };
 
+pub fn local_network_allowed(webseeds: ?swarm.Webseeds) bool {
+    const value = webseeds orelse return false;
+    return value.catalog.local_network_allowed;
+}
+
 fn overlap(first: []const u8, second: []const u8) bool {
     if (first.len == 0 or second.len == 0) return false;
     const a = @intFromPtr(first.ptr);
     const b = @intFromPtr(second.ptr);
     return if (a <= b) b - a < first.len else a - b < second.len;
+}
+
+test "webseed sources: local web seed admission follows only the catalog opt-in" {
+    try std.testing.expect(!local_network_allowed(null));
+    const sources = try std.testing.allocator.create(Sources);
+    defer std.testing.allocator.destroy(sources);
+    sources.catalog = .{};
+    const view: swarm.Webseeds = .{
+        .catalog = &sources.catalog,
+        .workspace = &sources.workspace,
+        .stage = undefined,
+        .addresses = &.{},
+        .route = .direct,
+        .metadata_authenticated = true,
+    };
+    try std.testing.expect(!local_network_allowed(view));
+    sources.catalog.local_network_allowed = true;
+    try std.testing.expect(local_network_allowed(view));
 }
 
 test "webseed sources: startup owns URLs and staging preserves bans until removal" {

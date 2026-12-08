@@ -166,6 +166,8 @@ pub const Source = struct {
     resolvers_len: usize = 0,
     listener_ip4: ?Io.net.Server = null,
     listener_ip6: ?Io.net.Server = null,
+    endpoints_dropped: u32 = 0,
+    trackers_dropped: u32 = 0,
     last_error: anyerror = error.NoPeers,
 
     pub fn init(magnet: magnet_module.Magnet, workspace: *Workspace) !Source {
@@ -342,7 +344,9 @@ pub const Source = struct {
                     error.InvalidPort => return error.InvalidPort,
                     else => return error.UnsupportedPeerAddress,
                 };
-                try result.add_endpoint(peer);
+                result.add_endpoint(peer) catch |err| switch (err) {
+                    error.TooManyPeers => result.endpoints_dropped +|= 1,
+                };
             } else if (std.mem.eql(u8, key, "tr")) {
                 if (options.skip_trackers) continue;
                 const parsed = parse_tracker(value, options.tls_root_der) catch |err| switch (err) {
@@ -352,7 +356,10 @@ pub const Source = struct {
                     },
                     else => return err,
                 };
-                try result.add_tracker(parsed, value, @intCast(result.trackers_len));
+                const tier: u8 = @intCast(result.trackers_len);
+                result.add_tracker(parsed, value, tier) catch |err| switch (err) {
+                    error.TooManyTrackers => result.trackers_dropped +|= 1,
+                };
             }
         }
         if (!options.allow_empty and result.endpoints_len == 0 and
@@ -1217,15 +1224,23 @@ test "discovery: invalid sources and finite admission capacities fail before I/O
         .parameters = &parameters,
         .decoded = &decoded,
     });
-    try std.testing.expectError(error.TooManyPeers, Source.init(overflow, workspace));
+    const peers_kept = try Source.init(overflow, workspace);
+    try std.testing.expectEqual(@as(usize, peers_max), peers_kept.endpoints_len);
+    try std.testing.expectEqual(@as(u32, 1), peers_kept.endpoints_dropped);
     writer = .fixed(&bytes);
     try writer.writeAll(prefix);
-    for (0..trackers_max + 1) |index| try writer.print("&tr=udp://127.0.0.1:{d}", .{index + 1});
+    for (0..trackers_max + 4) |index| try writer.print("&tr=udp://127.0.0.1:{d}", .{index + 1});
     const trackers = try magnet_module.parse(writer.buffered(), .{
         .parameters = &parameters,
         .decoded = &decoded,
     });
-    try std.testing.expectError(error.TooManyTrackers, Source.init(trackers, workspace));
+    const trackers_kept = try Source.init(trackers, workspace);
+    try std.testing.expectEqual(@as(usize, trackers_max), trackers_kept.trackers_len);
+    try std.testing.expectEqual(@as(u32, 4), trackers_kept.trackers_dropped);
+    try std.testing.expectEqualStrings(
+        "udp://127.0.0.1:16",
+        trackers_kept.tracker_url_at(trackers_max - 1).?,
+    );
 }
 
 test "discovery: HTTP and UDP catalogues share finite admission without merging protocols" {
@@ -1595,10 +1610,9 @@ test "v2 discovery: finite capacities and initialization budgets reject excess" 
         .parameters = &parameters,
         .decoded = &decoded,
     });
-    try std.testing.expectError(
-        error.TooManyPeers,
-        Source.init_v2_with_trust(peers_magnet, workspace, null, &.{}),
-    );
+    const peers_kept = try Source.init_v2_with_trust(peers_magnet, workspace, null, &.{});
+    try std.testing.expectEqual(@as(usize, peers_max), peers_kept.endpoints_len);
+    try std.testing.expectEqual(@as(u32, 1), peers_kept.endpoints_dropped);
     writer = .fixed(&bytes);
     try writer.writeAll(v2_prefix);
     for (0..trackers_max + 1) |index| try writer.print("&tr=udp://127.0.0.1:{d}", .{index + 1});
@@ -1606,10 +1620,9 @@ test "v2 discovery: finite capacities and initialization budgets reject excess" 
         .parameters = &parameters,
         .decoded = &decoded,
     });
-    try std.testing.expectError(
-        error.TooManyTrackers,
-        Source.init_v2_with_trust(trackers_magnet, workspace, null, &.{}),
-    );
+    const trackers_kept = try Source.init_v2_with_trust(trackers_magnet, workspace, null, &.{});
+    try std.testing.expectEqual(@as(usize, trackers_max), trackers_kept.trackers_len);
+    try std.testing.expectEqual(@as(u32, 1), trackers_kept.trackers_dropped);
     const oversized: [trust_bundle.bytes_max + 1]u8 = @splat(0);
     try std.testing.expectError(
         error.InputTooLarge,
@@ -1679,7 +1692,7 @@ test "tracker exchange: successful announces are recorded and exchanged URLs fee
     defer std.testing.allocator.destroy(workspace);
     const book = try std.testing.allocator.create(swarm.TrackerExchange);
     defer std.testing.allocator.destroy(book);
-    book.* = .{};
+    book.* = .{ .list = .{ .local_hosts_allowed = true } };
     var bytes: [256]u8 = undefined;
     const uri = try std.fmt.bufPrint(&bytes, v2_prefix ++ "&tr=udp://{f}", .{
         remote.socket.address,

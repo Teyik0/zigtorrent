@@ -24,6 +24,7 @@ const discovery_work = @import("v2_discovery_work.zig");
 const auto_seed_v2 = @import("auto_seed_v2.zig");
 const tracker_tiers = @import("../tracker/tiers.zig");
 const exact_source = @import("../webseed/exact_source.zig");
+const webseed_sources = @import("webseed_sources.zig");
 
 pub const Workspace = struct {
     resolver: resolve.Workspace,
@@ -56,6 +57,7 @@ pub const Options = struct {
     proxy: ?@import("../net/proxy/root.zig").Config = null,
     announce: @import("../tracker/announce_network.zig").Network = .{},
     webseeds: ?@import("swarm.zig").Webseeds = null,
+    allow_local_web_seeds: bool = false,
     file_paths: ?*const @import("../storage/file_paths.zig").Mapping = null,
 
     incoming_seed: ?*incoming_seed.Manager = null,
@@ -262,6 +264,7 @@ fn create_source(
         });
     if (!cached) source.shuffle_tiers(options.tracker_entropy orelse random_entropy(io));
     scratch.trackers.reset();
+    scratch.trackers.allow_local_hosts(!options.announce.limits.ssrf_mitigation);
     source.tracker_exchange = &scratch.trackers;
     return source;
 }
@@ -467,7 +470,10 @@ fn resolve_sources(
     scratch: *Workspace,
 ) !void {
     var last_error: anyerror = error.NoPeers;
-    while (try source.next_available_batch(io, context)) |batch| {
+    while (true) {
+        const batch = source.next_available_batch(io, context) catch |err| {
+            return deadline_failure(err, last_error);
+        } orelse break;
         resolve_batch(io, source, context, options, scratch, batch) catch |err| {
             if (resolve_scope(err) == .transfer) return err;
             last_error = err;
@@ -475,8 +481,15 @@ fn resolve_sources(
         };
         return;
     }
-    _ = try remaining_ms(io, context.deadline_ms);
+    _ = remaining_ms(io, context.deadline_ms) catch |err| {
+        return deadline_failure(err, last_error);
+    };
     return if (last_error == error.NoPeers) source.last_error else last_error;
+}
+
+fn deadline_failure(err: anyerror, last_error: anyerror) anyerror {
+    if (err == error.Timeout and last_error != error.NoPeers) return last_error;
+    return err;
 }
 
 fn resolve_batch(
@@ -554,6 +567,8 @@ fn adopt_exact_source(
         .proxy = options.proxy,
         .tls_root_der = options.tls_root_der,
         .timeout_ms = options.timeout_ms,
+        .local_network_allowed = options.allow_local_web_seeds or
+            webseed_sources.local_network_allowed(options.webseeds),
     }, exact_source.ExpectedV2{
         .info_hash = options.info_hash,
         .info_hash_v1 = options.info_hash_v1,

@@ -97,7 +97,9 @@ pub const Connection = struct {
     key_updates: u8 = 0,
     pending_offset: usize = 0,
     pending_len: usize = 0,
-    close_received: bool = false,
+    close_received: std.atomic.Value(bool) = .init(false),
+    send_closed: bool = false,
+    key_update_requested: std.atomic.Value(bool) = .init(false),
 
     fn init(
         io: Io,
@@ -572,7 +574,8 @@ pub const Connection = struct {
     }
 
     pub fn write(self: *Connection, bytes: []const u8) !void {
-        if (self.state != .ready or self.close_received) return error.TlsUnexpectedMessage;
+        try self.expect_sendable();
+        if (self.key_update_requested.swap(false, .acq_rel)) try self.send_key_update();
         var offset: usize = 0;
         while (offset < bytes.len) {
             const count = @min(bytes.len - offset, record.plaintext_bytes_max);
@@ -587,12 +590,12 @@ pub const Connection = struct {
         if (self.state != .ready) return error.TlsUnexpectedMessage;
         if (output.len == 0) return 0;
         while (self.pending_offset == self.pending_len) {
-            if (self.close_received) return 0;
+            if (self.close_received.load(.acquire)) return 0;
             const inner = try self.read_inner();
             switch (inner.kind) {
                 21 => {
                     if (inner.bytes.len != 2 or inner.bytes[1] != 0) return error.TlsPeerAlert;
-                    self.close_received = true;
+                    self.close_received.store(true, .release);
                     return 0;
                 },
                 22 => try self.post_handshake(inner.bytes),
@@ -649,19 +652,27 @@ pub const Connection = struct {
         self.post_messages -= 1;
         self.receive_secret = crypto.update(self.receive_secret);
         self.receive = .init(self.receive_secret);
-        if (body[0] == 1) {
-            const packet = try self.send.seal(22, &.{ 24, 0, 0, 1, 0 }, &self.workspace.outgoing);
-            try self.write_all(packet);
-            self.send_secret = crypto.update(self.send_secret);
-            self.send = .init(self.send_secret);
+        if (body[0] == 1) self.key_update_requested.store(true, .release);
+    }
+
+    fn expect_sendable(self: *const Connection) !void {
+        if (self.state != .ready or self.send_closed or self.close_received.load(.acquire)) {
+            return error.TlsUnexpectedMessage;
         }
     }
 
+    fn send_key_update(self: *Connection) !void {
+        const packet = try self.send.seal(22, &.{ 24, 0, 0, 1, 0 }, &self.workspace.outgoing);
+        try self.write_all(packet);
+        self.send_secret = crypto.update(self.send_secret);
+        self.send = .init(self.send_secret);
+    }
+
     pub fn shutdown(self: *Connection) !void {
-        if (self.state != .ready) return error.TlsUnexpectedMessage;
+        if (self.state != .ready or self.send_closed) return error.TlsUnexpectedMessage;
+        self.send_closed = true;
         const packet = try self.send.seal(21, &.{ 1, 0 }, &self.workspace.outgoing);
         try self.write_all(packet);
-        self.state = .closed;
     }
 
     fn clear(self: *Connection) void {
@@ -705,6 +716,75 @@ fn alert_for(failure: anyerror) u8 {
         error.TlsAuthenticationFailed => 20,
         else => 80,
     };
+}
+
+const tcp_listener = @import("../net/tcp_listener.zig");
+const tcp = @import("../net/tcp_deadline.zig");
+
+fn test_timeout() Io.Timeout {
+    return .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(5) } };
+}
+
+const TestKeys = struct { send: crypto.Secret, receive: crypto.Secret };
+
+fn ready_for_test(
+    stream: Io.net.Stream,
+    role: Role,
+    workspace: *Workspace,
+    keys: TestKeys,
+) Connection {
+    var result = Connection.init(std.testing.io, stream, role, test_timeout(), workspace);
+    result.install_send(keys.send);
+    result.install_receive(keys.receive);
+    result.send_protected = true;
+    result.receive_protected = true;
+    result.state = .ready;
+    return result;
+}
+
+fn send_key_update_request(connection: *Connection) !void {
+    const request = [_]u8{ 24, 0, 0, 1, 1 };
+    const packet = try connection.send.seal(22, &request, &connection.workspace.outgoing);
+    try connection.write_all(packet);
+    connection.send_secret = crypto.update(connection.send_secret);
+    connection.send = .init(connection.send_secret);
+}
+
+test "mutual TLS: a requested key update is sealed by the writer, never by the reader" {
+    const io = std.testing.io;
+    const workspaces = try std.testing.allocator.alloc(Workspace, 2);
+    defer std.testing.allocator.free(workspaces);
+    var server = try tcp_listener.listen(io, .{ .address = .{ .ip4 = .loopback(0) } });
+    defer server.deinit(io);
+    const outgoing = try tcp.connect(io, server.socket.address, test_timeout());
+    const incoming = try tcp.accept(io, &server, test_timeout());
+    const left_secret: crypto.Secret = @splat(1);
+    const right_secret: crypto.Secret = @splat(2);
+    var left = ready_for_test(outgoing, .client, &workspaces[0], .{
+        .send = left_secret,
+        .receive = right_secret,
+    });
+    defer left.close();
+    var right = ready_for_test(incoming, .server, &workspaces[1], .{
+        .send = right_secret,
+        .receive = left_secret,
+    });
+    defer right.close();
+    try send_key_update_request(&right);
+    try right.write("ping");
+    var buffer: [8]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 4), try left.read(&buffer));
+    try std.testing.expectEqualStrings("ping", buffer[0..4]);
+    try std.testing.expectEqualSlices(u8, &left_secret, &left.send_secret);
+    try left.write("pong");
+    try std.testing.expectEqualSlices(u8, &crypto.update(left_secret), &left.send_secret);
+    try std.testing.expectEqual(@as(usize, 4), try right.read(&buffer));
+    try std.testing.expectEqualStrings("pong", buffer[0..4]);
+    try std.testing.expectEqualSlices(u8, &left.send_secret, &right.receive_secret);
+    try left.shutdown();
+    try std.testing.expectError(error.TlsUnexpectedMessage, left.write("late"));
+    try right.write("tail");
+    try std.testing.expectEqual(@as(usize, 4), try left.read(&buffer));
 }
 
 test {

@@ -142,7 +142,11 @@ pub const Machine = struct {
     }
 
     fn explicitly_disabled(self: *Machine, payload: []const u8) !bool {
-        const tree = try bencode.parse_with_buffer(payload, self.buffers.nodes, .{});
+        const tree = try bencode.parse_with_buffer(
+            payload,
+            self.buffers.nodes,
+            bencode.peer_message_options,
+        );
         const mapping = tree.get(tree.root_index, "m") orelse return false;
         const index = tree.get(mapping, "ut_metadata") orelse return false;
         const node = tree.get_node(index) orelse return error.InvalidMetadataState;
@@ -366,6 +370,47 @@ fn fuzz_machine(_: void, smith: *std.testing.Smith) !void {
 
 test "metadata machine: bounded hostile messages fuzz" {
     try std.testing.fuzz({}, fuzz_machine, .{});
+}
+
+test "metadata machine: handshakes from real clients may list keys in any order" {
+    var fixture: Fixture = .{};
+    try fixture.init("de");
+    try std.testing.expectError(error.MetadataDisabled, fixture.machine.receive(.{
+        .id = 0,
+        .payload = "d1:v4:test1:md11:ut_metadatai0eee",
+    }, 101));
+    try fixture.init("de");
+    _ = try fixture.machine.receive(.{
+        .id = 0,
+        .payload = "d13:metadata_sizei2e1:v4:test1:md11:ut_metadatai7eee",
+    }, 101);
+    try std.testing.expect(fixture.machine.assembler != null);
+    try fixture.init("de");
+    try std.testing.expectError(error.DuplicateKey, fixture.machine.receive(.{
+        .id = 0,
+        .payload = "d1:md11:ut_metadatai7ee1:md11:ut_metadatai0eee",
+    }, 101));
+}
+
+test "metadata machine: handshakes beyond the peer message key limit are refused" {
+    const keys_len = bencode.peer_message_dict_keys_max + 1;
+    var payload: [2 + keys_len * 11]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&payload);
+    try writer.writeByte('d');
+    for (0..keys_len) |index| try writer.print("4:k{d:0>3}i0e", .{index});
+    try writer.writeByte('e');
+    var bytes: [64]u8 = undefined;
+    var received: [1]bool = undefined;
+    var nodes: [2 * keys_len + 2]bencode.Node = undefined;
+    var machine = try Machine.init(.{
+        .info_hash = @splat(0),
+        .now_ms = 100,
+        .deadline_ms = 1000,
+    }, .{ .bytes = &bytes, .received = &received, .nodes = &nodes });
+    try std.testing.expectError(error.TooManyKeys, machine.receive(.{
+        .id = 0,
+        .payload = writer.buffered(),
+    }, 101));
 }
 
 test "metadata machine: initial disable incomplete negotiation and contradictory sizes" {

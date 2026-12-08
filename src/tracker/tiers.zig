@@ -73,6 +73,7 @@ pub const Catalog = struct {
         var catalog: Catalog = .{};
         for (magnet.parameters) |parameter| {
             if (!std.mem.eql(u8, magnet.text(parameter.key), "tr")) continue;
+            if (catalog.len == trackers_max) break;
             const url = magnet.text(parameter.value);
             var duplicate = false;
             for (catalog.entries[0..catalog.len]) |entry| {
@@ -488,7 +489,12 @@ test "tracker tiers: magnet seeding owns no URL copies and deduplicates bounded 
         .parameters = &parameters,
         .decoded = &decoded,
     });
-    try std.testing.expectError(error.TooManyTrackers, Catalog.from_magnet(full));
+    const truncated = try Catalog.from_magnet(full);
+    try std.testing.expectEqual(@as(usize, trackers_max), truncated.len);
+    try std.testing.expectEqualStrings(
+        "udp://127.0.0.1:1015",
+        truncated.entries[trackers_max - 1].url,
+    );
 }
 
 test "tracker tiers: BEP 12 walks stop after first success unless fanout is enabled" {

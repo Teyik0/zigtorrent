@@ -30,17 +30,21 @@ pub const Inbox = struct {
         defer self.mutex.unlock(io);
         if (self.revision == std.math.maxInt(u64)) return error.GenerationExhausted;
         const records = self.records orelse return error.TooManyPeers;
-        var index: usize = 0;
-        while (index < self.length) : (index += 1) {
-            if (records[index].address.eql(&address)) break;
-        }
-        if (index == self.length) {
-            if (self.length == peers_max) return error.TooManyPeers;
-            self.length += 1;
-        }
+        const index = self.slot_for(records, address);
+        if (index == self.length) self.length += 1;
         self.revision += 1;
         records[index] = .{ .address = address, .revision = self.revision };
         self.notify(io);
+    }
+
+    fn slot_for(self: *const Inbox, records: *const Records, address: Io.net.IpAddress) usize {
+        var oldest: usize = 0;
+        for (records[0..self.length], 0..) |record, index| {
+            if (record.address.eql(&address)) return index;
+            if (record.revision < records[oldest].revision) oldest = index;
+        }
+        if (self.length < peers_max) return self.length;
+        return oldest;
     }
 
     pub fn copy_since(
@@ -175,10 +179,12 @@ test "peer inbox: exhaustion invalid cursors and undersized copies leave state u
     var inbox: Inbox = .{ .records = &inbox_records };
     try std.testing.expectError(error.InvalidPort, inbox.push(io, .{ .ip4 = .loopback(0) }));
     for (0..peers_max) |index| try inbox.push(io, .{ .ip4 = .loopback(@intCast(index + 1)) });
+    try inbox.push(io, .{ .ip4 = .loopback(1) });
+    try inbox.push(io, .{ .ip4 = .loopback(6000) });
     const before = inbox.revision;
-    try std.testing.expectError(error.TooManyPeers, inbox.push(io, .{ .ip4 = .loopback(6000) }));
-    try std.testing.expectEqual(before, inbox.revision);
     try std.testing.expectEqual(@as(usize, peers_max), inbox.length);
+    try std.testing.expectEqual(@as(u16, 6000), inbox_records[1].address.getPort());
+    try std.testing.expectEqual(@as(u16, 1), inbox_records[0].address.getPort());
     var revision: u64 = 0;
     var output: [peers_max]Io.net.IpAddress = undefined;
     try std.testing.expectError(error.BufferTooSmall, inbox.copy_since(io, &revision, output[0..1]));

@@ -12,7 +12,7 @@ pub const Request = struct {
 };
 
 pub const Geometry = struct {
-    file_index: u8,
+    file_index: u32,
     piece_count: u32,
     offset_bytes: u64,
     length_bytes: u64,
@@ -44,7 +44,7 @@ fn for_v1(torrent: metainfo.Torrent, request: Request) !Geometry {
     const urgent_end = required_end + @min(remaining, request.lookahead_bytes);
     const first = required.offset_bytes / torrent.piece_length_bytes;
     return .{
-        .file_index = @intCast(request.file_index),
+        .file_index = request.file_index,
         .piece_count = piece_count,
         .offset_bytes = request.offset_bytes,
         .length_bytes = request.length_bytes,
@@ -71,7 +71,7 @@ fn for_v2(torrent: metainfo_v2.Torrent, request: Request) !Geometry {
         request.length_bytes + @min(remaining, request.lookahead_bytes),
     );
     return .{
-        .file_index = @intCast(request.file_index),
+        .file_index = request.file_index,
         .piece_count = torrent.piece_count,
         .offset_bytes = request.offset_bytes,
         .length_bytes = request.length_bytes,
@@ -114,7 +114,7 @@ test "stream ranges: skipped v1 data gains bounded file-local anticipation" {
         .offset_bytes = 1024 * 1024,
         .length_bytes = 1,
     });
-    try std.testing.expectEqual(@as(u8, 1), geometry.file_index);
+    try std.testing.expectEqual(@as(u32, 1), geometry.file_index);
     try std.testing.expectEqual(@as(u32, 33), geometry.required_first_piece);
     try std.testing.expectEqual(@as(u32, 34), geometry.required_end_piece);
     try std.testing.expectEqual(@as(u32, 33), geometry.urgent_first_piece);
@@ -139,6 +139,33 @@ test "stream ranges: anticipation can be disabled or clamped before the next v1 
         .lookahead_bytes = 0,
     });
     try std.testing.expectEqual(exact.required_end_piece, exact.urgent_end_piece);
+}
+
+const wide_file_count = 300;
+const wide_source: [wide_file_count * 20]u8 = @splat(0);
+const wide_files: [wide_file_count]metainfo.File = @splat(.{
+    .length_bytes = 1024 * 1024,
+    .path_components_start = 0,
+    .path_components_count = 0,
+});
+
+test "stream ranges: v1 file indexes above 255 keep their full value" {
+    var live: stream.Live = .{};
+    var torrent = test_torrent();
+    torrent.source = &wide_source;
+    torrent.files = &wide_files;
+    torrent.pieces = .{ .start = 0, .end = wide_source.len };
+    torrent.length_bytes = wide_file_count * 1024 * 1024;
+    live.publish_metadata(torrent);
+    const geometry = try prepare(&live, .{
+        .file_index = 299,
+        .offset_bytes = 0,
+        .length_bytes = 1,
+        .lookahead_bytes = 0,
+    });
+    try std.testing.expectEqual(@as(u32, 299), geometry.file_index);
+    try std.testing.expectEqual(@as(u32, 299), geometry.required_first_piece);
+    try std.testing.expectEqual(@as(u32, 300), geometry.required_end_piece);
 }
 
 const test_v2_source: [32]u8 = @splat(1);
@@ -194,7 +221,7 @@ test "stream ranges: v2 file indices retain empty files and never cross file bou
         .offset_bytes = 1024 * 1024,
         .length_bytes = 1,
     });
-    try std.testing.expectEqual(@as(u8, 2), geometry.file_index);
+    try std.testing.expectEqual(@as(u32, 2), geometry.file_index);
     try std.testing.expectEqual(@as(u32, 33), geometry.required_first_piece);
     try std.testing.expectEqual(@as(u32, 34), geometry.required_end_piece);
     try std.testing.expectEqual(@as(u32, 50), geometry.urgent_end_piece);
