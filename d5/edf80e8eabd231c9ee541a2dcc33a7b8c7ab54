@@ -1,0 +1,49 @@
+sdk/tests/v2_seeding_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 8,306
+sdk/tests/auto_seed_tracker_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 9,188
+sdk/tests/long_timeout_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 11,204
+sdk/tests/large_v2_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 9,215
+sdk/tests/tls_profile_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 8,165
+sdk/tests/streaming_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 11,490
+sdk/tests/v2_discovery_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 7,289
+sdk/tests/auto_seed_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 7,217
+sdk/tests/hybrid_engine_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 21,272
+sdk/tests/large_piece_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 9,226
+sdk/tests/v2_upload_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 8,152
+sdk/tests/v2_selection_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 5,165
+sdk/tests/v2_auto_seed_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 9,288
+sdk/tests/seeding_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 11,582
+sdk/tests/v2_engine_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 7,444
+sdk/tests/multifile_network.ts
+  s_5c0b282ceb219f::t_6d44df801ca000 10,392
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d5edf80e8eabd231c9ee541a2dcc33a7b8c7ab54",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
