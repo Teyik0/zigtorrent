@@ -1,0 +1,19 @@
+sdk/tests/v2_selection_network.ts
+  s_5c0b282ceb219f::t_299814f82955d2 166
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "75a6c5f034e9c1605ebfc3f27557a4b18978b115",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
