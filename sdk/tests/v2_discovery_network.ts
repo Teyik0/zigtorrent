@@ -224,9 +224,15 @@ async function tls_rejection(
     remote: Peer,
     network: Discovery
 ): Promise<void> {
-    await wait_for(async () => unwrap(await engine.snapshot(handle)).state === "failed");
+    await wait_for(async () => {
+        const value = unwrap(await engine.snapshot(handle));
+        assert.notEqual(value.state, "failed", value.error?.message ?? "");
+        return value.tracker.error?.code === "CertificateSignatureInvalid";
+    });
     const snapshot = unwrap(await engine.snapshot(handle));
-    assert.equal(snapshot.error?.code, "CertificateSignatureInvalid");
+    assert.equal(snapshot.state, "running");
+    assert.equal(snapshot.error, null);
+    assert(snapshot.tracker.failures >= 1);
     assert.equal(snapshot.verified_bytes, 0n);
     assert.equal(snapshot.received_bytes, 0n);
     assert.equal(snapshot.tracker.announces, 0);
@@ -288,6 +294,7 @@ async function main(): Promise<void> {
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
     const engine: Engine = await plaintext(unwrap(await create(addon)));
     try {
+        unwrap(await engine.apply_settings({ min_announce_interval: 0 }));
         for (const scenario of [
             "udp",
             "http",
