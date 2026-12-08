@@ -18,6 +18,7 @@ const utp = @import("../net/utp/stream.zig");
 const mse_policy = @import("../net/mse/policy.zig");
 const proxy = @import("../net/proxy/root.zig");
 const peer_metadata = @import("../peer/metadata.zig");
+const peer_failure = @import("../net/peer_failure.zig");
 
 const exact_source = @import("../webseed/exact_source.zig");
 
@@ -78,6 +79,10 @@ pub const Buffers = struct {
 };
 
 pub fn fetch(io: Io, options: Options, scratch: *Workspace) !metainfo.Torrent {
+    return fetch_peer(io, options, scratch) catch |err| peer_failure.peer_budget_failure(err);
+}
+
+fn fetch_peer(io: Io, options: Options, scratch: *Workspace) !metainfo.Torrent {
     const deadline = try resolve_deadline(io, options);
     if (options.transport == .utp or options.transport_fallback) {
         try utp_address.validate_peer(options.address);
@@ -103,7 +108,7 @@ pub fn fetch(io: Io, options: Options, scratch: *Workspace) !metainfo.Torrent {
     var hydrate_options = options;
     hydrate_options.deadline = deadline;
     const scaled = options.scaled;
-    return hydrate(io, info, hydrate_options, .{
+    return hydrate_peer(io, info, hydrate_options, .{
         .nodes = if (options.memory) |memory| memory.nodes else &scratch.metadata.nodes,
         .source = if (scaled) |value| value.source else &scratch.source,
         .hashes = &scratch.hashes,
@@ -117,6 +122,11 @@ pub fn fetch(io: Io, options: Options, scratch: *Workspace) !metainfo.Torrent {
 }
 
 pub fn hydrate(io: Io, info: []const u8, options: Options, buffers: Buffers) !metainfo.Torrent {
+    return hydrate_peer(io, info, options, buffers) catch |err|
+        peer_failure.peer_budget_failure(err);
+}
+
+fn hydrate_peer(io: Io, info: []const u8, options: Options, buffers: Buffers) !metainfo.Torrent {
     const deadline = try resolve_deadline(io, options);
     try validate_transport(info, options, buffers);
     const expected: Hashes = .{
@@ -273,6 +283,24 @@ test "v2 resolve: invalid timeout starts no network or workspace access" {
         .info_hash = @splat(0),
         .timeout_ms = 0,
     }, undefined));
+}
+
+test "v2 resolve: one peer's expired budget is a peer timeout, not the transfer deadline" {
+    const expired: Io.Clock.Timestamp = .{ .clock = .awake, .raw = .zero };
+    try std.testing.expectError(error.PeerTimeout, fetch(std.testing.io, .{
+        .address = .{ .ip4 = .loopback(1) },
+        .info_hash = @splat(0),
+        .deadline = expired,
+    }, undefined));
+    var scratch: TestBuffers = .{};
+    var input: [256]u8 = undefined;
+    const info = try test_info(&input, false, false);
+    var options = test_options(info, false);
+    options.deadline = expired;
+    try std.testing.expectError(
+        error.PeerTimeout,
+        hydrate(std.testing.io, info, options, scratch.buffers()),
+    );
 }
 
 test "v2 resolve: pure v2 has no v1 swarm even when raw SHA1 matches supplied btih" {

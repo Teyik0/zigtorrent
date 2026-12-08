@@ -2517,7 +2517,8 @@ export type ErrorCode =
     | "TestTransferTimeout"
     | "HybridInconsistent"
     | "LocalTransferFailure"
-    | "TestSlotMissing";
+    | "TestSlotMissing"
+    | "PeerTimeout";
 
 const names_text = `NativeFailure
 EngineClosed
@@ -5037,7 +5038,8 @@ TestTransferCorrupted
 TestTransferTimeout
 HybridInconsistent
 LocalTransferFailure
-TestSlotMissing`;
+TestSlotMissing
+PeerTimeout`;
 let names: readonly ErrorCode[] | null = null;
 
 export function error_code_names(): readonly ErrorCode[] {

@@ -2520,6 +2520,7 @@ pub const Code = enum(u32) {
     HybridInconsistent = 2516,
     LocalTransferFailure = 2517,
     TestSlotMissing = 2518,
+    PeerTimeout = 2519,
 };
 
 pub fn from_name(name: []const u8) Code {
