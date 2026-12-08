@@ -100,7 +100,15 @@ fn read_source(arena: std.mem.Allocator, io: Io, path: []const u8) ![]u8 {
     return reader.interface.allocRemaining(arena, .limited(source_bytes_max));
 }
 
-pub fn main(init: std.process.Init) !void {
+pub fn main(init: std.process.Init) u8 {
+    run(init) catch |err| {
+        std.debug.print("error: {s}\n", .{@errorName(err)});
+        return 1;
+    };
+    return 0;
+}
+
+fn run(init: std.process.Init) !void {
     const arena: std.mem.Allocator = init.arena.allocator();
     const command = try transport_cli.parse(try init.minimal.args.toSlice(arena));
     const args = command.args;

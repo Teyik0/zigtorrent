@@ -1,14 +1,23 @@
 const std = @import("std");
 const download = @import("download.zig");
 const swarm = @import("swarm.zig");
+const peer_failure = @import("../net/peer_failure.zig");
 
 pub const retry_ms_min = 1000;
 pub const retry_ms_max = 60_000;
 
+pub const IntegrityVerdict = error{
+    HashMismatch,
+    MerkleRootMismatch,
+    MismatchedHashResponse,
+    HashRequestRejected,
+};
+
 pub fn awaiting(err: anyerror) bool {
+    if (peer_failure.in_set(IntegrityVerdict, err)) return false;
     return switch (err) {
         error.NoPeers, error.PeerDiscoveryUnsupported => true,
-        error.Timeout, error.Canceled, error.HashMismatch => false,
+        error.Timeout, error.Canceled => false,
         else => download.scope(err) == .peer,
     };
 }
@@ -26,6 +35,9 @@ test "peer wait: missing peers are waiting conditions while deadlines and data s
     try std.testing.expect(!awaiting(error.Timeout));
     try std.testing.expect(!awaiting(error.Canceled));
     try std.testing.expect(!awaiting(error.HashMismatch));
+    try std.testing.expect(!awaiting(error.MerkleRootMismatch));
+    try std.testing.expect(!awaiting(error.MismatchedHashResponse));
+    try std.testing.expect(!awaiting(error.HashRequestRejected));
     try std.testing.expect(!awaiting(error.FileNotFound));
     try std.testing.expect(!awaiting(error.NoSpaceLeft));
     try std.testing.expect(awaiting(error.InvalidRequestQueue));

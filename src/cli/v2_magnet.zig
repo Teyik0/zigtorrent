@@ -36,7 +36,8 @@ pub fn run(
         .resume_existing = std.mem.eql(u8, args[1], "magnet-v2-resume"),
         .dht_bootstrap = if (args.len == 6) try Io.net.IpAddress.parseLiteral(args[5]) else null,
     });
-    for (0..@as(usize, timeout_ms) + 1) |_| {
+    const deadline_ms = Io.Clock.awake.now(io).toMilliseconds() + timeout_ms;
+    while (Io.Clock.awake.now(io).toMilliseconds() <= deadline_ms) {
         const snapshot = try engine.snapshot(handle);
         if (snapshot.state == .complete or snapshot.state == .failed) {
             try engine.completion(handle);

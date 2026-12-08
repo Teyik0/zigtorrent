@@ -12551,9 +12551,13 @@ const FailingSharedAccept = struct {
     var release: Io.Event = .unset;
     var parent: Io = undefined;
 
-    fn accept(_: ?*anyopaque, _: Io.net.Socket.Handle, _: Io.net.Server.AcceptOptions) Io.net.Server.AcceptError!Io.net.Socket {
+    fn accept(
+        _: ?*anyopaque,
+        _: Io.net.Socket.Handle,
+        _: Io.net.Server.AcceptOptions,
+    ) Io.net.Server.AcceptError!Io.net.Socket {
         try release.wait(parent);
-        return error.SystemResources;
+        return error.SocketNotListening;
     }
 };
 
@@ -12573,11 +12577,13 @@ test "engine shared TCP: fatal accept failure retires routes and reaches transfe
     const handle = try shared_seed_start(&fixture, "first", "abc");
     _ = try wait_seed_ready(engine, handle);
     FailingSharedAccept.release.set(io);
-    const failed = try wait_automatic_failure(engine, handle, error.SystemResources);
+    const failed = try wait_automatic_failure(engine, handle, error.SocketNotListening);
     try std.testing.expect(!failed.network.listening);
     try std.testing.expect(failed.network.bound_address == null);
-    try std.testing.expectEqual(error.SystemResources, (try engine.listen_tcp_snapshot()).failure.?);
-    try std.testing.expectError(error.SystemResources, shared_seed_start(&fixture, "second", "def"));
+    const listener = try engine.listen_tcp_snapshot();
+    try std.testing.expectEqual(error.SocketNotListening, listener.failure.?);
+    const second = shared_seed_start(&fixture, "second", "def");
+    try std.testing.expectError(error.SocketNotListening, second);
     try engine.remove(handle);
     try engine.listen_tcp_stop();
     try std.testing.expect((try engine.listen_tcp_snapshot()).address == null);

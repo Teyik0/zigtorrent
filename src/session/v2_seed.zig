@@ -3246,7 +3246,6 @@ const UtpSeedPeer = struct {
         const height = try merkle.piece_height(torrent.piece_length_bytes);
         var output: [hash_wire.header_bytes]u8 = undefined;
         try connection.send(.interested);
-        try std.testing.expect((try connection.receive()) == .unchoke);
         try connection.write_all(try hash_wire.encode(.{ .request = .{
             .root = root,
             .base_layer = 0,
@@ -3254,6 +3253,7 @@ const UtpSeedPeer = struct {
             .length = 128,
             .proof_layers = height - 1,
         } }, &output));
+        try std.testing.expect((try connection.receive()) == .unchoke);
         const frame = try connection.receive_frame();
         try std.testing.expect(frame.len > 1500);
         const response = (try hash_wire.decode(frame)).hashes;
