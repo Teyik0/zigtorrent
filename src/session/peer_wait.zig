@@ -6,20 +6,23 @@ const peer_failure = @import("../net/peer_failure.zig");
 pub const retry_ms_min = 1000;
 pub const retry_ms_max = 60_000;
 
-pub const IntegrityVerdict = error{
-    HashMismatch,
+pub const ProofVerdict = error{
     MerkleRootMismatch,
     MismatchedHashResponse,
     HashRequestRejected,
 };
 
 pub fn awaiting(err: anyerror) bool {
-    if (peer_failure.in_set(IntegrityVerdict, err)) return false;
     return switch (err) {
         error.NoPeers, error.PeerDiscoveryUnsupported => true,
-        error.Timeout, error.Canceled => false,
+        error.Timeout, error.Canceled, error.HashMismatch => false,
         else => download.scope(err) == .peer,
     };
+}
+
+pub fn proof_verdict(err: anyerror) ?ProofVerdict {
+    if (!peer_failure.in_set(ProofVerdict, err)) return null;
+    return @errorCast(err);
 }
 
 pub fn retry_delay_ms(retries: u8) i64 {
@@ -35,15 +38,25 @@ test "peer wait: missing peers are waiting conditions while deadlines and data s
     try std.testing.expect(!awaiting(error.Timeout));
     try std.testing.expect(!awaiting(error.Canceled));
     try std.testing.expect(!awaiting(error.HashMismatch));
-    try std.testing.expect(!awaiting(error.MerkleRootMismatch));
-    try std.testing.expect(!awaiting(error.MismatchedHashResponse));
-    try std.testing.expect(!awaiting(error.HashRequestRejected));
     try std.testing.expect(!awaiting(error.FileNotFound));
     try std.testing.expect(!awaiting(error.NoSpaceLeft));
     try std.testing.expect(awaiting(error.InvalidRequestQueue));
     try std.testing.expect(awaiting(error.TooManyPexPeers));
     try std.testing.expect(!awaiting(error.InvalidPieceLease));
     try std.testing.expect(!awaiting(error.AddressInUse));
+}
+
+test "peer wait: a remote proof verdict drops that peer while the transfer keeps waiting" {
+    const verdicts = @typeInfo(ProofVerdict).error_set.error_names.?;
+    inline for (verdicts) |name| {
+        const err = @field(anyerror, name);
+        try std.testing.expect(awaiting(err));
+        try std.testing.expectEqual(peer_failure.Scope.peer, download.scope(err));
+        try std.testing.expectEqual(@as(?ProofVerdict, err), proof_verdict(err));
+    }
+    try std.testing.expectEqual(@as(?ProofVerdict, null), proof_verdict(error.HashMismatch));
+    try std.testing.expectEqual(@as(?ProofVerdict, null), proof_verdict(error.Timeout));
+    try std.testing.expectEqual(@as(?ProofVerdict, null), proof_verdict(error.NoPeers));
 }
 
 test "peer wait: local failures classified at their origin never turn into waiting" {

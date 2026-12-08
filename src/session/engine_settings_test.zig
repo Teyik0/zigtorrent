@@ -330,6 +330,7 @@ test "engine settings: SSRF switches and announce floor reach trackers and web s
     });
     try std.testing.expect(engine.slots[0].options.announce.limits.ssrf_mitigation);
     try std.testing.expect(!engine.slot_webseeds(&engine.slots[0]).catalog.local_network_allowed);
+    try std.testing.expect(!engine.slots[0].options.allow_local_web_seeds);
     try engine.remove(strict);
     try engine.load_state("d8:settingsd21:allow_local_web_seedsi1e" ++
         "21:min_announce_intervali600e15:ssrf_mitigationi0eee");
@@ -342,6 +343,7 @@ test "engine settings: SSRF switches and announce floor reach trackers and web s
     try std.testing.expect(!slot.options.announce.limits.ssrf_mitigation);
     try std.testing.expect(!slot.tracker_policy.network.limits.ssrf_mitigation);
     try std.testing.expect(engine.slot_webseeds(slot).catalog.local_network_allowed);
+    try std.testing.expect(slot.options.allow_local_web_seeds);
     try std.testing.expectEqual(@as(u32, 600), slot.tracker_tuning.announce_interval_s_min);
     if (@hasField(@TypeOf(slot.tracker_policy), "announce_interval_s_min"))
         try std.testing.expectEqual(@as(u32, 600), slot.tracker_policy.announce_interval_s_min);

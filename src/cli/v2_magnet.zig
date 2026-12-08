@@ -2,6 +2,8 @@ const std = @import("std");
 const Io = std.Io;
 const zigtorrent = @import("zigtorrent");
 
+const engine_settle_ms_max = 2000;
+
 const Uri = struct {
     parameters: [zigtorrent.magnet.parameters_max]zigtorrent.magnet.Parameter,
     decoded: [zigtorrent.magnet.source_bytes_max]u8,
@@ -37,7 +39,8 @@ pub fn run(
         .dht_bootstrap = if (args.len == 6) try Io.net.IpAddress.parseLiteral(args[5]) else null,
     });
     const deadline_ms = Io.Clock.awake.now(io).toMilliseconds() + timeout_ms;
-    while (Io.Clock.awake.now(io).toMilliseconds() <= deadline_ms) {
+    const settle_deadline_ms = deadline_ms + engine_settle_ms_max;
+    while (Io.Clock.awake.now(io).toMilliseconds() <= settle_deadline_ms) {
         const snapshot = try engine.snapshot(handle);
         if (snapshot.state == .complete or snapshot.state == .failed) {
             try engine.completion(handle);

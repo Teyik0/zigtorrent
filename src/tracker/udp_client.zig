@@ -139,6 +139,7 @@ pub const Session = struct {
 
     pub fn init(io: Io, address: Io.net.IpAddress) !Session {
         if (address.getPort() == 0) return error.InvalidPort;
+        if (unspecified(address)) return error.UnresolvedAddress;
         return .{
             .socket = try wildcard(address).bind(io, .{ .mode = .dgram, .protocol = .udp }),
             .address = address,
@@ -817,4 +818,29 @@ test "tracker UDP client: required proxy without UDP association denies before s
         .info_hashes = &.{@as([20]u8, @splat(9))},
         .proxy = .{ .address = .{ .ip4 = .loopback(1080) }, .policy = .{ .kind = .socks5 } },
     }, .{ .packet = &packet, .stats = &stats }));
+}
+
+test "tracker UDP client: a direct session never sends to an unspecified address" {
+    const io = std.testing.io;
+    const finish: Io.Clock.Timestamp = .{ .clock = .awake, .raw = .fromNanoseconds(0) };
+    for ([_]Io.net.IpAddress{
+        .{ .ip4 = .{ .bytes = @splat(0), .port = 6969 } },
+        .{ .ip6 = .{ .bytes = @splat(0), .port = 6969 } },
+    }) |placeholder| {
+        try std.testing.expectError(error.UnresolvedAddress, Session.open_host(io, .{
+            .address = placeholder,
+            .hostname = "tracker.test",
+            .config = null,
+            .finish = finish,
+        }));
+        try std.testing.expectError(error.UnresolvedAddress, Session.open_host(io, .{
+            .address = placeholder,
+            .hostname = "tracker.test",
+            .config = .{
+                .address = .{ .ip4 = .loopback(1080) },
+                .policy = .{ .kind = .socks5, .trackers = false, .require_proxy = false },
+            },
+            .finish = finish,
+        }));
+    }
 }
