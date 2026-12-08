@@ -6550,7 +6550,7 @@ test "swarm: a piece finished during a policy interrupt is requested again" {
     }
 }
 
-test "swarm: a piece whose storage write fails is requested again" {
+test "swarm: a piece whose storage write fails is abandoned and ends the transfer" {
     const io = std.testing.io;
     var fixture: TestSwarm = .{ .workspace = undefined };
     try fixture.init(&test_pieces, &.{});
@@ -6563,13 +6563,16 @@ test "swarm: a piece whose storage write fails is requested again" {
     _ = try worker.handle(.{ .bitfield = &.{0x80} });
     const block: wire.Piece = .{ .piece_index = 0, .begin_bytes = 0, .block = test_pieces[0] };
     var output: [1]block_picker.Block = undefined;
-    for (0..2) |_| {
-        const picked = try fixture.shared.pick(0, .{ .offered = &.{0x80}, .output = &output });
-        try std.testing.expectEqual(@as(usize, 1), picked.blocks.len);
-        if (worker.accept(block)) |_| return error.TestUnexpectedResult else |_| {}
-        try std.testing.expect(fixture.workspace.picker.slot_index(0) == null);
-        try std.testing.expectEqual(@as(u8, 0), fixture.workspace.verified[0]);
-    }
+    const request: PickRequest = .{ .offered = &.{0x80}, .output = &output };
+    const picked = try fixture.shared.pick(0, request);
+    try std.testing.expectEqual(@as(usize, 1), picked.blocks.len);
+    if (worker.accept(block)) |_| return error.TestUnexpectedResult else |_| {}
+    try std.testing.expect(fixture.workspace.picker.slot_index(0) == null);
+    try std.testing.expect(fixture.shared.scheduler.leases[0] == null);
+    try std.testing.expectEqual(@as(u8, 0), fixture.workspace.verified[0]);
+    const recorded = fixture.shared.failure orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(peer_failure.Scope.transfer, worker_scope(recorded));
+    try std.testing.expectError(recorded, fixture.shared.pick(0, request));
 }
 
 test "swarm block picker: two peers fill distinct blocks of one piece and write exact bytes" {
