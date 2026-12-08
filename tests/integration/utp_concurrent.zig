@@ -17,6 +17,7 @@ const Relay = struct {
     data_bytes: usize = 0,
     packets: usize = 0,
     connection_id: ?u16 = null,
+    server_sequence: u16 = 0,
     wire_id: ?u16 = null,
     original_id: ?u16 = null,
 
@@ -43,6 +44,7 @@ const Relay = struct {
             self.packets += 1;
             const source = bytes[0..received.data.len];
             if (self.upstream.eql(&received.from)) {
+                if (source.len >= 20) self.server_sequence = sequence_of(source);
                 try self.translate(source, true);
                 if (try self.gate(source)) continue;
                 const client = self.client orelse return error.MissingRelayClient;
@@ -94,7 +96,7 @@ const Relay = struct {
 
     fn reset(self: *Relay) !void {
         const id = self.connection_id orelse return error.MissingConnectionId;
-        const bytes = packet(.{ .kind = 0x31, .id = id +% 1 });
+        const bytes = packet(.{ .kind = 0x31, .id = id +% 1, .ack = self.server_sequence });
         try self.socket.sendTimeout(
             std.testing.io,
             &self.upstream,
@@ -104,6 +106,10 @@ const Relay = struct {
     }
 };
 
+fn sequence_of(bytes: []const u8) u16 {
+    return std.mem.readInt(u16, bytes[16..18], .big);
+}
+
 fn report(relay: *const Relay) void {
     std.debug.print("uTP relay: packets={d} data={d} held={d} released={any} replayed={any}\n", .{
         relay.packets,                 relay.data_bytes, relay.held_len,
@@ -111,7 +117,7 @@ fn report(relay: *const Relay) void {
     });
 }
 
-const Packet = struct { kind: u8, id: u16, sequence: u16 = 100 };
+const Packet = struct { kind: u8, id: u16, sequence: u16 = 100, ack: u16 = 0 };
 
 fn packet(options: Packet) [20]u8 {
     var bytes: [20]u8 = @splat(0);
@@ -120,6 +126,7 @@ fn packet(options: Packet) [20]u8 {
     std.mem.writeInt(u32, bytes[4..8], 1, .big);
     std.mem.writeInt(u32, bytes[12..16], 65536, .big);
     std.mem.writeInt(u16, bytes[16..18], options.sequence, .big);
+    std.mem.writeInt(u16, bytes[18..20], options.ack, .big);
     return bytes;
 }
 
@@ -282,17 +289,22 @@ fn send(socket_value: Io.net.Socket, address: Io.net.IpAddress, options: Packet)
 }
 
 fn has_state(socket_value: Io.net.Socket, address: Io.net.IpAddress, id: u16, ms: u32) !bool {
+    return try state_sequence(socket_value, address, id, ms) != null;
+}
+
+fn state_sequence(socket_value: Io.net.Socket, address: Io.net.IpAddress, id: u16, ms: u32) !?u16 {
     const io = std.testing.io;
     const until = network.deadline(io, ms);
     var bytes: [1501]u8 = undefined;
     for (0..32) |_| {
         const received = socket_value.receiveTimeout(io, &bytes, until) catch |err| {
-            if (err == error.Timeout) return false;
+            if (err == error.Timeout) return null;
             return err;
         };
         if (!received.from.eql(&address) or received.flags.trunc or received.data.len < 20)
             return error.UnexpectedUtpDatagram;
-        if (bytes[0] == 0x21 and std.mem.readInt(u16, bytes[2..4], .big) == id) return true;
+        if (bytes[0] == 0x21 and std.mem.readInt(u16, bytes[2..4], .big) == id)
+            return std.mem.readInt(u16, bytes[16..18], .big);
     }
     return error.UtpPacketLimit;
 }
@@ -313,16 +325,17 @@ test "integration utp concurrent: source and ID isolation preserve full slots an
     const outsider = try socket();
     defer outsider.close(io);
     try send(a, address, .{ .kind = 0x41, .id = 65535 });
-    try std.testing.expect(try has_state(a, address, 65535, 1000));
+    const a_ack = try state_sequence(a, address, 65535, 1000) orelse return error.MissingState;
     try send(b, address, .{ .kind = 0x41, .id = 42 });
-    try std.testing.expect(try has_state(b, address, 42, 1000));
-    try send(outsider, address, .{ .kind = 0x31, .id = 0 });
-    try send(a, address, .{ .kind = 0x31, .id = 43 });
+    const b_ack = try state_sequence(b, address, 42, 1000) orelse return error.MissingState;
+    try send(outsider, address, .{ .kind = 0x31, .id = 0, .ack = a_ack });
+    try send(a, address, .{ .kind = 0x31, .id = 43, .ack = b_ack });
     try send(outsider, address, .{ .kind = 0x41, .id = 500 });
     try std.testing.expect(!try has_state(outsider, address, 500, 300));
-    try send(a, address, .{ .kind = 0x31, .id = 0 });
-    try std.testing.expect(try has_state(outsider, address, 500, 1000));
-    try send(outsider, address, .{ .kind = 0x31, .id = 501 });
+    try send(a, address, .{ .kind = 0x31, .id = 0, .ack = a_ack });
+    const outsider_ack = try state_sequence(outsider, address, 500, 1000) orelse
+        return error.MissingState;
+    try send(outsider, address, .{ .kind = 0x31, .id = 501, .ack = outsider_ack });
     var proxy: Relay = .{
         .socket = try socket(),
         .upstream = address,
@@ -335,7 +348,7 @@ test "integration utp concurrent: source and ID isolation preserve full slots an
     var healthy = try fetch(&state, .{ .address = proxy.socket.address, .path = "healthy" });
     defer healthy.kill(io);
     try network.bounded(io, wait_gated, .{&proxy}, 3000);
-    try send(b, address, .{ .kind = 0x31, .id = 43 });
+    try send(b, address, .{ .kind = 0x31, .id = 43, .ack = b_ack });
     proxy.released.store(true, .release);
     try finish_child(&state, &healthy, 12000);
     try state.expect_file("healthy", &state.data.data);

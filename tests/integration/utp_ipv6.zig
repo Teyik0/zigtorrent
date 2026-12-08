@@ -223,12 +223,15 @@ test "integration utp IPv6: escaped peer metadata and v1 btmh dual BTIH hybrid m
     for ([_]Topic{ .v1, .btmh, .dual, .btih }) |topic| try metadata_and_magnet(topic);
 }
 
-fn control(socket: Io.net.Socket, address: Io.net.IpAddress, kind: u8, id: u16) !void {
+const Control = struct { kind: u8, id: u16, ack: u16 = 0 };
+
+fn control(socket: Io.net.Socket, address: Io.net.IpAddress, request: Control) !void {
     var packet: [20]u8 = @splat(0);
-    packet[0] = kind;
-    std.mem.writeInt(u16, packet[2..4], id, .big);
+    packet[0] = request.kind;
+    std.mem.writeInt(u16, packet[2..4], request.id, .big);
     std.mem.writeInt(u32, packet[12..16], 65536, .big);
     std.mem.writeInt(u16, packet[16..18], 7, .big);
+    std.mem.writeInt(u16, packet[18..20], request.ack, .big);
     try socket.sendTimeout(
         std.testing.io,
         &address,
@@ -237,7 +240,7 @@ fn control(socket: Io.net.Socket, address: Io.net.IpAddress, kind: u8, id: u16) 
     );
 }
 
-fn state_reply(socket: Io.net.Socket, address: Io.net.IpAddress, id: u16) !void {
+fn state_reply(socket: Io.net.Socket, address: Io.net.IpAddress, id: u16) !u16 {
     const deadline = network.deadline(std.testing.io, 1000);
     var packet: [1501]u8 = undefined;
     for (0..16) |_| {
@@ -248,7 +251,7 @@ fn state_reply(socket: Io.net.Socket, address: Io.net.IpAddress, id: u16) !void 
         if (packet[0] == 0x01) continue;
         try std.testing.expectEqual(@as(u8, 0x21), packet[0]);
         try std.testing.expectEqual(@as(u16, 7), std.mem.readInt(u16, packet[18..20], .big));
-        return;
+        return std.mem.readInt(u16, packet[16..18], .big);
     }
     return error.HeldPeerStateMissing;
 }
@@ -268,18 +271,18 @@ test "integration utp IPv6: wrong source RESET cannot close a held peer beside h
     defer held.close(io);
     var attacker = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer attacker.close(io);
-    try control(held, address, 0x41, 1000);
-    try state_reply(held, address, 1000);
-    try control(attacker, address, 0x31, 1001);
-    try control(held, address, 0x41, 1000);
-    try state_reply(held, address, 1000);
+    try control(held, address, .{ .kind = 0x41, .id = 1000 });
+    const sequence = try state_reply(held, address, 1000);
+    try control(attacker, address, .{ .kind = 0x31, .id = 1001, .ack = sequence });
+    try control(held, address, .{ .kind = 0x41, .id = 1000 });
+    try std.testing.expectEqual(sequence, try state_reply(held, address, 1000));
     var peer: [96]u8 = undefined;
     try context.expect_result(try state.invoke(&.{
         "fetch-utp", "data.torrent", try std.fmt.bufPrint(&peer, "{f}", .{address}),
         "download",  "3000",
     }), null);
     try state.expect_file("download", &state.data.data);
-    try control(held, address, 0x31, 1001);
+    try control(held, address, .{ .kind = 0x31, .id = 1001, .ack = sequence });
     try finish(&state, &server);
 }
 

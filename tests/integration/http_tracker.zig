@@ -383,7 +383,7 @@ fn seed_lifecycle() !void {
     try state.write("data.torrent", writer.buffered());
     try state.write("source", &state.data.data);
     var child = try state.spawn(&.{
-        "seed-trackers", "data.torrent", "127.0.0.1:0", "source", "7000", "1",
+        "seed-trackers", "data.torrent", "127.0.0.1:0", "source", "7000", "1", "1",
     });
     defer child.kill(io);
     var line: [128]u8 = undefined;

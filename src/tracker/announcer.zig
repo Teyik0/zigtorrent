@@ -24,6 +24,7 @@ pub const stop_budget_ms = 1000;
 pub const unlisted_wait_ms = 60_000;
 pub const admission_poll_ms = 1000;
 pub const scrape_interval_ms_min: u32 = 60000;
+pub const announce_interval_s_min_default = schedule_module.announce_interval_s_min_default;
 pub const scrape_files_max = 8;
 
 const Record = struct {
@@ -143,7 +144,7 @@ pub const Task = struct {
     fanout: tiers.Fanout = .{},
     dns_policy: ?*dns_policy.Resolver = null,
     scrape_interval_ms: u32 = 0,
-    announce_interval_s_min: u32 = schedule_module.announce_interval_s_min_default,
+    announce_interval_s_min: u32 = announce_interval_s_min_default,
     external_address: ?*external_address.ExternalAddress = null,
     network: announce_network.Network = .{},
     alert_sink: ?*const alerts.Sink = null,

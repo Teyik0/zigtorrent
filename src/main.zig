@@ -64,7 +64,7 @@ fn print_usage(writer: *Io.Writer) Io.Writer.Error!void {
             "zigtorrent seed <torrent-file> <ip:port> <source-file> " ++
             "[timeout-ms] [connections-limit]\n" ++
             "zigtorrent seed-trackers <torrent-file> <ip:port> <source-file> " ++
-            "[timeout-ms] [connections-limit]\n" ++
+            "[timeout-ms] [connections-limit] [min-announce-interval-s]\n" ++
             "zigtorrent tls-get <https-url> <root.der> [timeout-ms]\n" ++
             "zigtorrent tls-get-pem <https-url> <roots.pem> [timeout-ms]\n" ++
             "zigtorrent verify-chain <hostname> <unix-seconds> <root.der> <leaf.der> " ++
@@ -225,7 +225,7 @@ fn run_file_command(
     const seed_mode = std.mem.eql(u8, args[1], "seed") or tracker_seed_mode;
     const command_mode = fetch_mode or seed_mode or resume_mode or discover_mode or get_mode;
     if (command_mode and args.len != 5 and args.len != 6 and
-        !(seed_mode and args.len == 7))
+        !(seed_mode and args.len == 7) and !(tracker_seed_mode and args.len == 8))
     {
         return error.InvalidArguments;
     }
@@ -272,6 +272,11 @@ fn run_file_command(
 
 const SeedOptions = struct { announce_trackers: bool, tls_root_der: []const u8 };
 
+fn announce_interval_s_min(args: []const []const u8) !u32 {
+    if (args.len < 8) return zigtorrent.tracker_announcer.announce_interval_s_min_default;
+    return std.fmt.parseInt(u32, args[7], 10);
+}
+
 fn seed_torrent(
     io: Io,
     torrent: zigtorrent.torrent.Torrent,
@@ -287,8 +292,9 @@ fn seed_torrent(
         .tls_root_der = options.tls_root_der,
         .status = writer,
         .monitor = &monitor,
-        .connections_limit = if (args.len == 7) try std.fmt.parseInt(u16, args[6], 10) else 1,
+        .connections_limit = if (args.len >= 7) try std.fmt.parseInt(u16, args[6], 10) else 1,
         .timeout_ms = if (args.len >= 6) try std.fmt.parseInt(u32, args[5], 10) else 30000,
+        .tracker_policy = .{ .announce_interval_s_min = try announce_interval_s_min(args) },
     });
     if (options.announce_trackers) {
         const tracker = monitor.tracker.snapshot();

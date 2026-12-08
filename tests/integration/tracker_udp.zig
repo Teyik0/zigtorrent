@@ -16,6 +16,7 @@ pub const Mode = enum {
     retry,
 };
 const cookie: u64 = 0x0102030405060708;
+const discover_peers_capacity = 128;
 
 fn tracker(socket: *Io.net.Socket, mode: Mode) !void {
     const io = std.testing.io;
@@ -147,7 +148,8 @@ fn invoke(mode: Mode, expected: ?[]const u8, ipv6: bool) !void {
         );
         const peer = if (ipv6) "peer: [::1]:6881" else "peer: 127.0.0.1:6881";
         try std.testing.expect(std.mem.indexOf(u8, result.stdout, peer) != null);
-        try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, result.stdout, "peer:"));
+        const peers_printed: usize = if (mode == .capacity) discover_peers_capacity else 1;
+        try std.testing.expectEqual(peers_printed, std.mem.count(u8, result.stdout, "peer:"));
     } else try std.testing.expect(std.mem.indexOf(u8, result.stdout, "peer:") == null);
     try state.expect_file("data.torrent", state.data.torrent[0..state.data.torrent_len]);
 }
@@ -168,7 +170,7 @@ test "integration tracker UDP: test_port_zero_peer_is_skipped" {
     try invoke(.bad_port, null, false);
 }
 test "integration tracker UDP: test_peer_capacity" {
-    try invoke(.capacity, "BufferTooSmall", false);
+    try invoke(.capacity, null, false);
 }
 test "integration tracker UDP: test_oversized_datagram" {
     try invoke(.oversized, "PacketTooLarge", false);

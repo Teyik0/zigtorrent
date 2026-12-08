@@ -175,7 +175,7 @@ fn lifecycle(ipv6: bool) !void {
     try write_torrent(&test_context, tracker.socket.address);
     const listen = if (ipv6) "[::1]:0" else "127.0.0.1:0";
     var child = try test_context.spawn(&.{
-        "seed-trackers", "data.torrent", listen, "source", "8000", "1",
+        "seed-trackers", "data.torrent", listen, "source", "8000", "1", "1",
     });
     defer child.kill(io);
     var line: [128]u8 = undefined;
@@ -203,7 +203,9 @@ test "integration seed tracker: IPv6 listener and tracker preserve identity and 
     try lifecycle(true);
 }
 
-fn idle_timeout() !void {
+const IdleFloor = enum { one_second, default };
+
+fn idle_timeout(floor: IdleFloor) !void {
     const io = std.testing.io;
     var test_context: context.Context = undefined;
     try test_context.init();
@@ -211,15 +213,19 @@ fn idle_timeout() !void {
     var tracker = try Tracker.init(false, test_context.data.info_hash);
     defer tracker.socket.close(io);
     try write_torrent(&test_context, tracker.socket.address);
-    var child = try test_context.spawn(&.{
+    const base_args = [_][]const u8{
         "seed-trackers", "data.torrent", "127.0.0.1:0", "source", "1800", "1",
+    };
+    var child = try test_context.spawn(switch (floor) {
+        .one_second => &(base_args ++ [_][]const u8{"1"}),
+        .default => &base_args,
     });
     defer child.kill(io);
     var line: [128]u8 = undefined;
     tracker.peer_port = (try context.ready(&child, &line)).getPort();
     try tracker.connect();
     try std.testing.expectEqual(@as(u64, 0), try tracker.announce(2));
-    try std.testing.expectEqual(@as(u64, 0), try tracker.announce(0));
+    if (floor == .one_second) try std.testing.expectEqual(@as(u64, 0), try tracker.announce(0));
     try std.testing.expectEqual(@as(u64, 0), try tracker.announce(3));
     const result = try process.finish(io, &child, 5000, &test_context.stdout, &test_context.stderr);
     try context.expect_result(result, "Timeout");
@@ -281,7 +287,11 @@ fn tier_fallback() !void {
 }
 
 test "integration seed tracker: idle timeout still announces stopped before failure" {
-    try idle_timeout();
+    try idle_timeout(.one_second);
+}
+
+test "integration seed tracker: default interval floor suppresses a one second tracker interval" {
+    try idle_timeout(.default);
 }
 
 test "integration seed tracker: rejection falls back across ordered tiers with stable identity" {

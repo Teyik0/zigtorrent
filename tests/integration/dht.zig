@@ -448,27 +448,35 @@ const Exhaustion = struct {
         self.length = 0;
     }
 
-    fn expect_untouched(self: *Exhaustion) !void {
+    fn touched(self: *Exhaustion, index: usize) !bool {
         const io = std.testing.io;
         var bytes: [256]u8 = undefined;
-        for (0..self.length) |index| {
-            if (self.nodes) {
-                try std.testing.expectError(error.Timeout, self.sockets[index].receiveTimeout(
-                    io,
-                    &bytes,
-                    network.deadline(io, 5),
-                ));
-            } else {
-                try std.testing.expectError(error.Timeout, network.bounded(
-                    io,
-                    reject_data,
-                    .{ io, &self.servers[index] },
-                    5,
-                ));
-            }
+        if (self.nodes) {
+            const socket = &self.sockets[index];
+            _ = socket.receiveTimeout(io, &bytes, network.deadline(io, 5)) catch |err| {
+                if (err == error.Timeout) return false;
+                return err;
+            };
+            return true;
         }
+        network.bounded(io, reject_data, .{ io, &self.servers[index] }, 5) catch |err| {
+            if (err == error.Timeout) return false;
+            if (err == error.UnexpectedDataConnection) return true;
+            return err;
+        };
+        return true;
+    }
+
+    fn count_touched(self: *Exhaustion, start: usize, end: usize) !usize {
+        var count: usize = 0;
+        for (start..end) |index| {
+            if (try self.touched(index)) count += 1;
+        }
+        return count;
     }
 };
+
+const contact_capacity = 64;
 
 fn exhaust(nodes: bool) !void {
     const io = std.testing.io;
@@ -488,26 +496,31 @@ fn exhaust(nodes: bool) !void {
     const hash = std.fmt.bytesToHex(test_context.data.info_hash, .lower);
     if (nodes) {
         const result = try test_context.invoke(&.{ "dht-peers", &hash, address, "3000" });
-        try context.expect_result(result, "TooManyDhtNodes");
+        try context.expect_result(result, "NoPeers");
+        try std.testing.expect(std.mem.indexOf(u8, result.stderr, "TooManyDhtNodes") == null);
         try std.testing.expectEqual(@as(usize, 0), result.stdout.len);
+        try worker.await(io);
+        try std.testing.expectEqual(@as(usize, 0), try entries.count_touched(0, entries.length));
     } else {
         var uri: [128]u8 = undefined;
         const text = try std.fmt.bufPrint(&uri, "magnet:?xt=urn:btih:{s}", .{hash});
         const result = try test_context.invoke(&.{
             "magnet-dht", text, address, "download", "3000",
         });
-        try context.expect_result(result, "TooManyDhtPeers");
-        try std.testing.expectEqual(@as(usize, 0), result.stdout.len);
+        try context.expect_result(result, "");
+        try std.testing.expect(std.mem.indexOf(u8, result.stderr, "TooManyDhtPeers") == null);
+        try worker.await(io);
+        const surplus = try entries.count_touched(contact_capacity, entries.length);
+        try std.testing.expectEqual(@as(usize, 0), surplus);
+        try std.testing.expect(try entries.count_touched(0, contact_capacity) > 0);
     }
-    try worker.await(io);
-    try entries.expect_untouched();
     try expect_absent(&test_context);
 }
 
-test "integration DHT: node exhaustion rejects the complete reply before sending referrals" {
+test "integration DHT: an oversized node reply is dropped without sending referrals" {
     try exhaust(true);
 }
 
-test "integration DHT: peer exhaustion rejects the complete reply before metadata connections" {
+test "integration DHT: an oversized peer reply is truncated and never reaches surplus peers" {
     try exhaust(false);
 }

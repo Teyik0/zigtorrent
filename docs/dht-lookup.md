@@ -133,8 +133,9 @@ codes preserve old numeric values and expose bootstrap/privacy/capacity failures
 Ten independent process cases cover three simultaneous referrals before any
 response, silent/bad-ID/malformed nodes, spoofed source/transaction, IPv6,
 trackerless metadata plus exact download, sparse and complete resume, private
-metadata rejection, caller timeout, and 65-node/65-peer exhaustion. The exhaustion
-fixtures reserve every endpoint and prove no query/connection is made to them.
+metadata rejection, caller timeout, and 65-node/65-peer replies. A 65-node reply is
+dropped without sending a referral; a 65-peer reply is truncated to 64 contacts and the
+surplus peer is never contacted. Neither ends the lookup with a capacity error.
 Actual Bun/Node SDK runners also cover two hops, pause/resume, two slots,
 NoPeers/private errors and a valid peer plus three silent contacts with a short
 source budget. The SDK tests assert both typed error codes and diagnostic names.
