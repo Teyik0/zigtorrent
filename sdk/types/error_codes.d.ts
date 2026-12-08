@@ -2514,7 +2514,10 @@ export type ErrorCode =
     | "SsrfRejected"
     | "TestPeerErrorTimeout"
     | "TestTransferCorrupted"
-    | "TestTransferTimeout";
+    | "TestTransferTimeout"
+    | "HybridInconsistent"
+    | "LocalTransferFailure"
+    | "TestSlotMissing";
 
 export declare function error_code_names(): readonly ErrorCode[];
 export declare function error_code_at(status: number): ErrorCode | undefined;

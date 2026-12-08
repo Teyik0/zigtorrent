@@ -22,7 +22,7 @@ pub const Options = struct {
     proxy: ?proxy_route.Config = null,
     tls_root_der: []const u8 = &.{},
     deadline: Io.Clock.Timestamp,
-    local_network_allowed: bool = true,
+    local_network_allowed: bool = false,
 };
 
 pub const Expected = struct {
@@ -155,6 +155,7 @@ pub const Lookup = struct {
     proxy: ?proxy_route.Config = null,
     tls_root_der: []const u8 = &.{},
     timeout_ms: u32,
+    local_network_allowed: bool = false,
 };
 
 pub const Destination = struct { workspace: *Workspace, output: []u8 };
@@ -176,6 +177,7 @@ pub fn first(
             .proxy = lookup.proxy,
             .tls_root_der = lookup.tls_root_der,
             .deadline = finish,
+            .local_network_allowed = lookup.local_network_allowed,
         }, expected, buffers.workspace, buffers.output) catch |err| switch (err) {
             error.Canceled => return null,
             else => continue,

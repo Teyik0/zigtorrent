@@ -21,12 +21,12 @@ relative to `src/`.
 | Status | Count |
 | --- | --- |
 | supported | 80 |
-| partial | 62 |
-| gap | 70 |
+| partial | 63 |
+| gap | 69 |
 | N/A | 16 |
 | total | 228 |
 
-Covered (supported + partial): 142 of 228 names, 62.3%. Before this change: 124 of 228 (54.4%).
+Covered (supported + partial): 143 of 228 names, 62.7%. Before this change: 124 of 228 (54.4%).
 
 Re-checked 2026-11-19 against the code: every supported or partial name is read and written by
 the settings modules (`session/*_settings.zig`). Three rows moved from supported to partial
@@ -329,7 +329,7 @@ writes the other name.
 | `share_ratio_limit` | int | `200` | supported | `session/queue.zig via engine.zig manage_queue` | Live |
 | `smooth_connects` | bool | `1` | gap |  | Swarm and peer internals use fixed constants (session/swarm.zig, peer/); needs swarm plumbing |
 | `socks5_udp_send_local_ep` | bool | `0` | gap |  | Proxy wire options are fixed |
-| `ssrf_mitigation` | bool | `1` | gap |  | libtorrent requires a `/announce` path on localhost trackers; the test fixtures and SDK networks use loopback trackers at other paths, so enforcing it needs a fixture migration first |
+| `ssrf_mitigation` | bool | `1` | partial | `tracker/ssrf.zig`, `engine.zig tracker_limits` | HTTP trackers on loopback, private, link-local, CGNAT or unique-local addresses must use a path ending in `/announce`; tracker URLs received from peers (lt_tex) on such hosts are dropped. Web seeds and `xs=` sources on those addresses are refused unless added by the user or `allow_local_web_seeds` (ZigTorrent key, default `0`) is set; applied to torrents started after the change |
 | `stop_tracker_timeout` | int | `5` | partial | `engine.zig apply_tracker_settings` | Default 1 s instead of 5 s; maximum 60 s |
 | `strict_end_game_mode` | bool | `1` | gap |  | Swarm and peer internals use fixed constants (session/swarm.zig, peer/); needs swarm plumbing |
 | `suggest_mode` | int | `0` | gap |  | Disk and cache behaviour is fixed (storage/) |

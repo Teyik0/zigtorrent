@@ -367,6 +367,12 @@ const EngineFixture = struct {
         fixture.temporary.cleanup();
     }
 
+    fn allow_local_web_seeds(fixture: *EngineFixture) !void {
+        var settings = fixture.engine.network;
+        settings.allow_local_web_seeds = true;
+        try fixture.engine.apply_settings(settings);
+    }
+
     fn route(fixture: *EngineFixture, kind: ProxyKind, address: Io.net.IpAddress) !void {
         if (kind == .direct) return;
         var settings = fixture.engine.network;
@@ -481,6 +487,7 @@ fn exact_source_transfer(kind: ProxyKind) !void {
     var fixture: EngineFixture = .{ .engine = undefined, .temporary = undefined };
     try fixture.init();
     defer fixture.deinit();
+    try fixture.allow_local_web_seeds();
     const relay_kind: test_relay.Kind = if (kind == .http_connect) .http_connect else .socks5;
     var relay = try test_relay.Relay.init(io, relay_kind);
     defer relay.deinit(io);
@@ -548,6 +555,9 @@ fn exact_source_v2_transfer(format: Format) !void {
     engine.prepare();
     try engine.init();
     defer engine.deinit();
+    var settings = engine.network;
+    settings.allow_local_web_seeds = true;
+    try engine.apply_settings(settings);
     var seed_listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer seed_listener.deinit(io);
     var seed: Server = .{ .io = io, .listener = &seed_listener, .corrupt = false };
@@ -603,4 +613,85 @@ fn temporary_path(temporary: *std.testing.TmpDir, output: []u8) ![]const u8 {
 
 test "webseed Engine: btmh v2 and hybrid magnets adopt xs metadata verified by the v2 hash" {
     for ([_]Format{ .v2, .hybrid }) |format| try exact_source_v2_transfer(format);
+}
+
+fn start_magnet_web_seed(
+    fixture: *EngineFixture,
+    value: Metadata,
+    listener: *const Io.net.Server,
+    uri: []u8,
+    path: []const u8,
+) !u32 {
+    var hash_uri: [128]u8 = undefined;
+    const link = try std.fmt.bufPrint(uri, "{s}&ws=http://127.0.0.1:{d}/f", .{
+        try magnet(&hash_uri, value, .v1),
+        listener.socket.address.getPort(),
+    });
+    return fixture.engine.start(.{
+        .magnet = link,
+        .torrent = value.bytes,
+        .output_path = path,
+        .timeout_ms = 5000,
+    });
+}
+
+test "webseed Engine: magnet web seeds on the local network wait for allow_local_web_seeds" {
+    const io = std.testing.io;
+    var fixture: EngineFixture = .{ .engine = undefined, .temporary = undefined };
+    try fixture.init();
+    defer fixture.deinit();
+    try std.testing.expect(!fixture.engine.network.allow_local_web_seeds);
+    var listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+    var server: Server = .{ .io = io, .listener = &listener, .corrupt = false };
+    var serving = try io.concurrent(Server.run, .{&server});
+    defer serving.cancel(io) catch {};
+    var source: [512]u8 = undefined;
+    const value = try metadata(&source, .v1);
+    var uri: [256]u8 = undefined;
+    const refused = try start_magnet_web_seed(&fixture, value, &listener, &uri, fixture.path);
+    try io.sleep(.fromMilliseconds(600), .awake);
+    try std.testing.expectEqual(@as(u32, 1), (try fixture.engine.web_seeds(refused)).count);
+    try std.testing.expect((try fixture.engine.snapshot(refused)).state != .complete);
+    try std.testing.expectEqual(@as(u32, 0), server.requests);
+    try fixture.engine.remove(refused);
+    try fixture.allow_local_web_seeds();
+    var allowed_path: [4096]u8 = undefined;
+    const path = try std.fmt.bufPrint(&allowed_path, "{s}-allowed", .{fixture.path});
+    const allowed = try start_magnet_web_seed(&fixture, value, &listener, &uri, path);
+    defer fixture.engine.remove(allowed) catch {};
+    try wait_complete(fixture.engine, allowed);
+    try verify(fixture.engine, allowed);
+    try std.testing.expectEqual(@as(u32, 1), server.requests);
+}
+
+test "webseed Engine: user web seeds on the local network work under the default setting" {
+    const io = std.testing.io;
+    var fixture: EngineFixture = .{ .engine = undefined, .temporary = undefined };
+    try fixture.init();
+    defer fixture.deinit();
+    try std.testing.expect(!fixture.engine.network.allow_local_web_seeds);
+    var listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+    var server: Server = .{ .io = io, .listener = &listener, .corrupt = false };
+    var serving = try io.concurrent(Server.run, .{&server});
+    defer serving.cancel(io) catch {};
+    var source: [512]u8 = undefined;
+    const value = try metadata(&source, .v1);
+    var url_buffer: [128]u8 = undefined;
+    const sources = [_]engine_module.WebseedSource{.{
+        .url = try source_url(&url_buffer, &listener),
+    }};
+    var uri: [128]u8 = undefined;
+    const handle = try fixture.engine.start(.{
+        .magnet = try magnet(&uri, value, .v1),
+        .torrent = value.bytes,
+        .output_path = fixture.path,
+        .timeout_ms = 5000,
+        .webseeds = &sources,
+    });
+    defer fixture.engine.remove(handle) catch {};
+    try wait_complete(fixture.engine, handle);
+    try verify(fixture.engine, handle);
+    try std.testing.expectEqual(@as(u32, 1), server.requests);
 }

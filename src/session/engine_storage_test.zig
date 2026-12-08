@@ -630,6 +630,34 @@ test "engine storage: move_storage relocates a running seed and keeps serving" {
     try fixture.engine.remove(handle);
 }
 
+test "engine storage: move_storage relocates a seed with more files than the inline order" {
+    const allocator = std.testing.allocator;
+    const count = 100;
+    var fixture: Fixture = undefined;
+    try fixture.init(.{});
+    defer fixture.deinit();
+    try write_seed_files(&fixture, count);
+    const source = try v1_source(allocator, count);
+    defer allocator.free(source);
+    var seed_path: [engine_module.path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_seed(.{
+        .torrent = source,
+        .source_path = try fixture.path("seed", &seed_path),
+        .announce_trackers = false,
+    });
+    _ = try wait_seed_ready(fixture.engine, handle);
+    var target_path: [engine_module.path_bytes_max]u8 = undefined;
+    const target = try fixture.path("moved/seed", &target_path);
+    const report = try fixture.engine.move_storage(handle, target, .always_replace_files);
+    try std.testing.expectEqual(@as(u32, count), report.moved_files);
+    _ = try wait_seed_ready(fixture.engine, handle);
+    try expect_files(&fixture, "moved/seed", count);
+    var buffer: [4]u8 = undefined;
+    try std.testing.expectError(error.FileNotFound, read_file(&fixture, "seed/f0099", &buffer));
+    try std.testing.expectEqual(file_byte(count - 1), try read_byte(&fixture, handle, count - 1));
+    try fixture.engine.remove(handle);
+}
+
 test "engine storage: rename_file renames on disk and round trips through resume data" {
     var fixture: Fixture = undefined;
     try fixture.init(.{});

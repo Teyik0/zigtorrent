@@ -164,6 +164,8 @@ pub const Settings = struct {
     max_metadata_size: u32 = max_metadata_size_default,
     allow_multiple_connections_per_ip: bool = false,
     apply_ip_filter_to_trackers: bool = true,
+    ssrf_mitigation: bool = true,
+    allow_local_web_seeds: bool = false,
     enable_natpmp: bool = false,
     enable_upnp: bool = false,
     enable_pcp: bool = false,
@@ -469,6 +471,7 @@ fn collect_core(entries: *Entries, settings: *const Settings, texts: *Texts) !vo
     entries.int("alert_mask", settings.alert_mask);
     entries.int("alert_queue_size", settings.alert_queue_size);
     entries.flag("allow_i2p_mixed", settings.i2p.allow_mixed);
+    entries.flag("allow_local_web_seeds", settings.allow_local_web_seeds);
     entries.flag("allow_multiple_connections_per_ip", settings.allow_multiple_connections_per_ip);
     entries.int("allowed_enc_level", @backingInt(encryption.allowed_level));
     entries.flag("apply_ip_filter_to_trackers", settings.apply_ip_filter_to_trackers);
@@ -489,6 +492,7 @@ fn collect_core(entries: *Entries, settings: *const Settings, texts: *Texts) !vo
     entries.int("max_metadata_size", settings.max_metadata_size);
     entries.int("out_enc_policy", policy_code(encryption.out_policy));
     entries.flag("prefer_rc4", encryption.prefer_rc4);
+    entries.flag("ssrf_mitigation", settings.ssrf_mitigation);
     entries.int("ssl_listen", settings.ssl_listen_port);
     entries.int("storage_mode", storage_mode_code(settings.storage.storage_mode));
     entries.flag("use_part_file", settings.storage.use_part_file);
@@ -728,6 +732,8 @@ pub fn decode(source: []const u8, current: *const Settings) !Settings {
         result.allow_multiple_connections_per_ip = value;
     if (try fields.flag("apply_ip_filter_to_trackers")) |value|
         result.apply_ip_filter_to_trackers = value;
+    if (try fields.flag("ssrf_mitigation")) |value| result.ssrf_mitigation = value;
+    if (try fields.flag("allow_local_web_seeds")) |value| result.allow_local_web_seeds = value;
     try decode_port_mapping(fields, &result);
     try decode_dht(fields, &result.dht);
     try decode_storage(fields, &result.storage);
@@ -1278,6 +1284,31 @@ test "network settings: peer address and tracker filter flags round-trip with li
     try std.testing.expect(!restored.apply_ip_filter_to_trackers);
     try std.testing.expectError(error.InvalidSessionState, decode(
         "d8:settingsd27:apply_ip_filter_to_trackersi2eee",
+        &defaults,
+    ));
+}
+
+test "network settings: SSRF switches keep libtorrent defaults and round-trip by name" {
+    const defaults: Settings = .{};
+    try std.testing.expect(defaults.ssrf_mitigation);
+    try std.testing.expect(!defaults.allow_local_web_seeds);
+    var output: [settings_bytes_max]u8 = undefined;
+    const default_encoded = try encode(&defaults, &output);
+    for ([_][]const u8{ "15:ssrf_mitigationi1e", "21:allow_local_web_seedsi0e" }) |needle|
+        try std.testing.expect(std.mem.indexOf(u8, default_encoded, needle) != null);
+    const state = "d8:settingsd21:allow_local_web_seedsi1e15:ssrf_mitigationi0eee";
+    const decoded = try decode(state, &defaults);
+    try std.testing.expect(!decoded.ssrf_mitigation and decoded.allow_local_web_seeds);
+    const restored = try decode(try encode(&decoded, &output), &defaults);
+    try std.testing.expect(!restored.ssrf_mitigation and restored.allow_local_web_seeds);
+    const unchanged = try decode("d8:settingsd8:num_wanti10eee", &decoded);
+    try std.testing.expect(!unchanged.ssrf_mitigation and unchanged.allow_local_web_seeds);
+    try std.testing.expectError(error.InvalidSessionState, decode(
+        "d8:settingsd15:ssrf_mitigationi2eee",
+        &defaults,
+    ));
+    try std.testing.expectError(error.InvalidSessionState, decode(
+        "d8:settingsd21:allow_local_web_seeds1:1ee",
         &defaults,
     ));
 }

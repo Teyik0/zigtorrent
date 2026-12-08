@@ -83,6 +83,7 @@ const fields: Readonly<Record<keyof SessionSettings, Field>> = {
     alert_queue_size: { key: "alert_queue_size", kind: "integer", maximum: 4096, minimum: 1 },
     allow_i2p_mixed: { key: "allow_i2p_mixed", kind: "flag" },
     allow_idna: { key: "allow_idna", kind: "flag" },
+    allow_local_web_seeds: { key: "allow_local_web_seeds", kind: "flag" },
     allow_multiple_connections_per_ip: { key: "allow_multiple_connections_per_ip", kind: "flag" },
     allowed_enc_level: { key: "allowed_enc_level", kind: "level" },
     announce_ip: { bytes_max: 64, key: "announce_ip", kind: "text" },
@@ -361,6 +362,7 @@ const fields: Readonly<Record<keyof SessionSettings, Field>> = {
     share_mode_target: { key: "share_mode_target", kind: "integer", maximum: uint_max, minimum: 1 },
     share_ratio_limit: { key: "share_ratio_limit", kind: "integer", maximum: int_max, minimum: -1 },
     ssl_listen: { key: "ssl_listen", kind: "integer", maximum: 0xff_ff, minimum: 1 },
+    ssrf_mitigation: { key: "ssrf_mitigation", kind: "flag" },
     stop_tracker_timeout: { key: "stop_tracker_timeout", kind: "integer", maximum: 60, minimum: 0 },
     storage_mode: { key: "storage_mode", kind: "storage_mode" },
     torrent_connect_boost: {

@@ -116,7 +116,9 @@ class Connection {
             this.socket.write(frame(Buffer.from([0])));
             return;
         }
-        this.block(index, begin, length, offset);
+        this.block(index, begin, length, offset).catch(() => {
+            this.socket.destroy();
+        });
     }
 
     private async block(index: number, begin: number, length: number, offset: number) {

@@ -2517,6 +2517,9 @@ pub const Code = enum(u32) {
     TestPeerErrorTimeout = 2513,
     TestTransferCorrupted = 2514,
     TestTransferTimeout = 2515,
+    HybridInconsistent = 2516,
+    LocalTransferFailure = 2517,
+    TestSlotMissing = 2518,
 };
 
 pub fn from_name(name: []const u8) Code {

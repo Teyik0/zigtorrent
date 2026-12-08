@@ -634,6 +634,11 @@ the flag is written to and restored from resume data (`upload_mode`). `start` an
 accept `sequential_download: true`. The settings `allow_multiple_connections_per_ip`
 (default `false`) and `apply_ip_filter_to_trackers` (default `true`) use libtorrent names;
 the IP filter also drops DHT queries and replies from blocked node addresses.
+`ssrf_mitigation` (default `true`) refuses HTTP tracker requests to local addresses whose
+path does not end in `/announce`, and
+`allow_local_web_seeds` (default `false`) lets web seeds from metainfo or magnet links reach
+loopback and private addresses. Web seeds added by the caller (`webseeds`, `add_web_seed`)
+may always be local. Both apply to torrents started after the change.
 
 `create_engine({ dht_autostart: "host:port" })` starts the shared DHT node at Engine
 open, like libtorrent `enable_dht`, using `dht_bootstrap_nodes`. It is opt-in: the DHT

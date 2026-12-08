@@ -119,64 +119,6 @@ test "peer failure: reflected error sets follow the function signature" {
     try std.testing.expect(in_set(ErrorSetOf(files.Storage.sync), error.NoSpaceLeft));
 }
 
-pub fn retryable(err: anyerror) bool {
-    return switch (err) {
-        error.ProxyRefused,
-        error.ProxyUdpAssociateFailed,
-        error.AssociationClosed,
-        error.AuthenticationRejected,
-        error.AuthenticationUnsupported,
-        error.UploadPieceUnavailable,
-        error.PexForbiddenAddress,
-        error.PexNotNegotiated,
-        error.PexInvalidMessage,
-        error.PexInvalidHandshake,
-        error.PexRateLimited,
-        error.PexSourceCapacityExceeded,
-        error.ConnectionRefused,
-        error.PortUnreachable,
-        error.ConnectionAborted,
-        error.BrokenPipe,
-        error.ConnectionResetByPeer,
-        error.ConnectionReset,
-        error.ConnectionClosed,
-        error.SocketUnconnected,
-        error.HostUnreachable,
-        error.NetworkUnreachable,
-        error.NetworkDown,
-        error.ConnectionTimedOut,
-        error.Timeout,
-        error.EndOfStream,
-        error.TruncatedFrame,
-        error.InfoHashMismatch,
-        error.PeerIdMismatch,
-        error.InvalidProtocol,
-        error.InvalidHandshake,
-        error.TooManyPackets,
-        error.BitfieldOutOfOrder,
-        error.UnexpectedExtension,
-        error.InvalidMessageLength,
-        error.UnsupportedMessage,
-        error.InvalidPieceIndex,
-        error.InvalidBlockRange,
-        error.InvalidBitfield,
-        error.MessageTooLarge,
-        error.HashMismatch,
-        error.MissingInitialAvailability,
-        error.UnexpectedFastExtension,
-        error.UnexpectedPiece,
-        error.UnexpectedReject,
-        error.AllowedFastFull,
-        error.DuplicateUpload,
-        error.UploadsFull,
-        error.TrackerExchangeInvalidMessage,
-        error.SslCertificateRequired,
-        error.PeerRelayFull,
-        => true,
-        else => false,
-    };
-}
-
 test "download: retries distinguish peer failures from storage and resource errors" {
     for ([_]anyerror{
         error.HashMismatch,
@@ -207,8 +149,6 @@ test "download: retries distinguish peer failures from storage and resource erro
         error.NoSpaceLeft,
         error.Canceled,
     }) |err| try std.testing.expectEqual(Scope.transfer, scope(Storage, err));
-    try std.testing.expect(retryable(error.ConnectionResetByPeer));
-    try std.testing.expect(!retryable(error.NoSpaceLeft));
 }
 
 pub fn read_error(err: anyerror, partial_frame: bool) anyerror {
@@ -278,5 +218,5 @@ test "peer failure: a proxy refusing one destination lets the transfer try anoth
         error.AssociationClosed,
         error.AuthenticationRejected,
         error.AuthenticationUnsupported,
-    }) |err| try std.testing.expect(retryable(err));
+    }) |err| try std.testing.expectEqual(Scope.peer, scope(Storage, err));
 }

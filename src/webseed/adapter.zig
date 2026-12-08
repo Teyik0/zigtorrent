@@ -3,6 +3,7 @@ const in_place = @import("../io/in_place.zig");
 const api = @import("root.zig");
 const catalog_module = @import("catalog.zig");
 const staging = @import("../storage/piece_stage.zig");
+const peer_failure = @import("../net/peer_failure.zig");
 
 pub const Request = struct {
     source_index: u32,
@@ -189,31 +190,41 @@ pub fn lookup_failure(err: anyerror) bool {
     return err == error.WebseedUnresolved or err == error.UnresolvedAddress;
 }
 
+pub const WebseedFatal = peer_failure.Storage || error{
+    InvalidWebseedIndex,
+    InvalidPieceLease,
+    PieceAlreadyVerified,
+    PieceAlreadyDownloading,
+    PieceNotDownloading,
+    InvalidSlotIndex,
+    SlotBusy,
+    InvalidWorkerIndex,
+    InvalidSwarmState,
+};
+
 pub fn source_failure(err: anyerror) bool {
-    if (@import("../net/peer_failure.zig").retryable(err) or
-        @import("../tracker/http_client.zig").retryable(err)) return true;
-    return switch (err) {
+    return peer_failure.scope(WebseedFatal, err) == .peer;
+}
+
+test "webseed adapter: remote source faults back off the source while local faults stop" {
+    try peer_failure.expect_scopes(WebseedFatal, &peer_failure.remote_samples);
+    for ([_]anyerror{
         error.MerkleRootMismatch,
-        error.SourceDisabled,
-        error.StatusRejected,
         error.RedirectRejected,
-        error.InvalidResponse,
-        error.InvalidLength,
-        error.InvalidRange,
-        error.MissingRangeHeaders,
-        error.HeaderTooLarge,
+        error.StatusRejected,
         error.TruncatedBody,
-        error.ExcessBody,
-        error.EncodingUnsupported,
-        error.TransferEncodingUnsupported,
-        error.WebseedBusy,
-        error.SourceBackoff,
-        error.HttpSeedUnsupported,
-        error.TruncatedHeader,
-        error.InvalidNumber,
-        error.UnresolvedAddress,
+        error.SsrfRejected,
         error.WebseedUnresolved,
-        => true,
-        else => false,
-    };
+        error.HttpSeedUnsupported,
+        error.ConnectionResetByPeer,
+        error.ProxyRefused,
+    }) |err| try std.testing.expect(source_failure(err));
+    for ([_]anyerror{
+        error.NoSpaceLeft,
+        error.Canceled,
+        error.SystemResources,
+        error.InvalidWebseedIndex,
+        error.InvalidPieceLease,
+        error.StageCapacityExceeded,
+    }) |err| try std.testing.expect(!source_failure(err));
 }

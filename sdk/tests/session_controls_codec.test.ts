@@ -1017,3 +1017,23 @@ test("session state codec: swarm rate transport and DHT storage settings round-t
         decode_session_settings(new TextEncoder().encode("d8:settingsd17:choking_algorithmi1eee"))
     ).toThrow("InvalidSessionState");
 });
+
+test("session state codec: SSRF switches use their names and stay optional", async () => {
+    const codec = await import("../src/session_state_codec.ts");
+    const state = codec.encode_session_settings({
+        allow_local_web_seeds: true,
+        ssrf_mitigation: false,
+    });
+    expect(new TextDecoder().decode(state)).toBe(
+        "d8:settingsd21:allow_local_web_seedsi1e15:ssrf_mitigationi0eee"
+    );
+    expect(codec.decode_session_settings(state)).toEqual({
+        allow_local_web_seeds: true,
+        ssrf_mitigation: false,
+    });
+    const earlier = new TextEncoder().encode("d8:settingsd13:ban_web_seedsi1eee");
+    expect(codec.decode_session_settings(earlier)).toEqual({ ban_web_seeds: true });
+    expect(() =>
+        codec.encode_session_settings({ ssrf_mitigation: 1 as unknown as boolean })
+    ).toThrow("InvalidSessionSettings");
+});

@@ -26,6 +26,14 @@ const wasm = unwrap(await create_wasm_inspector(wasm_bytes));
 const encode = new TextEncoder();
 const info = "d6:lengthi3e4:name1:a12:piece lengthi3e6:pieces20:01234567890123456789e";
 const source = encode.encode(`d8:announce1:x4:info${info}e`);
+const wide_length = 2n ** 32n + 1n;
+const wide_piece_length = 64n * 1024n * 1024n;
+const wide_piece_count = Number((wide_length + wide_piece_length - 1n) / wide_piece_length);
+const wide = encode.encode(
+    `d8:announce1:x4:infod6:lengthi${wide_length}e4:name1:a` +
+        `12:piece lengthi${wide_piece_length}e6:pieces${wide_piece_count * 20}:` +
+        `${"0".repeat(wide_piece_count * 20)}ee`
+);
 
 const inspectors = [
     ["bun-entry", bun_entry],
@@ -52,12 +60,19 @@ for (const [name, inspector] of inspectors) {
         expect(metadata.announce).toBe("");
         expect(metadata.info_hash).toBe(createHash("sha1").update(info).digest("hex"));
     });
-    test(`${name} preserves integers beyond Number precision`, () => {
-        const large = encode.encode(
+    test(`${name} keeps 64-bit lengths and rejects piece lengths past the maximum`, () => {
+        const metadata = unwrap(inspector.inspect(wide));
+        expect(metadata.length_bytes).toBe(wide_length);
+        expect(metadata.piece_length_bytes).toBe(wide_piece_length);
+        expect(metadata.piece_count).toBe(wide_piece_count);
+        const beyond_precision = encode.encode(
             "d8:announce1:x4:infod6:lengthi9007199254740993e" +
                 "4:name1:a12:piece lengthi9007199254740993e6:pieces20:01234567890123456789ee"
         );
-        expect(unwrap(inspector.inspect(large)).length_bytes).toBe(9007199254740993n);
+        expect(inspector.inspect(beyond_precision)).toMatchObject({
+            data: null,
+            error: { code: "InvalidPieceLength" },
+        });
     });
     test(`${name} maps multifile paths and cumulative offsets`, () => {
         const multi = encode.encode(
@@ -272,10 +287,7 @@ test("ZT01 bytes match across the C ABI, Node-API and WASM", async () => {
     const memory = new Uint8Array(exports.memory.buffer);
     const variants = [
         source,
-        encode.encode(
-            "d8:announce1:x4:infod6:lengthi9007199254740993e" +
-                "4:name1:a12:piece lengthi9007199254740993e6:pieces20:01234567890123456789ee"
-        ),
+        wide,
         encode.encode(
             "d8:announce1:x4:infod5:filesld6:lengthi3e4:pathl1:aee" +
                 "d6:lengthi2e4:pathl1:beee4:name1:x12:piece lengthi8e" +

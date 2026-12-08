@@ -320,3 +320,31 @@ test "engine settings: peer timeouts publish live and DHT policy keys reach the 
     try std.testing.expect(!node.routing_policy().restrict_ips);
     try std.testing.expectEqual(@as(u8, 6), node.search_branching);
 }
+
+test "engine settings: SSRF switches and announce floor reach trackers and web seed catalogs" {
+    const engine = try open_engine();
+    defer close_engine(engine);
+    const strict = try engine.start(.{
+        .magnet = zero_magnet,
+        .output_path = "unused-settings-ssrf-strict",
+    });
+    try std.testing.expect(engine.slots[0].options.announce.limits.ssrf_mitigation);
+    try std.testing.expect(!engine.slot_webseeds(&engine.slots[0]).catalog.local_network_allowed);
+    try engine.remove(strict);
+    try engine.load_state("d8:settingsd21:allow_local_web_seedsi1e" ++
+        "21:min_announce_intervali600e15:ssrf_mitigationi0eee");
+    const relaxed = try engine.start(.{
+        .magnet = zero_magnet,
+        .output_path = "unused-settings-ssrf-relaxed",
+    });
+    defer engine.remove(relaxed) catch {};
+    const slot = &engine.slots[0];
+    try std.testing.expect(!slot.options.announce.limits.ssrf_mitigation);
+    try std.testing.expect(!slot.tracker_policy.network.limits.ssrf_mitigation);
+    try std.testing.expect(engine.slot_webseeds(slot).catalog.local_network_allowed);
+    try std.testing.expectEqual(@as(u32, 600), slot.tracker_tuning.announce_interval_s_min);
+    if (@hasField(@TypeOf(slot.tracker_policy), "announce_interval_s_min"))
+        try std.testing.expectEqual(@as(u32, 600), slot.tracker_policy.announce_interval_s_min);
+    const saved = try saved_settings(engine);
+    try std.testing.expect(!saved.ssrf_mitigation and saved.allow_local_web_seeds);
+}

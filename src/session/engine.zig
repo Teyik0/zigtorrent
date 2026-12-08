@@ -1243,16 +1243,23 @@ const Slot = struct {
                 .sequential = self.v2_options.sequential,
                 .piece_deadlines = self.v2_options.piece_deadlines,
             };
-            const multiple = self.v2_options.allow_multiple_connections_per_ip;
-            magnet_options.allow_multiple_connections_per_ip = multiple;
-            if (@hasField(v2_magnet.Options, "inbound"))
-                magnet_options.inbound = self.v2_options.inbound;
+            self.apply_magnet_policy(&magnet_options);
             const resumes_seeding = magnet_options.seed_after_download != null and
                 self.auto_seed_done();
             const workspace = if (resumes_seeding) self.work() else self.scratch_work();
             return v2_magnet.get(io, magnet, magnet_options, workspace.v2_workspace());
         }
         try self.run_direct_v2(io);
+    }
+
+    fn apply_magnet_policy(self: *const Slot, magnet_options: *v2_magnet.Options) void {
+        const multiple = self.v2_options.allow_multiple_connections_per_ip;
+        magnet_options.allow_multiple_connections_per_ip = multiple;
+        if (@hasField(v2_magnet.Options, "inbound"))
+            magnet_options.inbound = self.v2_options.inbound;
+        if (@hasField(v2_magnet.Options, "allow_local_web_seeds") and
+            @hasField(download.Options, "allow_local_web_seeds"))
+            magnet_options.allow_local_web_seeds = self.options.allow_local_web_seeds;
     }
 
     fn auto_v2_options(self: *Slot) !auto_seed_v2.Options {
@@ -5259,6 +5266,7 @@ pub const Engine = struct {
         sources.timeout_ms = peer.webseed_timeout_ms();
         sources.connections_max = peer.webseed_connections();
         sources.catalog.ban_corrupt = peer.ban_web_seeds;
+        sources.catalog.local_network_allowed = self.network.allow_local_web_seeds;
         sources.catalog.set_wait_retry(peer.urlseed_wait_retry_s);
         sources.catalog.name_lookup_retry_sec = peer.web_seed_name_lookup_retry_s;
     }
@@ -5311,6 +5319,7 @@ pub const Engine = struct {
         var limits = self.network.tracker.http;
         limits.gate = &self.http_gate;
         limits.allow_idna = self.network.tracker_policy.allow_idna;
+        limits.ssrf_mitigation = self.network.ssrf_mitigation;
         return limits;
     }
 
@@ -5354,10 +5363,14 @@ pub const Engine = struct {
             .admitted = &slot.tracker_admitted,
         };
         policy.jobs = &self.jobs;
+        if (@hasField(seed.TrackerPolicy, "announce_interval_s_min"))
+            policy.announce_interval_s_min = tracker.min_announce_interval_s;
         slot.options.tracker_policy = slot.tracker_policy;
         slot.apply_ip_filter_to_trackers = self.network.apply_ip_filter_to_trackers;
         if (@hasField(download.Options, "apply_ip_filter_to_trackers"))
             slot.options.apply_ip_filter_to_trackers = slot.apply_ip_filter_to_trackers;
+        if (@hasField(download.Options, "allow_local_web_seeds"))
+            slot.options.allow_local_web_seeds = self.network.allow_local_web_seeds;
         const multiple = self.network.allow_multiple_connections_per_ip;
         if (@hasField(download.Options, "allow_multiple_connections_per_ip"))
             slot.options.allow_multiple_connections_per_ip = multiple;
@@ -6354,6 +6367,7 @@ pub const Engine = struct {
             .source_path = slot.path[0..slot.path_length],
             .target_path = path,
             .flags = storage_flags,
+            .order = slot.storage_memory.order,
         });
     }
 
@@ -7108,24 +7122,59 @@ pub const Engine = struct {
             const offset = @as(u64, index) * torrent.piece_length_bytes;
             const begin: usize = @intCast(position - offset);
             const count = @min(info.length_bytes - begin, range.length_bytes - copied);
-            if (info.length_bytes > self.read_piece_bytes.len) {
+            const target = output[copied..][0..count];
+            if (try piece_known_verified(slot, position, count)) {
+                try read_trusted_span(io, slot.live.storage, torrent, .{
+                    .piece_index = index,
+                    .begin_bytes = @intCast(begin),
+                    .length_bytes = @intCast(count),
+                }, target);
+            } else if (info.length_bytes > self.read_piece_bytes.len) {
                 _ = try verified_piece.capture(io, slot.live.storage, torrent, .{
                     .piece_index = index,
                     .begin_bytes = @intCast(begin),
                     .length_bytes = @intCast(count),
-                }, output[copied..][0..count], self.read_piece_bytes[0..16384], read_finish_ms);
-                copied += count;
-                continue;
+                }, target, self.read_piece_bytes[0..16384], read_finish_ms);
+            } else {
+                const piece = self.read_piece_bytes[0..info.length_bytes];
+                if (try slot.live.storage.read(io, piece, offset) != piece.len) {
+                    return error.FileLengthMismatch;
+                }
+                try piece_module.verify(info, piece);
+                @memcpy(target, piece[begin..][0..count]);
             }
-            const piece = self.read_piece_bytes[0..info.length_bytes];
-            if (try slot.live.storage.read(io, piece, offset) != piece.len) {
-                return error.FileLengthMismatch;
-            }
-            try piece_module.verify(info, piece);
-            @memcpy(output[copied..][0..count], piece[begin..][0..count]);
             copied += count;
         }
         return output[0..copied];
+    }
+
+    fn piece_known_verified(slot: *const Slot, position: u64, count: usize) !bool {
+        slot.live.range_verified(.{ .offset_bytes = position, .length_bytes = count }) catch |err|
+            switch (err) {
+                error.RangeNotReady => return false,
+                else => return err,
+            };
+        return true;
+    }
+
+    fn read_trusted_span(
+        io: Io,
+        storage: files_module.Storage,
+        torrent: torrent_module.Torrent,
+        range: verified_piece.Range,
+        output: []u8,
+    ) !void {
+        std.debug.assert(output.len == range.length_bytes);
+        var done: u32 = 0;
+        while (done < range.length_bytes) {
+            const chunk: u32 = @min(range.length_bytes - done, verified_piece.range_bytes_max);
+            _ = try verified_piece.read_trusted(io, storage, torrent, .{
+                .piece_index = range.piece_index,
+                .begin_bytes = range.begin_bytes + done,
+                .length_bytes = chunk,
+            }, output[done..][0..chunk]);
+            done += chunk;
+        }
     }
 
     fn read_v2(self: *Engine, slot: *Slot, range: FileRange, output: []u8) ![]const u8 {
@@ -9220,10 +9269,11 @@ test "engine: v2 source pool saturates uniquely and larger resolver fits existin
     });
     const workspace = try std.testing.allocator.create(Admission);
     defer std.testing.allocator.destroy(workspace);
-    try std.testing.expectError(error.TooManyPeers, v2_sources(magnet, .{
+    const admitted = try v2_sources(magnet, .{
         .magnet = writer.buffered(),
         .output_path = "unused-v2-source-pool",
-    }, workspace));
+    }, workspace);
+    try std.testing.expectEqualSlices(u8, &magnet.info_hash_v2.?, &admitted.info_hash);
     try std.testing.expect(@sizeOf(V2Workspace) <= @sizeOf(download.Workspace));
     try std.testing.expectEqual(@sizeOf(download.Workspace), Workspace.bytes_max);
 }
@@ -9375,6 +9425,38 @@ test "engine: seed format dispatch preserves v1 serving and borrowed metadata ow
         .length_bytes = 3,
     }, &output));
     try fixture.engine.remove(handle);
+}
+
+test "engine: v1 reads of verified pieces copy the range without hashing the piece again" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const io = std.testing.io;
+    try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
+    var bytes: [256]u8 = undefined;
+    var writer: Io.Writer = .fixed(&bytes);
+    try writer.writeAll("d4:infod6:lengthi3e4:name1:a12:piece lengthi16384e6:pieces20:");
+    var hash: [20]u8 = undefined;
+    std.crypto.hash.Sha1.hash("abc", &hash, .{});
+    try writer.writeAll(&hash);
+    try writer.writeAll("ee");
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_seed(.{
+        .torrent = writer.buffered(),
+        .source_path = try fixture.path("a", &path),
+        .announce_trackers = false,
+    });
+    defer fixture.engine.remove(handle) catch {};
+    _ = try wait_seed_ready(fixture.engine, handle);
+    const file = try fixture.temporary.dir.openFile(io, "a", .{ .mode = .read_write });
+    defer file.close(io);
+    try file.writePositionalAll(io, "x", 2);
+    var output: [2]u8 = undefined;
+    try std.testing.expectEqualStrings("bx", try fixture.engine.read(handle, .{
+        .file_index = 0,
+        .offset_bytes = 1,
+        .length_bytes = 2,
+    }, &output));
 }
 
 fn hybrid_fixture(fixture: *V2Test) !void {

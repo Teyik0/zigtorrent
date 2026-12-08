@@ -135,7 +135,7 @@ stays below libtorrent-scale use.
 | `tracker_backoff` | partial | Scales the 15 s doubling retry curve by `tracker_backoff`/250, applied at torrent start |
 | `force_reannounce` | complete | Engine `reannounce` |
 | `apply_ip_filter_to_trackers` | complete | Download lifecycle and seed announcer refuse filtered tracker endpoints (`TrackerBlocked`) |
-| `validate_https_trackers`, `ssrf_mitigation` | partial | Certificates are always validated, with no setting to change that; no SSRF policy |
+| `validate_https_trackers`, `ssrf_mitigation` | partial | Certificates are always validated, with no setting to change that; `ssrf_mitigation` covers HTTP trackers, lt_tex, web seeds and `xs=` sources |
 | Hybrid torrents announce both swarms | complete | Downloads, seeds and auto-seeds announce the v1 and the truncated v2 hash (`v2_swarm_test.zig` "separate v1 and v2 tracker announces", `v2_seed.zig` "hybrid seed announces the truncated v2 and the v1 swarm to trackers"). The secondary seed announcer publishes to its own status board, so Engine `trackers()` lists each tracker once per announced hash with `info_hash_version` (`engine_tracker_test.zig` "hybrid seeds report the v1 and the v2 announce of each tracker") |
 | BEP 22 local tracker discovery | n/a | ZigTorrent extra (opt-in), out of scope |
 
@@ -328,7 +328,7 @@ without a name are excluded.
   torrent.
 - 12 ZigTorrent-specific keys.
 
-Of the remaining libtorrent names, 70 are gaps and 16 are N/A. Each key is listed in
+Of the remaining libtorrent names, 69 are gaps and 16 are N/A. Each key is listed in
 [settings-coverage.md](settings-coverage.md). `zig build test-libtorrent-settings`
 round-trips session params in both directions against libtorrent 2.1.2. On 2026-11-19 it
 passed with 142 shared names, 12 ZigTorrent-only keys and no difference.
@@ -414,7 +414,7 @@ days, L 1–2 weeks. The order follows the BEP 52 priority, then user impact and
 | 3 | Interop breadth: MSE over uTP and the preferred policy, holepunch with libtorrent as initiator, a WebTorrent step through the Engine, a public-DHT smoke run, `test-utp-network` building its own driver, and execution on Linux and Windows of the SDK binaries, gateway discovery and LSD enumeration | `tests/reference/*`, `tests/reference/libtorrent_interop.py`, `build.zig`, `sdk/tests/native_rtc_webtorrent_network.mjs`, CI | M |
 | 4 | Alert remainders: the 21 gap alerts in `docs/alerts-coverage.md`; post `state_changed`, `torrent_finished` and `metadata_received` at the source instead of deriving them; disk and uTP counters | `session/alerts.zig`, `session/engine.zig`, `session/progress.zig`, `dht/` | M |
 | 5 | Resume remainders: block-level `trees` leaves, libtorrent file indices (with implicit v2 pad files) for `file_priority` and `mapped_files` | `session/seed.zig`, `session/v2_seed.zig`, `session/resume_session.zig` | M |
-| 6 | Settings breadth: 70 gap names, mostly disk/cache/picker (17), DHT (6), WebTorrent (4), `validate_https_trackers` and `ssrf_mitigation`; `unchoke_slots_limit` across the session | `session/network_settings.zig`, `bindings/network_settings.zig`, `sdk/src/types.ts`, consumers | L |
+| 6 | Settings breadth: 69 gap names, mostly disk/cache/picker (17), DHT (6), WebTorrent (4), `validate_https_trackers`; `unchoke_slots_limit` across the session | `session/network_settings.zig`, `bindings/network_settings.zig`, `sdk/src/types.ts`, consumers | L |
 | 7 | Fixed per-Engine caps: 2 RTC slots per torrent, 16 manual peers per torrent (piece deadlines are now startup-sized, up to 4,096) | `session/rtc_swarm.zig`, `session/manual_peers.zig` | M |
 | 8 | Engine WebRTC remainders: `turns:` and TCP TURN, hostname TURN and tracker URLs, use under a proxy, private torrents, session-level WebTorrent settings | `session/rtc_swarm.zig`, `session/rtc_turn.zig`, `session/rtc_peer.zig` | M |
 | 9 | BEP 46 automatic swap of a running download to the changed torrent (publish API done; swap is application-driven today) | `session/engine.zig`, `sdk/src/mutable_torrent.ts` | S |

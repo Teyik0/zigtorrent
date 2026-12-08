@@ -899,6 +899,7 @@ export type SessionSettings = {
     alert_queue_size?: number;
     allow_i2p_mixed?: boolean;
     allow_idna?: boolean;
+    allow_local_web_seeds?: boolean;
     allow_multiple_connections_per_ip?: boolean;
     allowed_enc_level?: EncryptionLevel;
     announce_ip?: string;
@@ -1008,6 +1009,7 @@ export type SessionSettings = {
     share_mode_target?: number;
     share_ratio_limit?: number;
     ssl_listen?: number;
+    ssrf_mitigation?: boolean;
     stop_tracker_timeout?: number;
     storage_mode?: StorageMode;
     torrent_connect_boost?: number;

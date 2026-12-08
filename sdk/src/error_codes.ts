@@ -2514,7 +2514,10 @@ export type ErrorCode =
     | "SsrfRejected"
     | "TestPeerErrorTimeout"
     | "TestTransferCorrupted"
-    | "TestTransferTimeout";
+    | "TestTransferTimeout"
+    | "HybridInconsistent"
+    | "LocalTransferFailure"
+    | "TestSlotMissing";
 
 const names_text = `NativeFailure
 EngineClosed
@@ -5031,7 +5034,10 @@ Gamma
 SsrfRejected
 TestPeerErrorTimeout
 TestTransferCorrupted
-TestTransferTimeout`;
+TestTransferTimeout
+HybridInconsistent
+LocalTransferFailure
+TestSlotMissing`;
 let names: readonly ErrorCode[] | null = null;
 
 export function error_code_names(): readonly ErrorCode[] {

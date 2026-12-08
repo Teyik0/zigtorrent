@@ -88,6 +88,7 @@ const Fixture = struct {
             .url = url,
             .proxy = proxy,
             .deadline = @import("dial.zig").deadline_after(io, 3000),
+            .local_network_allowed = true,
         }, self.expected(hash), &self.workspace, &self.output);
         try std.testing.expectEqualSlices(u8, &hash, &torrent.info_hash);
         try std.testing.expectEqual(@as(u64, 3), torrent.length_bytes);
@@ -125,12 +126,18 @@ test "exact source: direct fetch verifies the info hash and bounds the payload" 
     const small = try exact_source.fetch(io, .{
         .url = text,
         .deadline = @import("dial.zig").deadline_after(io, 3000),
+        .local_network_allowed = true,
     }, &fixture.workspace, fixture.output[0..body.len]);
     try std.testing.expectEqual(body.len, small.len);
     try std.testing.expectError(error.MetadataTooLarge, exact_source.fetch(io, .{
         .url = text,
         .deadline = @import("dial.zig").deadline_after(io, 3000),
+        .local_network_allowed = true,
     }, &fixture.workspace, fixture.output[0 .. body.len - 1]));
+    try std.testing.expectError(error.SsrfRejected, exact_source.fetch(io, .{
+        .url = text,
+        .deadline = @import("dial.zig").deadline_after(io, 3000),
+    }, &fixture.workspace, fixture.output[0..body.len]));
     served.server.status = "302 Found";
     try std.testing.expectError(error.RedirectRejected, fixture.adopt(text, info_hash(body), null));
 }
@@ -215,6 +222,7 @@ const FixtureV2 = struct {
         return exact_source.adopt_v2(io, .{
             .url = url,
             .deadline = @import("dial.zig").deadline_after(io, 3000),
+            .local_network_allowed = true,
         }, .{
             .info_hash = hashes.v2,
             .info_hash_v1 = hashes.v1,
