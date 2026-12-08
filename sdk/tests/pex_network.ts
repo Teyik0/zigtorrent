@@ -8,7 +8,7 @@ import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
 
 const data = Buffer.from("native-pex-discovered-data");
-const metadata_disabled = /11:ut_metadatai0e/u;
+const data_extension = /11:ut_metadatai0e|13:metadata_sizei/u;
 const local_pex = /6:ut_pexi2e/u;
 type Mode = "success" | "invalid" | "paused" | "private";
 type Connection = {
@@ -216,7 +216,7 @@ class Network {
         assert.equal(connection.role, "relay");
         assert.equal(connection.phase, "extension");
         const text = payload.toString();
-        if (metadata_disabled.test(text)) {
+        if (data_extension.test(text)) {
             assert.notEqual(this.mode, "private");
             assert(local_pex.test(text));
             connection.phase = "data";
@@ -304,6 +304,22 @@ async function verify(
     path: string,
     options: Options
 ): Promise<void> {
+    if (options.mode === "invalid") {
+        const dropped = await observe(
+            network,
+            async () => unwrap(await engine.snapshot(handle)),
+            (value) => value.peer_errors >= 1
+        );
+        assert.equal(dropped.state, "running");
+        assert.equal(dropped.error, null);
+        assert.equal(dropped.verified_bytes, 0n);
+        assert.equal(network.metadata_connections, 1);
+        assert(network.data_connections >= 1);
+        assert.equal(network.provider_connections, 0);
+        assert.equal(network.pex_updates, 0);
+        assert.deepEqual(await readFile(path), Buffer.alloc(0));
+        return;
+    }
     if (options.mode === "paused") {
         await observe(
             network,
@@ -320,17 +336,9 @@ async function verify(
             async () => unwrap(await engine.snapshot(handle)),
             (value) => value.state !== "running"
         );
-        if (options.mode === "invalid") {
-            assert.equal(snapshot.state, "failed");
-            assert.equal(snapshot.error?.code, "PexInvalidMessage");
-            assert.equal(snapshot.error?.message, "PexInvalidMessage");
-            assert.equal(network.provider_connections, 0);
-            assert.deepEqual(await readFile(path), Buffer.alloc(0));
-        } else {
-            assert.equal(snapshot.state, "complete");
-            assert.equal(snapshot.verified_bytes, BigInt(data.length));
-            assert.deepEqual(await readFile(path), data);
-        }
+        assert.equal(snapshot.state, "complete");
+        assert.equal(snapshot.verified_bytes, BigInt(data.length));
+        assert.deepEqual(await readFile(path), data);
     }
     await observe(
         network,

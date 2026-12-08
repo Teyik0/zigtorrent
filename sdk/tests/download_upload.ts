@@ -329,12 +329,17 @@ async function verify(
     handle: number,
     options: Options
 ): Promise<void> {
-    if (options.mode === "unavailable" || options.mode === "corrupt") {
+    if (options.mode === "unavailable") {
+        const dropped = await observe(network, engine, handle, (value) => value.peer_errors >= 1);
+        assert.equal(dropped.state, "running");
+        assert.equal(dropped.error, null);
+        assert.equal(dropped.uploaded_bytes, 0n);
+        assert.equal(network.uploads, 0);
+        return;
+    }
+    if (options.mode === "corrupt") {
         const failed = await observe(network, engine, handle, (value) => value.state === "failed");
-        assert.equal(
-            failed.error?.code,
-            options.mode === "corrupt" ? "UploadIntegrityMismatch" : "UploadPieceUnavailable"
-        );
+        assert.equal(failed.error?.code, "UploadIntegrityMismatch");
         assert.equal(failed.uploaded_bytes, 0n);
         assert.equal(failed.active_connections, 0);
         assert.equal(network.uploads, 0);
