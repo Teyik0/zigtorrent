@@ -1016,89 +1016,6 @@ fn serve_utp(session: Session, handle: mux.Handle, index: u8, timeout: Io.Timeou
 
 const abort_best_effort = seed_core.abort_best_effort;
 
-fn serve_connection(
-    channel_value: tcp.Channel,
-    source: Source,
-    template: metadata_service.Service,
-) !void {
-    Core.track_reset(source);
-    serve_tracked(channel_value, source, template) catch |err| {
-        Core.track_disconnect(source, err);
-        return err;
-    };
-    Core.track_disconnect(source, null);
-}
-
-fn serve_tracked(
-    channel_value: tcp.Channel,
-    source: Source,
-    template: metadata_service.Service,
-) !void {
-    var channel = channel_value;
-    const advertised = if (source.dynamic_live) |live|
-        try availability.capture(live, channel.layout.piece_count, &source.workspace.advertised)
-    else
-        try availability.copy(.{
-            .piece_count = channel.layout.piece_count,
-            .available = source.available,
-        }, &source.workspace.advertised);
-    var guarded = source;
-    guarded.available = advertised;
-    Core.bind_class(&guarded, channel);
-    source.workspace.reset();
-    defer source.workspace.deinit();
-    var pending: [0]?state.Pending = .{};
-    var peer = try state.Peer.init(channel.layout, &source.workspace.available, &pending);
-    var service = template;
-    service.request_queue_max = Core.advertised_request_queue(guarded, false);
-    service.upload_only = seed.local_upload_only(source.dynamic_live);
-    var reserved: [8]u8 = @splat(0);
-    reserved[5] = 0x10;
-    const fast_capable = source.super_seed == null and source.dynamic_live == null and
-        source.super_seed_mode == null;
-    if (fast_capable) reserved[7] |= 0x04;
-    const hello: handshake.Handshake = .{
-        .reserved = reserved,
-        .info_hash = source.torrent.info_hash[0..20].*,
-        .peer_id = source.peer_id,
-    };
-    const remote = if (source.outgoing_address != null)
-        try channel.exchange_handshake_features(hello)
-    else if (source.torrent.hybrid) |hybrid|
-        try channel.accept_handshake(hello, hybrid.info_hash)
-    else
-        try channel.exchange_handshake_features(hello);
-    if (source.outgoing_address != null and std.mem.eql(u8, &remote.peer_id, &source.peer_id))
-        return error.PeerIdMismatch;
-    if (Core.super_seed_mode_changed(source)) return;
-    if (source.super_seed) |controller| {
-        guarded.super_seed_lease = try controller.register(source.io, .{
-            .index = source.super_seed_index,
-            .peer_id = remote.peer_id,
-        });
-        guarded.available = if (source.dynamic_live != null) null else source.available;
-        @memset(source.workspace.advertised[0..advertised.len], 0);
-    }
-    defer if (guarded.super_seed_lease) |lease|
-        source.super_seed.?.unregister(source.io, lease);
-    Core.track_connect(channel, source, remote);
-    try seed_relay.register(channel, source, remote);
-    defer seed_relay.unregister(source);
-    try peer.negotiate_fast(.{ .local = reserved, .remote = remote.reserved });
-    channel.fast_enabled = peer.fast_enabled;
-    guarded.upload_peer = &peer;
-    if (peer.fast_enabled) service.request_queue_max = Core.advertised_request_queue(guarded, true);
-    if (peer.fast_enabled) try channel.send(.{ .bitfield = advertised });
-    peer.extensions_enabled = handshake.supports_extensions(remote.reserved);
-    if (peer.extensions_enabled) {
-        const payload = try service.handshake(&source.workspace.metadata_output);
-        try channel.send(.{ .extended = .{ .id = 0, .payload = payload } });
-    }
-    if (!peer.fast_enabled) try channel.send(.{ .bitfield = advertised });
-    try seed.send_allowed_fast(channel, &peer, source.torrent.info_hash[0..20].*);
-    try serve_requests(channel, &peer, guarded, &service);
-}
-
 fn serve_handoff(
     session: Session,
     handed: *seed_handoff.Peer,
@@ -1121,58 +1038,6 @@ fn serve_handoff(
         return err;
     };
     Core.track_disconnect(source, null);
-}
-
-fn serve_handed(
-    channel_value: tcp.Channel,
-    source: Source,
-    handed: *const seed_handoff.Peer,
-    template: metadata_service.Service,
-) !void {
-    var channel = channel_value;
-    const advertised = if (source.dynamic_live) |live|
-        try availability.capture(live, channel.layout.piece_count, &source.workspace.advertised)
-    else
-        try availability.copy(.{
-            .piece_count = channel.layout.piece_count,
-            .available = source.available,
-        }, &source.workspace.advertised);
-    var guarded = source;
-    guarded.available = advertised;
-    Core.bind_class(&guarded, channel);
-    if (Core.super_seed_mode_changed(source)) return;
-    if (source.super_seed) |controller| {
-        guarded.super_seed_lease = try controller.register(source.io, .{
-            .index = source.super_seed_index,
-            .peer_id = handed.remote_peer_id,
-        });
-        guarded.available = if (source.dynamic_live != null) null else source.available;
-    }
-    defer if (guarded.super_seed_lease) |lease|
-        source.super_seed.?.unregister(source.io, lease);
-    source.workspace.reset();
-    defer source.workspace.deinit();
-    var pending: [0]?state.Pending = .{};
-    var peer = try handed.adopt(.{
-        .layout = channel.layout,
-        .available = &source.workspace.available,
-        .pending = &pending,
-    });
-    var service = template;
-    service.remote = handed.remote;
-    service.request_queue_max = Core.advertised_request_queue(guarded, false);
-    if (peer.fast_enabled) service.request_queue_max = Core.advertised_request_queue(guarded, true);
-    service.upload_only = seed.local_upload_only(source.dynamic_live);
-    channel.fast_enabled = peer.fast_enabled;
-    try seed_relay.register(channel, source, handed.remote_handshake());
-    defer seed_relay.unregister(source);
-    guarded.upload_peer = &peer;
-    if (peer.extensions_enabled) {
-        const payload = try service.handshake(&source.workspace.metadata_output);
-        try channel.send(.{ .extended = .{ .id = 0, .payload = payload } });
-        try seed_relay.extension_handshake(source, &service.remote);
-    }
-    try serve_requests(channel, &peer, guarded, &service);
 }
 
 pub const full_bitfield = seed_core.full_bitfield;
@@ -1239,6 +1104,26 @@ const V2Format = struct {
 
     pub fn piece_count(torrent: Torrent) u32 {
         return torrent.piece_count;
+    }
+
+    pub fn info_hash(torrent: Torrent) [20]u8 {
+        return torrent.info_hash[0..20].*;
+    }
+
+    pub fn alternate_hash(torrent: Torrent) ?[20]u8 {
+        const hybrid = torrent.hybrid orelse return null;
+        return hybrid.info_hash;
+    }
+
+    pub fn check_channel_layout(_: Torrent, _: wire.Layout) error{}!void {}
+
+    pub fn advertised(source: Source, layout: wire.Layout, output: []u8) ![]const u8 {
+        if (source.dynamic_live) |live|
+            return availability.capture(live, layout.piece_count, output);
+        return availability.copy(.{
+            .piece_count = layout.piece_count,
+            .available = source.available,
+        }, output);
     }
 
     pub fn serve_frame(
@@ -1325,6 +1210,8 @@ const Source = Core.Source;
 const serve_requests = Core.serve_requests;
 const flush_uploads = Core.flush_uploads;
 const serve_block = Core.serve_block;
+const serve_connection = Core.serve_connection;
+const serve_handed = Core.serve_handed;
 
 const HashReader = struct {
     source: Source,
