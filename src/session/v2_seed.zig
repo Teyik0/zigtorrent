@@ -222,6 +222,8 @@ fn verify_file(
         if (options.available) |bits| {
             if (!availability.has(bits, @intCast(index))) continue;
         }
+        if (options.storage_lock) |lock| try lock.lock(io);
+        defer if (options.storage_lock) |lock| lock.unlock(io);
         const info = try layout_module.info_native(torrent, @intCast(index));
         try v2_piece.verify_storage(
             io,

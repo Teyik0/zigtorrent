@@ -298,3 +298,51 @@ test "dynamic handover: a partial selection releases peer memory and hands over 
     try expect_settled(swarm.leecher, swarm.handle);
     try swarm.expect_reserved_read(1, swarm.setup.content[first_file_bytes_len..]);
 }
+
+fn expect_output_file(swarm: *Swarm, name: []const u8, expected: []const u8) !void {
+    var path: [16]u8 = undefined;
+    const sub_path = try std.fmt.bufPrint(&path, "output/{s}", .{name});
+    var bytes: [content_bytes_len + 1]u8 = undefined;
+    const written = try swarm.temporary.dir.readFile(std.testing.io, sub_path, &bytes);
+    try std.testing.expectEqualSlices(u8, expected, written);
+}
+
+fn fetch_ignored_file(swarm: *Swarm, file_index: u32, length_bytes: u64) !void {
+    const reservation = try swarm.leecher.reserve_range(swarm.handle, .{
+        .file_index = file_index,
+        .offset_bytes = 0,
+        .length_bytes = length_bytes,
+    });
+    for (0..poll_rounds_max) |_| {
+        if ((try swarm.slot()).host_entry != null) break;
+        _ = swarm.seeder.connect_peer(swarm.seed_handle, swarm.listening) catch {};
+        try std.testing.io.sleep(.fromMilliseconds(20), .awake);
+    } else return error.Timeout;
+    _ = try swarm.leecher.release_range(swarm.handle, reservation.token);
+}
+
+test "dynamic handover: widening a handed over selection imports part file data into files" {
+    const swarm = try std.testing.allocator.create(Swarm);
+    defer std.testing.allocator.destroy(swarm);
+    in_place.assign_defaults(Swarm, swarm);
+    try swarm.init(&.{ 1, 0 });
+    defer swarm.deinit();
+    const second = swarm.setup.content[first_file_bytes_len..];
+    try swarm.wait_selection_complete();
+    try fetch_ignored_file(swarm, 1, second.len);
+    try expect_download_released(swarm);
+    try expect_settled(swarm.leecher, swarm.handle);
+    try swarm.expect_reserved_read(1, second);
+    _ = try swarm.leecher.set_file_priorities(swarm.handle, &.{ 1, 1 }, false);
+    try expect_settled(swarm.leecher, swarm.handle);
+    try expect_output_file(swarm, "a", swarm.setup.content[0..first_file_bytes_len]);
+    try expect_output_file(swarm, "b", second);
+    try download_from_handed_over_seed(swarm);
+    _ = try swarm.leecher.pause(swarm.handle);
+    _ = try swarm.leecher.resume_transfer(swarm.handle);
+    try swarm.wait_selection_complete();
+    try swarm.wait_handed_over();
+    try expect_settled(swarm.leecher, swarm.handle);
+    try swarm.expect_reserved_read(1, second);
+    try expect_output_file(swarm, "b", second);
+}
