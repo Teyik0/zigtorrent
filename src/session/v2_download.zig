@@ -53,6 +53,7 @@ const policy_module = @import("v2_policy.zig");
 const discovery_work = @import("v2_discovery_work.zig");
 const stream_plan = @import("stream_plan.zig");
 const v2_swarm = @import("v2_swarm.zig");
+const swarm_core = @import("swarm_core.zig");
 const block_picker = @import("../torrent/block_picker.zig");
 const class_rates = @import("class_rates.zig");
 const peer_classes = @import("peer_classes.zig");
@@ -2359,11 +2360,10 @@ const Transfer = struct {
     address: ?Io.net.IpAddress = null,
 
     fn report_stats(self: *Transfer, shared: *v2_swarm.Shared) !void {
-        self.stats.update(self.io, &self.peer, .{
+        try swarm_core.report_stats(shared, &self.stats, self.io, &self.peer, .{
             .uploaded_bytes = self.uploaded_total_bytes,
             .downloaded_bytes = self.downloaded_total_bytes,
         });
-        try shared.publish_rarity();
     }
 
     fn cleanup(self: *Transfer) void {
@@ -2639,14 +2639,8 @@ const Transfer = struct {
 
     fn cancel_obsolete(self: *Transfer) !void {
         const shared = self.shared orelse return;
-        if (!shared.cancel_hint[self.worker].swap(false, .acq_rel)) return;
-        var requests: [request_window.queue_depth_max]wire.Request = undefined;
-        const obsolete = try shared.obsolete_requests(self.peer.pending, &requests);
-        for (obsolete) |request| {
-            _ = self.peer.cancel_request(request);
-            try self.channel.send(.{ .cancel = request });
-        }
-        if (obsolete.len != 0) self.update_channel_timeout();
+        if (try swarm_core.cancel_obsolete(shared, self.worker, &self.peer, self.channel))
+            self.update_channel_timeout();
     }
 
     fn request_blocks(self: *Transfer) !void {
@@ -2657,7 +2651,7 @@ const Transfer = struct {
         }
         const current_ms = now_ms(self.io);
         try self.check_activity(current_ms);
-        if (!self.can_request_now()) return;
+        if (!swarm_core.can_request_now(&self.peer)) return;
         const shared = self.shared orelse return error.InvalidSwarmState;
         try self.resize_queue(current_ms);
         const free = self.free_pending();
@@ -2720,23 +2714,12 @@ const Transfer = struct {
     }
 
     fn resize_queue(self: *Transfer, current_ms: i64) !void {
-        const time_ms: u64 = @intCast(@max(current_ms, 0));
-        var depth = try request_window.queue_depth(.{
-            .download_rate_bytes_s = try self.download_meter.rate_bytes_s(time_ms),
+        const meter = &self.download_meter;
+        try swarm_core.resize_queue(&self.peer, &self.space.pending, meter, current_ms, .{
             .request_queue_time_ms = self.request_queue_time_ms,
             .depth_max = self.max_out_request_queue,
+            .remote_limit = self.pex_state.remote.request_queue_max,
         });
-        if (self.pex_state.remote.request_queue_max) |limit| depth = @min(depth, @max(limit, 1));
-        self.peer.pending = try request_window.resize_pending(
-            &self.space.pending,
-            self.peer.pending.len,
-            depth,
-        );
-    }
-
-    fn can_request_now(self: *const Transfer) bool {
-        if (!self.peer.remote_choking) return true;
-        return self.peer.fast_enabled and self.peer.fast_allowed.count != 0;
     }
 
     fn claim_mask(self: *Transfer) []const u8 {

@@ -125,6 +125,7 @@ pub const peer_candidates = @import("session/peer_candidates.zig");
 pub const download_upload = @import("session/upload.zig");
 pub const peer_availability = @import("session/availability.zig");
 pub const swarm = @import("session/swarm.zig");
+pub const swarm_core = @import("session/swarm_core.zig");
 pub const file_selection = @import("torrent/selection.zig");
 pub const piece_scheduler = @import("torrent/scheduler.zig");
 pub const piece_picker = @import("torrent/picker.zig");

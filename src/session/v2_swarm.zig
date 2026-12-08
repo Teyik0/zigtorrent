@@ -25,6 +25,7 @@ const peer_hooks = @import("peer_hooks.zig");
 const share_mode = @import("share_mode.zig");
 const incoming_peers = @import("incoming_peers.zig");
 const piece_controls = @import("piece_controls.zig");
+const swarm_core = @import("swarm_core.zig");
 
 pub const peers_capacity = scheduler_module.swarm_peers_max;
 pub const peers_default = 8;
@@ -165,14 +166,11 @@ pub const Shared = struct {
     stages: [staged_slots_max]?piece_stage.Stage = @splat(null),
     stage_mutex: [staged_slots_max]Io.Mutex = @splat(.init),
     slot_pieces: [piece_slots_max]?u32 = @splat(null),
-    slot_sole: [piece_slots_max]?candidates_module.PeerKey = @splat(null),
-    slot_mixed: [piece_slots_max]bool = @splat(false),
-    slot_cancel: [piece_slots_max]block_picker.PeerMask = @splat(0),
+    core: swarm_core.SwarmCore = .{},
     verifying: [piece_slots_max]?u32 = @splat(null),
     verified_generation: std.atomic.Value(u64) = .init(0),
     assigned: [peers_capacity]?u8 = @splat(null),
     evict: [peers_capacity]std.atomic.Value(bool) = @splat(.init(false)),
-    cancel_hint: [peers_capacity]std.atomic.Value(bool) = @splat(.init(false)),
     unchoke_bypass: [peers_capacity]bool = @splat(false),
     remote_seed: [peers_capacity]bool = @splat(false),
     banned_peers: u32 = 0,
@@ -482,7 +480,7 @@ pub const Shared = struct {
         defer self.unlock();
         self.assigned[worker] = candidate;
         if (self.connecting_since_ms[worker] == null) self.evict[worker].store(false, .release);
-        self.cancel_hint[worker].store(false, .release);
+        self.core.clear_cancel_hint(worker);
         self.unchoke_bypass[worker] = false;
     }
 
@@ -566,7 +564,7 @@ pub const Shared = struct {
         self.remote_ids[worker] = null;
         self.addresses[worker] = null;
         self.incoming_worker[worker] = false;
-        self.cancel_hint[worker].store(false, .release);
+        self.core.clear_cancel_hint(worker);
     }
 
     pub fn identified_at(
@@ -855,10 +853,7 @@ pub const Shared = struct {
     }
 
     fn reset_attribution(self: *Shared, slot: u8) void {
-        self.workspace.contributors[slot] = @splat(null);
-        self.slot_sole[slot] = null;
-        self.slot_mixed[slot] = false;
-        self.slot_cancel[slot] = 0;
+        self.core.reset_slot(&self.workspace.contributors[slot], slot);
     }
 
     fn slot_stage(self: *Shared, slot: u8) !*piece_stage.Stage {
@@ -922,8 +917,7 @@ pub const Shared = struct {
             return err;
         };
         if (received.duplicate) return null;
-        self.slot_cancel[slot] |= received.cancel_peers;
-        self.hint_cancels(@intCast(slot));
+        self.core.hint_cancels(received.cancel_peers);
         const key = self.contributor_key(worker);
         self.record_contributor(@intCast(slot), target.block_index, key);
         return .{ .slot = @intCast(slot), .block = target, .piece = piece };
@@ -941,14 +935,7 @@ pub const Shared = struct {
         block_index: u32,
         key: ?candidates_module.PeerKey,
     ) void {
-        if (block_index < leaves_max) self.workspace.contributors[slot][block_index] = key;
-        if (self.slot_mixed[slot]) return;
-        const previous = self.slot_sole[slot] orelse {
-            self.slot_sole[slot] = key;
-            if (key == null) self.slot_mixed[slot] = true;
-            return;
-        };
-        if (key == null or key.? != previous) self.slot_mixed[slot] = true;
+        self.core.record_contributor(&self.workspace.contributors[slot], slot, block_index, key);
     }
 
     fn write_block(self: *Shared, writing: Writing, block: wire.Piece) !void {
@@ -1025,7 +1012,6 @@ pub const Shared = struct {
         if (owned) {
             self.workspace.picker.drop(index);
             self.slot_pieces[slot] = null;
-            self.hint_cancels(slot);
         }
         return false;
     }
@@ -1040,21 +1026,11 @@ pub const Shared = struct {
         if (self.workspace.picker.slot_piece(slot) == piece.index) {
             try self.workspace.picker.piece_passed(piece.index);
             self.slot_pieces[slot] = null;
-            self.hint_cancels(slot);
         }
         if (self.config.live) |live| try live.mark_downloaded(self.io, piece.index);
         if (self.config.policy_context) |context| {
             try context.count_piece(piece.index);
         } else if (self.config.progress) |progress| progress.written(piece.length_bytes);
-    }
-
-    fn hint_cancels(self: *Shared, slot: u8) void {
-        const mask = self.slot_cancel[slot];
-        self.slot_cancel[slot] = 0;
-        for (0..peers_capacity) |other| {
-            if (mask & (@as(block_picker.PeerMask, 1) << @intCast(other)) == 0) continue;
-            self.cancel_hint[other].store(true, .release);
-        }
     }
 
     fn piece_failed(
@@ -1070,9 +1046,9 @@ pub const Shared = struct {
             try self.lock();
             defer self.unlock();
             try self.workspace.picker.piece_failed(piece.index);
-            if (!self.slot_mixed[slot]) {
-                if (self.slot_sole[slot]) |key| self.add_key(&bans, key);
-            } else if (bytes) |data| try self.open_query(slot, piece, data);
+            if (self.core.slot_mixed[slot]) {
+                if (bytes) |data| try self.open_query(slot, piece, data);
+            } else if (self.core.slot_sole[slot]) |key| self.add_key(&bans, key);
             self.reset_attribution(slot);
             if (self.staged) {
                 const stage = try self.slot_stage(slot);
@@ -1252,22 +1228,7 @@ pub const Shared = struct {
     ) ![]const wire.Request {
         try self.lock();
         defer self.unlock();
-        var count: usize = 0;
-        for (pending) |slot| {
-            const entry = slot orelse continue;
-            if (!self.obsolete(entry.request)) continue;
-            if (count == output.len) break;
-            output[count] = entry.request;
-            count += 1;
-        }
-        return output[0..count];
-    }
-
-    fn obsolete(self: *const Shared, request: wire.Request) bool {
-        const picker = &self.workspace.picker;
-        if (picker.slot_index(request.piece_index) == null) return true;
-        const value = picker.block_state(block_of(request));
-        return value == .writing or value == .finished;
+        return swarm_core.obsolete_requests(&self.workspace.picker, pending, output);
     }
 
     pub fn next_advertisement(self: *Shared, advertised: []const u8) !?Advertisement {
@@ -1464,12 +1425,7 @@ pub fn subtree_root(hashes: []const u8) !merkle.Hash {
     return stack[0];
 }
 
-pub fn block_of(request: wire.Request) block_picker.Block {
-    return .{
-        .piece_index = request.piece_index,
-        .block_index = request.begin_bytes / wire.block_bytes_max,
-    };
-}
+pub const block_of = swarm_core.block_of;
 
 pub fn block_request(
     torrent: torrent_module.Torrent,

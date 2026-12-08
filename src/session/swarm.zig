@@ -70,6 +70,7 @@ const active_pool = @import("active_pool.zig");
 const lazy_memory = @import("../io/lazy_memory.zig");
 const download_peers = @import("download_peers.zig");
 const resume_controls = @import("resume_controls.zig");
+const swarm_core = @import("swarm_core.zig");
 
 pub const peers_capacity = scheduler_module.swarm_peers_max;
 pub const peers_default = 8;
@@ -422,7 +423,7 @@ const Shared = struct {
     connected_addresses: [workers_max]?Io.net.IpAddress = @splat(null),
     evict: [workers_max]std.atomic.Value(bool) = @splat(.init(false)),
     budget_held: [workers_max]bool = @splat(false),
-    cancel_hint: [workers_max]std.atomic.Value(bool) = @splat(.init(false)),
+    core: swarm_core.SwarmCore = .{},
     external_learned: bool = false,
     choker: choker_module.Choker = choker_module.Choker.default,
     uploaded_bytes: u64 = 0,
@@ -435,9 +436,6 @@ const Shared = struct {
     unfinished_len: u8 = 0,
     stages: [staged_slots_max]?stage_module.Stage = @splat(null),
     stage_mutex: [staged_slots_max]Io.Mutex = @splat(.init),
-    slot_sole: [piece_slots_max]?smart_ban.PeerKey = @splat(null),
-    slot_mixed: [piece_slots_max]bool = @splat(false),
-    slot_cancel: [piece_slots_max]block_picker.PeerMask = @splat(0),
     staged_peers: [staged_slots_max]CandidateSet = @splat(.empty),
     trust_points: [candidates.peers_max]i8 = @splat(0),
     utp_used: [peers_capacity]bool = @splat(false),
@@ -496,7 +494,7 @@ const Shared = struct {
         };
     }
 
-    fn publish_rarity(self: *Shared) !void {
+    pub fn publish_rarity(self: *Shared) !void {
         if (self.options.peer_stats == null) return;
         const time_ms = now_ms(self.io);
         try self.mutex.lock(self.io);
@@ -1309,10 +1307,7 @@ const Shared = struct {
             });
         }
         try self.workspace.picker.begin_piece(slot, index);
-        self.workspace.contributors[slot] = @splat(null);
-        self.slot_sole[slot] = null;
-        self.slot_mixed[slot] = false;
-        self.slot_cancel[slot] = 0;
+        self.core.reset_slot(&self.workspace.contributors[slot], slot);
         if (slot < staged_slots_max) self.staged_peers[slot] = .empty;
     }
 
@@ -1348,8 +1343,7 @@ const Shared = struct {
             return err;
         };
         if (received.duplicate) return null;
-        self.slot_cancel[slot] |= received.cancel_peers;
-        self.hint_cancels(@intCast(slot));
+        self.core.hint_cancels(received.cancel_peers);
         self.record_contributor(@intCast(slot), target.block_index, self.assigned[worker]);
         const info = try piece_module.info(self.torrent, block.piece_index);
         return .{
@@ -1362,15 +1356,8 @@ const Shared = struct {
     fn record_contributor(self: *Shared, slot: u8, block_index: u32, key: ?u8) void {
         const contributor: ?smart_ban.PeerKey = if (key) |value| value else null;
         if (key) |value| if (slot < staged_slots_max) self.staged_peers[slot].set(value);
-        if (block_index < ban_blocks_max)
-            self.workspace.contributors[slot][block_index] = contributor;
-        if (self.slot_mixed[slot]) return;
-        const previous = self.slot_sole[slot] orelse {
-            self.slot_sole[slot] = contributor;
-            if (contributor == null) self.slot_mixed[slot] = true;
-            return;
-        };
-        if (contributor == null or contributor.? != previous) self.slot_mixed[slot] = true;
+        const row = &self.workspace.contributors[slot];
+        self.core.record_contributor(row, slot, block_index, contributor);
     }
 
     fn write_block(self: *Shared, writing: Writing, block: wire.Piece) !void {
@@ -1429,38 +1416,14 @@ const Shared = struct {
         return self.workspace.picker.mark_finished(writing.block);
     }
 
-    fn obsolete_requests(
+    pub fn obsolete_requests(
         self: *Shared,
         pending: []const ?peer_module.Pending,
         output: []wire.Request,
     ) ![]const wire.Request {
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
-        var count: usize = 0;
-        for (pending) |slot| {
-            const entry = slot orelse continue;
-            if (!self.obsolete(entry.request)) continue;
-            if (count == output.len) break;
-            output[count] = entry.request;
-            count += 1;
-        }
-        return output[0..count];
-    }
-
-    fn obsolete(self: *const Shared, request: wire.Request) bool {
-        const picker = &self.workspace.picker;
-        if (picker.slot_index(request.piece_index) == null) return true;
-        const state = picker.block_state(block_of(request));
-        return state == .writing or state == .finished;
-    }
-
-    fn hint_cancels(self: *Shared, slot: u8) void {
-        const mask = self.slot_cancel[slot];
-        self.slot_cancel[slot] = 0;
-        for (0..workers_max) |other| {
-            if (mask & (@as(block_picker.PeerMask, 1) << @intCast(other)) == 0) continue;
-            self.cancel_hint[other].store(true, .release);
-        }
+        return swarm_core.obsolete_requests(&self.workspace.picker, pending, output);
     }
 
     fn finish_piece(self: *Shared, worker: u8, writing: Writing) !bool {
@@ -1494,10 +1457,7 @@ const Shared = struct {
             const culprit = try self.slot_culprit(slot, index, bytes);
             try self.workspace.picker.piece_failed(index);
             if (culprit == null and bytes == null) try self.strike_staged(slot, worker, &struck);
-            self.workspace.contributors[slot] = @splat(null);
-            self.slot_sole[slot] = null;
-            self.slot_mixed[slot] = false;
-            self.slot_cancel[slot] = 0;
+            self.core.reset_slot(&self.workspace.contributors[slot], slot);
             if (slot < staged_slots_max) self.staged_peers[slot] = .empty;
             const key = culprit orelse break :ban null;
             if (key >= self.workspace.candidates.len) break :ban null;
@@ -1555,7 +1515,7 @@ const Shared = struct {
     }
 
     fn slot_culprit(self: *Shared, slot: u8, index: u32, bytes: ?[]const u8) !?smart_ban.PeerKey {
-        const piece = bytes orelse return if (self.slot_mixed[slot]) null else self.slot_sole[slot];
+        const piece = bytes orelse return self.core.sole_contributor(slot);
         const count = (piece.len + smart_ban.block_bytes_len - 1) / smart_ban.block_bytes_len;
         if (count > ban_blocks_max) return null;
         return self.workspace.smart_ban.hash_failed(
@@ -1595,7 +1555,7 @@ const Shared = struct {
         self.connected_addresses[worker] = null;
         self.choke_disconnect(worker);
         self.unchoke_bypass[worker] = false;
-        self.cancel_hint[worker].store(false, .release);
+        self.core.clear_cancel_hint(worker);
         if (self.worker_transport[worker]) |transport| self.utp_used[transport] = false;
         self.worker_transport[worker] = null;
         self.incoming_worker[worker] = false;
@@ -1748,10 +1708,8 @@ const Shared = struct {
         defer self.mutex.unlock(self.io);
         if (self.failure) |failure| return failure;
         const completed = try self.scheduler.commit_retargeted(slot, info.index);
-        if (self.workspace.picker.slot_piece(slot) == info.index) {
+        if (self.workspace.picker.slot_piece(slot) == info.index)
             try self.workspace.picker.piece_passed(info.index);
-            self.hint_cancels(slot);
-        }
         self.workspace.excluded[info.index / 8] |= piece_bit(info.index);
         if (self.options.live) |live| try live.mark_downloaded(self.io, info.index);
         if (self.options.progress) |progress| progress.written(info.length_bytes);
@@ -1790,10 +1748,7 @@ const Shared = struct {
     }
 
     fn discard_slot(self: *Shared, slot: u8, index: u32) !void {
-        if (self.workspace.picker.slot_piece(slot) == index) {
-            self.workspace.picker.drop(index);
-            self.hint_cancels(slot);
-        }
+        if (self.workspace.picker.slot_piece(slot) == index) self.workspace.picker.drop(index);
         if (self.scheduler.leases[slot] == index) try self.scheduler.release(slot);
     }
 
@@ -2043,9 +1998,10 @@ const Shared = struct {
             for (blocks) |*contributor| {
                 if (contributor.* != @as(smart_ban.PeerKey, key)) continue;
                 contributor.* = null;
-                self.slot_mixed[slot] = true;
+                self.core.slot_mixed[slot] = true;
             }
-            if (self.slot_sole[slot] == @as(smart_ban.PeerKey, key)) self.slot_mixed[slot] = true;
+            if (self.core.slot_sole[slot] == @as(smart_ban.PeerKey, key))
+                self.core.slot_mixed[slot] = true;
         }
     }
 
@@ -2151,9 +2107,8 @@ const Shared = struct {
         }
         self.workspace.contributors = @splat(@splat(null));
         @memset(&self.workspace.suggested, 0);
-        self.slot_sole = @splat(null);
-        self.slot_mixed = @splat(false);
-        self.slot_cancel = @splat(0);
+        self.core.slot_sole = @splat(null);
+        self.core.slot_mixed = @splat(false);
         self.staged_peers = @splat(.empty);
         self.utp_used = @splat(false);
         self.worker_transport = @splat(null);
@@ -2340,12 +2295,7 @@ fn next_piece_in(mask: []const u8, piece_count: u32, first: u32) ?u32 {
     return null;
 }
 
-fn block_of(request: wire.Request) block_picker.Block {
-    return .{
-        .piece_index = request.piece_index,
-        .block_index = request.begin_bytes / wire.block_bytes_max,
-    };
-}
+const block_of = swarm_core.block_of;
 
 fn block_request(torrent: torrent_module.Torrent, block: block_picker.Block) !wire.Request {
     const info = try piece_module.info(torrent, block.piece_index);
@@ -4233,7 +4183,7 @@ const Worker = struct {
         const current_ms = now_ms(self.shared.io);
         self.post_timeouts(current_ms);
         if (try self.peer.expire(@intCast(@max(current_ms, 0))) != 0) return error.Timeout;
-        if (!self.can_request_now()) {
+        if (!swarm_core.can_request_now(&self.peer)) {
             if (self.waiting_lease) self.refresh_deadline();
             self.waiting_lease = false;
             return;
@@ -4312,29 +4262,18 @@ const Worker = struct {
     }
 
     fn cancel_obsolete(self: *Worker) !void {
-        if (!self.shared.cancel_hint[self.index].swap(false, .acq_rel)) return;
-        var requests: [request_window.queue_depth_max]wire.Request = undefined;
-        const obsolete = try self.shared.obsolete_requests(self.peer.pending, &requests);
-        for (obsolete) |request| {
-            _ = self.peer.cancel_request(request);
-            try self.channel.send(.{ .cancel = request });
-        }
-        if (obsolete.len != 0) self.refresh_deadline();
+        const shared = self.shared;
+        if (try swarm_core.cancel_obsolete(shared, self.index, &self.peer, self.channel))
+            self.refresh_deadline();
     }
 
     fn resize_queue(self: *Worker, current_ms: i64) !void {
-        const time_ms: u64 = @intCast(@max(current_ms, 0));
-        var depth = try request_window.queue_depth(.{
-            .download_rate_bytes_s = try self.download_meter.rate_bytes_s(time_ms),
+        const meter = &self.download_meter;
+        try swarm_core.resize_queue(&self.peer, &self.workspace.pending, meter, current_ms, .{
             .request_queue_time_ms = self.shared.request_queue_time_ms(),
             .depth_max = self.shared.out_request_queue(),
+            .remote_limit = self.remote_extensions.request_queue_max,
         });
-        if (self.remote_extensions.request_queue_max) |limit| depth = @min(depth, limit);
-        self.peer.pending = try request_window.resize_pending(
-            &self.workspace.pending,
-            self.peer.pending.len,
-            depth,
-        );
     }
 
     fn count_download(self: *Worker, bytes_len: usize) !void {
@@ -4353,16 +4292,10 @@ const Worker = struct {
     }
 
     fn report_stats(self: *Worker) !void {
-        self.stats.update(self.shared.io, &self.peer, .{
+        try swarm_core.report_stats(self.shared, &self.stats, self.shared.io, &self.peer, .{
             .uploaded_bytes = self.uploaded_total_bytes,
             .downloaded_bytes = self.downloaded_total_bytes,
         });
-        try self.shared.publish_rarity();
-    }
-
-    fn can_request_now(self: *const Worker) bool {
-        if (!self.peer.remote_choking) return true;
-        return self.peer.fast_enabled and self.peer.fast_allowed.count != 0;
     }
 
     fn claim_mask(self: *Worker) []const u8 {
@@ -6704,9 +6637,8 @@ test "swarm endgame: a duplicate block hints cancels before its piece completes"
     active.requesters[0] = 0b110;
     const received = try fixture.shared.begin_block(1, shared_block(source.pieces[0], 0));
     try std.testing.expect(received != null);
-    try std.testing.expect(fixture.shared.cancel_hint[2].load(.acquire));
-    try std.testing.expect(!fixture.shared.cancel_hint[1].load(.acquire));
-    try std.testing.expectEqual(@as(block_picker.PeerMask, 0), fixture.shared.slot_cancel[slot]);
+    try std.testing.expect(fixture.shared.core.cancel_hint[2].load(.acquire));
+    try std.testing.expect(!fixture.shared.core.cancel_hint[1].load(.acquire));
 }
 
 test "swarm endgame: duplicate requests are canceled once another peer delivers the block" {
@@ -6729,7 +6661,7 @@ test "swarm endgame: duplicate requests are canceled once another peer delivers 
     try std.testing.expectEqual(@as(usize, 4), count_requests(duplicates, 0, 1));
     const delivered: wire.Piece = .{ .piece_index = 2, .begin_bytes = 0, .block = "ghi" };
     try std.testing.expect(!try first.handle(.{ .piece = delivered }));
-    try std.testing.expect(fixture.shared.cancel_hint[1].load(.acquire));
+    try std.testing.expect(fixture.shared.core.cancel_hint[1].load(.acquire));
     try second.cancel_obsolete();
     const canceled = try fixture.sent(&messages);
     try std.testing.expectEqual(@as(usize, 1), canceled.len);
