@@ -45,6 +45,7 @@ const mse = @import("../net/mse/root.zig");
 const tcp_peer = @import("../net/tcp_peer.zig");
 const v2_download = @import("v2_download.zig");
 const seed_handoff = @import("seed_handoff.zig");
+const seed_core = @import("seed_core.zig");
 
 pub const connections_max = 128;
 pub const active_connections_max = seed_server.active_connections_max;
@@ -84,14 +85,8 @@ pub const PeerWorkspace = struct {
     }
 };
 
-const StartupNodes = [65536]bencode.Node;
-const PeerWorkspaces = struct {
-    peers: [active_connections_max]PeerWorkspace,
-    transports: [active_connections_max]utp.Workspace,
-    multiplexer: mux.Multiplexer,
-};
-const scratch_bytes_max = @max(@sizeOf(StartupNodes), @sizeOf(PeerWorkspaces));
-const scratch_alignment = @max(@alignOf(StartupNodes), @alignOf(PeerWorkspaces));
+const scratch_bytes_max = seed_core.scratch_bytes_max(PeerWorkspace);
+const scratch_alignment = seed_core.scratch_alignment(PeerWorkspace);
 
 const LegacyAnnounce = struct {
     tracker: announcer.Workspace,
@@ -116,39 +111,13 @@ pub const Workspace = struct {
     relay: seed_relay.Relay align(seed.relay_alignment),
     legacy: LegacyAnnounce,
 
-    pub fn begin_startup(self: *Workspace) *StartupNodes {
-        self.phase = .startup;
-        return self.startup_nodes();
-    }
-
-    fn startup_nodes(self: *Workspace) *StartupNodes {
-        std.debug.assert(self.phase == .startup);
-        return @ptrCast(&self.scratch);
-    }
-
-    pub fn enter_peers(self: *Workspace, arena: ?seed_peers.Arena) void {
-        self.phase = .peers;
-        self.arena = arena;
-    }
-
-    fn peer(self: *Workspace, index: usize) *PeerWorkspace {
-        std.debug.assert(self.phase == .peers);
-        if (self.arena) |arena| return &seed_peers.peers(PeerWorkspace, arena)[index];
-        std.debug.assert(index < active_connections_max);
-        return &self.peers().peers[index];
-    }
-
-    fn transport(self: *Workspace, index: usize) *utp.Workspace {
-        std.debug.assert(self.phase == .peers);
-        if (self.arena) |arena| return &seed_peers.transports(PeerWorkspace, arena)[index];
-        std.debug.assert(index < active_connections_max);
-        return &self.peers().transports[index];
-    }
-
-    fn peers(self: *Workspace) *PeerWorkspaces {
-        std.debug.assert(self.phase == .peers);
-        return @ptrCast(&self.scratch);
-    }
+    const Methods = seed_core.WorkspaceMethods(Workspace, PeerWorkspace);
+    pub const begin_startup = Methods.begin_startup;
+    pub const startup_nodes = Methods.startup_nodes;
+    pub const enter_peers = Methods.enter_peers;
+    pub const peer = Methods.peer;
+    pub const transport = Methods.transport;
+    pub const peers = Methods.peers;
 };
 
 pub const Options = seed.Options;
@@ -521,16 +490,8 @@ pub const Session = struct {
     handoff: ?*seed_handoff.Stash = null,
 };
 
-fn duration_ms(milliseconds: u32) Io.Timeout {
-    return .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(milliseconds) } };
-}
-
-fn finish_us_for(io: Io, timeout: Io.Timeout) !u64 {
-    const nanos = (try utp.timeout_finish_ns(io, timeout)) orelse return error.InvalidTimeout;
-    if (nanos <= 0 or nanos > @as(i96, std.math.maxInt(u64)) * 1000)
-        return error.InvalidTimeout;
-    return @intCast(@divTrunc(nanos, 1000));
-}
+const duration_ms = seed_core.duration_ms;
+const finish_us_for = seed_core.finish_us_for;
 
 fn bind_server(session: Session) !seed_server.Server {
     if (session.options.incoming_listener) |binding| {
@@ -1053,13 +1014,7 @@ fn serve_utp(session: Session, handle: mux.Handle, index: u8, timeout: Io.Timeou
     try transport.finish();
 }
 
-fn abort_best_effort(transport: *utp.Stream) void {
-    const previous = transport.io.swapCancelProtection(.blocked);
-    defer _ = transport.io.swapCancelProtection(previous);
-    const finish = Io.Clock.awake.now(transport.io).nanoseconds + 25000000;
-    if (finish < 0 or finish > @as(i96, std.math.maxInt(u64)) * 1000) return;
-    transport.abort_until(@intCast(@divTrunc(finish, 1000))) catch {};
-}
+const abort_best_effort = seed_core.abort_best_effort;
 
 fn serve_connection(
     channel_value: tcp.Channel,
@@ -1212,15 +1167,7 @@ fn serve_handed(
     try serve_requests(channel, &peer, guarded, &service);
 }
 
-pub fn full_bitfield(count: u32, output: []u8) ![]const u8 {
-    const length = count / 8 + @intFromBool(count % 8 != 0);
-    if (output.len < length) return error.BufferTooSmall;
-    const bits = output[0..length];
-    @memset(bits, 0xff);
-    const remainder: u3 = @intCast(count % 8);
-    if (remainder != 0) bits[bits.len - 1] = ~(@as(u8, 0xff) >> remainder);
-    return bits;
-}
+pub const full_bitfield = seed_core.full_bitfield;
 
 fn read_verified_piece(
     io: Io,
