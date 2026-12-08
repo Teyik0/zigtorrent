@@ -9,6 +9,7 @@ import { unwrap } from "./unwrap.ts";
 
 const metadata_id_pattern = /11:ut_metadatai(?<id>\d+)e/u;
 const piece_bytes = 32_768;
+const mse_sync_window_bytes = 96 + 512 + 20 + 1;
 const data = Buffer.from(Array.from({ length: 40_001 }, (_, index) => (index * 17 + 3) % 251));
 const hashes = Buffer.concat([
     createHash("sha1").update(data.subarray(0, piece_bytes)).digest(),
@@ -303,7 +304,7 @@ async function malformed_isolation(engine: Engine, source_path: string): Promise
         const hostile = await Client.connect(address);
         clients.push(hostile);
         await observe(engine, handle, (value) => value.active_connections === 2);
-        hostile.socket.write(Buffer.alloc(68));
+        hostile.socket.write(Buffer.alloc(mse_sync_window_bytes));
         await closed(hostile.socket);
         const isolated = await observe(engine, handle, (value) => value.peer_errors === 1);
         assert.equal(isolated.active_connections, 1);
