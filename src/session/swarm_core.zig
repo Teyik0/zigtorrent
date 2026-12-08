@@ -83,6 +83,12 @@ pub const SwarmCore = struct {
     }
 };
 
+pub fn contributor_key(pool: *const candidates.Pool, candidate: ?u8) ?PeerKey {
+    const index = candidate orelse return null;
+    if (index >= pool.len) return null;
+    return pool.peer_key(index);
+}
+
 pub const CommitGate = struct {
     verified: bool,
     wanted: bool,

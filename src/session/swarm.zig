@@ -868,19 +868,18 @@ const Shared = struct {
             var keys: [smart_ban.blocks_max]smart_ban.PeerKey = undefined;
             const culprits = try self.workspace.smart_ban.hash_passed(index, bytes, &keys);
             for (culprits) |key| {
-                if (key >= self.workspace.candidates.len) continue;
-                banned[count] = try self.workspace.candidates.ban(@intCast(key));
-                self.evict_key(key, null);
+                const candidate = self.workspace.candidates.key_index(key) orelse continue;
+                banned[count] = try self.workspace.candidates.ban(candidate);
+                self.evict_candidate(candidate, null);
                 count += 1;
             }
         }
         for (banned[0..count]) |address| try self.ban_address(address);
     }
 
-    fn evict_key(self: *Shared, key: smart_ban.PeerKey, keep: ?u8) void {
+    fn evict_candidate(self: *Shared, candidate: u8, keep: ?u8) void {
         for (self.assigned, 0..) |assigned, worker| {
-            const candidate = assigned orelse continue;
-            if (candidate != key) continue;
+            if (assigned != candidate) continue;
             if (keep) |kept| if (worker == kept) continue;
             self.evict[worker].store(true, .release);
         }
@@ -1353,11 +1352,10 @@ const Shared = struct {
         };
     }
 
-    fn record_contributor(self: *Shared, slot: u8, block_index: u32, key: ?u8) void {
-        const contributor: ?smart_ban.PeerKey = if (key) |value| value else null;
-        if (key) |value| if (slot < staged_slots_max) self.staged_peers[slot].set(value);
-        const row = &self.workspace.contributors[slot];
-        self.core.record_contributor(row, slot, block_index, contributor);
+    fn record_contributor(self: *Shared, slot: u8, block_index: u32, candidate: ?u8) void {
+        if (candidate) |value| if (slot < staged_slots_max) self.staged_peers[slot].set(value);
+        const key = swarm_core.contributor_key(&self.workspace.candidates, candidate);
+        self.core.record_contributor(&self.workspace.contributors[slot], slot, block_index, key);
     }
 
     fn write_block(self: *Shared, writing: Writing, block: wire.Piece) !void {
@@ -1460,10 +1458,10 @@ const Shared = struct {
             self.core.reset_slot(&self.workspace.contributors[slot], slot);
             if (slot < staged_slots_max) self.staged_peers[slot] = .empty;
             const key = culprit orelse break :ban null;
-            if (key >= self.workspace.candidates.len) break :ban null;
-            self.evict_key(key, worker);
-            const address = try self.workspace.candidates.ban(@intCast(key));
-            break :ban BanResult{ .address = address, .own = own != null and own.? == key };
+            const candidate = self.workspace.candidates.key_index(key) orelse break :ban null;
+            self.evict_candidate(candidate, worker);
+            const address = try self.workspace.candidates.ban(candidate);
+            break :ban BanResult{ .address = address, .own = own == candidate };
         };
         self.hooks().hash_failed(self.io, index);
         for (struck.addresses[0..struck.len]) |address| {
@@ -1496,7 +1494,7 @@ const Shared = struct {
             if (points.* > trust_points_ban or key >= self.workspace.candidates.len) continue;
             if (self.workspace.candidates.records[key].status == .banned) continue;
             if (struck.len == staged_bans_max) continue;
-            self.evict_key(key, worker);
+            self.evict_candidate(key, worker);
             struck.addresses[struck.len] = try self.workspace.candidates.ban(key);
             struck.len += 1;
             if (own == key) struck.own = true;
@@ -1991,19 +1989,9 @@ const Shared = struct {
         return accepted;
     }
 
-    fn forget_contributor(self: *Shared, key: u8) void {
-        self.workspace.smart_ban.forget_peer(key);
-        self.trust_points[key] = 0;
-        for (&self.staged_peers) |*peers| peers.unset(key);
-        for (&self.workspace.contributors, 0..) |*blocks, slot| {
-            for (blocks) |*contributor| {
-                if (contributor.* != @as(smart_ban.PeerKey, key)) continue;
-                contributor.* = null;
-                self.core.slot_mixed[slot] = true;
-            }
-            if (self.core.slot_sole[slot] == @as(smart_ban.PeerKey, key))
-                self.core.slot_mixed[slot] = true;
-        }
+    fn forget_contributor(self: *Shared, candidate: u8) void {
+        self.trust_points[candidate] = 0;
+        for (&self.staged_peers) |*peers| peers.unset(candidate);
     }
 
     fn refuse_inbound(self: *Shared, accepted: incoming_tcp.Accepted) void {
@@ -6074,7 +6062,9 @@ test "swarm smart ban: corrupt sole contributor and mismatched block owners are 
     var bad: [smart_ban.block_bytes_len + 3]u8 = @splat('a');
     var good = bad;
     bad[smart_ban.block_bytes_len] = 'b';
-    _ = try fixture.workspace.smart_ban.hash_failed(9, &bad, &.{ 0, 1 });
+    const pool = &fixture.workspace.candidates;
+    const contributors = [_]?smart_ban.PeerKey{ pool.peer_key(0), pool.peer_key(1) };
+    _ = try fixture.workspace.smart_ban.hash_failed(9, &bad, &contributors);
     try fixture.shared.hash_passed(9, &good);
     try std.testing.expectEqual(candidates.Status.banned, records[1].status);
     try std.testing.expect(!filter.allows(std.testing.io, peers[1]));
@@ -6617,6 +6607,34 @@ test "swarm smart ban: staged pieces strike every contributor and ban repeat off
     try std.testing.expect(!filter.allows(std.testing.io, peers[0]));
     try std.testing.expect(filter.allows(std.testing.io, peers[1]));
     try std.testing.expect(!shared.evict[1].load(.acquire));
+}
+
+test "swarm smart ban: a recycled candidate slot is never banned for an old contribution" {
+    const peers = [_]Io.net.IpAddress{
+        try Io.net.IpAddress.parseLiteral("10.0.0.1:6881"),
+        try Io.net.IpAddress.parseLiteral("10.0.0.2:6881"),
+    };
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &peers);
+    defer fixture.deinit();
+    const shared = &fixture.shared;
+    const pool = &fixture.workspace.candidates;
+    const previous = (try shared.take_candidate(0)).?.index;
+    try std.testing.expect(try shared.claim_piece(1));
+    const slot: u8 = @intCast(fixture.workspace.picker.slot_index(1).?);
+    shared.record_contributor(slot, 0, previous);
+    shared.record_contributor(slot, 1, previous);
+    const stale = pool.peer_key(previous);
+    pool.generations[previous] +%= 1;
+    try std.testing.expect(!try shared.piece_failed(1, slot, 1, null));
+    try std.testing.expectEqual(candidates.Status.active, pool.records[previous].status);
+    try std.testing.expect(!shared.evict[0].load(.acquire));
+    var bad: [smart_ban.block_bytes_len + 3]u8 = @splat('a');
+    const good = bad;
+    bad[smart_ban.block_bytes_len] = 'b';
+    _ = try fixture.workspace.smart_ban.hash_failed(9, &bad, &.{ stale, stale });
+    try shared.hash_passed(9, &good);
+    try std.testing.expectEqual(candidates.Status.active, pool.records[previous].status);
 }
 
 test "swarm endgame: a duplicate block hints cancels before its piece completes" {

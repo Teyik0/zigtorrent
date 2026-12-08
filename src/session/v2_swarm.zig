@@ -930,9 +930,7 @@ pub const Shared = struct {
     }
 
     fn contributor_key(self: *const Shared, worker: u8) ?candidates_module.PeerKey {
-        const index = self.assigned[worker] orelse return null;
-        if (index >= self.candidates.len) return null;
-        return self.candidates.peer_key(index);
+        return swarm_core.contributor_key(self.candidates, self.assigned[worker]);
     }
 
     fn record_contributor(
