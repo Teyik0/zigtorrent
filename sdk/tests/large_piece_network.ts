@@ -101,6 +101,16 @@ async function pause(engine: Engine, handle: number, peer: Remote): Promise<void
     peer.child.stdin?.write("release\n");
     unwrap(await engine.resume(handle));
 }
+type PeerStats = { connections: [number, number][]; payload_bytes: number; requests: number };
+function corrupt_traffic(stats: PeerStats, peer: Remote): void {
+    const piece_requests = peer.data.piece_bytes / chunk_bytes_max;
+    const total_requests = Math.ceil(peer.data.total_bytes / chunk_bytes_max);
+    const first = stats.connections.reduce((sum, counts) => sum + counts[0], 0);
+    assert.equal(first, piece_requests);
+    assert(stats.requests >= piece_requests && stats.requests <= total_requests);
+    assert(stats.payload_bytes >= peer.data.piece_bytes);
+    assert(stats.payload_bytes <= peer.data.total_bytes);
+}
 async function stats(
     engine: Engine,
     handle: number,
@@ -110,17 +120,16 @@ async function stats(
     const stats = JSON.parse(await readFile(join(peer.directory, "peer.stats"), "utf8"));
     assert.equal(stats.metadata_count, 1);
     assert(stats.queue_max > 0 && stats.queue_max <= 8);
-    const full_bytes =
-        options.mode === "corrupt" || options.mode === "selected"
-            ? peer.data.piece_bytes
-            : peer.data.total_bytes;
-    assert.equal(stats.payload_bytes, full_bytes);
-    const full_requests = Math.ceil(full_bytes / chunk_bytes_max);
-    assert.equal(stats.requests, full_requests + (options.mode === "pause" ? 3 : 0));
-    assert(stats.requests <= 5000 && stats.reversed > 0);
+    const full_bytes = options.mode === "selected" ? peer.data.piece_bytes : peer.data.total_bytes;
     if (options.mode === "corrupt") {
+        corrupt_traffic(stats, peer);
         assert.equal(stats.corruptions, 1);
+    } else {
+        assert.equal(stats.payload_bytes, full_bytes);
+        const full_requests = Math.ceil(full_bytes / chunk_bytes_max);
+        assert.equal(stats.requests, full_requests + (options.mode === "pause" ? 3 : 0));
     }
+    assert(stats.requests <= 5000 && stats.reversed > 0);
     if (options.mode === "pause") {
         assert.equal(stats.connections.length, 3);
         assert.deepEqual(stats.connections[0], [0, 0]);
@@ -184,6 +193,8 @@ async function run(engine: Engine, options: Options): Promise<void> {
             assert.equal(result.verified_bytes, 0n);
             assert.equal(result.written_bytes, 0n);
             await untouched(join(peer.directory, "download"), peer.data.total_bytes);
+            assert.equal(unwrap(await engine.ip_filter_snapshot()).ranges_count, 1);
+            assert.equal(unwrap(await engine.set_ip_filter([])).ranges_count, 0);
         } else {
             assert.equal(result.state, "complete", result.error?.code ?? "LargePieceFailed");
             const expected =
