@@ -1,0 +1,48 @@
+src/torrent/scheduler.zig
+  s_5c0b282ceb219f::t_2a88f3bb4adde6 507-524
+src/torrent/block_picker.zig
+  s_5c0b282ceb219f::t_342abbc28b48aa 922-924
+  s_5c0b282ceb219f::t_f9d953f1270ab4 241-242,293,295-300
+  s_5c0b282ceb219f::t_e26523c97761e3 880-921,925-927
+src/session/swarm.zig
+  s_5c0b282ceb219f::t_3f7f3e9104856d 3110-3112
+  s_5c0b282ceb219f::t_1c0cfd11c88ef8 2428,4984,4993,5005,5982-6002,6623,6641
+  s_5c0b282ceb219f::t_05f0bb3bbbf188 626,1352
+  s_5c0b282ceb219f::t_f2f8974b1df5fb 206,209,219-228,230-231,237-239,245,255,267
+  s_5c0b282ceb219f::t_6af229db39976e 118-122,441-442,1316,1364,1475,1490,1496,1501,1509-1513,1522-1556,2026-2027,2143,4184
+  s_5c0b282ceb219f::t_ce4fd774596387 2413
+  s_5c0b282ceb219f::t_23878817c2f29c 5015
+  s_5c0b282ceb219f::t_25e2cf2abcd662 205,212-216,218,229
+  s_5c0b282ceb219f::t_e7dd76ee84a040 936,4965,4975,4987,5007-5014,5016-5036,6592,6609
+  s_5c0b282ceb219f::t_cef741c9bc0afb 933-935,937,2353-2385,2404-2412,2414,2429-2433,2572,4964,4966-4974,4976-4983,4985-4986,4988-4992,4994-5004,5006,6588-6591,6593-6608,6610-6622,6624-6640,6642
+src/session/peer_candidates.zig
+  s_5c0b282ceb219f::t_dbf3fe266ccd0b 757
+  s_5c0b282ceb219f::t_fe15e7705ea639 15,65,70,76
+  s_5c0b282ceb219f::t_42e986f592ee4c 14,67-69,71-75,77-84,121,204,226,240,242,246,402,406,410,415-417,1057
+  s_5c0b282ceb219f::t_b40907895c733d 717,736-737,752,754-756,758-759,1023
+  s_5c0b282ceb219f::t_a066259a53fd78 66,418,1049-1056,1058-1067
+src/session/availability.zig
+  s_5c0b282ceb219f::t_2a88f3bb4adde6 92,97-108,155
+src/session/download.zig
+  s_5c0b282ceb219f::t_b03656a21e674d 241,398-408
+  s_5c0b282ceb219f::t_667bc86e0a2bb1 216,231,240,242-246
+  s_5c0b282ceb219f::t_199f6e3d1eb9c5 247-248,409-410
+src/session/peer_wait.zig
+  s_5c0b282ceb219f::t_745c508e3015fe 3,37-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "31bc962806b642363bde2e47df33342c39686cd0",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
