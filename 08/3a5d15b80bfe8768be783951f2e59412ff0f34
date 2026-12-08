@@ -1,0 +1,73 @@
+src/session/network_settings.zig
+  s_5c0b282ceb219f::t_e3538719de0707 167-168,474,495,735-736,1291-1313
+  s_5c0b282ceb219f::t_eeb6dde947ea29 1314-1315
+sdk/tests/index.test.ts
+  s_5c0b282ceb219f::t_e915ae87f6b3b6 29-36,63-68,72-75,290
+src/bindings/errors.zig
+  s_5c0b282ceb219f::t_932a4bf3e425c2 2520-2522
+sdk/tests/session_controls_codec.test.ts
+  s_5c0b282ceb219f::t_ace633c84a4538 1020-1039
+sdk/types/types.d.ts
+  s_5c0b282ceb219f::t_7dc1c63a5254b2 902,1012
+src/session/engine.zig
+  s_5c0b282ceb219f::t_8176d1c1ba3182 1246,1255-1262
+  s_5c0b282ceb219f::t_6ed0d86836b3f1 9430-9459
+  s_5c0b282ceb219f::t_30a7f246cd6993 9272,9275-9276
+  s_5c0b282ceb219f::t_cb5c65fd4a45b4 5372-5373
+  s_5c0b282ceb219f::t_ae3466188f32b8 5366-5367
+  s_5c0b282ceb219f::t_4337c617a5747d 1263,7125-7132,7137-7144,7151-7178
+  s_5c0b282ceb219f::t_0750ae3944e26d 6370
+  s_5c0b282ceb219f::t_1af904a0a156cb 1264,5269,5322,7179,9460-9461
+src/webseed/exact_source.zig
+  s_5c0b282ceb219f::t_ae1bd337d51fe5 25,158
+  s_5c0b282ceb219f::t_cb5c65fd4a45b4 180
+src/webseed/adapter.zig
+  s_5c0b282ceb219f::t_c4381c4dcc25c2 6,193-204,206-211,214,216,218-229
+src/session/engine_storage_test.zig
+  s_5c0b282ceb219f::t_3ac346e097a2b3 633-660
+sdk/src/session_state_codec.ts
+  s_5c0b282ceb219f::t_7dc1c63a5254b2 86,365
+sdk/src/error_codes.ts
+  s_5c0b282ceb219f::t_932a4bf3e425c2 2517-2520,5037-5040
+src/webseed/exact_source_test.zig
+  s_5c0b282ceb219f::t_7aa601fda434d9 137-140
+  s_5c0b282ceb219f::t_b8a7893689289f 91,129,135,225
+docs/settings-coverage.md
+  s_5c0b282ceb219f::t_7f84c50ca45cee 24-25,29,332
+sdk/types/error_codes.d.ts
+  s_5c0b282ceb219f::t_932a4bf3e425c2 2517-2520
+src/session/engine_settings_test.zig
+  s_5c0b282ceb219f::t_5525a114cec93b 323-350
+sdk/tests/tofu_swarm_peer.ts
+  s_5c0b282ceb219f::t_33f6e8e597b10a 119-121
+src/webseed_engine_test.zig
+  s_5c0b282ceb219f::t_8811e5425cd813 660-661
+  s_5c0b282ceb219f::t_6bf0f19b4cbdb4 370-375,490,558-560,617-658,662-697
+  s_5c0b282ceb219f::t_b86fb58db417fe 659
+docs/libtorrent-parity.md
+  s_5c0b282ceb219f::t_7f84c50ca45cee 138,417
+  s_5c0b282ceb219f::t_6828e327cf9235 331
+sdk/README.md
+  s_5c0b282ceb219f::t_510306dda45f99 637-638
+  s_5c0b282ceb219f::t_5068506a59b0ff 639-641
+sdk/src/types.ts
+  s_5c0b282ceb219f::t_7dc1c63a5254b2 902,1012
+src/net/peer_failure.zig
+  s_5c0b282ceb219f::t_55d91d02155eb8 221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "083a5d15b80bfe8768be783951f2e59412ff0f34",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
