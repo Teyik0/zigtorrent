@@ -1,0 +1,19 @@
+sdk/tests/retarget_storm_network.ts
+  s_5c0b282ceb219f::t_10bb16b3195367 9,21-23,145-154,184
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b46d541a06a6d2e67e144835fc1bf727b7c7df65",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
