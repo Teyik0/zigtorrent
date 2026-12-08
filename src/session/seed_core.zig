@@ -30,6 +30,11 @@ const relay_origins = @import("relay_origins.zig");
 const pex_publish = @import("v2_pex_publish.zig");
 const seed_handoff = @import("seed_handoff.zig");
 const seed = @import("seed.zig");
+const lazy_memory = @import("../io/lazy_memory.zig");
+const failure_scope = @import("../net/peer_failure.zig");
+const mse = @import("../net/mse/root.zig");
+const tcp_peer = @import("../net/tcp_peer.zig");
+const ip_filter = @import("../net/ip_filter_controller.zig");
 
 pub const active_connections_max = seed_server.active_connections_max;
 pub const StartupNodes = [65536]bencode.Node;
@@ -199,6 +204,338 @@ pub fn Seeder(comptime Format: type) type {
                     return error.Timeout;
             }
         };
+
+        pub const Session = struct {
+            io: Io,
+            storage: files_module.Storage,
+            torrent: Torrent,
+            workspace: *Format.Workspace,
+            options: seed.Options,
+            service: metadata_service.Service,
+            layout: wire.Layout,
+            peer_id: [20]u8,
+            timeout: Io.Timeout,
+            downloaded_bytes: ?*const std.atomic.Value(u64) = null,
+            discovery_info_hash: ?[20]u8 = null,
+            key: ?u32 = null,
+            available: ?[]const u8 = null,
+            left_bytes: u64 = 0,
+            dynamic_live: ?*const stream_module.Live = null,
+            relay: ?*seed_relay.Relay = null,
+            publication: ?*pex_publish.Registry = null,
+            handoff: ?*seed_handoff.Stash = null,
+        };
+
+        pub const SessionHashes = struct {
+            hashes: [2][20]u8,
+            length: usize,
+
+            pub fn slice(self: *const SessionHashes) []const [20]u8 {
+                return self.hashes[0..self.length];
+            }
+        };
+
+        pub fn session_hashes(torrent: Torrent) SessionHashes {
+            var result: SessionHashes = .{ .hashes = undefined, .length = 1 };
+            result.hashes[0] = Format.info_hash(torrent);
+            if (Format.alternate_hash(torrent)) |alternate| {
+                result.hashes[1] = alternate;
+                result.length = 2;
+            }
+            return result;
+        }
+
+        pub fn serve_scope(err: anyerror) failure_scope.Scope {
+            return failure_scope.scope(Format.ServeFatal, err);
+        }
+
+        pub fn serve_client(
+            session: Session,
+            connection: seed_server.Connection,
+            index: u8,
+            timeout: Io.Timeout,
+        ) !void {
+            defer lazy_memory.discard(std.mem.asBytes(session.workspace.peer(index)));
+            const monitor = session.options.monitor;
+            defer if (monitor) |value| value.disconnected();
+            if (!seed.incoming_admitted(session.options, connection))
+                return connection.close(session.io);
+            const result = switch (connection) {
+                .tcp => |connection_value| serve_tcp(session, .{
+                    .stream = connection_value.stream,
+                    .filter_lease = connection_value.filter_lease,
+                    .origin = seed.listener_origin(
+                        session.io,
+                        session.options,
+                        connection_value.stream,
+                    ),
+                }, index, timeout),
+                .routed_tcp => |accepted| serve_tcp(session, .{
+                    .stream = accepted.stream,
+                    .prefix = accepted.prefix,
+                    .filter_lease = accepted.filter_lease,
+                    .slot = accepted.encryption,
+                    .origin = accepted.remote_override,
+                }, index, timeout),
+                .utp => |handle| serve_utp(session, handle, index, timeout),
+                .outgoing => |address| serve_outgoing(session, address, index, timeout),
+                .handoff => |handed| serve_handoff(session, handed, index, timeout),
+            };
+            result catch |err| {
+                if (!session.options.persistent or serve_scope(err) == .transfer) return err;
+                if (monitor) |value| try value.peer_failed(session.io);
+            };
+        }
+
+        fn serve_outgoing(
+            session: Session,
+            address: Io.net.IpAddress,
+            index: u8,
+            timeout: Io.Timeout,
+        ) !void {
+            try seed.refuse_banned(session.options, address, null);
+            var source = try peer_source(session, index, timeout);
+            source.outgoing_address = address;
+            try serve_outgoing_once(session, source, index, timeout);
+            if (!super_seed_mode_changed(source)) return;
+            const inbox = seed.outgoing_inbox(session.options) orelse return;
+            try inbox.push(session.io, address);
+        }
+
+        fn outgoing_encryption(
+            session: Session,
+            duplex: *mse.duplex.Duplex,
+        ) ?tcp_peer.Encryption {
+            return tcp_peer.encryption_for(
+                session.options.encryption,
+                Format.info_hash(session.torrent),
+                duplex,
+                null,
+            );
+        }
+
+        fn serve_outgoing_once(
+            session: Session,
+            source: Source,
+            index: u8,
+            timeout: Io.Timeout,
+        ) !void {
+            const address = source.outgoing_address orelse return error.InvalidSeedOptions;
+            const duplex = &session.workspace.peer(index).encryption;
+            if (session.options.transport == .tcp or session.options.ssl_route != null) {
+                var connection = try seed.open_outgoing(session.io, session.options, .{
+                    .address = address,
+                    .timeout = timeout,
+                    .peer_filter = session.options.peer_filter,
+                    .encryption = outgoing_encryption(session, duplex),
+                    .proxy = session.options.proxy,
+                });
+                defer connection.close(session.io);
+                const network: tcp.Network = .{
+                    .io = session.io,
+                    .stream = connection.stream,
+                    .timeout = timeout,
+                };
+                return serve_connection(.{
+                    .network = network,
+                    .ip_filter_lease = connection.filter_lease,
+                    .frame = &session.workspace.peer(index).frame,
+                    .layout = session.layout,
+                    .encryption = connection.channel_encryption(),
+                }, source, session.service);
+            }
+            var transport = try connect_outgoing_utp(session, address, index, timeout);
+            defer transport.deinit();
+            errdefer abort_best_effort(&transport);
+            defer duplex.clear();
+            const outcome = try tcp_peer.secure_utp(session.io, &transport, .{
+                .encryption = outgoing_encryption(session, duplex),
+                .address = address,
+                .timeout = bounded_peer_timeout(session, timeout),
+            });
+            if (outcome == .retry_plaintext) {
+                transport.deinit();
+                transport = try connect_outgoing_utp(session, address, index, timeout);
+            }
+            try serve_connection(.{
+                .utp = &transport,
+                .utp_timeout = timeout,
+                .frame = &session.workspace.peer(index).frame,
+                .layout = session.layout,
+                .encryption = if (outcome == .encrypted) outcome.encrypted else null,
+            }, source, session.service);
+            try transport.finish();
+        }
+
+        fn connect_outgoing_utp(
+            session: Session,
+            address: Io.net.IpAddress,
+            index: u8,
+            timeout: Io.Timeout,
+        ) !utp.Stream {
+            return seed_server.connect_utp(session.io, address, .{
+                .timeout = timeout,
+                .timeout_ms = session.options.peer_timeout_ms,
+                .persistent = session.options.persistent,
+                .relay = if (seed.relayed_utp(session.options))
+                    &session.workspace.peers().multiplexer
+                else
+                    null,
+            }, session.workspace.transport(index));
+        }
+
+        fn bounded_peer_timeout(session: Session, timeout: Io.Timeout) Io.Timeout {
+            return if (timeout == .none) duration_ms(session.options.peer_timeout_ms) else timeout;
+        }
+
+        pub fn peer_source(session: Session, index: u8, timeout: Io.Timeout) !Source {
+            const options = session.options;
+            const live = options.live orelse session.dynamic_live;
+            const mode = if (live) |value| &value.super_seed_mode else null;
+            const revision = if (mode) |value| value.current() else 0;
+            const requested = if (revision == 0) options.super_seeding else revision & 1 != 0;
+            const complete = if (session.dynamic_live) |value| value.verified_complete() else true;
+            const workspace = session.workspace;
+            return .{
+                .super_seed_mode = mode,
+                .mode_revision = revision,
+                .super_seed = if (requested and complete and session.layout.piece_count > 1)
+                    try workspace.super_seed_start.controller(session.io, &workspace.super_seed)
+                else
+                    null,
+                .super_seed_index = index,
+                .rate_scope = if (live) |value| value.rate_scope else null,
+                .io = session.io,
+                .storage = session.storage,
+                .torrent = session.torrent,
+                .workspace = workspace.peer(index),
+                .available = session.available,
+                .dynamic_live = session.dynamic_live,
+                .peer_id = session.peer_id,
+                .deadline = if (options.persistent)
+                    null
+                else
+                    timeout.toTimestamp(session.io) orelse return error.InvalidTimeout,
+                .operation_timeout_ms = options.peer_timeout_ms,
+                .monitor = options.monitor,
+                .lazy = if (options.seed_mode) &workspace.lazy else null,
+                .verified = &workspace.verified,
+                .choker = if (options.choking != null) &workspace.choker else null,
+                .upload_requests_max = options.upload_requests_max,
+                .class_limiter = options.class_limiter,
+                .hooks = seed.options_hooks(options),
+                .relay = session.relay,
+                .publication = session.publication,
+                .publication_index = index,
+            };
+        }
+
+        pub fn with_origin(source: Source, origin: ?relay_origins.Origin) Source {
+            var result = source;
+            result.origin = origin;
+            return result;
+        }
+
+        const TcpInput = struct {
+            stream: Io.net.Stream,
+            prefix: ?[handshake.prefix_bytes_len]u8 = null,
+            filter_lease: ?ip_filter.TcpLease = null,
+            slot: ?*mse.duplex.Slot = null,
+            origin: ?relay_origins.Origin = null,
+        };
+
+        fn serve_tcp(session: Session, input: TcpInput, index: u8, timeout: Io.Timeout) !void {
+            defer input.stream.close(session.io);
+            defer if (input.filter_lease) |lease| lease.release();
+            defer if (input.slot) |slot| slot.release();
+            try seed.refuse_banned(session.options, input.stream.socket.address, input.origin);
+            const duplex = &session.workspace.peer(index).encryption;
+            defer if (input.slot == null) duplex.clear();
+            var prefix = input.prefix;
+            var encryption: ?*mse.duplex.Duplex = if (input.slot) |slot| &slot.duplex else null;
+            if (prefix == null and session.options.encryption.in_policy != .disabled) {
+                const hashes = session_hashes(session.torrent);
+                const incoming = try tcp_peer.accept_incoming(session.io, input.stream, .{
+                    .settings = session.options.encryption,
+                    .info_hashes = hashes.slice(),
+                    .state = duplex,
+                    .timeout = bounded_peer_timeout(session, timeout),
+                });
+                prefix = incoming.prefix;
+                encryption = incoming.encryption;
+            }
+            const source = try peer_source(session, index, timeout);
+            try serve_connection(.{
+                .ip_filter_lease = input.filter_lease,
+                .network = .{ .io = session.io, .stream = input.stream, .timeout = timeout },
+                .handshake_prefix = prefix,
+                .frame = &session.workspace.peer(index).frame,
+                .layout = session.layout,
+                .encryption = encryption,
+            }, with_origin(source, input.origin), session.service);
+        }
+
+        fn serve_utp(session: Session, handle: mux.Handle, index: u8, timeout: Io.Timeout) !void {
+            var transport = try utp.Stream.from_multiplexer(session.io, handle, .{
+                .close_on_eof = true,
+                .timeout_ms = session.options.peer_timeout_ms,
+                .finish_us = if (session.options.persistent)
+                    null
+                else
+                    try finish_us_for(session.io, timeout),
+            }, session.workspace.transport(index));
+            defer transport.deinit();
+            errdefer abort_best_effort(&transport);
+            try seed.refuse_banned(session.options, transport.address, null);
+            const duplex = &session.workspace.peer(index).encryption;
+            defer duplex.clear();
+            var prefix: ?[handshake.prefix_bytes_len]u8 = null;
+            var encryption: ?*mse.duplex.Duplex = null;
+            if (session.options.encryption.in_policy != .disabled) {
+                const hashes = session_hashes(session.torrent);
+                const incoming = try tcp_peer.accept_incoming_utp(session.io, &transport, .{
+                    .settings = session.options.encryption,
+                    .info_hashes = hashes.slice(),
+                    .state = duplex,
+                    .timeout = bounded_peer_timeout(session, timeout),
+                });
+                prefix = incoming.prefix;
+                encryption = incoming.encryption;
+            }
+            try serve_connection(.{
+                .utp = &transport,
+                .utp_timeout = timeout,
+                .handshake_prefix = prefix,
+                .frame = &session.workspace.peer(index).frame,
+                .layout = session.layout,
+                .encryption = encryption,
+            }, try peer_source(session, index, timeout), session.service);
+            try transport.finish();
+        }
+
+        fn serve_handoff(
+            session: Session,
+            handed: *seed_handoff.Peer,
+            index: u8,
+            timeout: Io.Timeout,
+        ) !void {
+            defer handed.close(session.io);
+            var source = with_origin(try peer_source(session, index, timeout), handed.origin());
+            if (handed.outgoing) source.outgoing_address = handed.address;
+            source.carried_uploads = &handed.uploads;
+            track_adopt(source, handed);
+            const channel = handed.channel(session.io, .{
+                .frame = &source.workspace.frame,
+                .layout = session.layout,
+                .timeout = timeout,
+                .timeout_ms = session.options.peer_timeout_ms,
+            });
+            serve_handed(channel, source, handed, session.service) catch |err| {
+                track_disconnect(source, err);
+                return err;
+            };
+            track_disconnect(source, null);
+        }
 
         pub fn serve_connection(
             channel_value: tcp.Channel,
