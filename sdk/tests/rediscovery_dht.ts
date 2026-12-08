@@ -7,8 +7,10 @@ export class Dht {
     readonly readonly_mode: boolean;
     lookups = 0;
     announces = 0;
+    handoff_announces = 0;
     released = Boolean(false);
     publisher_port: number | undefined;
+    readonly announced_ports = new Set<number>();
     failure: unknown = null;
     address = "";
 
@@ -35,9 +37,16 @@ export class Dht {
                     assert.equal(this.readonly_mode, false);
                     assert(bytes.includes(Buffer.from("1:q13:announce_peer")));
                     assert(bytes.includes(Buffer.from("5:token4:abcd")));
-                    assert(++this.announces <= 8);
+                    const port = /4:porti(?<port>\d{1,5})e/u.exec(bytes.toString("latin1"));
+                    assert(port?.groups);
+                    this.announced_ports.add(Number(port.groups.port));
                     this.publisher_port ??= remote.port;
-                    assert.equal(remote.port, this.publisher_port);
+                    if (remote.port === this.publisher_port) {
+                        assert(++this.announces <= 8);
+                    } else {
+                        assert(this.released);
+                        assert(++this.handoff_announces <= 8);
+                    }
                 }
                 this.socket.send(
                     Buffer.concat([
