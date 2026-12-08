@@ -135,7 +135,7 @@ async function wrong_sha1(engine: Engine, mode = "wrong_sha1"): Promise<void> {
     try {
         handle = await start(engine, remote);
         const failed = await observe(engine, handle, true);
-        assert.equal(failed.error?.code, "HashMismatch");
+        assert.equal(failed.error?.code, "HybridInconsistent");
         assert.equal(failed.written_bytes, 0n);
         assert.equal(failed.verified_bytes, 0n);
         const output = await readFile(join(remote.directory, "download", "a"));
@@ -271,6 +271,7 @@ async function main(): Promise<void> {
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
     const engine: Engine = await plaintext(unwrap(await create(addon)));
     try {
+        unwrap(await engine.apply_settings({ min_announce_interval: 0 }));
         await download(engine);
         await download(engine, "v1_only");
         await magnet(engine, false);

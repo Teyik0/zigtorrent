@@ -112,7 +112,8 @@ async function run(engine: Engine, mode: string, hybrid: boolean): Promise<void>
         const value = await final(engine, handle);
         assert.equal(await bounded(peer.closed), 0, peer.stderr());
         if (mode === "corrupt" || mode === "bad_sha1") {
-            assert.equal(value.error?.code, "HashMismatch");
+            const expected = mode === "bad_sha1" ? "HybridInconsistent" : "HashMismatch";
+            assert.equal(value.error?.code, expected);
             assert.equal(value.uploaded_bytes, 0n);
             if (mode === "bad_sha1") {
                 assert.equal(value.written_bytes, 0n);

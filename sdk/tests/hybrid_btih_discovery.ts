@@ -16,6 +16,19 @@ async function hash(remote: Peer): Promise<Buffer> {
     return Buffer.from(await readFile(join(remote.directory, "v1.hash"), "utf8"), "hex");
 }
 
+async function mirror(remote: Peer): Promise<Buffer> {
+    const hash = Buffer.from(await readFile(join(remote.directory, "v2.hash"), "utf8"), "hex");
+    return hash.subarray(0, 20);
+}
+
+function mirrored(network: Discovery): void {
+    assert(network.mirror_sessions.length <= 1);
+    for (const session of network.mirror_sessions) {
+        assert.deepEqual(session.identity, network.sessions[0]?.identity);
+        assert.equal(session.events[0]?.event, 2);
+    }
+}
+
 async function start(
     engine: Engine,
     remote: Peer,
@@ -143,7 +156,13 @@ function tracker_cycle(
 async function successful(engine: Engine, kind: Kind): Promise<void> {
     const remote = await hybrid_peer(kind === "dht" ? "btih_valid" : "btih_tracker");
     const port = Number(remote.address.split(":").at(-1));
-    const network = new Discovery(kind, await hash(remote), port, remote.directory);
+    const network = new Discovery(
+        kind,
+        await hash(remote),
+        port,
+        remote.directory,
+        await mirror(remote)
+    );
     let handle: number | undefined;
     try {
         await network.listen();
@@ -159,6 +178,7 @@ async function successful(engine: Engine, kind: Kind): Promise<void> {
             assert.equal(unwrap(await engine.snapshot(handle)).dht.announces, 0);
         } else {
             tracker_cycle(network, { periodic: true });
+            mirrored(network);
         }
     } catch (cause) {
         const diagnostics = JSON.stringify(
@@ -186,7 +206,8 @@ async function fallback(engine: Engine): Promise<void> {
             "udp",
             await hash(first),
             Number(second.address.split(":").at(-1)),
-            first.directory
+            first.directory,
+            await mirror(first)
         );
         await network.listen();
         handle = await start(engine, first, network, "udp", true);
@@ -202,6 +223,7 @@ async function fallback(engine: Engine): Promise<void> {
         }
         assert.equal(network.failure, null);
         tracker_cycle(network, { periodic: false });
+        mirrored(network);
         assert.equal(await readFile(join(second.directory, "peer.layer_queries"), "utf8"), "2");
     } finally {
         if (handle !== undefined) {
@@ -223,7 +245,8 @@ async function pause_tracker(engine: Engine): Promise<void> {
         "udp",
         await hash(remote),
         Number(remote.address.split(":").at(-1)),
-        remote.directory
+        remote.directory,
+        await mirror(remote)
     );
     let handle: number | undefined;
     try {
