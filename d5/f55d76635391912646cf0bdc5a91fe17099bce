@@ -1,0 +1,20 @@
+sdk/tests/v2_discovery_network.ts
+  s_5c0b282ceb219f::t_11cfc906383a80 227-231,233-235
+  s_5c0b282ceb219f::t_ab3ad7856c7e24 297
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d5f55d76635391912646cf0bdc5a91fe17099bce",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
