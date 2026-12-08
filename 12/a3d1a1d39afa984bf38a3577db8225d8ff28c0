@@ -1,0 +1,23 @@
+sdk/tests/rediscovery_dht.ts
+  s_5c0b282ceb219f::t_7debc9cb49e230 13,40-42
+  s_5c0b282ceb219f::t_8c29343675df41 10,44-49
+sdk/tests/rediscovery_network.ts
+  s_5c0b282ceb219f::t_a5d4dbca350127 172-175
+  s_5c0b282ceb219f::t_7debc9cb49e230 164-165,170-171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "12a3d1a1d39afa984bf38a3577db8225d8ff28c0",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
