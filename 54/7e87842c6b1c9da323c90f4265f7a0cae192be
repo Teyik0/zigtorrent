@@ -1,0 +1,21 @@
+sdk/tests/large_piece_network.ts
+  s_5c0b282ceb219f::t_77d3c8bf46c760 196-197
+  s_5c0b282ceb219f::t_e098de8372c31a 104-113,125,127-130,132
+  s_5c0b282ceb219f::t_df8f5f6b10a0b1 123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "547e87842c6b1c9da323c90f4265f7a0cae192be",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
