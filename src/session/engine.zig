@@ -1131,13 +1131,35 @@ const Slot = struct {
     }
 
     fn conclude(self: *Slot, io: Io, result: anyerror!void) void {
-        result catch |err| {
-            self.failure = err;
+        if (result) |_| {
+            self.forget_proof_verdict();
+        } else |err| {
+            const failure = self.expired_failure(err);
+            self.failure = failure;
             if (self.mode == .download and peer_wait.awaiting(err)) {
                 self.awaiting_peers.store(true, .release);
-            } else if (err != error.Canceled) self.post_failure(io, err);
-        };
+            } else {
+                self.forget_proof_verdict();
+                if (failure != error.Canceled) self.post_failure(io, failure);
+            }
+        }
         self.done.store(true, .release);
+    }
+
+    fn expired_failure(self: *const Slot, err: anyerror) anyerror {
+        const source = if (self.v2_magnet) |*value| value else return err;
+        return source.cache.expired_failure(err);
+    }
+
+    fn forget_proof_verdict(self: *Slot) void {
+        if (self.v2_magnet) |*source| source.cache.forget_proof_verdict();
+    }
+
+    fn peer_retry_due(self: *const Slot, now_ms: i64) i64 {
+        const due_ms = now_ms + peer_wait.retry_delay_ms(self.peer_retries);
+        const source = if (self.v2_magnet) |*value| value else return due_ms;
+        if (source.cache.proof_verdict == null) return due_ms;
+        return @min(due_ms, source.cache.proof_deadline_ms);
     }
 
     fn post_failure(self: *Slot, io: Io, failure: anyerror) void {
@@ -6202,7 +6224,7 @@ pub const Engine = struct {
         if (slot.state == .running and !policy_waiting) return;
         if (slot.state != .running and slot.state != .failed) return;
         if (slot.peer_retry_due_ms == 0) {
-            slot.peer_retry_due_ms = now_ms + peer_wait.retry_delay_ms(slot.peer_retries);
+            slot.peer_retry_due_ms = slot.peer_retry_due(now_ms);
             return;
         }
         if (now_ms < slot.peer_retry_due_ms) return;
@@ -9287,6 +9309,40 @@ test "engine settings: the local web seed opt-in reaches v2 magnet exact sources
     magnet_options.allow_local_web_seeds = false;
     slot.apply_magnet_policy(&magnet_options);
     try std.testing.expect(magnet_options.allow_local_web_seeds);
+}
+
+test "engine: a v2 proof verdict keeps the magnet awaiting peers until its deadline" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const io = std.testing.io;
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start(.{
+        .magnet = v2_test_topic ++ "&x.pe=127.0.0.1:1",
+        .output_path = try fixture.path("proof-verdict", &path),
+    });
+    defer fixture.engine.remove(handle) catch {};
+    try std.testing.expectEqual(State.paused, (try fixture.engine.pause(handle)).state);
+    const slot = &fixture.engine.slots[0];
+    const cache = &slot.v2_magnet.?.cache;
+    const now_ms = Io.Clock.awake.now(io).toMilliseconds();
+    const deadline_ms = now_ms + 60_000;
+    cache.record_proof_verdict(error.MerkleRootMismatch, deadline_ms);
+    slot.conclude(io, error.MerkleRootMismatch);
+    try std.testing.expect(slot.awaiting_peers.load(.acquire));
+    try std.testing.expect(!slot.failure_alerted.load(.acquire));
+    try std.testing.expect(visible_failure(slot.failure) == null);
+    const backoff_ms = peer_wait.retry_delay_ms(slot.peer_retries);
+    try std.testing.expectEqual(now_ms + backoff_ms, slot.peer_retry_due(now_ms));
+    try std.testing.expectEqual(deadline_ms, slot.peer_retry_due(deadline_ms - 1));
+    slot.awaiting_peers.store(false, .release);
+    slot.conclude(io, error.Timeout);
+    try std.testing.expectEqual(error.MerkleRootMismatch, slot.failure.?);
+    try std.testing.expect(!slot.awaiting_peers.load(.acquire));
+    try std.testing.expect(slot.failure_alerted.load(.acquire));
+    try std.testing.expect(cache.proof_verdict == null);
+    slot.conclude(io, error.Timeout);
+    try std.testing.expectEqual(error.Timeout, slot.failure.?);
 }
 
 test "engine: unsupported v2 magnet routes leave slots and generation intact" {

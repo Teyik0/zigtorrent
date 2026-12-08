@@ -25,6 +25,7 @@ const auto_seed_v2 = @import("auto_seed_v2.zig");
 const tracker_tiers = @import("../tracker/tiers.zig");
 const exact_source = @import("../webseed/exact_source.zig");
 const webseed_sources = @import("webseed_sources.zig");
+const peer_wait = @import("peer_wait.zig");
 
 pub const Workspace = struct {
     resolver: resolve.Workspace,
@@ -37,7 +38,39 @@ pub const Workspace = struct {
     trackers: @import("swarm.zig").TrackerExchange,
 };
 
-pub const Cache = struct { resolved: bool = false, tracker_mask: u16 = 0 };
+pub const Cache = struct {
+    resolved: bool = false,
+    tracker_mask: u16 = 0,
+    proof_verdict: ?peer_wait.ProofVerdict = null,
+    proof_deadline_ms: i64 = 0,
+
+    pub fn record_proof_verdict(self: *Cache, err: anyerror, deadline_ms: i64) void {
+        const verdict = peer_wait.proof_verdict(err) orelse return;
+        self.proof_verdict = verdict;
+        self.proof_deadline_ms = deadline_ms;
+    }
+
+    pub fn forget_proof_verdict(self: *Cache) void {
+        self.proof_verdict = null;
+        self.proof_deadline_ms = 0;
+    }
+
+    pub fn attempt_deadline_ms(self: *const Cache, now: i64, timeout_ms: u32) !i64 {
+        if (self.proof_verdict == null)
+            return transfer_deadline.finish_ms(.{ .now_ms = now, .timeout_ms = timeout_ms });
+        _ = try transfer_deadline.remaining_ms(.{
+            .now_ms = now,
+            .finish_ms = self.proof_deadline_ms,
+        });
+        return self.proof_deadline_ms;
+    }
+
+    pub fn expired_failure(self: *const Cache, err: anyerror) anyerror {
+        if (err != error.Timeout) return err;
+        if (self.proof_verdict) |verdict| return verdict;
+        return err;
+    }
+};
 
 pub const Swarm = struct {
     peers_max: u8 = download.peers_default,
@@ -402,10 +435,7 @@ fn create_context(io: Io, options: Options) !discovery.Context {
         .listening_address = if (options.incoming_seed) |incoming| incoming.bound_address else null,
         .peer_id = identity[0..20].*,
         .key = std.mem.readInt(u32, identity[20..24], .big),
-        .deadline_ms = try transfer_deadline.finish_ms(.{
-            .now_ms = now_ms(io),
-            .timeout_ms = options.timeout_ms,
-        }),
+        .deadline_ms = try options.cache.attempt_deadline_ms(now_ms(io), options.timeout_ms),
         .operation_timeout_ms = options.source_timeout_ms,
         .left_bytes = 1,
     };
@@ -471,9 +501,7 @@ fn resolve_sources(
 ) !void {
     var last_error: anyerror = error.NoPeers;
     while (true) {
-        const batch = source.next_available_batch(io, context) catch |err| {
-            return deadline_failure(err, last_error);
-        } orelse break;
+        const batch = try source.next_available_batch(io, context) orelse break;
         resolve_batch(io, source, context, options, scratch, batch) catch |err| {
             if (resolve_scope(err) == .transfer) return err;
             last_error = err;
@@ -481,15 +509,8 @@ fn resolve_sources(
         };
         return;
     }
-    _ = remaining_ms(io, context.deadline_ms) catch |err| {
-        return deadline_failure(err, last_error);
-    };
+    _ = try remaining_ms(io, context.deadline_ms);
     return if (last_error == error.NoPeers) source.last_error else last_error;
-}
-
-fn deadline_failure(err: anyerror, last_error: anyerror) anyerror {
-    if (err == error.Timeout and last_error != error.NoPeers) return last_error;
-    return err;
 }
 
 fn resolve_batch(
@@ -539,12 +560,14 @@ fn resolve_batch(
         }, &scratch.resolver) catch |err| {
             if (resolve_scope(err) == .transfer) return err;
             last_error = err;
+            options.cache.record_proof_verdict(err, context.deadline_ms);
             try options.network.peer_failed(io);
             continue;
         };
         options.catalogue.* = torrent;
         options.address.* = address;
         options.cache.resolved = true;
+        options.cache.forget_proof_verdict();
         return;
     }
     _ = try remaining_ms(io, context.deadline_ms);
@@ -586,6 +609,7 @@ fn adopt_exact_source(
         return error.PrivateTorrentDhtForbidden;
     options.catalogue.* = torrent;
     options.cache.resolved = true;
+    options.cache.forget_proof_verdict();
     return true;
 }
 
@@ -614,6 +638,25 @@ test "v2 magnet: one hostile metadata peer cannot end the resolution" {
         error.Timeout,
         error.HashMismatch,
     });
+}
+
+test "v2 magnet: a proof verdict keeps one deadline and is reported when it expires" {
+    var cache: Cache = .{};
+    try std.testing.expectEqual(@as(i64, 6000), try cache.attempt_deadline_ms(1000, 5000));
+    cache.record_proof_verdict(error.ConnectionRefused, 6000);
+    cache.record_proof_verdict(error.HashMismatch, 6000);
+    try std.testing.expect(cache.proof_verdict == null);
+    try std.testing.expectEqual(error.Timeout, cache.expired_failure(error.Timeout));
+    cache.record_proof_verdict(error.MerkleRootMismatch, 6000);
+    try std.testing.expect(peer_wait.awaiting(error.MerkleRootMismatch));
+    try std.testing.expectEqual(@as(i64, 6000), try cache.attempt_deadline_ms(2500, 5000));
+    try std.testing.expectError(error.Timeout, cache.attempt_deadline_ms(6000, 5000));
+    cache.record_proof_verdict(error.HashRequestRejected, 6000);
+    try std.testing.expectEqual(error.HashRequestRejected, cache.expired_failure(error.Timeout));
+    try std.testing.expectEqual(error.NoPeers, cache.expired_failure(error.NoPeers));
+    cache.forget_proof_verdict();
+    try std.testing.expectEqual(error.Timeout, cache.expired_failure(error.Timeout));
+    try std.testing.expectEqual(@as(i64, 7000), try cache.attempt_deadline_ms(2000, 5000));
 }
 
 fn now_ms(io: Io) i64 {
