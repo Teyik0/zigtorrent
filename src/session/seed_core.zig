@@ -201,6 +201,7 @@ pub fn Seeder(comptime Format: type) type {
             publication: ?*pex_publish.Registry = null,
             publication_index: u8 = 0,
             carried_uploads: ?*const upload_rates.Queue = null,
+            storage_lock: ?*Io.Mutex = null,
 
             pub fn has_piece(self: Source, index: u32) bool {
                 if (index >= Format.piece_count(self.torrent)) return false;
@@ -244,6 +245,7 @@ pub fn Seeder(comptime Format: type) type {
             workspace: *Format.Workspace,
             live: ?*stream_module.Live,
             progress: ?*progress_module.Progress,
+            storage_lock: ?*Io.Mutex = null,
         };
 
         pub const Prepared = struct {
@@ -349,12 +351,14 @@ pub fn Seeder(comptime Format: type) type {
             workspace.tracker.catalog = existing.catalog;
             const service = try startup_service(torrent, options, workspace);
             if (existing.verify_existing) {
-                if (existing.available == null) try storage.validate_lengths(io);
+                const storage_lock = live_storage_lock(options);
+                if (existing.available == null) try validate_lengths(io, storage, storage_lock);
                 try Format.verify_file(io, storage, torrent, .{
                     .workspace = workspace,
                     .live = null,
                     .progress = null,
                     .available = available,
+                    .storage_lock = storage_lock,
                 });
             }
             return .{ .session = .{
@@ -376,6 +380,21 @@ pub fn Seeder(comptime Format: type) type {
                 .dynamic_live = existing.dynamic_live,
                 .handoff = existing.handoff,
             } };
+        }
+
+        fn live_storage_lock(options: seed.Options) ?*Io.Mutex {
+            const live = options.live orelse return null;
+            return &live.storage_mutex;
+        }
+
+        fn validate_lengths(
+            io: Io,
+            storage: files_module.Storage,
+            storage_lock: ?*Io.Mutex,
+        ) !void {
+            if (storage_lock) |lock| try lock.lock(io);
+            defer if (storage_lock) |lock| lock.unlock(io);
+            try storage.validate_lengths(io);
         }
 
         fn begin_startup(
@@ -950,6 +969,7 @@ pub fn Seeder(comptime Format: type) type {
                 .relay = session.relay,
                 .publication = session.publication,
                 .publication_index = index,
+                .storage_lock = live_storage_lock(options),
             };
         }
 
@@ -1399,6 +1419,8 @@ pub fn Seeder(comptime Format: type) type {
             info: Piece,
             request: wire.Request,
         ) ![]const u8 {
+            if (source.storage_lock) |lock| try lock.lock(source.io);
+            defer if (source.storage_lock) |lock| lock.unlock(source.io);
             if (verified_known(source, info.index)) {
                 if (try Format.read_trusted_block(source, info, request)) |block| return block;
             }

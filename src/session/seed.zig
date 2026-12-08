@@ -438,6 +438,8 @@ fn verify_file(
         if (options.available) |bits| {
             if (!availability.has(bits, @intCast(index))) continue;
         }
+        if (options.storage_lock) |lock| try lock.lock(io);
+        defer if (options.storage_lock) |lock| lock.unlock(io);
         const info = try piece_module.info(torrent, @intCast(index));
         if (info.length_bytes > tcp.piece_bytes_max) {
             try verified_piece.verify_storage(

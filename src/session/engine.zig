@@ -87,6 +87,8 @@ const choker = @import("choker.zig");
 const class_rates = @import("class_rates.zig");
 const files_module = @import("../storage/files.zig");
 const storage_move = @import("../storage/move.zig");
+const reselection = @import("../storage/reselection.zig");
+const piece_stage = @import("../storage/piece_stage.zig");
 const webseed_table = @import("../webseed/table.zig");
 pub const utp_ingress = @import("utp_ingress.zig");
 pub const swarm_utp_relay = @import("swarm_utp_relay.zig");
@@ -2121,6 +2123,7 @@ pub const Engine = struct {
     pinned_address: usize = 0,
     read_piece_bytes: [tcp.piece_bytes_max]u8 align(cold_alignment) = undefined,
     piece_scratch: [stream_module.pieces_max]u8 align(cold_alignment) = undefined,
+    reselect_stage: piece_stage.Workspace align(cold_alignment) = undefined,
     ready_pieces: [ready_pieces_max]u32 align(cold_alignment) = undefined,
     dht: dht_node.Node = .{},
     dht_state: [dht_node.state_bytes_max]u8 align(cold_alignment) = undefined,
@@ -6924,12 +6927,44 @@ pub const Engine = struct {
         if (try slot.live.metadata_format() != .v1) return;
         const torrent = try slot.live.metadata();
         const io = self.runtime.io();
+        const verified = whole_bitmap(&self.piece_scratch, torrent.piece_count());
+        if (!try self.import_requested_files(slot, torrent, verified)) return;
         const selection = try slot.file_policy.settle_whole(io, .{
             .torrent = torrent,
-            .verified = whole_bitmap(&self.piece_scratch, torrent.piece_count()),
+            .verified = verified,
             .now_ms = Io.Clock.awake.now(io).toMilliseconds(),
         }) orelse return;
         slot.live.publish_selection(selection.files, selection.set);
+    }
+
+    fn import_requested_files(
+        self: *Engine,
+        slot: *Slot,
+        torrent: torrent_module.Torrent,
+        verified: []u8,
+    ) !bool {
+        const io = self.runtime.io();
+        const policy = slot.file_policy.snapshot(io);
+        if (!policy.pending or policy.applying) return true;
+        if (!slot.live.storage_ready.load(.acquire)) return false;
+        if (!holds_unselected_data(slot.live.storage)) return true;
+        if (!slot.live.storage_mutex.tryLock()) return false;
+        defer slot.live.storage_mutex.unlock(io);
+        const requested = try slot.file_policy.copy_requested(io, slot.file_policy.scratch_set());
+        const deadline_ms = try transfer_deadline.finish_ms(.{
+            .now_ms = Io.Clock.awake.now(io).toMilliseconds(),
+            .timeout_ms = slot.options.policy_timeout_ms orelse slot.options.timeout_ms,
+        });
+        _ = reselection.reselect_set(io, slot.live.storage, torrent, requested, .{
+            .verified = verified,
+            .piece = &self.read_piece_bytes,
+            .stage = &self.reselect_stage,
+        }, .{ .deadline_ms = deadline_ms }) catch |err| {
+            const update = try slot.file_policy.take_update(io) orelse return err;
+            try slot.file_policy.finalize_failure(io, update.generation, err);
+            return true;
+        };
+        return true;
     }
 
     pub fn reserve_range(
@@ -8065,7 +8100,14 @@ fn visible_failure(failure: ?anyerror) ?anyerror {
     return if (peer_wait.awaiting(value)) null else value;
 }
 
-fn whole_bitmap(output: []u8, piece_count: u32) []const u8 {
+fn holds_unselected_data(storage: files_module.Storage) bool {
+    return switch (storage) {
+        .single => false,
+        .multi => |workspace| workspace.part != null or workspace.sidecar != null,
+    };
+}
+
+fn whole_bitmap(output: []u8, piece_count: u32) []u8 {
     const length = (piece_count + 7) / 8;
     const bits = output[0..length];
     @memset(bits, 0xff);
