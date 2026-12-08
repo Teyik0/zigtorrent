@@ -1258,9 +1258,7 @@ const Slot = struct {
         magnet_options.allow_multiple_connections_per_ip = multiple;
         if (@hasField(v2_magnet.Options, "inbound"))
             magnet_options.inbound = self.v2_options.inbound;
-        if (@hasField(v2_magnet.Options, "allow_local_web_seeds") and
-            @hasField(download.Options, "allow_local_web_seeds"))
-            magnet_options.allow_local_web_seeds = self.options.allow_local_web_seeds;
+        magnet_options.allow_local_web_seeds = self.options.allow_local_web_seeds;
     }
 
     fn auto_v2_options(self: *Slot) !auto_seed_v2.Options {
@@ -5371,8 +5369,7 @@ pub const Engine = struct {
         slot.apply_ip_filter_to_trackers = self.network.apply_ip_filter_to_trackers;
         if (@hasField(download.Options, "apply_ip_filter_to_trackers"))
             slot.options.apply_ip_filter_to_trackers = slot.apply_ip_filter_to_trackers;
-        if (@hasField(download.Options, "allow_local_web_seeds"))
-            slot.options.allow_local_web_seeds = self.network.allow_local_web_seeds;
+        slot.options.allow_local_web_seeds = self.network.allow_local_web_seeds;
         const multiple = self.network.allow_multiple_connections_per_ip;
         if (@hasField(download.Options, "allow_multiple_connections_per_ip"))
             slot.options.allow_multiple_connections_per_ip = multiple;
@@ -9271,6 +9268,25 @@ test "engine: v2 magnets own direct sources and publish no catalogue before reso
     try std.testing.expectEqual(State.running, (try fixture.engine.resume_transfer(handle)).state);
     try fixture.engine.remove(handle);
     try std.testing.expectError(error.InvalidTransferHandle, fixture.engine.metadata_v2(handle));
+}
+
+test "engine settings: the local web seed opt-in reaches v2 magnet exact sources" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try fixture.engine.load_state("d8:settingsd21:allow_local_web_seedsi1eee");
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start(.{
+        .magnet = v2_test_topic ++ "&x.pe=127.0.0.1:1",
+        .output_path = try fixture.path("local-web-seeds", &path),
+    });
+    defer fixture.engine.remove(handle) catch {};
+    const slot = &fixture.engine.slots[0];
+    try std.testing.expect(slot.options.allow_local_web_seeds);
+    var magnet_options: v2_magnet.Options = undefined;
+    magnet_options.allow_local_web_seeds = false;
+    slot.apply_magnet_policy(&magnet_options);
+    try std.testing.expect(magnet_options.allow_local_web_seeds);
 }
 
 test "engine: unsupported v2 magnet routes leave slots and generation intact" {
