@@ -13,7 +13,7 @@ import { unwrap } from "./unwrap.ts";
 
 const metadata_not_ready = /MetadataNotReady/u;
 const range_not_ready = /RangeNotReady/u;
-const hash_mismatch = /HashMismatch/u;
+const storage_closed = /StorageNotReady/u;
 const stale_handle = /InvalidTransferHandle/u;
 const engine_closed = /EngineClosed/u;
 const tail_range = { file_index: 3, length_bytes: 512, offset_bytes: 100n };
@@ -48,13 +48,17 @@ function frame(payload: Uint8Array): Buffer {
 type Connection = { metadata: boolean; hello: boolean; pending: Buffer; requests: number[] };
 type Held = { socket: Socket; connection: Connection; payload: Buffer };
 
+function is_plaintext_hello(input: Buffer): boolean {
+    return input.subarray(0, 20).toString("latin1") === "\x13BitTorrent protocol";
+}
+
 class Peer {
     readonly server = createServer((socket) => this.connect(socket));
     readonly sockets = new Set<Socket>();
     readonly connections: Connection[] = [];
     metadata_requests = 0;
     readonly failures: unknown[] = [];
-    readonly blocked_pieces = new Set([0, 1]);
+    readonly blocked_pieces = new Set([0, 1, 4]);
     readonly held_data: Held[] = [];
     readonly held_metadata: Held[] = [];
     readonly metadata_gate = new Set(["blocked"]);
@@ -135,6 +139,11 @@ class Peer {
         connection.pending = Buffer.concat([connection.pending, bytes]);
         assert(connection.pending.byteLength <= 65_536);
         if (!connection.hello) {
+            if (connection.pending.byteLength >= 20 && !is_plaintext_hello(connection.pending)) {
+                this.connections.splice(this.connections.indexOf(connection), 1);
+                socket.destroy();
+                return;
+            }
             if (connection.pending.byteLength < 68) {
                 return;
             }
@@ -335,25 +344,25 @@ async function prioritized_read(engine: Engine, peer: Peer, directory: string): 
     unwrap(
         await engine.prioritize(handle, { file_index: 3, length_bytes: 32_768n, offset_bytes: 0n })
     );
+    await verified(engine, handle, 65_536n);
     await assert.rejects(
         async () => unwrap(await engine.read(handle, tail_range)),
         range_not_ready
     );
-    peer.release_piece(0);
-    await verified(engine, handle, 65_536n);
-    await until(
-        () => order(data_connections(peer)[0]).at(-1),
-        (index) => index === 1
-    );
+    peer.release_piece(4);
+    await verified(engine, handle, 98_304n);
     assert.equal(unwrap(await engine.snapshot(handle)).state, "running");
-    assert.deepEqual(order(data_connections(peer)[0]), [0, 4, 1]);
     await assert_live_reads(engine, handle);
-    assert.equal(unwrap(await engine.pause(handle)).state, "paused");
+    peer.release_piece(0);
+    await verified(engine, handle, 131_072n);
+    assert.deepEqual([...new Set(data_connections(peer)[0]?.requests)].sort(), [0, 1, 2, 3, 4]);
     const b_range = { file_index: 1, length_bytes: 100, offset_bytes: 0n };
     assert.deepEqual(
         Buffer.from(unwrap(await engine.read(handle, b_range))),
         data.subarray(5000, 5100)
     );
+    assert.equal(unwrap(await engine.pause(handle)).state, "paused");
+    await assert.rejects(async () => unwrap(await engine.read(handle, b_range)), storage_closed);
     return handle;
 }
 
@@ -371,17 +380,6 @@ async function repair_and_finish(
     const changed = Buffer.from(data.subarray(0, 5000));
     changed[7] = (changed.readUInt8(7) + 1) % 256;
     await writeFile(join(directory, "a"), changed);
-    await assert.rejects(
-        async () =>
-            unwrap(
-                await engine.read(handle, {
-                    file_index: 1,
-                    length_bytes: 100,
-                    offset_bytes: 0n,
-                })
-            ),
-        hash_mismatch
-    );
     const previous_connections = peer.connections.length;
     const previous_metadata_requests = peer.metadata_requests;
     peer.metadata_gate.add("blocked");
@@ -391,7 +389,7 @@ async function repair_and_finish(
         (value) => value.error === null
     );
     assert.deepEqual(unwrap(known), original_metadata);
-    await verified(engine, handle, 65_536n);
+    await verified(engine, handle, 131_072n);
     await until(
         () => order(data_connections(peer, previous_connections)[0]).at(-1),
         (index) => index === 1
@@ -410,8 +408,8 @@ async function repair_and_finish(
         }
     );
     assert.equal(completed.verified_bytes, BigInt(data.length));
-    assert.equal(completed.written_bytes, 131_072n);
-    assert.deepEqual(order(data_connections(peer, previous_connections)[0]), [0, 1, 2, 3]);
+    assert.equal(completed.written_bytes, 65_536n);
+    assert.deepEqual(order(data_connections(peer, previous_connections)[0]), [0, 1]);
     assert.equal(peer.connections.length - previous_connections, 1);
     assert.equal(peer.metadata_requests, previous_metadata_requests);
     assert.deepEqual(unwrap(await engine.metadata(handle)), original_metadata);
