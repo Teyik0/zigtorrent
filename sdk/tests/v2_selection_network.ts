@@ -163,6 +163,7 @@ async function main(): Promise<void> {
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
     const engine: Engine = await plaintext(unwrap(await create(addon)));
+    unwrap(await engine.apply_settings({ min_announce_interval: 0 }));
     try {
         for (const hybrid of [false, true]) {
             await run(engine, { hybrid, route: "direct", selected: [1] }, true);
