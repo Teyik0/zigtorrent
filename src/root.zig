@@ -436,6 +436,7 @@ test {
     _ = tcp_deadline;
     _ = transport_attempt;
     _ = seed;
+    _ = @import("session/seed_core.zig");
     _ = seed_monitor;
     _ = resume_download;
     _ = tracker;

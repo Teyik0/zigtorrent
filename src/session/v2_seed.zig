@@ -8,7 +8,6 @@ const Io = std.Io;
 const seed_server = @import("seed_server.zig");
 const tcp = @import("../net/tcp.zig");
 const utp = @import("../net/utp/stream.zig");
-const mux = @import("../net/utp/multiplexer.zig");
 const seed_peers = @import("seed_peers.zig");
 const torrent_module = @import("../torrent/metainfo_v2.zig");
 const seed = @import("seed.zig");
@@ -40,11 +39,11 @@ const seed_receive = @import("seed_receive.zig");
 const pex_publish = @import("v2_pex_publish.zig");
 const seed_relay = @import("seed_relay.zig");
 const peer_hooks = @import("peer_hooks.zig");
-const relay_origins = @import("relay_origins.zig");
 const mse = @import("../net/mse/root.zig");
 const tcp_peer = @import("../net/tcp_peer.zig");
 const v2_download = @import("v2_download.zig");
 const seed_handoff = @import("seed_handoff.zig");
+const seed_core = @import("seed_core.zig");
 
 pub const connections_max = 128;
 pub const active_connections_max = seed_server.active_connections_max;
@@ -84,14 +83,8 @@ pub const PeerWorkspace = struct {
     }
 };
 
-const StartupNodes = [65536]bencode.Node;
-const PeerWorkspaces = struct {
-    peers: [active_connections_max]PeerWorkspace,
-    transports: [active_connections_max]utp.Workspace,
-    multiplexer: mux.Multiplexer,
-};
-const scratch_bytes_max = @max(@sizeOf(StartupNodes), @sizeOf(PeerWorkspaces));
-const scratch_alignment = @max(@alignOf(StartupNodes), @alignOf(PeerWorkspaces));
+const scratch_bytes_max = seed_core.scratch_bytes_max(PeerWorkspace);
+const scratch_alignment = seed_core.scratch_alignment(PeerWorkspace);
 
 const LegacyAnnounce = struct {
     tracker: announcer.Workspace,
@@ -116,39 +109,13 @@ pub const Workspace = struct {
     relay: seed_relay.Relay align(seed.relay_alignment),
     legacy: LegacyAnnounce,
 
-    pub fn begin_startup(self: *Workspace) *StartupNodes {
-        self.phase = .startup;
-        return self.startup_nodes();
-    }
-
-    fn startup_nodes(self: *Workspace) *StartupNodes {
-        std.debug.assert(self.phase == .startup);
-        return @ptrCast(&self.scratch);
-    }
-
-    pub fn enter_peers(self: *Workspace, arena: ?seed_peers.Arena) void {
-        self.phase = .peers;
-        self.arena = arena;
-    }
-
-    fn peer(self: *Workspace, index: usize) *PeerWorkspace {
-        std.debug.assert(self.phase == .peers);
-        if (self.arena) |arena| return &seed_peers.peers(PeerWorkspace, arena)[index];
-        std.debug.assert(index < active_connections_max);
-        return &self.peers().peers[index];
-    }
-
-    fn transport(self: *Workspace, index: usize) *utp.Workspace {
-        std.debug.assert(self.phase == .peers);
-        if (self.arena) |arena| return &seed_peers.transports(PeerWorkspace, arena)[index];
-        std.debug.assert(index < active_connections_max);
-        return &self.peers().transports[index];
-    }
-
-    fn peers(self: *Workspace) *PeerWorkspaces {
-        std.debug.assert(self.phase == .peers);
-        return @ptrCast(&self.scratch);
-    }
+    const Methods = seed_core.WorkspaceMethods(Workspace, PeerWorkspace);
+    pub const begin_startup = Methods.begin_startup;
+    pub const startup_nodes = Methods.startup_nodes;
+    pub const enter_peers = Methods.enter_peers;
+    pub const peer = Methods.peer;
+    pub const transport = Methods.transport;
+    pub const peers = Methods.peers;
 };
 
 pub const Options = seed.Options;
@@ -167,312 +134,12 @@ pub const ExistingOptions = struct {
     handoff: ?*seed_handoff.Stash = null,
 };
 
-pub const Update = struct {
-    storage: files_module.Storage,
-    peer_id: [20]u8,
-    available: []const u8,
-};
-
-pub const Prepared = struct {
-    session: Session,
-    busy: std.atomic.Value(bool) = .init(false),
-    attached: ?*seed_server.Server = null,
-    mux_initialized: bool = false,
-
-    pub fn attach_server(self: *Prepared, server: *seed_server.Server) !void {
-        try self.enter();
-        defer self.busy.store(false, .release);
-        if (server.closed) return error.InvalidTransportState;
-        if (self.attached) |attached| {
-            if (attached != server) return error.InvalidTransportState;
-            return;
-        }
-        if (seed.relayed_utp(self.session.options) and server.relay == null)
-            return error.ProxyExposureDenied;
-        try server.validate_peer_filter(self.session.options.peer_filter);
-        switch (self.session.options.transport) {
-            .tcp => if (server.transport != .tcp and server.transport != .routed_tcp)
-                return error.InvalidTransportState,
-            .utp => {
-                if (server.transport != .udp) return error.InvalidTransportState;
-                const multiplexer = &self.session.workspace.peers().multiplexer;
-                if (!self.mux_initialized) {
-                    in_place.assign_defaults(@TypeOf(multiplexer.*), multiplexer);
-                    self.mux_initialized = true;
-                }
-                try server.attach_utp(self.session.io, multiplexer);
-            },
-        }
-        server.peer_filter = self.session.options.peer_filter;
-        self.attached = server;
-    }
-
-    pub fn update(self: *Prepared, update_value: Update) !void {
-        try self.enter();
-        defer self.busy.store(false, .release);
-        const session = &self.session;
-        const left_bytes = try availability.v2_left(session.torrent, update_value.available);
-        if (seed.super_seed_enabled(session.options) and left_bytes != 0)
-            return error.SuperSeedingRequiresComplete;
-        const available = try availability.copy(.{
-            .piece_count = session.layout.piece_count,
-            .available = update_value.available,
-        }, &session.workspace.available);
-        @memset(session.workspace.available[available.len..], 0);
-        session.storage = update_value.storage;
-        session.peer_id = update_value.peer_id;
-        session.available = available;
-        session.left_bytes = left_bytes;
-        session.timeout = duration_ms(session.options.timeout_ms).toDeadline(session.io);
-    }
-
-    pub fn run(self: *Prepared, server: *seed_server.Server) !void {
-        try self.enter();
-        defer self.busy.store(false, .release);
-        if (self.attached != server or server.closed) return error.InvalidTransportState;
-        try serve_clients(self.session, server);
-    }
-
-    fn enter(self: *Prepared) !void {
-        if (self.busy.cmpxchgStrong(false, true, .acquire, .monotonic) != null)
-            return error.EngineBusy;
-    }
-};
-
-pub fn serve_existing(
-    io: Io,
-    torrent: torrent_module.Torrent,
-    storage: files_module.Storage,
-    existing: ExistingOptions,
-    workspace: *Workspace,
-) !void {
-    var hosted = false;
-    defer if (!hosted) if (existing.handoff) |stash| stash.close_stored(io);
-    const prepared = try prepare_existing(io, torrent, storage, existing, workspace);
-    if (existing.options.host) |host| {
-        host.adopt_v2(prepared.session, null);
-        hosted = true;
-        return;
-    }
-    try serve_bound(prepared.session);
-}
-
-pub fn prepare_existing(
-    io: Io,
-    torrent: torrent_module.Torrent,
-    storage: files_module.Storage,
-    existing: ExistingOptions,
-    workspace: *Workspace,
-) !Prepared {
-    const options = existing.options;
-    try validate_options(options);
-    if (torrent.private_torrent and options.dht_bootstrap != null)
-        return error.PrivateTorrentDhtForbidden;
-    try validate_discovery_hash(torrent, existing.discovery_info_hash);
-    const layout = try upload_layout_native(torrent);
-    const available = try availability.copy(.{
-        .piece_count = torrent.piece_count,
-        .available = existing.available,
-    }, &workspace.available);
-    @memset(workspace.available[available.len..], 0);
-    try workspace.super_seed_start.begin(&workspace.super_seed, .{
-        .enabled = seed.super_seed_enabled(options),
-        .piece_count = layout.piece_count,
-        .available = available,
-    });
-    workspace.phase = .startup;
-    try seed.prepare_upload_policy(io, options, layout.piece_count, workspace);
-    workspace.tracker.catalog = existing.catalog;
-    workspace.tracker.reset_records();
-    lazy_memory.reset_defaults(@TypeOf(workspace.dht), &workspace.dht);
-    var service = try create_metadata_service(
-        torrent,
-        seed.startup_buffer(options, workspace.startup_nodes()),
-    );
-    if (!options.pex) service.pex_id = 0;
-    workspace.enter_peers(options.peer_arena);
-    seed.release_startup_nodes(options);
-    if (existing.verify_existing) {
-        if (existing.available == null) try storage.validate_lengths(io);
-        try verify_file(io, storage, torrent, .{
-            .workspace = workspace,
-            .live = null,
-            .progress = null,
-            .available = available,
-        });
-    }
-    return .{ .session = .{
-        .io = io,
-        .storage = storage,
-        .torrent = torrent,
-        .workspace = workspace,
-        .options = options,
-        .service = service,
-        .layout = layout,
-        .peer_id = existing.peer_id,
-        .timeout = duration_ms(options.timeout_ms).toDeadline(io),
-        .publication = existing.publication,
-        .downloaded_bytes = existing.downloaded_bytes,
-        .discovery_info_hash = existing.discovery_info_hash,
-        .key = existing.key,
-        .available = available,
-        .left_bytes = try availability.v2_left(torrent, available),
-        .dynamic_live = existing.dynamic_live,
-        .handoff = existing.handoff,
-    } };
-}
-
 fn validate_discovery_hash(torrent: torrent_module.Torrent, hash: [20]u8) !void {
     if (std.mem.eql(u8, torrent.info_hash[0..20], &hash)) return;
     if (torrent.hybrid) |hybrid| {
         if (std.mem.eql(u8, &hybrid.info_hash, &hash)) return;
     }
     return error.InfoHashMismatch;
-}
-
-pub fn serve(io: Io, torrent: torrent_module.Torrent, options: Options) !void {
-    var workspace: Workspace = undefined;
-    return serve_with_workspace(io, torrent, options, &workspace);
-}
-
-pub fn serve_with_workspace(
-    io: Io,
-    torrent: torrent_module.Torrent,
-    options: Options,
-    workspace: *Workspace,
-) !void {
-    var monitor: monitor_module.Monitor = .{};
-    if (options.monitor == null) try monitor.set_connection_limit(try seed_peers.active_limit(.{
-        .peers_max = options.peers_max,
-        .arena = options.peer_arena,
-        .monitor_limit = null,
-    }));
-    var effective = options;
-    effective.monitor = options.monitor orelse &monitor;
-    return serve_session(io, torrent, effective, workspace);
-}
-
-fn serve_session(
-    io: Io,
-    torrent: torrent_module.Torrent,
-    options: Options,
-    workspace: *Workspace,
-) !void {
-    try validate_session(torrent, options);
-    const layout = try upload_layout_native(torrent);
-    const available = try startup_available(torrent, options, &workspace.available);
-    const trusted = if (options.verified_pieces != null) available else null;
-    try workspace.super_seed_start.begin(&workspace.super_seed, .{
-        .enabled = seed.super_seed_enabled(options),
-        .piece_count = layout.piece_count,
-        .available = trusted,
-    });
-    workspace.phase = .startup;
-    try seed.prepare_upload_policy(io, options, layout.piece_count, workspace);
-    workspace.tracker.catalog = if (options.announce_trackers)
-        try tracker_tiers.Catalog.init_v2(
-            torrent,
-            seed.startup_buffer(options, workspace.startup_nodes()),
-        )
-    else
-        .{};
-    workspace.tracker.reset_records();
-    lazy_memory.reset_defaults(@TypeOf(workspace.dht), &workspace.dht);
-    var service = try create_metadata_service(
-        torrent,
-        seed.startup_buffer(options, workspace.startup_nodes()),
-    );
-    if (!options.pex) service.pex_id = 0;
-    workspace.enter_peers(options.peer_arena);
-    seed.release_startup_nodes(options);
-    if (options.live) |live| live.publish_metadata_v2(torrent);
-    if (options.progress) |progress| {
-        progress.metadata(torrent.length_bytes, torrent.piece_count);
-        progress.verifying();
-    }
-    const storage = try storage_module.open_native(io, torrent, options.storage.apply(false, .{
-        .path = options.source_path,
-        .file_paths = options.file_paths,
-        .read_only = true,
-    }), &workspace.storage);
-    defer if (options.live == null) storage.close(io);
-    if (options.live) |live| live.publish_storage(storage);
-    try verify_startup(io, storage, torrent, .{
-        .workspace = workspace,
-        .live = options.live,
-        .progress = options.progress,
-        .available = trusted,
-    }, options);
-    const peer_id = seed.session_peer_id(io, options.peer_fingerprint);
-    const session: Session = .{
-        .io = io,
-        .storage = storage,
-        .torrent = torrent,
-        .workspace = workspace,
-        .options = options,
-        .service = service,
-        .layout = layout,
-        .peer_id = peer_id,
-        .timeout = duration_ms(options.timeout_ms).toDeadline(io),
-        .available = available,
-        .left_bytes = if (trusted) |bits| try availability.v2_left(torrent, bits) else 0,
-    };
-    if (options.host) |host| return host.adopt_v2(session, options.progress);
-    try serve_bound(session);
-    if (options.progress) |progress| progress.completed();
-}
-
-fn verify_startup(
-    io: Io,
-    storage: files_module.Storage,
-    torrent: torrent_module.Torrent,
-    verification: Verification,
-    options: Options,
-) !void {
-    try storage.validate_lengths(io);
-    if (verification.available) |bits| return publish_trusted(torrent, bits, verification);
-    if (options.seed_mode) return seed.assume_verified(torrent, torrent.piece_count, options);
-    try verify_file(io, storage, torrent, verification);
-}
-
-fn startup_available(
-    torrent: torrent_module.Torrent,
-    options: Options,
-    output: []u8,
-) ![]const u8 {
-    const bits = options.verified_pieces orelse
-        return availability.copy(.{ .piece_count = torrent.piece_count }, output);
-    const trusted = try seed.trusted_bitfield(torrent.piece_count, bits);
-    const left_bytes = try availability.v2_left(torrent, trusted);
-    if (seed.super_seed_enabled(options) and left_bytes != 0)
-        return error.SuperSeedingRequiresComplete;
-    const available = try availability.copy(.{
-        .piece_count = torrent.piece_count,
-        .available = trusted,
-    }, output);
-    @memset(output[available.len..], 0);
-    return available;
-}
-
-fn publish_trusted(
-    torrent: torrent_module.Torrent,
-    bits: []const u8,
-    verification: Verification,
-) !void {
-    var verified_bytes: u64 = 0;
-    for (0..torrent.piece_count) |index| {
-        if (!availability.has(bits, @intCast(index))) continue;
-        const info = try layout_module.info_native(torrent, @intCast(index));
-        if (verification.live) |live| try live.mark_verified(@intCast(index));
-        verified_bytes += info.length_bytes;
-        if (verification.progress) |progress| progress.set_verified_bytes(verified_bytes);
-    }
-}
-
-fn validate_session(torrent: torrent_module.Torrent, options: Options) !void {
-    try validate_options(options);
-    if (torrent.private_torrent and options.dht_bootstrap != null)
-        return error.PrivateTorrentDhtForbidden;
 }
 
 pub fn validate_options(options: Options) !void {
@@ -500,258 +167,14 @@ fn create_metadata_service(
     return service;
 }
 
-pub const Session = struct {
-    publication: ?*pex_publish.Registry = null,
-    relay: ?*seed_relay.Relay = null,
-    io: Io,
-    storage: files_module.Storage,
-    torrent: torrent_module.Torrent,
-    workspace: *Workspace,
-    options: Options,
-    service: metadata_service.Service,
-    layout: wire.Layout,
-    peer_id: [20]u8,
-    timeout: Io.Timeout,
-    downloaded_bytes: ?*const std.atomic.Value(u64) = null,
-    discovery_info_hash: ?[20]u8 = null,
-    available: ?[]const u8 = null,
-    dynamic_live: ?*const stream_module.Live = null,
-    left_bytes: u64 = 0,
-    key: ?u32 = null,
-    handoff: ?*seed_handoff.Stash = null,
-};
-
-fn duration_ms(milliseconds: u32) Io.Timeout {
-    return .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(milliseconds) } };
-}
-
-fn finish_us_for(io: Io, timeout: Io.Timeout) !u64 {
-    const nanos = (try utp.timeout_finish_ns(io, timeout)) orelse return error.InvalidTimeout;
-    if (nanos <= 0 or nanos > @as(i96, std.math.maxInt(u64)) * 1000)
-        return error.InvalidTimeout;
-    return @intCast(@divTrunc(nanos, 1000));
-}
-
-fn bind_server(session: Session) !seed_server.Server {
-    if (session.options.incoming_listener) |binding| {
-        if (session.options.transport != .tcp) return error.InvalidTransportState;
-        var hashes: [2][20]u8 = undefined;
-        hashes[0] = session.torrent.info_hash[0..20].*;
-        if (session.torrent.hybrid) |hybrid| hashes[1] = hybrid.info_hash;
-        const route = try binding.owner.acquire(session.io, .{
-            .handle = binding.handle,
-            .hashes = hashes[0..if (session.torrent.hybrid != null) @as(usize, 2) else 1],
-        });
-        return .{ .peer_filter = session.options.peer_filter, .transport = .{ .routed_tcp = .{
-            .queue = route.queue,
-            .ticket = route.ticket,
-            .address = route.address,
-            .listener = binding.owner,
-        } } };
-    }
-    if (session.options.transport == .tcp) return .{
-        .peer_filter = session.options.peer_filter,
-        .transport = .{
-            .tcp = try @import("../net/tcp_listener.zig").listen(session.io, .{
-                .address = seed.listen_address(session.options),
-                .kernel_backlog = 1,
-            }),
-        },
-    };
-    const finish_us: ?u64 = if (session.options.persistent)
-        null
-    else
-        try finish_us_for(session.io, session.timeout);
-    const multiplexer = &session.workspace.peers().multiplexer;
-    return seed_server.bind_utp(session.io, seed.utp_bind(session.options, multiplexer, finish_us));
-}
-
-fn serve_bound(session: Session) !void {
-    var hosted: Hosted = undefined;
-    hosted.session = session;
-    try hosted.open();
-    return hosted.close(hosted.run());
-}
-
-pub const Hosted = struct {
-    session: Session,
-    server: seed_server.Server,
-    primary: AnnounceFutures,
-    secondary: AnnounceFutures,
-    registry: pex_publish.Registry,
-    state: seed_server.State(Session, serve_client),
-
-    pub fn open(self: *Hosted) !void {
-        const io = self.session.io;
-        const options = self.session.options;
-        self.server = try bind_server(self.session);
-        errdefer self.server.stop(io) catch {};
-        const address = try self.server.address(io);
-        if (options.progress) |progress| progress.seeding();
-        if (options.monitor) |monitor| monitor.publish_listening(address);
-        errdefer if (options.monitor) |monitor| monitor.stop_listening();
-        if (options.status) |status| {
-            try status.print("listening: {f}\n", .{address});
-            try status.flush();
-        }
-        try self.start_all_announces(address);
-        errdefer self.stop_announces();
-        try seed_server.open(&self.state, try self.published(address), &self.server);
-    }
-
-    fn start_all_announces(self: *Hosted, address: Io.net.IpAddress) !void {
-        const session = self.session;
-        const monitor = session.options.monitor orelse return error.InvalidSeedOptions;
-        const hashes = announce_hashes(session);
-        const secondary_target = if (hashes.secondary) |hash|
-            legacy_target(session, hash, address)
-        else
-            null;
-        self.primary = try start_announces(session, .{
-            .tracker = &session.workspace.tracker,
-            .tracker_monitor = &monitor.tracker,
-            .dht = &session.workspace.dht,
-            .dht_monitor = &monitor.dht,
-            .info_hash = hashes.primary,
-            .address = address,
-        });
-        errdefer self.primary.cancel(session.io);
-        self.secondary = if (secondary_target) |target|
-            try start_announces(session, target)
-        else
-            .{};
-        const target = secondary_target orelse return;
-        monitor.tracker.mirror.store(target.tracker_monitor, .release);
-    }
-
-    fn stop_announces(self: *Hosted) void {
-        const io = self.session.io;
-        if (self.session.options.monitor) |monitor| monitor.tracker.mirror.store(null, .release);
-        self.secondary.cancel(io);
-        self.primary.cancel(io);
-    }
-
-    fn published(self: *Hosted, address: Io.net.IpAddress) !Session {
-        const session = self.session;
-        lazy_memory.reset_defaults(pex_publish.Registry, &self.registry);
-        var result = session;
-        result.publication = session.publication orelse &self.registry;
-        try result.publication.?.set_listener(session.io, address);
-        if (seed_relay.enabled(session.torrent.private_torrent, session.options.proxy != null)) {
-            session.workspace.relay.init();
-            result.relay = &session.workspace.relay;
-            result.service.holepunch_id = seed_relay.local_holepunch_id;
-        }
-        return result;
-    }
-
-    pub fn step(self: *Hosted, entry: ?*@import("../io/job_pool.zig").Entry) !seed_server.Served {
-        return seed_server.step(&self.state, entry);
-    }
-
-    fn run(self: *Hosted) anyerror!void {
-        const served = try self.step(null);
-        std.debug.assert(served == .finished);
-    }
-
-    pub fn close(self: *Hosted, served: anyerror!void) anyerror!void {
-        const io = self.session.io;
-        seed_server.close(&self.state);
-        self.stop_announces();
-        const drained = if (served) |_| self.server.drain(io) else |_| {};
-        const stopped = self.server.stop(io);
-        if (self.session.options.monitor) |monitor| monitor.stop_listening();
-        try served;
-        try drained;
-        try stopped;
-    }
-};
-
-const AnnounceHashes = struct { primary: [20]u8, secondary: ?[20]u8 };
-
-fn announce_hashes(session: Session) AnnounceHashes {
-    const truncated = session.torrent.info_hash[0..20].*;
-    const primary = session.discovery_info_hash orelse truncated;
-    const hybrid = session.torrent.hybrid orelse return .{ .primary = primary, .secondary = null };
-    const secondary = if (std.mem.eql(u8, &primary, &truncated)) hybrid.info_hash else truncated;
-    return .{ .primary = primary, .secondary = secondary };
-}
-
-const AnnounceTarget = struct {
-    tracker: *announcer.Workspace,
-    tracker_monitor: *tracker_monitor.Monitor,
-    dht: *dht_announcer.Workspace,
-    dht_monitor: *dht_monitor.Monitor,
-    info_hash: [20]u8,
-    address: Io.net.IpAddress,
-};
-
-const AnnounceFutures = struct {
-    tracker: ?announcer.Handle = null,
-    dht: ?Io.Future(void) = null,
-
-    fn cancel(self: *AnnounceFutures, io: Io) void {
-        if (self.dht) |*task| task.cancel(io);
-        if (self.tracker) |*task| task.cancel(io);
-        self.* = .{};
-    }
-};
-
-fn start_tracker(session: Session, target: AnnounceTarget) !?announcer.Handle {
-    if (!session.options.announce_trackers) return null;
-    const monitor = session.options.monitor orelse return error.InvalidSeedOptions;
-    return (announcer.Task{
-        .io = session.io,
-        .workspace = target.tracker,
-        .tls_root_der = session.options.tls_root_der,
-        .monitor = target.tracker_monitor,
-        .uploaded_bytes = &monitor.uploaded_bytes,
-        .downloaded_bytes = session.downloaded_bytes,
-        .left_bytes = session.left_bytes,
-        .info_hash = target.info_hash,
-        .peer_id = session.peer_id,
-        .address = target.address,
-        .timeout_ms = session.options.tracker_timeout_ms,
-        .key = session.key orelse std.mem.readInt(u32, session.peer_id[0..4], .little),
-        .fanout = session.options.tracker_policy.fanout,
-        .dns_policy = session.options.tracker_policy.dns_policy,
-        .scrape_interval_ms = session.options.tracker_policy.scrape_interval_ms,
-        .announce_interval_s_min = session.options.tracker_policy.announce_interval_s_min,
-        .external_address = session.options.tracker_policy.external_address,
-        .network = session.options.tracker_policy.network,
-        .ip_filter = seed.tracker_filter(session.options),
-        .jobs = session.options.tracker_policy.jobs,
-    }).start();
-}
-
-fn start_dht(session: Session, target: AnnounceTarget) !?Io.Future(void) {
-    const bootstrap = session.options.dht_bootstrap orelse return null;
-    var node_id: [20]u8 = undefined;
-    session.io.random(&node_id);
-    return try (dht_announcer.Task{
-        .io = session.io,
-        .workspace = target.dht,
-        .monitor = target.dht_monitor,
-        .info_hash = target.info_hash,
-        .node_id = node_id,
-        .bootstrap = bootstrap,
-        .address = target.address,
-        .timeout_ms = session.options.dht_timeout_ms,
-    }).start();
-}
-
-fn start_announces(session: Session, target: AnnounceTarget) !AnnounceFutures {
-    var futures: AnnounceFutures = .{ .tracker = try start_tracker(session, target) };
-    errdefer futures.cancel(session.io);
-    futures.dht = try start_dht(session, target);
-    return futures;
-}
+const duration_ms = seed_core.duration_ms;
+const finish_us_for = seed_core.finish_us_for;
 
 fn legacy_target(
     session: Session,
     info_hash: [20]u8,
     address: Io.net.IpAddress,
-) AnnounceTarget {
+) Core.AnnounceTarget {
     const legacy = &session.workspace.legacy;
     legacy.tracker.catalog = session.workspace.tracker.catalog;
     legacy.tracker.reset_records();
@@ -768,459 +191,7 @@ fn legacy_target(
     };
 }
 
-fn serve_clients(session: Session, server: *seed_server.Server) !void {
-    var registry: pex_publish.Registry = .{};
-    var published = session;
-    published.publication = session.publication orelse &registry;
-    try published.publication.?.set_listener(session.io, try server.address(session.io));
-    if (seed_relay.enabled(session.torrent.private_torrent, session.options.proxy != null)) {
-        session.workspace.relay.init();
-        published.relay = &session.workspace.relay;
-        published.service.holepunch_id = seed_relay.local_holepunch_id;
-    }
-    try seed_server.serve(published, server, serve_client);
-}
-
-fn serve_client(
-    session: Session,
-    connection: seed_server.Connection,
-    index: u8,
-    timeout: Io.Timeout,
-) !void {
-    defer lazy_memory.discard(std.mem.asBytes(session.workspace.peer(index)));
-    const monitor = session.options.monitor;
-    defer if (monitor) |value| value.disconnected();
-    if (!seed.incoming_admitted(session.options, connection)) return connection.close(session.io);
-    const result = switch (connection) {
-        .tcp => |connection_value| serve_tcp(session, .{
-            .stream = connection_value.stream,
-            .filter_lease = connection_value.filter_lease,
-            .origin = seed.listener_origin(session.io, session.options, connection_value.stream),
-        }, index, timeout),
-        .routed_tcp => |accepted| serve_tcp(session, .{
-            .stream = accepted.stream,
-            .prefix = accepted.prefix,
-            .filter_lease = accepted.filter_lease,
-            .slot = accepted.encryption,
-            .origin = accepted.remote_override,
-        }, index, timeout),
-        .utp => |handle| serve_utp(session, handle, index, timeout),
-        .outgoing => |address| serve_outgoing(session, address, index, timeout),
-        .handoff => |handed| serve_handoff(session, handed, index, timeout),
-    };
-    result catch |err| {
-        if (!session.options.persistent or serve_scope(err) == .transfer) return err;
-        if (monitor) |value| try value.peer_failed(session.io);
-    };
-}
-
-fn serve_outgoing(
-    session: Session,
-    address: Io.net.IpAddress,
-    index: u8,
-    timeout: Io.Timeout,
-) !void {
-    try seed.refuse_banned(session.options, address, null);
-    var source = try peer_source(session, index, timeout);
-    source.outgoing_address = address;
-    try serve_outgoing_once(session, source, index, timeout);
-    if (seed.super_seed_mode_changed(source)) {
-        if (seed.outgoing_inbox(session.options)) |inbox| try inbox.push(session.io, address);
-    }
-}
-
-fn serve_outgoing_once(session: Session, source: Source, index: u8, timeout: Io.Timeout) !void {
-    const address = source.outgoing_address orelse return error.InvalidSeedOptions;
-    if (session.options.transport == .tcp or session.options.ssl_route != null) {
-        var connection = try seed.open_outgoing(session.io, session.options, .{
-            .address = address,
-            .timeout = timeout,
-            .peer_filter = session.options.peer_filter,
-            .encryption = tcp_peer.encryption_for(
-                session.options.encryption,
-                session.torrent.info_hash[0..20].*,
-                &session.workspace.peer(index).encryption,
-                null,
-            ),
-            .proxy = session.options.proxy,
-        });
-        defer connection.close(session.io);
-        return serve_connection(.{
-            .network = .{ .io = session.io, .stream = connection.stream, .timeout = timeout },
-            .ip_filter_lease = connection.filter_lease,
-            .frame = &session.workspace.peer(index).frame,
-            .layout = session.layout,
-            .encryption = connection.channel_encryption(),
-        }, source, session.service);
-    }
-    var transport = try connect_outgoing_utp(session, address, index, timeout);
-    defer transport.deinit();
-    errdefer abort_best_effort(&transport);
-    const duplex = &session.workspace.peer(index).encryption;
-    defer duplex.clear();
-    const outcome = try tcp_peer.secure_utp(session.io, &transport, .{
-        .encryption = tcp_peer.encryption_for(
-            session.options.encryption,
-            session.torrent.info_hash[0..20].*,
-            duplex,
-            null,
-        ),
-        .address = address,
-        .timeout = bounded_peer_timeout(session, timeout),
-    });
-    if (outcome == .retry_plaintext) {
-        transport.deinit();
-        transport = try connect_outgoing_utp(session, address, index, timeout);
-    }
-    try serve_connection(.{
-        .utp = &transport,
-        .utp_timeout = timeout,
-        .frame = &session.workspace.peer(index).frame,
-        .layout = session.layout,
-        .encryption = if (outcome == .encrypted) outcome.encrypted else null,
-    }, source, session.service);
-    try transport.finish();
-}
-
-fn connect_outgoing_utp(
-    session: Session,
-    address: Io.net.IpAddress,
-    index: u8,
-    timeout: Io.Timeout,
-) !utp.Stream {
-    return seed_server.connect_utp(session.io, address, .{
-        .timeout = timeout,
-        .timeout_ms = session.options.peer_timeout_ms,
-        .persistent = session.options.persistent,
-        .relay = if (seed.relayed_utp(session.options))
-            &session.workspace.peers().multiplexer
-        else
-            null,
-    }, session.workspace.transport(index));
-}
-
-fn bounded_peer_timeout(session: Session, timeout: Io.Timeout) Io.Timeout {
-    return if (timeout == .none) duration_ms(session.options.peer_timeout_ms) else timeout;
-}
-
-fn peer_source(session: Session, index: u8, timeout: Io.Timeout) !Source {
-    const mode = if (session.options.live) |live|
-        &live.super_seed_mode
-    else if (session.dynamic_live) |live|
-        &live.super_seed_mode
-    else
-        null;
-    const revision = if (mode) |value| value.current() else 0;
-    const requested = if (revision == 0) session.options.super_seeding else revision & 1 != 0;
-    const enabled = requested and (if (session.dynamic_live) |live|
-        live.verified_complete()
-    else
-        true);
-    return .{
-        .super_seed_mode = mode,
-        .mode_revision = revision,
-        .super_seed = if (enabled and session.layout.piece_count > 1)
-            try session.workspace.super_seed_start.controller(
-                session.io,
-                &session.workspace.super_seed,
-            )
-        else
-            null,
-        .super_seed_index = index,
-        .rate_scope = if (session.options.live) |live|
-            live.rate_scope
-        else if (session.dynamic_live) |live| live.rate_scope else null,
-        .io = session.io,
-        .storage = session.storage,
-        .torrent = session.torrent,
-        .workspace = session.workspace.peer(index),
-        .publication = session.publication,
-        .publication_index = index,
-        .peer_id = session.peer_id,
-        .deadline = if (session.options.persistent)
-            null
-        else
-            timeout.toTimestamp(session.io) orelse return error.InvalidTimeout,
-        .operation_timeout_ms = session.options.peer_timeout_ms,
-        .monitor = session.options.monitor,
-        .available = session.available,
-        .dynamic_live = session.dynamic_live,
-        .lazy = if (session.options.seed_mode) &session.workspace.lazy else null,
-        .verified = &session.workspace.verified,
-        .choker = if (session.options.choking != null) &session.workspace.choker else null,
-        .upload_requests_max = session.options.upload_requests_max,
-        .class_limiter = session.options.class_limiter,
-        .hooks = seed.options_hooks(session.options),
-        .relay = session.relay,
-    };
-}
-
-fn serve_tcp(
-    session: Session,
-    input: struct {
-        stream: Io.net.Stream,
-        prefix: ?[handshake.prefix_bytes_len]u8 = null,
-        filter_lease: ?@import("../net/ip_filter_controller.zig").TcpLease = null,
-        slot: ?*mse.duplex.Slot = null,
-        origin: ?relay_origins.Origin = null,
-    },
-    index: u8,
-    timeout: Io.Timeout,
-) !void {
-    defer input.stream.close(session.io);
-    defer if (input.filter_lease) |lease| lease.release();
-    defer if (input.slot) |slot| slot.release();
-    try seed.refuse_banned(session.options, input.stream.socket.address, input.origin);
-    const duplex = &session.workspace.peer(index).encryption;
-    defer if (input.slot == null) duplex.clear();
-    var prefix = input.prefix;
-    var encryption: ?*mse.duplex.Duplex = if (input.slot) |slot| &slot.duplex else null;
-    if (prefix == null and session.options.encryption.in_policy != .disabled) {
-        const hashes = session_hashes(session);
-        const incoming = try tcp_peer.accept_incoming(session.io, input.stream, .{
-            .settings = session.options.encryption,
-            .info_hashes = hashes.slice(),
-            .state = duplex,
-            .timeout = bounded_peer_timeout(session, timeout),
-        });
-        prefix = incoming.prefix;
-        encryption = incoming.encryption;
-    }
-    try serve_connection(.{
-        .ip_filter_lease = input.filter_lease,
-        .network = .{ .io = session.io, .stream = input.stream, .timeout = timeout },
-        .handshake_prefix = prefix,
-        .frame = &session.workspace.peer(index).frame,
-        .layout = session.layout,
-        .encryption = encryption,
-    }, with_origin(try peer_source(session, index, timeout), input.origin), session.service);
-}
-
-const SessionHashes = struct {
-    hashes: [2][20]u8,
-    length: usize,
-
-    fn slice(self: *const SessionHashes) []const [20]u8 {
-        return self.hashes[0..self.length];
-    }
-};
-
-fn session_hashes(session: Session) SessionHashes {
-    var result: SessionHashes = .{ .hashes = undefined, .length = 1 };
-    result.hashes[0] = session.torrent.info_hash[0..20].*;
-    if (session.torrent.hybrid) |hybrid| {
-        result.hashes[1] = hybrid.info_hash;
-        result.length = 2;
-    }
-    return result;
-}
-
-fn serve_utp(session: Session, handle: mux.Handle, index: u8, timeout: Io.Timeout) !void {
-    var transport = try utp.Stream.from_multiplexer(session.io, handle, .{
-        .close_on_eof = true,
-        .timeout_ms = session.options.peer_timeout_ms,
-        .finish_us = if (session.options.persistent)
-            null
-        else
-            try finish_us_for(session.io, timeout),
-    }, session.workspace.transport(index));
-    defer transport.deinit();
-    errdefer abort_best_effort(&transport);
-    try seed.refuse_banned(session.options, transport.address, null);
-    const duplex = &session.workspace.peer(index).encryption;
-    defer duplex.clear();
-    var prefix: ?[handshake.prefix_bytes_len]u8 = null;
-    var encryption: ?*mse.duplex.Duplex = null;
-    if (session.options.encryption.in_policy != .disabled) {
-        const hashes = session_hashes(session);
-        const incoming = try tcp_peer.accept_incoming_utp(session.io, &transport, .{
-            .settings = session.options.encryption,
-            .info_hashes = hashes.slice(),
-            .state = duplex,
-            .timeout = bounded_peer_timeout(session, timeout),
-        });
-        prefix = incoming.prefix;
-        encryption = incoming.encryption;
-    }
-    try serve_connection(.{
-        .utp = &transport,
-        .utp_timeout = timeout,
-        .handshake_prefix = prefix,
-        .frame = &session.workspace.peer(index).frame,
-        .layout = session.layout,
-        .encryption = encryption,
-    }, try peer_source(session, index, timeout), session.service);
-    try transport.finish();
-}
-
-fn abort_best_effort(transport: *utp.Stream) void {
-    const previous = transport.io.swapCancelProtection(.blocked);
-    defer _ = transport.io.swapCancelProtection(previous);
-    const finish = Io.Clock.awake.now(transport.io).nanoseconds + 25000000;
-    if (finish < 0 or finish > @as(i96, std.math.maxInt(u64)) * 1000) return;
-    transport.abort_until(@intCast(@divTrunc(finish, 1000))) catch {};
-}
-
-fn serve_connection(
-    channel_value: tcp.Channel,
-    source: Source,
-    template: metadata_service.Service,
-) !void {
-    seed.track_reset(source);
-    return seed.track_finish(source, serve_tracked(channel_value, source, template));
-}
-
-fn serve_tracked(
-    channel_value: tcp.Channel,
-    source: Source,
-    template: metadata_service.Service,
-) !void {
-    var channel = channel_value;
-    const advertised = if (source.dynamic_live) |live|
-        try availability.capture(live, channel.layout.piece_count, &source.workspace.advertised)
-    else
-        try availability.copy(.{
-            .piece_count = channel.layout.piece_count,
-            .available = source.available,
-        }, &source.workspace.advertised);
-    var guarded = source;
-    guarded.available = advertised;
-    seed.bind_class(&guarded, channel);
-    source.workspace.reset();
-    defer source.workspace.deinit();
-    var pending: [0]?state.Pending = .{};
-    var peer = try state.Peer.init(channel.layout, &source.workspace.available, &pending);
-    var service = template;
-    service.request_queue_max = seed.advertised_request_queue(guarded, false);
-    service.upload_only = seed.local_upload_only(source.dynamic_live);
-    var reserved: [8]u8 = @splat(0);
-    reserved[5] = 0x10;
-    const fast_capable = source.super_seed == null and source.dynamic_live == null and
-        source.super_seed_mode == null;
-    if (fast_capable) reserved[7] |= 0x04;
-    const hello: handshake.Handshake = .{
-        .reserved = reserved,
-        .info_hash = source.torrent.info_hash[0..20].*,
-        .peer_id = source.peer_id,
-    };
-    const remote = if (source.outgoing_address != null)
-        try channel.exchange_handshake_features(hello)
-    else if (source.torrent.hybrid) |hybrid|
-        try channel.accept_handshake(hello, hybrid.info_hash)
-    else
-        try channel.exchange_handshake_features(hello);
-    if (source.outgoing_address != null and std.mem.eql(u8, &remote.peer_id, &source.peer_id))
-        return error.PeerIdMismatch;
-    if (seed.super_seed_mode_changed(source)) return;
-    if (source.super_seed) |controller| {
-        guarded.super_seed_lease = try controller.register(source.io, .{
-            .index = source.super_seed_index,
-            .peer_id = remote.peer_id,
-        });
-        guarded.available = if (source.dynamic_live != null) null else source.available;
-        @memset(source.workspace.advertised[0..advertised.len], 0);
-    }
-    defer if (guarded.super_seed_lease) |lease|
-        source.super_seed.?.unregister(source.io, lease);
-    seed.track_connect(channel, source, remote);
-    try seed_relay.register(channel, source, remote);
-    defer seed_relay.unregister(source);
-    try peer.negotiate_fast(.{ .local = reserved, .remote = remote.reserved });
-    channel.fast_enabled = peer.fast_enabled;
-    guarded.upload_peer = &peer;
-    if (peer.fast_enabled) service.request_queue_max = seed.advertised_request_queue(guarded, true);
-    if (peer.fast_enabled) try channel.send(.{ .bitfield = advertised });
-    peer.extensions_enabled = handshake.supports_extensions(remote.reserved);
-    if (peer.extensions_enabled) {
-        const payload = try service.handshake(&source.workspace.metadata_output);
-        try channel.send(.{ .extended = .{ .id = 0, .payload = payload } });
-    }
-    if (!peer.fast_enabled) try channel.send(.{ .bitfield = advertised });
-    try seed.send_allowed_fast(channel, &peer, source.torrent.info_hash[0..20].*);
-    try serve_requests(channel, &peer, guarded, &service);
-}
-
-fn serve_handoff(
-    session: Session,
-    handed: *seed_handoff.Peer,
-    index: u8,
-    timeout: Io.Timeout,
-) !void {
-    defer handed.close(session.io);
-    var source = with_origin(try peer_source(session, index, timeout), handed.origin());
-    if (handed.outgoing) source.outgoing_address = handed.address;
-    source.carried_uploads = &handed.uploads;
-    seed.track_adopt(source, handed);
-    const channel = handed.channel(session.io, .{
-        .frame = &source.workspace.frame,
-        .layout = session.layout,
-        .timeout = timeout,
-        .timeout_ms = session.options.peer_timeout_ms,
-    });
-    return seed.track_finish(source, serve_handed(channel, source, handed, session.service));
-}
-
-fn serve_handed(
-    channel_value: tcp.Channel,
-    source: Source,
-    handed: *const seed_handoff.Peer,
-    template: metadata_service.Service,
-) !void {
-    var channel = channel_value;
-    const advertised = if (source.dynamic_live) |live|
-        try availability.capture(live, channel.layout.piece_count, &source.workspace.advertised)
-    else
-        try availability.copy(.{
-            .piece_count = channel.layout.piece_count,
-            .available = source.available,
-        }, &source.workspace.advertised);
-    var guarded = source;
-    guarded.available = advertised;
-    seed.bind_class(&guarded, channel);
-    if (seed.super_seed_mode_changed(source)) return;
-    if (source.super_seed) |controller| {
-        guarded.super_seed_lease = try controller.register(source.io, .{
-            .index = source.super_seed_index,
-            .peer_id = handed.remote_peer_id,
-        });
-        guarded.available = if (source.dynamic_live != null) null else source.available;
-    }
-    defer if (guarded.super_seed_lease) |lease|
-        source.super_seed.?.unregister(source.io, lease);
-    source.workspace.reset();
-    defer source.workspace.deinit();
-    var pending: [0]?state.Pending = .{};
-    var peer = try handed.adopt(.{
-        .layout = channel.layout,
-        .available = &source.workspace.available,
-        .pending = &pending,
-    });
-    var service = template;
-    service.remote = handed.remote;
-    service.request_queue_max = seed.advertised_request_queue(guarded, false);
-    if (peer.fast_enabled) service.request_queue_max = seed.advertised_request_queue(guarded, true);
-    service.upload_only = seed.local_upload_only(source.dynamic_live);
-    channel.fast_enabled = peer.fast_enabled;
-    try seed_relay.register(channel, source, handed.remote_handshake());
-    defer seed_relay.unregister(source);
-    guarded.upload_peer = &peer;
-    if (peer.extensions_enabled) {
-        const payload = try service.handshake(&source.workspace.metadata_output);
-        try channel.send(.{ .extended = .{ .id = 0, .payload = payload } });
-        try seed_relay.extension_handshake(source, &service.remote);
-    }
-    try serve_requests(channel, &peer, guarded, &service);
-}
-
-pub fn full_bitfield(count: u32, output: []u8) ![]const u8 {
-    const length = count / 8 + @intFromBool(count % 8 != 0);
-    if (output.len < length) return error.BufferTooSmall;
-    const bits = output[0..length];
-    @memset(bits, 0xff);
-    const remainder: u3 = @intCast(count % 8);
-    if (remainder != 0) bits[bits.len - 1] = ~(@as(u8, 0xff) >> remainder);
-    return bits;
-}
+pub const full_bitfield = seed_core.full_bitfield;
 
 fn read_verified_piece(
     io: Io,
@@ -1238,13 +209,6 @@ fn read_verified_piece(
     try layout_module.verify(torrent, info, piece);
     return piece;
 }
-
-const Verification = struct {
-    workspace: *Workspace,
-    live: ?*stream_module.Live,
-    progress: ?*progress_module.Progress,
-    available: ?[]const u8 = null,
-};
 
 fn verify_file(
     io: Io,
@@ -1274,381 +238,372 @@ fn verify_file(
     }
 }
 
-const Source = struct {
-    upload_peer: ?*state.Peer = null,
-    super_seed_mode: ?*const @import("super_seed.zig").Mode = null,
-    mode_revision: u64 = 0,
-    super_seed: ?*@import("super_seed.zig").Controller = null,
-    super_seed_index: u8 = 0,
-    super_seed_lease: ?@import("super_seed.zig").Lease = null,
-    outgoing_address: ?Io.net.IpAddress = null,
-    publication: ?*pex_publish.Registry = null,
-    publication_index: u8 = 0,
-    rate_scope: ?transfer_rates.Scope = null,
-    class_limiter: ?*class_rates.Limiter = null,
-    class_scope: ?class_rates.Scope = null,
-    io: Io,
-    storage: files_module.Storage,
-    torrent: torrent_module.Torrent,
-    workspace: *PeerWorkspace,
-    peer_id: [20]u8,
-    deadline: ?Io.Clock.Timestamp,
-    operation_timeout_ms: u32 = 30000,
-    available: ?[]const u8 = null,
-    dynamic_live: ?*const stream_module.Live = null,
-    monitor: ?*monitor_module.Monitor = null,
-    lazy: ?*@import("seed_mode.zig").Shared = null,
-    verified: ?*@import("seed_mode.zig").Verified = null,
-    choker: ?*@import("choker.zig").Shared = null,
-    upload_requests_max: u32 = upload_rates.requests_max,
-    hooks: peer_hooks.Hooks = .{},
-    origin: ?relay_origins.Origin = null,
-    relay: ?*seed_relay.Relay = null,
-    carried_uploads: ?*const upload_rates.Queue = null,
+const V2PeerWorkspace = PeerWorkspace;
+const V2Workspace = Workspace;
+const V2ServeFatal = ServeFatal;
+const V2ExistingOptions = ExistingOptions;
+const v2_verify_file = verify_file;
 
-    pub fn read_piece(self: Source, file_index: usize, piece_index: u32) ![]const u8 {
-        try self.check_deadline();
-        if (file_index >= self.torrent.files.len) return error.InvalidPieceIndex;
-        const file = self.torrent.files[file_index];
-        if (piece_index >= file.piece_count) return error.InvalidPieceIndex;
-        const index = std.math.add(u32, file.piece_start, piece_index) catch
-            return error.InvalidPieceIndex;
-        if (!self.has_piece(index)) return error.HashUnavailable;
-        const bytes = try read_verified_piece(
-            self.io,
-            self.storage,
-            self.torrent,
-            index,
-            &self.workspace.bytes,
+const V2Format = struct {
+    pub const Torrent = torrent_module.Torrent;
+    pub const PeerWorkspace = V2PeerWorkspace;
+    pub const Workspace = V2Workspace;
+    pub const Piece = layout_module.Piece;
+    pub const FrameState = HashQuota;
+    pub const ServeFatal = V2ServeFatal;
+    pub const HostedRegistry = pex_publish.Registry;
+    pub const ExistingOptions = V2ExistingOptions;
+
+    pub fn piece_info(torrent: Torrent, index: u32) !Piece {
+        return layout_module.info_native(torrent, index);
+    }
+
+    pub fn left_bytes(torrent: Torrent, bits: []const u8) !u64 {
+        return availability.v2_left(torrent, bits);
+    }
+
+    pub fn upload_layout(torrent: Torrent) !wire.Layout {
+        return upload_layout_native(torrent);
+    }
+
+    pub fn untrusted_available(torrent: Torrent, output: []u8) !?[]const u8 {
+        return try availability.copy(.{ .piece_count = torrent.piece_count }, output);
+    }
+
+    pub fn check_existing(torrent: Torrent, existing: V2ExistingOptions) !void {
+        return validate_discovery_hash(torrent, existing.discovery_info_hash);
+    }
+
+    pub fn existing_available(
+        torrent: Torrent,
+        existing: V2ExistingOptions,
+        output: []u8,
+    ) ![]const u8 {
+        return availability.copy(.{
+            .piece_count = torrent.piece_count,
+            .available = existing.available,
+        }, output);
+    }
+
+    pub fn existing_publication(existing: V2ExistingOptions) ?*pex_publish.Registry {
+        return existing.publication;
+    }
+
+    pub fn existing_discovery_hash(existing: V2ExistingOptions) ?[20]u8 {
+        return existing.discovery_info_hash;
+    }
+
+    pub fn create_service(
+        torrent: Torrent,
+        options: Options,
+        nodes: []bencode.Node,
+    ) !metadata_service.Service {
+        var service = try create_metadata_service(torrent, nodes);
+        if (!options.pex) service.pex_id = 0;
+        return service;
+    }
+
+    pub fn tracker_catalog(torrent: Torrent, nodes: []bencode.Node) !tracker_tiers.Catalog {
+        return tracker_tiers.Catalog.init_v2(torrent, nodes);
+    }
+
+    pub fn publish_metadata(live: *stream_module.Live, torrent: Torrent) void {
+        live.publish_metadata_v2(torrent);
+    }
+
+    pub fn open_storage(
+        io: Io,
+        torrent: Torrent,
+        options: Options,
+        workspace: *storage_module.Workspace,
+    ) !files_module.Storage {
+        return storage_module.open_native(io, torrent, options.storage.apply(false, .{
+            .path = options.source_path,
+            .file_paths = options.file_paths,
+            .read_only = true,
+        }), workspace);
+    }
+
+    pub fn verify_startup(
+        io: Io,
+        storage: files_module.Storage,
+        torrent: Torrent,
+        verification: Verification,
+        options: Options,
+    ) !void {
+        try storage.validate_lengths(io);
+        if (verification.available) |bits|
+            return Core.publish_trusted(torrent, bits, verification);
+        if (options.seed_mode) return Core.assume_verified(torrent, options);
+        try v2_verify_file(io, storage, torrent, verification);
+    }
+
+    pub const verify_file = v2_verify_file;
+
+    pub fn adopt(
+        host: *@import("seed_host.zig").Host,
+        session: Session,
+        completing: ?*progress_module.Progress,
+    ) void {
+        host.adopt_v2(session, completing);
+    }
+
+    pub fn serve_prepared(session: Session, server: *seed_server.Server) !void {
+        var registry: pex_publish.Registry = .{};
+        var serving = session;
+        serving.publication = session.publication orelse &registry;
+        try serving.publication.?.set_listener(session.io, try server.address(session.io));
+        if (seed_relay.enabled(session.torrent.private_torrent, session.options.proxy != null)) {
+            session.workspace.relay.init();
+            serving.relay = &session.workspace.relay;
+            serving.service.holepunch_id = seed_relay.local_holepunch_id;
+        }
+        try seed_server.serve(serving, server, serve_client);
+    }
+
+    pub fn piece_count(torrent: Torrent) u32 {
+        return torrent.piece_count;
+    }
+
+    pub fn info_hash(torrent: Torrent) [20]u8 {
+        return torrent.info_hash[0..20].*;
+    }
+
+    pub fn alternate_hash(torrent: Torrent) ?[20]u8 {
+        const hybrid = torrent.hybrid orelse return null;
+        return hybrid.info_hash;
+    }
+
+    pub fn check_channel_layout(_: Torrent, _: wire.Layout) error{}!void {}
+
+    pub fn secondary_target(
+        session: Session,
+        legacy_hash: [20]u8,
+        address: Io.net.IpAddress,
+    ) ?Core.AnnounceTarget {
+        return legacy_target(session, legacy_hash, address);
+    }
+
+    pub fn published(
+        session: Session,
+        registry: *pex_publish.Registry,
+        address: Io.net.IpAddress,
+    ) !Session {
+        lazy_memory.reset_defaults(pex_publish.Registry, registry);
+        var result = session;
+        result.publication = session.publication orelse registry;
+        try result.publication.?.set_listener(session.io, address);
+        if (seed_relay.enabled(session.torrent.private_torrent, session.options.proxy != null)) {
+            session.workspace.relay.init();
+            result.relay = &session.workspace.relay;
+            result.service.holepunch_id = seed_relay.local_holepunch_id;
+        }
+        return result;
+    }
+
+    pub fn advertised(source: Source, layout: wire.Layout, output: []u8) ![]const u8 {
+        if (source.dynamic_live) |live|
+            return availability.capture(live, layout.piece_count, output);
+        return availability.copy(.{
+            .piece_count = layout.piece_count,
+            .available = source.available,
+        }, output);
+    }
+
+    pub fn serve_frame(
+        channel: tcp.Channel,
+        source: Source,
+        peer: *state.Peer,
+        frame: []const u8,
+        quota: *HashQuota,
+    ) !bool {
+        if (channel.fast_enabled and !peer.received_message and frame.len > 4 and
+            frame[4] >= 21 and frame[4] <= 23) return error.MissingInitialAvailability;
+        return serve_hash_request(channel, source, frame, quota);
+    }
+
+    pub fn accept_request(channel: tcp.Channel, source: Source, request: wire.Request) !void {
+        const live = source.dynamic_live orelse return;
+        if (source.super_seed != null) return;
+        try seed_receive.publish_piece(
+            channel,
+            live,
+            source.workspace.advertised[0..channel.layout.bitfield_bytes_len()],
+            request.piece_index,
         );
-        try self.check_deadline();
+    }
+
+    pub fn servable_piece(_: tcp.Channel, source: Source, request: wire.Request) !Piece {
+        const info = try layout_module.info_native(source.torrent, request.piece_index);
+        if (!source.has_piece(request.piece_index)) return error.UploadPieceUnavailable;
+        const length = try layout_module.upload_length_native(source.torrent, info);
+        if (request.length_bytes == 0 or request.length_bytes > wire.block_bytes_max or
+            request.begin_bytes >= length or request.length_bytes > length - request.begin_bytes)
+            return error.InvalidBlockRange;
+        return info;
+    }
+
+    pub fn staged(torrent: Torrent, _: Piece) bool {
+        return torrent.piece_length_bytes > tcp.piece_bytes_max;
+    }
+
+    pub fn read_trusted_block(source: Source, info: Piece, request: wire.Request) !?[]const u8 {
+        const block = source.workspace.bytes[0..request.length_bytes];
+        @memset(block, 0);
+        if (request.begin_bytes >= info.length_bytes) return block;
+        const stored = block[0..@min(block.len, info.length_bytes - request.begin_bytes)];
+        const offset = std.math.add(u64, info.storage_offset_bytes, request.begin_bytes) catch
+            return error.InvalidRange;
+        if (try source.storage.read(source.io, stored, offset) != stored.len)
+            return error.FileLengthMismatch;
+        if (!Core.source_unchanged(source, offset, stored.len)) return null;
+        return block;
+    }
+
+    pub fn read_piece_block(source: Source, info: Piece, request: wire.Request) ![]const u8 {
+        const bytes = &source.workspace.bytes;
+        const piece = try read_verified_piece(
+            source.io,
+            source.storage,
+            source.torrent,
+            info.index,
+            bytes,
+        );
+        const end = @as(usize, request.begin_bytes) + request.length_bytes;
+        if (end > piece.len) @memset(bytes[piece.len..end], 0);
+        return bytes[request.begin_bytes..end];
+    }
+
+    pub fn read_staged_block(source: Source, info: Piece, request: wire.Request) ![]const u8 {
+        const stage = try staged_piece(source, info);
+        const finish_ms = try seed.operation_finish_ms(
+            source.io,
+            source.deadline,
+            source.operation_timeout_ms,
+        );
+        return stage.read_verified_block(
+            request,
+            source.workspace.bytes[0..request.length_bytes],
+            finish_ms,
+        );
+    }
+};
+
+pub const Core = seed_core.Seeder(V2Format);
+const Source = Core.Source;
+const flush_uploads = Core.flush_uploads;
+const serve_block = Core.serve_block;
+pub const Session = Core.Session;
+pub const serve_scope = Core.serve_scope;
+const serve_connection = Core.serve_connection;
+const serve_client = Core.serve_client;
+pub const Hosted = Core.Hosted;
+pub const Update = seed_core.Update;
+pub const Prepared = Core.Prepared;
+pub const serve_existing = Core.serve_existing;
+pub const prepare_existing = Core.prepare_existing;
+pub const serve = Core.serve;
+pub const serve_with_workspace = Core.serve_with_workspace;
+const Verification = Core.Verification;
+const serve_clients = V2Format.serve_prepared;
+
+const HashReader = struct {
+    source: Source,
+
+    pub fn read_piece(self: HashReader, file_index: usize, piece_index: u32) ![]const u8 {
+        const source = self.source;
+        const index = try file_piece_index(source, file_index, piece_index);
+        const bytes = try read_verified_piece(
+            source.io,
+            source.storage,
+            source.torrent,
+            index,
+            &source.workspace.bytes,
+        );
+        try source.check_deadline();
         return bytes;
     }
 
     pub fn read_piece_hashes(
-        self: Source,
+        self: HashReader,
         file_index: usize,
         piece_index: u32,
         leaves: []merkle.Hash,
     ) !usize {
-        try self.check_deadline();
-        if (file_index >= self.torrent.files.len) return error.InvalidPieceIndex;
-        const file = self.torrent.files[file_index];
-        if (piece_index >= file.piece_count) return error.InvalidPieceIndex;
-        const index = std.math.add(u32, file.piece_start, piece_index) catch
-            return error.InvalidPieceIndex;
-        if (!self.has_piece(index)) return error.HashUnavailable;
-        if (self.torrent.piece_length_bytes > tcp.piece_bytes_max)
-            return self.read_staged_hashes(index, leaves);
+        const source = self.source;
+        const index = try file_piece_index(source, file_index, piece_index);
+        if (source.torrent.piece_length_bytes > tcp.piece_bytes_max)
+            return read_staged_hashes(source, index, leaves);
         const count = try verified_storage.read_hashes_native(
-            self.io,
-            self.storage,
-            self.torrent,
+            source.io,
+            source.storage,
+            source.torrent,
             index,
             leaves,
-            self.workspace.bytes[0..16384],
-            try seed.operation_finish_ms(self.io, self.deadline, self.operation_timeout_ms),
+            source.workspace.bytes[0..16384],
+            try seed.operation_finish_ms(source.io, source.deadline, source.operation_timeout_ms),
         );
-        try self.check_deadline();
+        try source.check_deadline();
         return count;
-    }
-
-    fn staged_piece(self: Source, info: layout_module.Piece) !*piece_stage.Stage {
-        try self.check_deadline();
-        if (!self.has_piece(info.index)) return error.HashUnavailable;
-        const wanted = try v2_piece.expected(self.torrent, info.index);
-        if (self.workspace.stage_cache == null) {
-            self.workspace.stage_cache = try piece_stage.Stage.open(
-                self.io,
-                &self.workspace.stage_workspace,
-            );
-        }
-        const active = &self.workspace.stage_cache.?;
-        if (!active.ready() or !std.meta.eql(active.expected, wanted)) {
-            const finish_ms = try seed.operation_finish_ms(
-                self.io,
-                self.deadline,
-                self.operation_timeout_ms,
-            );
-            const offset_bytes = info.storage_offset_bytes;
-            active.load_verified(self.storage, offset_bytes, wanted, finish_ms) catch |err| {
-                return if (err == error.MerkleRootMismatch) error.HashMismatch else err;
-            };
-        }
-        try self.check_deadline();
-        return active;
-    }
-
-    fn read_staged_hashes(self: Source, index: u32, leaves: []merkle.Hash) !usize {
-        const bytes = std.mem.sliceAsBytes(leaves);
-        if (overlaps(bytes, std.mem.asBytes(&self.workspace.stage_workspace)) or
-            overlaps(bytes, std.mem.asBytes(&self.workspace.stage_cache)) or
-            overlaps(bytes, self.torrent.source) or
-            overlaps(bytes, std.mem.sliceAsBytes(self.torrent.files)) or
-            overlaps(bytes, std.mem.sliceAsBytes(self.torrent.path_components)))
-            return error.OverlappingBuffers;
-        const bounded = leaves[0..@min(leaves.len, piece_stage.blocks_max)];
-        errdefer @memset(bounded, @as(merkle.Hash, @splat(0)));
-        if (leaves.len > piece_stage.blocks_max) return error.BufferTooSmall;
-        const info = try layout_module.info_native(self.torrent, index);
-        const count = info.length_bytes / wire.block_bytes_max +
-            @intFromBool(info.length_bytes % wire.block_bytes_max != 0);
-        if (leaves.len < count) return error.BufferTooSmall;
-        const active = try self.staged_piece(info);
-        @memset(leaves, @as(merkle.Hash, @splat(0)));
-        @memcpy(leaves[0..count], active.workspace.block_hashes[0..count]);
-        try self.check_deadline();
-        return count;
-    }
-
-    fn has_piece(self: Source, index: u32) bool {
-        if (index >= self.torrent.piece_count) return false;
-        if (self.dynamic_live) |live| {
-            const byte = live.verified[index / 8].load(.acquire);
-            return byte & (@as(u8, 0x80) >> @as(u3, @intCast(index % 8))) != 0;
-        }
-        return if (self.available) |bits| availability.has(bits, index) else true;
-    }
-
-    fn check_deadline(self: Source) !void {
-        if (self.deadline) |limit| {
-            if (limit.clock.now(self.io).nanoseconds >= limit.raw.nanoseconds)
-                return error.Timeout;
-        }
     }
 };
 
-fn polling_required(source: Source) bool {
-    return source.dynamic_live != null or seed.upload_limited(source) or
-        source.super_seed != null or source.super_seed_mode != null or
-        source.choker != null or source.relay != null or
-        (source.publication != null and !source.torrent.private_torrent);
+fn file_piece_index(source: Source, file_index: usize, piece_index: u32) !u32 {
+    try source.check_deadline();
+    if (file_index >= source.torrent.files.len) return error.InvalidPieceIndex;
+    const file = source.torrent.files[file_index];
+    if (piece_index >= file.piece_count) return error.InvalidPieceIndex;
+    const index = std.math.add(u32, file.piece_start, piece_index) catch
+        return error.InvalidPieceIndex;
+    if (!source.has_piece(index)) return error.HashUnavailable;
+    return index;
 }
 
-fn serve_requests(
-    channel: tcp.Channel,
-    peer: *state.Peer,
-    source: Source,
-    service: *metadata_service.Service,
-) !void {
-    var uploads = seed.upload_queue(source);
-    seed.adopt_uploads(&uploads, source.carried_uploads);
-    var publisher: pex_publish.Publisher = .{};
-    defer if (source.choker) |choker| choker.disconnect(source.io, source.super_seed_index);
-    var receiver = try seed.upload_receiver(channel, source, polling_required(source));
-    var announced: seed_receive.Announcement = .{};
-    var hash_quota: HashQuota = .{};
-    while (true) {
-        if (seed.super_seed_mode_changed(source)) return;
-        try seed.publish_super_seed(channel, peer, source, .{
-            .dont_have_id = service.remote.dont_have_id,
-        });
-        try seed.exchange_peers(channel, peer, source, service, &publisher);
-        try seed.refresh_upload_choke(channel, peer, source);
-        if (seed.uploads_idle(peer)) uploads.clear();
-        try flush_uploads(channel, source, &uploads);
-        if (uploads.gate.waiting) if (receiver) |*active| {
-            if (active.buffered_bytes == 0)
-                active.last_receive_ns = Io.Clock.awake.now(source.io).nanoseconds;
-        };
-        try source.check_deadline();
-        if (source.dynamic_live != null and source.super_seed == null) try announced.publish(
+fn staged_piece(source: Source, info: layout_module.Piece) !*piece_stage.Stage {
+    try source.check_deadline();
+    if (!source.has_piece(info.index)) return error.HashUnavailable;
+    const wanted = try v2_piece.expected(source.torrent, info.index);
+    const workspace = source.workspace;
+    if (workspace.stage_cache == null) {
+        workspace.stage_cache = try piece_stage.Stage.open(source.io, &workspace.stage_workspace);
+    }
+    const active = &workspace.stage_cache.?;
+    if (!active.ready() or !std.meta.eql(active.expected, wanted)) {
+        const finish_ms = try seed.operation_finish_ms(
             source.io,
-            channel,
-            source.dynamic_live.?,
-            source.workspace.advertised[0..channel.layout.bitfield_bytes_len()],
+            source.deadline,
+            source.operation_timeout_ms,
         );
-        seed_receive.schedule(&receiver, source.io, seed.connection_wake(.{
-            .source = source,
-            .peer = peer,
-            .service = service,
-            .publisher = &publisher,
-            .uploads = &uploads,
-            .announced_last = announced.sent_last,
-        }));
-        const active_receiver = if (receiver) |*active| active else null;
-        const frame = receive_frame(channel, source, active_receiver) catch |err| {
-            if (err == error.EndOfStream) return;
-            return err;
-        } orelse continue;
-        defer if (receiver) |*active| active.release();
-        if (channel.fast_enabled and !peer.received_message and frame.len > 4 and
-            frame[4] >= 21 and frame[4] <= 23) return error.MissingInitialAvailability;
-        if (try serve_hash_request(channel, source, frame, &hash_quota)) continue;
-        const message = (try wire.decode_with_options(frame, channel.layout, .{
-            .fast_enabled = channel.fast_enabled,
-        })).message;
-        const event = try peer.receive(message);
-        try seed.update_upload_choke(channel, peer, source);
-        if (event == .extended) {
-            try serve_extension(channel, source, service, event.extended);
-        } else try serve_upload_event(channel, source, &uploads, event);
-        if (seed.redundant_seed_peer(peer, .{
-            .local_upload_only = service.upload_only,
-            .remote_upload_only = service.remote.upload_only,
-            .message = message,
-        })) return;
+        const offset_bytes = info.storage_offset_bytes;
+        active.load_verified(source.storage, offset_bytes, wanted, finish_ms) catch |err| {
+            return if (err == error.MerkleRootMismatch) error.HashMismatch else err;
+        };
     }
+    try source.check_deadline();
+    return active;
 }
 
-fn serve_extension(
-    channel: tcp.Channel,
-    source: Source,
-    service: *metadata_service.Service,
-    message: wire.Extended,
-) !void {
-    if (seed_relay.extension_message(source, message)) return;
-    if (try service.receive(message, .{
-        .nodes = &source.workspace.nodes,
-        .output = &source.workspace.metadata_output,
-    })) |response| try channel.send(.{ .extended = response });
-    if (message.id != 0) return;
-    seed.track_version(source, &service.remote);
-    try seed_relay.extension_handshake(source, &service.remote);
-}
-
-fn serve_upload_event(
-    channel: tcp.Channel,
-    source: Source,
-    uploads: *upload_rates.Queue,
-    event: state.Event,
-) !void {
-    if (event == .upload_cancel) _ = uploads.cancel(event.upload_cancel);
-    if (source.upload_peer) |peer| try peer.send_upload_rejects(channel);
-    if (event != .upload_request) return;
-    if (source.dynamic_live != null and source.super_seed == null) try seed_receive.publish_piece(
-        channel,
-        source.dynamic_live.?,
-        source.workspace.advertised[0..channel.layout.bitfield_bytes_len()],
-        event.upload_request.piece_index,
-    );
-    if (seed.upload_limited(source)) {
-        try uploads.push(channel.layout, event.upload_request);
-    } else try serve_block(channel, source, event.upload_request);
-}
-
-fn flush_uploads(channel: tcp.Channel, source: Source, uploads: *upload_rates.Queue) !void {
-    if (source.super_seed != null) {
-        if (source.workspace.withdrawn_piece) |index| uploads.cancel_piece(index);
-    }
-    for (0..upload_rates.requests_max) |_| {
-        const request = try uploads.take() orelse return;
-        try serve_block(channel, source, request);
-    }
-}
-
-fn receive_frame(
-    channel: tcp.Channel,
-    source: Source,
-    receiver: ?*seed_receive.Receiver,
-) !?[]const u8 {
-    if (receiver) |active| return active.poll_frame(source.io, channel);
-    return try channel.receive_frame();
-}
-
-fn serve_block(channel: tcp.Channel, source: Source, request: wire.Request) !void {
-    serve_block_unchecked(channel, source, request) catch |err| {
-        if (err != error.UploadPieceUnavailable) return err;
-        const peer = source.upload_peer orelse return err;
-        if (!peer.fast_enabled) return err;
-        var ledger = peer.upload_ledger();
-        ledger.cancel(request);
-        try peer.send_upload_rejects(channel);
-    };
-}
-
-fn serve_block_unchecked(channel: tcp.Channel, source: Source, request: wire.Request) !void {
-    if (source.super_seed != null and source.workspace.withdrawn_piece == request.piece_index)
-        return;
-    if (source.super_seed != null and
-        !availability.has(&source.workspace.advertised, request.piece_index))
-        return error.UploadPieceUnavailable;
-    const info = try layout_module.info_native(source.torrent, request.piece_index);
-    if (!source.has_piece(request.piece_index)) return error.UploadPieceUnavailable;
-    const length = try layout_module.upload_length_native(source.torrent, info);
-    if (request.length_bytes == 0 or request.length_bytes > wire.block_bytes_max or
-        request.begin_bytes >= length or request.length_bytes > length - request.begin_bytes)
-        return error.InvalidBlockRange;
-    if (!try seed.lazy_servable(source, request.piece_index))
-        return error.UploadPieceUnavailable;
-    const block = read_upload_block(source, info, request) catch |err|
-        return seed.lazy_failure(source, request.piece_index, err);
-    try seed.lazy_passed(source, request.piece_index);
-    try seed.send_upload(channel, source.upload_peer, .{ .piece = .{
-        .piece_index = request.piece_index,
-        .begin_bytes = request.begin_bytes,
-        .block = block,
-    } });
-    try seed.record_upload(source, request);
-}
-
-fn read_upload_block(
-    source: Source,
-    info: layout_module.Piece,
-    request: wire.Request,
-) ![]const u8 {
-    if (seed.verified_known(source, info.index)) {
-        if (try read_trusted_block(source, info, request)) |block| return block;
-    }
-    const block = if (source.torrent.piece_length_bytes > tcp.piece_bytes_max)
-        try read_staged_block(source, info, request)
-    else
-        try read_piece_block(source, info, request);
-    seed.mark_verified(source, info.index);
-    return block;
-}
-
-fn read_trusted_block(
-    source: Source,
-    info: layout_module.Piece,
-    request: wire.Request,
-) !?[]const u8 {
-    const block = source.workspace.bytes[0..request.length_bytes];
-    @memset(block, 0);
-    if (request.begin_bytes >= info.length_bytes) return block;
-    const stored = block[0..@min(block.len, info.length_bytes - request.begin_bytes)];
-    const offset = std.math.add(u64, info.storage_offset_bytes, request.begin_bytes) catch
-        return error.InvalidRange;
-    if (try source.storage.read(source.io, stored, offset) != stored.len)
-        return error.FileLengthMismatch;
-    if (!seed.source_unchanged(source, offset, stored.len)) return null;
-    return block;
-}
-
-fn read_piece_block(
-    source: Source,
-    info: layout_module.Piece,
-    request: wire.Request,
-) ![]const u8 {
-    const bytes = &source.workspace.bytes;
-    const piece = try read_verified_piece(
-        source.io,
-        source.storage,
-        source.torrent,
-        info.index,
-        bytes,
-    );
-    const end = @as(usize, request.begin_bytes) + request.length_bytes;
-    if (end > piece.len) @memset(bytes[piece.len..end], 0);
-    return bytes[request.begin_bytes..end];
-}
-
-fn read_staged_block(
-    source: Source,
-    info: layout_module.Piece,
-    request: wire.Request,
-) ![]const u8 {
-    const stage = try source.staged_piece(info);
-    const finish_ms = try seed.operation_finish_ms(
-        source.io,
-        source.deadline,
-        source.operation_timeout_ms,
-    );
-    return stage.read_verified_block(
-        request,
-        source.workspace.bytes[0..request.length_bytes],
-        finish_ms,
-    );
+fn read_staged_hashes(source: Source, index: u32, leaves: []merkle.Hash) !usize {
+    const bytes = std.mem.sliceAsBytes(leaves);
+    const workspace = source.workspace;
+    if (overlaps(bytes, std.mem.asBytes(&workspace.stage_workspace)) or
+        overlaps(bytes, std.mem.asBytes(&workspace.stage_cache)) or
+        overlaps(bytes, source.torrent.source) or
+        overlaps(bytes, std.mem.sliceAsBytes(source.torrent.files)) or
+        overlaps(bytes, std.mem.sliceAsBytes(source.torrent.path_components)))
+        return error.OverlappingBuffers;
+    const bounded = leaves[0..@min(leaves.len, piece_stage.blocks_max)];
+    errdefer @memset(bounded, @as(merkle.Hash, @splat(0)));
+    if (leaves.len > piece_stage.blocks_max) return error.BufferTooSmall;
+    const info = try layout_module.info_native(source.torrent, index);
+    const count = info.length_bytes / wire.block_bytes_max +
+        @intFromBool(info.length_bytes % wire.block_bytes_max != 0);
+    if (leaves.len < count) return error.BufferTooSmall;
+    const active = try staged_piece(source, info);
+    @memset(leaves, @as(merkle.Hash, @splat(0)));
+    @memcpy(leaves[0..count], active.workspace.block_hashes[0..count]);
+    try source.check_deadline();
+    return count;
 }
 
 fn upload_layout_native(torrent: torrent_module.Torrent) !wire.Layout {
@@ -1712,7 +667,7 @@ fn serve_hash_request(
             source.torrent,
             request,
             &source.workspace.frame,
-            source,
+            HashReader{ .source = source },
             &source.workspace.hash_workspace,
         )
     else
@@ -1720,7 +675,7 @@ fn serve_hash_request(
             source.torrent,
             request,
             &source.workspace.frame,
-            source,
+            HashReader{ .source = source },
         );
     try write_raw(channel, response);
     return true;
@@ -1746,10 +701,6 @@ fn write_raw(channel: tcp.Channel, bytes: []const u8) !void {
 }
 
 pub const ServeFatal = seed.ServeFatal || error{MerkleRootMismatch};
-
-pub fn serve_scope(err: anyerror) failure_scope.Scope {
-    return failure_scope.scope(ServeFatal, err);
-}
 
 test "v2 seed: remote peer errors end one connection while local integrity ends seeding" {
     try failure_scope.expect_scopes(ServeFatal, &failure_scope.remote_samples);
@@ -1897,8 +848,8 @@ test "v2 seed: leaf hash reads keep served bytes and verified blocks skip rehash
     try serve_block(channel, source, request);
     try std.testing.expect(workspace.verified.has(0) and !workspace.verified.has(1));
     var leaves: [1]merkle.Hash = undefined;
-    _ = try source.read_piece_hashes(1, 0, &leaves);
-    _ = try source.read_piece(1, 0);
+    _ = try source_reader(source).read_piece_hashes(1, 0, &leaves);
+    _ = try source_reader(source).read_piece(1, 0);
     writer = .fixed(&output);
     try serve_block(channel, source, request);
     const again = (try wire.decode(writer.buffered(), channel.layout)).message;
@@ -1961,13 +912,13 @@ test "v2 seed: hash reader maps local pieces and reauthenticates disk under dead
     defer storage.close(io);
     try storage.write(io, "abcde", 0);
     var source = fixture_source(torrent, workspace, storage);
-    try std.testing.expectEqualStrings("de", try source.read_piece(1, 0));
-    try std.testing.expectError(error.InvalidPieceIndex, source.read_piece(1, 1));
-    try std.testing.expectError(error.InvalidPieceIndex, source.read_piece(3, 0));
+    try std.testing.expectEqualStrings("de", try source_reader(source).read_piece(1, 0));
+    try std.testing.expectError(error.InvalidPieceIndex, source_reader(source).read_piece(1, 1));
+    try std.testing.expectError(error.InvalidPieceIndex, source_reader(source).read_piece(3, 0));
     try storage.write(io, "XX", 3);
-    try std.testing.expectError(error.HashMismatch, source.read_piece(1, 0));
+    try std.testing.expectError(error.HashMismatch, source_reader(source).read_piece(1, 0));
     source.deadline.?.raw = source.deadline.?.clock.now(io);
-    try std.testing.expectError(error.Timeout, source.read_piece(0, 0));
+    try std.testing.expectError(error.Timeout, source_reader(source).read_piece(0, 0));
 }
 
 test "v2 seed: hash requests reject unknown roots and exhaust bounded quota" {
@@ -2133,6 +1084,55 @@ fn test_metadata(channel: tcp.Channel, torrent: torrent_module.Torrent) !void {
     const metadata = @import("../peer/metadata.zig");
     const response = try metadata.decode(message.extended.payload, &nodes);
     try std.testing.expectEqualSlices(u8, try info_bytes(torrent), response.data.block);
+}
+
+test "v2 seed: the handshake peer id carries the configured client fingerprint" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var fixture: Fixture = .{};
+    const torrent = try fixture.init();
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var path: [files_module.path_bytes_max]u8 = undefined;
+    const root = try fixture_path(temporary.dir, &path);
+    const storage = try storage_module.open(io, torrent, .{ .path = root }, &workspace.storage);
+    try storage.write(io, "abcde", 0);
+    storage.close(io);
+    var monitor: monitor_module.Monitor = .{};
+    var future = try io.concurrent(serve_with_workspace, .{ io, torrent, Options{
+        .address = .{ .ip4 = .loopback(0) },
+        .source_path = root,
+        .timeout_ms = 3000,
+        .monitor = &monitor,
+        .peer_fingerprint = .init("-FP1234-"),
+    }, workspace });
+    defer _ = future.cancel(io) catch {};
+    const address = try await_seed(&monitor);
+    {
+        const connection = try @import("../net/tcp_deadline.zig").connect(
+            io,
+            address,
+            duration_ms(2000).toDeadline(io),
+        );
+        defer connection.close(io);
+        var buffer: [peer_frame_bytes_max]u8 = undefined;
+        const channel: tcp.Channel = .{
+            .network = .{
+                .io = io,
+                .stream = connection,
+                .timeout = duration_ms(2000).toDeadline(io),
+            },
+            .frame = &buffer,
+            .layout = try layout_module.layout_for(torrent),
+        };
+        const remote = try channel.exchange_handshake_features(.{
+            .reserved = @splat(0),
+            .info_hash = torrent.info_hash[0..20].*,
+            .peer_id = @splat(2),
+        });
+        try std.testing.expectEqualStrings("-FP1234-", remote.peer_id[0..8]);
+    }
 }
 
 test "v2 seed: two real TCP peers share metadata and serve short final files concurrently" {
@@ -2873,7 +1873,8 @@ fn test_large_cache(source: Source, file: Io.File) !void {
     const first: wire.Request = .{ .piece_index = 0, .begin_bytes = 0, .length_bytes = 3 };
     const last: wire.Request = .{ .piece_index = 1, .begin_bytes = 0, .length_bytes = 3 };
     try serve_block(channel, source, first);
-    try std.testing.expectError(error.OverlappingBuffers, source.read_piece_hashes(
+    const reader = source_reader(source);
+    try std.testing.expectError(error.OverlappingBuffers, reader.read_piece_hashes(
         0,
         0,
         &source.workspace.stage_workspace.block_hashes,
@@ -3404,9 +2405,10 @@ test "v2 seed: partial only advertised verified data can be served or read for l
     }));
     try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
     try std.testing.expectEqual(uploaded, monitor.snapshot().uploaded_bytes);
-    try std.testing.expectError(error.HashUnavailable, source.read_piece(1, 0));
+    try std.testing.expectError(error.HashUnavailable, source_reader(source).read_piece(1, 0));
     var leaves: [1]merkle.Hash = undefined;
-    try std.testing.expectError(error.HashUnavailable, source.read_piece_hashes(1, 0, &leaves));
+    const reader = source_reader(source);
+    try std.testing.expectError(error.HashUnavailable, reader.read_piece_hashes(1, 0, &leaves));
     try std.testing.expectError(error.FileNotFound, temporary.dir.openFile(io, "source/b", .{}));
 }
 
@@ -4833,8 +3835,6 @@ test "v2 seed classes: a zero TCP class blocks TCP uploads while uTP still serve
     try std.testing.expect(try class_seed_request(&utp_fixture, .utp));
 }
 
-fn with_origin(source: Source, origin: ?relay_origins.Origin) Source {
-    var result = source;
-    result.origin = origin;
-    return result;
+fn source_reader(source: Source) HashReader {
+    return .{ .source = source };
 }
