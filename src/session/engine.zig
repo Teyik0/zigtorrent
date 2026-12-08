@@ -4,6 +4,7 @@ const in_place = @import("../io/in_place.zig");
 const certificate_chain = @import("../crypto/chain.zig");
 const trust_bundle = @import("../crypto/trust_bundle.zig");
 const utp_address = @import("../net/utp/address.zig");
+const endpoint_module = @import("../net/endpoint.zig");
 const Io = std.Io;
 const incoming_module = @import("incoming_seed.zig");
 const incoming_listener = @import("incoming_listener.zig");
@@ -3948,6 +3949,7 @@ pub const Engine = struct {
             slot.uri[0..options.magnet.len],
             .{ .parameters = &slot.cold.parameters, .decoded = &slot.decoded },
         ));
+        try validate_magnet_peers(magnet, options.transport);
         if (options.torrent) |source| {
             if (try imported_v2(slot, source)) return self.start_v2_magnet(slot, magnet, options);
         }
@@ -8589,6 +8591,42 @@ fn validate_transport(options: Start) !void {
     if (options.seed_after_download) |config| {
         try utp_address.validate_listen(config.address);
     }
+}
+
+fn validate_magnet_peers(magnet: magnet_module.Magnet, transport: tcp.Transport) !void {
+    if (transport != .utp) return;
+    for (magnet.parameters) |parameter| {
+        if (!std.mem.eql(u8, magnet.text(parameter.key), "x.pe")) continue;
+        const peer = endpoint_module.parse(magnet.text(parameter.value)) catch continue;
+        try utp_address.validate_peer(peer.literal orelse continue);
+    }
+}
+
+test "engine: uTP magnets reject unusable explicit peers at admission" {
+    var parameters: [8]magnet_module.Parameter = undefined;
+    var decoded: [256]u8 = undefined;
+    const topic = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+    const cases = [_]struct { peer: []const u8, expected: anyerror }{
+        .{ .peer = "[fe80::1]:1", .expected = error.ScopedAddressUnsupported },
+        .{ .peer = "[::ffff:127.0.0.1]:1", .expected = error.UnsupportedPeerAddress },
+        .{ .peer = "[::]:1", .expected = error.UnsupportedPeerAddress },
+        .{ .peer = "[ff02::1]:1", .expected = error.UnsupportedPeerAddress },
+    };
+    var source: [128]u8 = undefined;
+    for (cases) |case| {
+        const uri = try std.fmt.bufPrint(&source, "{s}&x.pe={s}", .{ topic, case.peer });
+        const magnet = try magnet_module.parse(uri, .{
+            .parameters = &parameters,
+            .decoded = &decoded,
+        });
+        try std.testing.expectError(case.expected, validate_magnet_peers(magnet, .utp));
+        try validate_magnet_peers(magnet, .tcp);
+    }
+    const usable = try magnet_module.parse(
+        topic ++ "&x.pe=127.0.0.1:6881&x.pe=%5B::1%5D:6882&x.pe=peer.example:6883",
+        .{ .parameters = &parameters, .decoded = &decoded },
+    );
+    try validate_magnet_peers(usable, .utp);
 }
 
 test "engine webseed admission: direct v2 permits no peer only with explicit sources" {
