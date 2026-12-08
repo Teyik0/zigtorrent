@@ -47,12 +47,13 @@ export function tracker(
     kind: Kind,
     hash: Buffer,
     peer_port: number,
-    completed: () => void
+    completed: () => void,
+    mirror: Buffer | null = null
 ): Announcer {
     if (kind === "http") {
-        return new HttpTracker(hash, peer_port, completed);
+        return new HttpTracker(hash, peer_port, completed, mirror);
     }
-    const result = new Tracker(hash, peer_port);
+    const result = new Tracker(hash, peer_port, mirror);
     result.socket.prependListener("message", (bytes: Buffer) => {
         if (bytes.length >= 98 && bytes.readUInt32BE(8) === 1 && bytes.readUInt32BE(80) === 1) {
             try {
@@ -75,15 +76,23 @@ class HttpTracker {
         }
     });
     readonly hash: Buffer;
+    readonly mirror: Buffer | null;
     readonly peer_port: number;
     readonly completed: () => void;
     readonly sessions: Session[] = [];
+    readonly mirror_sessions: Session[] = [];
     failure: unknown = null;
     requests = 0;
     url = "";
 
-    constructor(hash: Buffer, peer_port: number, completed: () => void) {
+    constructor(
+        hash: Buffer,
+        peer_port: number,
+        completed: () => void,
+        mirror: Buffer | null = null
+    ) {
         this.hash = hash;
+        this.mirror = mirror;
         this.peer_port = peer_port;
         this.completed = completed;
     }
@@ -97,15 +106,23 @@ class HttpTracker {
         );
         const address = this.server.address();
         assert(address && typeof address === "object");
-        this.url = `http://127.0.0.1:${address.port}/selected`;
+        this.url = `http://127.0.0.1:${address.port}/selected/announce`;
+    }
+
+    private tracked(hash: Buffer): Session[] {
+        if (this.mirror?.equals(hash)) {
+            return this.mirror_sessions;
+        }
+        assert.deepEqual(hash, this.hash);
+        return this.sessions;
     }
 
     private receive(request: IncomingMessage, response: ServerResponse): void {
         assert(++this.requests <= 32);
         assert.equal(request.method, "GET");
         const raw = request.url ?? "";
-        assert(raw.length <= 2048 && raw.startsWith("/selected?"));
-        assert.deepEqual(binary(raw, "info_hash"), this.hash);
+        assert(raw.length <= 2048 && raw.startsWith("/selected/announce?"));
+        const sessions = this.tracked(binary(raw, "info_hash"));
         assert.equal(parameter(raw, "uploaded"), "0");
         const events: Record<string, number> = { completed: 1, started: 2, stopped: 3 };
         const event = events[new URL(raw, "http://localhost").searchParams.get("event") ?? ""] ?? 0;
@@ -114,12 +131,12 @@ class HttpTracker {
         const port = Number(parameter(raw, "port"));
         assert(Number.isInteger(key) && key >= 0 && key <= 0xff_ff_ff_ff);
         assert(Number.isInteger(port) && port > 0 && port <= 65_535);
-        let session = this.sessions.at(-1);
+        let session = sessions.at(-1);
         if (!session || session.events.at(-1)?.event === 3) {
             assert.equal(event, 2);
-            assert(this.sessions.length < 2);
+            assert(sessions.length < 2);
             session = { events: [], identity, key, port };
-            this.sessions.push(session);
+            sessions.push(session);
         }
         assert.deepEqual(identity, session.identity);
         assert.equal(key, session.key);

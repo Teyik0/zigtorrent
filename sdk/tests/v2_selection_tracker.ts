@@ -8,14 +8,17 @@ export type Session = { identity: Buffer; key: number; port: number; events: Ent
 export class Tracker {
     readonly socket = createSocket("udp4");
     readonly hash: Buffer;
+    readonly mirror: Buffer | null;
     readonly peer_port: number;
     readonly sessions: Session[] = [];
+    readonly mirror_sessions: Session[] = [];
     failure: unknown = null;
     callbacks = 0;
     url = "";
 
-    constructor(hash: Buffer, peer_port: number) {
+    constructor(hash: Buffer, peer_port: number, mirror: Buffer | null = null) {
         this.hash = hash;
+        this.mirror = mirror;
         this.peer_port = peer_port;
     }
 
@@ -43,6 +46,14 @@ export class Tracker {
         await bounded(new Promise<void>((resolve) => this.socket.close(resolve)));
     }
 
+    private tracked(hash: Buffer): Session[] {
+        if (this.mirror?.equals(hash)) {
+            return this.mirror_sessions;
+        }
+        assert.deepEqual(hash, this.hash);
+        return this.sessions;
+    }
+
     private receive(bytes: Buffer, remote: RemoteInfo): void {
         assert(++this.callbacks <= 64);
         assert.equal(remote.address, "127.0.0.1");
@@ -59,20 +70,20 @@ export class Tracker {
         assert(bytes.length >= 98);
         assert.equal(bytes.readBigUInt64BE(), 1234n);
         assert.equal(bytes.readUInt32BE(8), 1);
-        assert.deepEqual(bytes.subarray(16, 36), this.hash);
+        const sessions = this.tracked(bytes.subarray(16, 36));
         assert.equal(bytes.readBigUInt64BE(72), 0n);
         const event = bytes.readUInt32BE(80);
-        let session = this.sessions.at(-1);
+        let session = sessions.at(-1);
         if (!session || session.events.at(-1)?.event === 3) {
             assert.equal(event, 2);
-            assert(this.sessions.length < 2);
+            assert(sessions.length < 2);
             session = {
                 events: [],
                 identity: Buffer.from(bytes.subarray(36, 56)),
                 key: bytes.readUInt32BE(88),
                 port: bytes.readUInt16BE(96),
             };
-            this.sessions.push(session);
+            sessions.push(session);
         }
         assert.deepEqual(bytes.subarray(36, 56), session.identity);
         assert.equal(bytes.readUInt32BE(88), session.key);

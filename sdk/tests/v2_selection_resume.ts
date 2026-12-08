@@ -18,6 +18,18 @@ import { catalogue, files, marker, type Options, observe, start } from "./v2_sel
 import { finish, peer, type Route, stats } from "./v2_selection_fixture.ts";
 import type { Session } from "./v2_selection_tracker.ts";
 
+async function topics(
+    directory: string,
+    hybrid: boolean,
+    route: Route
+): Promise<[Buffer, Buffer | null]> {
+    const read = async (name: string) =>
+        Buffer.from(await readFile(join(directory, name), "utf8"), "hex").subarray(0, 20);
+    const hash = await read(route === "btih" ? "v1.hash" : "v2.hash");
+    const mirror = hybrid ? await read(route === "btih" ? "v2.hash" : "v1.hash") : null;
+    return [hash, mirror];
+}
+
 function cycle(session: Session, resumed: boolean, finished: boolean): void {
     assert(session.events.length >= 3);
     assert.equal(session.events[0]?.event, 2);
@@ -39,14 +51,16 @@ function cycle(session: Session, resumed: boolean, finished: boolean): void {
 
 async function run(engine: Engine, hybrid: boolean, route: Route, kind: Kind): Promise<void> {
     const remote = await peer("pause", hybrid, [1], route);
-    const name = route === "btih" ? "v1.hash" : "v2.hash";
-    const hash = Buffer.from(await readFile(join(remote.directory, name), "utf8"), "hex").subarray(
-        0,
-        20
+    const [hash, mirror] = await topics(remote.directory, hybrid, route);
+    const announcer = tracker(
+        kind,
+        hash,
+        Number(remote.address.split(":").at(-1)),
+        () => {
+            throw new Error("PartialSelectionCompletedAnnounce");
+        },
+        mirror
     );
-    const announcer = tracker(kind, hash, Number(remote.address.split(":").at(-1)), () => {
-        throw new Error("PartialSelectionCompletedAnnounce");
-    });
     let handle: number | undefined;
     try {
         await announcer.listen();
@@ -138,20 +152,20 @@ async function selection_case(
     const selected = full ? [0, 1, 2] : [2];
     const remote = await peer("serve", hybrid, selected, route);
     const gate = new HydrationGate(Number(remote.address.split(":").at(-1)));
-    const hash_file = route === "btih" ? "v1.hash" : "v2.hash";
-    const hash = Buffer.from(await readFile(join(remote.directory, hash_file), "utf8"), "hex");
+    const [hash, mirror] = await topics(remote.directory, hybrid, route);
     let handle: number | undefined;
     let announcer: ReturnType<typeof tracker> | undefined;
     try {
         await gate.listen();
         announcer = tracker(
             kind,
-            hash.subarray(0, 20),
+            hash,
             Number(gate.address.split(":").at(-1)),
             () => {
                 assert(full, "EmptySelectionCompletedAnnounce");
                 exact_completed(remote.directory);
-            }
+            },
+            mirror
         );
         await announcer.listen();
         handle = await start(engine, remote, {
@@ -222,13 +236,22 @@ async function zero_total(
 ): Promise<void> {
     const directory = await mkdtemp(join(tmpdir(), "zt-v2-zero-tracker-"));
     const remote = new EmptyPeer(hybrid);
-    const topic = route === "btih" ? remote.hash_v1 : remote.hash_v2.subarray(0, 20);
+    const v2_topic = remote.hash_v2.subarray(0, 20);
+    const [topic, other] =
+        route === "btih" ? [remote.hash_v1, v2_topic] : [v2_topic, remote.hash_v1];
+    const mirror = hybrid ? other : null;
     try {
         await remote.listen();
         const endpoint = Number(remote.address.split(":").at(-1));
-        const actual = tracker(kind, topic, endpoint, () => {
-            throw new Error("ZeroLengthCompletedAnnounce");
-        });
+        const actual = tracker(
+            kind,
+            topic,
+            endpoint,
+            () => {
+                throw new Error("ZeroLengthCompletedAnnounce");
+            },
+            mirror
+        );
         await zero_transfer(engine, remote, actual, directory, route);
         assert.equal(remote.failure, null);
     } finally {
