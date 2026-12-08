@@ -113,8 +113,7 @@ pub const Monitor = struct {
 
     pub fn accepted(self: *Monitor) !void {
         try self.connected();
-        errdefer self.disconnected();
-        try counter_add(u32, &self.connections_accepted, 1, std.math.maxInt(u32));
+        counter_add(u32, &self.connections_accepted, 1, std.math.maxInt(u32)) catch {};
     }
 
     pub fn disconnected(self: *Monitor) void {
@@ -275,8 +274,10 @@ test "seed monitor: exhausted counters never wrap" {
     try std.testing.expectError(error.CounterExhausted, monitor.sent(std.testing.io, 1));
     try std.testing.expectEqual(std.math.maxInt(u64), monitor.snapshot().uploaded_bytes);
     monitor.connections_accepted.store(std.math.maxInt(u32), .monotonic);
-    try std.testing.expectError(error.CounterExhausted, monitor.accepted());
-    try std.testing.expectEqual(@as(u32, 0), monitor.snapshot().active_connections);
+    try monitor.accepted();
+    try std.testing.expectEqual(std.math.maxInt(u32), monitor.snapshot().connections_accepted);
+    try std.testing.expectEqual(@as(u32, 1), monitor.snapshot().active_connections);
+    monitor.disconnected();
     monitor.peer_errors.store(std.math.maxInt(u32), .monotonic);
     try std.testing.expectError(error.CounterExhausted, monitor.peer_failed(std.testing.io));
     try std.testing.expectEqual(std.math.maxInt(u32), monitor.snapshot().peer_errors);

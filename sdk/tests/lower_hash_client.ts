@@ -123,6 +123,7 @@ class Client {
     pending: Buffer = Buffer.alloc(0);
     frames = 0;
     chunks = 0;
+    unchoked = false;
 
     constructor(socket: Socket) {
         this.socket = socket;
@@ -190,9 +191,17 @@ class Client {
         reconstruct(received, value);
     }
 
-    async chunk(expected: Buffer): Promise<void> {
+    async interested(): Promise<void> {
+        if (this.unchoked) {
+            return;
+        }
         this.socket.write(Buffer.from([0, 0, 0, 1, 2]));
         assert.deepEqual(await this.message(), Buffer.from([1]));
+        this.unchoked = true;
+    }
+
+    async chunk(expected: Buffer): Promise<void> {
+        await this.interested();
         const bytes = Buffer.alloc(17);
         bytes.writeUInt32BE(13);
         bytes[4] = 6;
@@ -240,6 +249,9 @@ async function proofs(client: Client): Promise<void> {
 }
 
 async function scenario(client: Client): Promise<void> {
+    if (mode !== "hold") {
+        await client.interested();
+    }
     if (mode === "proofs") {
         return proofs(client);
     }

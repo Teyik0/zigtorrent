@@ -95,6 +95,43 @@ pub const Shared = struct {
     }
 };
 
+pub const source_change_margin_ns = 2 * std.time.ns_per_s;
+
+pub const Verified = struct {
+    bits: [pieces_max / 8]std.atomic.Value(u8),
+    epoch: Io.Timestamp,
+
+    pub fn reset(self: *Verified, piece_count: u32, epoch: Io.Timestamp) Error!void {
+        if (piece_count > pieces_max) return error.TooManyPieces;
+        for (self.bits[0 .. (@as(usize, piece_count) + 7) / 8]) |*byte| byte.store(0, .release);
+        self.epoch = epoch;
+    }
+
+    pub fn reset_now(self: *Verified, io: Io, piece_count: u32) Error!void {
+        const now = Io.Clock.real.now(io);
+        try self.reset(piece_count, .fromNanoseconds(now.nanoseconds - source_change_margin_ns));
+    }
+
+    pub fn unchanged(self: *const Verified, stat: Io.File.Stat) bool {
+        return stat.mtime.nanoseconds < self.epoch.nanoseconds and
+            stat.ctime.nanoseconds < self.epoch.nanoseconds;
+    }
+
+    pub fn mark(self: *Verified, index: u32) void {
+        std.debug.assert(index < pieces_max);
+        _ = self.bits[index / 8].fetchOr(bit_mask(index), .acq_rel);
+    }
+
+    pub fn has(self: *const Verified, index: u32) bool {
+        if (index >= pieces_max) return false;
+        return self.bits[index / 8].load(.acquire) & bit_mask(index) != 0;
+    }
+};
+
+fn bit_mask(index: u32) u8 {
+    return @as(u8, 0x80) >> @intCast(index % 8);
+}
+
 fn has_bit(bits: []const u8, offset: usize, index: u32) bool {
     return bits[offset + index / 8] & (@as(u8, 0x80) >> @intCast(index % 8)) != 0;
 }
@@ -135,6 +172,34 @@ test "seed mode: shared ledger drops a piece whose later read no longer verifies
     try std.testing.expect(!try shared.servable(io, 1));
     try std.testing.expect(try shared.servable(io, 0));
     try std.testing.expectEqual(@as(u32, 1), shared.lazy.failed_count);
+}
+
+test "seed mode: verified pieces stay known until a reset clears only the used bytes" {
+    const verified = try std.testing.allocator.create(Verified);
+    defer std.testing.allocator.destroy(verified);
+    for (&verified.bits) |*byte| byte.raw = 0xff;
+    try verified.reset(9, .fromNanoseconds(100));
+    try std.testing.expect(!verified.has(0) and !verified.has(8));
+    try std.testing.expect(verified.has(16));
+    verified.mark(8);
+    try std.testing.expect(verified.has(8) and !verified.has(7));
+    try std.testing.expect(!verified.has(pieces_max));
+    try std.testing.expectError(error.TooManyPieces, verified.reset(pieces_max + 1, .zero));
+}
+
+test "seed mode: a source written or changed at or after the epoch is not trusted" {
+    const verified = try std.testing.allocator.create(Verified);
+    defer std.testing.allocator.destroy(verified);
+    try verified.reset(1, .fromNanoseconds(100));
+    var stat: Io.File.Stat = undefined;
+    stat.mtime = .fromNanoseconds(99);
+    stat.ctime = .fromNanoseconds(99);
+    try std.testing.expect(verified.unchanged(stat));
+    stat.mtime = .fromNanoseconds(100);
+    try std.testing.expect(!verified.unchanged(stat));
+    stat.mtime = .fromNanoseconds(99);
+    stat.ctime = .fromNanoseconds(150);
+    try std.testing.expect(!verified.unchanged(stat));
 }
 
 test "seed mode: reset clears only the bitmap bytes its pieces use" {

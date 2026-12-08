@@ -52,6 +52,8 @@ pub const Region = struct {
 };
 pub const buffer_bytes = 16 * 1024;
 pub const poll_ms = 20;
+pub const busy_poll_ms = 1;
+pub const first_read_timeout_ms = 2_000;
 pub const idle_timeout_ms = 120_000;
 pub const accept_poll_ms = 30_000;
 pub const handshake_timeout_ms = 10_000;
@@ -66,6 +68,7 @@ pub const Config = struct {
     bridges: ?[]Bridge = null,
     tuning_source: ?*mux.TuningSource = null,
     datagram_sink: ?mux.DatagramSink = null,
+    first_read_timeout_ms: u32 = first_read_timeout_ms,
 };
 
 pub const Snapshot = struct {
@@ -95,6 +98,7 @@ pub const Service = struct {
     stopping: std.atomic.Value(bool) = .init(false),
     address: ?Io.net.IpAddress = null,
     target: Io.net.IpAddress = .{ .ip4 = .loopback(0) },
+    first_read_timeout_ms: u32 = first_read_timeout_ms,
     publisher: relay_origins.Publisher = .{},
     counters: Snapshot = .{},
     endpoints: mux.Storage(endpoints_capacity) = undefined,
@@ -111,7 +115,9 @@ pub const Service = struct {
         const capacity = try region.capacity();
         in_place.assign_defaults(@TypeOf(self.multiplexer), &self.multiplexer);
         const reused = bridges.ptr == self.bridges.ptr and bridges.len == self.bridges.len;
-        if (reused) for (bridges[0..self.bridges_used]) |*bridge| bridge.busy.store(false, .release);
+        if (reused) for (bridges[0..self.bridges_used]) |*bridge| {
+            bridge.busy.store(false, .release);
+        };
         self.bridges = bridges;
         self.bridges_used = 0;
         self.counters = .{
@@ -128,6 +134,7 @@ pub const Service = struct {
         });
         errdefer self.multiplexer.stop(io) catch {};
         self.target = config.target;
+        self.first_read_timeout_ms = config.first_read_timeout_ms;
         self.publisher = .{ .table = config.origins, .peer_filter = config.peer_filter };
         self.address = try self.multiplexer.address(io);
         self.group = .init;
@@ -163,7 +170,7 @@ pub const Service = struct {
         self.counters.failure = err;
     }
 
-    fn count(self: *Service, io: Io, field: enum { accepted, relayed, dropped }) void {
+    fn count(self: *Service, io: Io, field: Counted) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         switch (field) {
@@ -212,21 +219,27 @@ pub const Service = struct {
 
     fn run_bridge(self: *Service, io: Io, bridge: *Bridge, handle: mux.Handle) void {
         defer bridge.busy.store(false, .release);
-        self.relay(io, bridge, handle) catch |err| {
+        const outcome = self.relay(io, bridge, handle) catch |err| {
             if (err != error.Canceled) self.record_failure(io, err);
             self.count(io, .dropped);
             return;
         };
-        self.count(io, .relayed);
+        self.count(io, outcome);
     }
 
-    fn relay(self: *Service, io: Io, bridge: *Bridge, handle: mux.Handle) !void {
+    fn relay(self: *Service, io: Io, bridge: *Bridge, handle: mux.Handle) !Counted {
         var stream = try utp.Stream.from_multiplexer(io, handle, .{
             .timeout_ms = handshake_timeout_ms,
             .close_on_eof = true,
         }, &bridge.workspace);
         defer stream.deinit();
         try self.publisher.admit(io, stream.address);
+        const first_wait_ms = self.first_read_timeout_ms;
+        const first_len = try read_stream(&stream, &bridge.inbound, first_wait_ms) orelse {
+            stream.abandon();
+            return .dropped;
+        };
+        if (first_len == 0) return .dropped;
         const local = try tcp_deadline.connect(io, self.target, timeout_ms(handshake_timeout_ms));
         defer local.close(io);
         const ticket = try self.publisher.publish(io, local, .{
@@ -234,8 +247,11 @@ pub const Service = struct {
             .transport = .utp,
         });
         defer relay_origins.retract(io, ticket);
+        try write_local(io, local, bridge.inbound[0..first_len]);
+        self.add_bytes(io, first_len, 0);
         try self.pump(io, bridge, &stream, local);
         stream.finish_or_abort(now_us(io) + write_timeout_ms * 1000) catch {};
+        return .relayed;
     }
 
     fn pump(
@@ -246,20 +262,16 @@ pub const Service = struct {
         local: Io.net.Stream,
     ) !void {
         var last_activity_ms = now_ms(io);
+        var outbound_moved = false;
         while (now_ms(io) - last_activity_ms < idle_timeout_ms) {
             if (self.stopping.load(.acquire)) return error.Canceled;
-            const poll_finish_us = now_us(io) + poll_ms * 1000;
-            const inbound = stream.read_some(&bridge.inbound, poll_finish_us) catch |err|
-                switch (err) {
-                    error.Timeout => null,
-                    else => return err,
-                };
+            const inbound = try read_stream(stream, &bridge.inbound, wait_ms(outbound_moved));
             if (inbound) |length| {
                 if (length == 0) return;
                 try write_local(io, local, bridge.inbound[0..length]);
                 last_activity_ms = now_ms(io);
             }
-            const outbound = try read_local(io, local, &bridge.outbound);
+            const outbound = try read_local(io, local, &bridge.outbound, wait_ms(inbound != null));
             if (outbound) |length| {
                 if (length == 0) return;
                 try stream.write_all_until(
@@ -268,18 +280,33 @@ pub const Service = struct {
                 );
                 last_activity_ms = now_ms(io);
             }
+            outbound_moved = outbound != null;
             self.add_bytes(io, inbound orelse 0, outbound orelse 0);
         }
         return error.Timeout;
     }
 };
 
-fn read_local(io: Io, local: Io.net.Stream, output: []u8) !?usize {
+const Counted = enum { accepted, relayed, dropped };
+
+fn wait_ms(other_side_moved: bool) u32 {
+    return if (other_side_moved) busy_poll_ms else poll_ms;
+}
+
+fn read_stream(stream: *utp.Stream, output: []u8, wait: u32) !?usize {
+    const finish_us = now_us(stream.io) + @as(u64, wait) * 1000;
+    return stream.read_some(output, finish_us) catch |err| switch (err) {
+        error.Timeout => null,
+        else => err,
+    };
+}
+
+fn read_local(io: Io, local: Io.net.Stream, output: []u8, wait: u32) !?usize {
     var slices = [_][]u8{output};
     const result = io.operateTimeout(.{ .net_read = .{
         .socket_handle = local.socket.handle,
         .data = &slices,
-    } }, timeout_ms(poll_ms)) catch |err| switch (err) {
+    } }, timeout_ms(wait)) catch |err| switch (err) {
         error.Timeout => return null,
         else => return err,
     };
@@ -345,7 +372,8 @@ test "uTP ingress: crossed inbound uTP stream is relayed byte-exact to the TCP t
     var received: [4]u8 = undefined;
     var length: usize = 0;
     while (length < received.len) {
-        const count_bytes = (try read_local(io, accepted, received[length..])) orelse continue;
+        const pending = received[length..];
+        const count_bytes = (try read_local(io, accepted, pending, poll_ms)) orelse continue;
         if (count_bytes == 0) return error.EndOfStream;
         length += count_bytes;
     }
@@ -355,6 +383,42 @@ test "uTP ingress: crossed inbound uTP stream is relayed byte-exact to the TCP t
     try client.read_all_until(&reply, now_us(io) + 3_000_000);
     try std.testing.expectEqualStrings("pong", &reply);
     try std.testing.expectEqual(@as(u64, 1), service.snapshot(io).accepted);
+}
+
+test "uTP ingress: a silent uTP peer is abandoned before it reaches the TCP target" {
+    const io = std.testing.io;
+    var target = try @import("../net/tcp_listener.zig").listen(io, .{
+        .address = .{ .ip4 = .loopback(0) },
+        .kernel_backlog = 1,
+    });
+    defer target.deinit(io);
+    const service = try std.testing.allocator.create(Service);
+    defer std.testing.allocator.destroy(service);
+    in_place.assign_defaults(Service, service);
+    const started = try service.start(io, .{
+        .address = .{ .ip4 = .loopback(0) },
+        .target = target.socket.address,
+        .first_read_timeout_ms = 50,
+    });
+    defer service.stop(io);
+    const workspace = try std.testing.allocator.create(utp.Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var client = try utp.Stream.connect(io, .{
+        .address = started.address.?,
+        .timeout_ms = 3000,
+    }, workspace);
+    defer client.deinit();
+    var dropped = false;
+    for (0..3000) |_| {
+        if (service.snapshot(io).dropped == 1) {
+            dropped = true;
+            break;
+        }
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try std.testing.expect(dropped);
+    try std.testing.expectError(error.Timeout, tcp_deadline.accept(io, &target, timeout_ms(50)));
+    try std.testing.expect(service.snapshot(io).failure == null);
 }
 
 test "uTP ingress: IP filter drops a blocked SYN before any relay starts" {

@@ -135,6 +135,7 @@ pub const Counts = struct { stored: u32, adopted: u32, closed: u32 };
 pub const Stash = struct {
     mutex: Io.Mutex = .init,
     peers: [peers_max]Peer = undefined,
+    available: [peers_max][tcp.pieces_max / 8]u8 = undefined,
     states: [peers_max]SlotState = @splat(.free),
     stored_total: u32 = 0,
     adopted_total: u32 = 0,
@@ -148,11 +149,15 @@ pub const Stash = struct {
         if (peer.link == .utp) if (peer.link.utp.stream.multiplexed) |handle| {
             handle.owner.clear_lifetime(handle, io) catch return error.HandoffUnavailable;
         };
+        if (peer.peer.available.len > tcp.pieces_max / 8) return error.InvalidLayout;
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        for (&self.states, &self.peers) |*slot, *entry| {
+        for (&self.states, &self.peers, &self.available) |*slot, *entry, *available| {
             if (slot.* != .free) continue;
             entry.* = peer;
+            const owned = available[0..peer.peer.available.len];
+            @memcpy(owned, peer.peer.available);
+            entry.peer.available = owned;
             slot.* = .stored;
             self.stored_total +|= 1;
             return;
@@ -266,7 +271,15 @@ test "seed handoff: stash stores bounded peers, adopts each once and closes the 
             .downloaded_total_bytes = 0,
         });
     }
+    available[0] = 0xff;
     const adopted = stash.take(io) orelse return error.TestUnexpectedResult;
+    var adopted_available: [1]u8 = undefined;
+    const peer = try adopted.adopt(.{
+        .layout = layout,
+        .available = &adopted_available,
+        .pending = &pending,
+    });
+    try std.testing.expectEqual(@as(u8, 0), peer.available[0]);
     adopted.close(io);
     stash.close_stored(io);
     try std.testing.expect(stash.take(io) == null);

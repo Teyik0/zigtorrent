@@ -13,7 +13,7 @@ const ip_filter_controller = @import("../net/ip_filter_controller.zig");
 const socket_options = @import("../net/socket_options.zig");
 const alerts = @import("alerts.zig");
 
-pub const readers_max = 2;
+pub const readers_max = 32;
 pub const encrypted_connections_max = 16;
 pub const Binding = struct { owner: *Listener, handle: u32 };
 pub const Route = struct {
@@ -265,6 +265,7 @@ const Prefixed = struct {
 };
 const PrefixResult = struct { index: u8, prefixed: anyerror!Prefixed };
 const Admission = struct { connection: peer.Connection, generation: u64 };
+const Pending = struct { admission: Admission, sequence: u64, evicted: bool = false };
 const Completion = union(enum) { accepted: anyerror!Admission, prefix: PrefixResult, stop: void };
 const Select = Io.Select(Completion);
 
@@ -272,29 +273,33 @@ const State = struct {
     owner: *Listener,
     io: Io,
     select: *Select,
-    pending: [readers_max]?Admission = @splat(null),
+    pending: [readers_max]?Pending = @splat(null),
+    parked: ?Admission = null,
+    sequence_next: u64 = 0,
     accepting: bool = false,
 
     fn run(self: *State) !void {
         while (true) {
             try self.io.checkCancel();
             if (self.owner.stop_requested.load(.acquire)) return;
-            if (!self.accepting and self.free_index() != null) {
+            if (self.parked) |admitted| if (self.free_index()) |index| {
+                self.parked = null;
+                try self.start_reader(index, admitted);
+            };
+            if (!self.accepting and self.parked == null) {
                 try self.select.concurrent(.accepted, accept, .{ self.owner, self.io });
                 self.accepting = true;
             }
             switch (try self.select.await()) {
                 .accepted => |result| {
                     self.accepting = false;
-                    var admitted = try result;
-                    const index = self.free_index() orelse {
-                        admitted.connection.close(self.io);
-                        return error.ConnectionCapacityExceeded;
-                    };
-                    self.pending[index] = admitted;
-                    try self.select.concurrent(.prefix, read_prefix, .{
-                        self.io, self.owner, admitted.connection, index,
-                    });
+                    const admitted = try result;
+                    if (self.free_index()) |index| {
+                        try self.start_reader(index, admitted);
+                    } else {
+                        self.evict_oldest();
+                        self.parked = admitted;
+                    }
                 },
                 .prefix => |result| try self.finish_prefix(result),
                 .stop => return,
@@ -302,8 +307,33 @@ const State = struct {
         }
     }
 
+    fn start_reader(self: *State, index: u8, admitted: Admission) !void {
+        self.pending[index] = .{ .admission = admitted, .sequence = self.sequence_next };
+        self.sequence_next += 1;
+        try self.select.concurrent(.prefix, read_prefix, .{
+            self.io, self.owner, admitted.connection, index,
+        });
+    }
+
+    fn evict_oldest(self: *State) void {
+        var oldest: ?u8 = null;
+        for (self.pending, 0..) |pending, index| {
+            const candidate = pending orelse continue;
+            if (candidate.evicted) return;
+            if (oldest) |current| {
+                if (self.pending[current].?.sequence < candidate.sequence) continue;
+            }
+            oldest = @intCast(index);
+        }
+        const index = oldest orelse return;
+        const victim = &self.pending[index].?;
+        victim.evicted = true;
+        victim.admission.connection.stream.shutdown(self.io, .both) catch {};
+    }
+
     fn finish_prefix(self: *State, result: PrefixResult) !void {
-        var admitted = self.pending[result.index].?;
+        const pending = self.pending[result.index].?;
+        var admitted = pending.admission;
         var transferred = false;
         defer {
             if (!transferred) admitted.connection.close(self.io);
@@ -315,6 +345,11 @@ const State = struct {
             return;
         };
         errdefer prefixed.clear();
+        if (pending.evicted) {
+            prefixed.clear();
+            self.reject();
+            return;
+        }
         const origin = self.owner.resolve_origin(self.io, &admitted.connection) catch {
             prefixed.clear();
             self.reject();
@@ -367,16 +402,28 @@ const State = struct {
             } else |_| {},
             .stop => {},
         };
-        for (self.pending) |pending| if (pending) |admitted| {
-            var connection = admitted.connection;
+        for (self.pending) |pending| if (pending) |entry| {
+            var connection = entry.admission.connection;
             connection.close(self.io);
         };
+        if (self.parked) |admitted| {
+            var connection = admitted.connection;
+            connection.close(self.io);
+        }
+        self.parked = null;
     }
 };
 
 fn accept(listener: *Listener, io: Io) anyerror!Admission {
     while (true) {
-        const stream = try listener.server.?.accept(io);
+        const stream = listener.server.?.accept(io) catch |err| switch (peer.accept_recovery(err)) {
+            .retry => continue,
+            .back_off => {
+                try io.sleep(.fromMilliseconds(peer.accept_back_off_ms), .awake);
+                continue;
+            },
+            .fatal => return err,
+        };
         listener.mutex.lockUncancelable(io);
         listener.status.accepted +|= 1;
         const generation = listener.registry.generation;
@@ -392,8 +439,7 @@ fn accept(listener: *Listener, io: Io) anyerror!Admission {
             .address = stream.socket.address,
             .peer_filter = listener.peer_filter,
         }) catch |err| {
-            if (err != error.IpAddressBlocked and err != error.ConnectionCapacityExceeded)
-                return err;
+            if (peer.accept_recovery(err) != .retry) return err;
             listener.mutex.lockUncancelable(io);
             listener.status.rejected +|= 1;
             listener.mutex.unlock(io);
@@ -572,6 +618,38 @@ test "incoming listener: incomplete handshakes expire without blocking another v
     try std.testing.expectEqual(@as(u64, 1), listener.snapshot(io).rejected);
 }
 
+test "incoming listener: silent connections filling every reader cannot block a valid owner" {
+    const io = std.testing.io;
+    var listener: Listener = undefined;
+    in_place.assign_defaults(Listener, &listener);
+    const status = try listener.start(io, .{
+        .address = .{ .ip4 = .loopback(0) },
+        .handshake_timeout_ms = 60000,
+    });
+    defer listener.stop(io);
+    const hash: [20]u8 = @splat(1);
+    const route = try listener.acquire(io, .{ .handle = 1, .hashes = &.{hash} });
+    var silent: [readers_max]Io.net.Stream = undefined;
+    for (&silent, 0..) |*stream, index| {
+        stream.* = try test_connect(io, status.address.?);
+        try wait_accepted(&listener, io, index + 1);
+    }
+    defer for (silent) |stream| stream.close(io);
+    const fresh = try test_connect(io, status.address.?);
+    defer fresh.close(io);
+    var bytes: [handshake.handshake_bytes_len]u8 = undefined;
+    _ = try handshake.encode_handshake(.{ .info_hash = hash, .peer_id = @splat(3) }, &bytes);
+    try test_channel(io, fresh).write_all(&bytes);
+    const accepted = try wait_route(route, io);
+    defer accepted.close(io);
+    var received: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), try test_channel(io, silent[0]).read_some(
+        &received,
+        .none,
+    ));
+    try std.testing.expectEqual(@as(u64, 1), listener.snapshot(io).rejected);
+}
+
 test "incoming listener: denied remote is closed before any handshake prefix" {
     const io = std.testing.io;
     const controller = try std.testing.allocator.create(
@@ -650,9 +728,12 @@ test "incoming listener: cancellation at dispatch lock propagates and releases p
     var completions: [readers_max + 1]Completion = undefined;
     var select = Select.init(io, &completions);
     var state: State = .{ .owner = &listener, .io = io, .select = &select };
-    state.pending[0] = .{ .connection = .{ .stream = accepted }, .generation = 1 };
+    state.pending[0] = .{
+        .admission = .{ .connection = .{ .stream = accepted }, .generation = 1 },
+        .sequence = 0,
+    };
     defer if (state.pending[0]) |pending| {
-        var connection = pending.connection;
+        var connection = pending.admission.connection;
         connection.close(io);
     };
     listener.mutex.lockUncancelable(io);

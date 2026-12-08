@@ -59,7 +59,6 @@ pub const PeerWorkspace = struct {
     stage_workspace: piece_stage.Workspace,
     stage_cache: ?piece_stage.Stage,
     withdrawn_piece: ?u32,
-    cached_piece: ?u32,
     hash_workspace: hash_service.NativeWorkspace,
     frame: [peer_frame_bytes_max]u8,
     receive: [peer_frame_bytes_max]u8,
@@ -76,7 +75,6 @@ pub const PeerWorkspace = struct {
     fn reset(self: *PeerWorkspace) void {
         self.stage_cache = null;
         self.withdrawn_piece = null;
-        self.cached_piece = null;
         self.choke_uploaded_bytes = 0;
     }
 
@@ -112,6 +110,7 @@ pub const Workspace = struct {
     phase: enum { startup, peers } align(seed.hot_alignment),
     arena: ?seed_peers.Arena align(seed.hot_alignment),
     lazy: @import("seed_mode.zig").Shared align(@alignOf(u64)),
+    verified: @import("seed_mode.zig").Verified,
     super_seed_start: @import("super_seed.zig").Start align(seed.hot_alignment),
     choker: @import("choker.zig").Shared align(seed.choker_alignment),
     relay: seed_relay.Relay align(seed.relay_alignment),
@@ -359,10 +358,7 @@ fn serve_session(
     options: Options,
     workspace: *Workspace,
 ) !void {
-    try validate_options(options);
-    if (torrent.private_torrent and options.dht_bootstrap != null) {
-        return error.PrivateTorrentDhtForbidden;
-    }
+    try validate_session(torrent, options);
     const layout = try upload_layout_native(torrent);
     const available = try startup_available(torrent, options, &workspace.available);
     const trusted = if (options.verified_pieces != null) available else null;
@@ -401,19 +397,13 @@ fn serve_session(
     }), &workspace.storage);
     defer if (options.live == null) storage.close(io);
     if (options.live) |live| live.publish_storage(storage);
-    try storage.validate_lengths(io);
-    const verification: Verification = .{
+    try verify_startup(io, storage, torrent, .{
         .workspace = workspace,
         .live = options.live,
         .progress = options.progress,
         .available = trusted,
-    };
-    if (trusted) |bits| {
-        try publish_trusted(torrent, bits, verification);
-    } else if (options.seed_mode) {
-        try seed.assume_verified(torrent, layout.piece_count, options);
-    } else try verify_file(io, storage, torrent, verification);
-    const peer_id = try seed.local_peer_id(io);
+    }, options);
+    const peer_id = seed.session_peer_id(io, options.peer_fingerprint);
     const session: Session = .{
         .io = io,
         .storage = storage,
@@ -430,6 +420,19 @@ fn serve_session(
     if (options.host) |host| return host.adopt_v2(session, options.progress);
     try serve_bound(session);
     if (options.progress) |progress| progress.completed();
+}
+
+fn verify_startup(
+    io: Io,
+    storage: files_module.Storage,
+    torrent: torrent_module.Torrent,
+    verification: Verification,
+    options: Options,
+) !void {
+    try storage.validate_lengths(io);
+    if (verification.available) |bits| return publish_trusted(torrent, bits, verification);
+    if (options.seed_mode) return seed.assume_verified(torrent, torrent.piece_count, options);
+    try verify_file(io, storage, torrent, verification);
 }
 
 fn startup_available(
@@ -464,6 +467,12 @@ fn publish_trusted(
         verified_bytes += info.length_bytes;
         if (verification.progress) |progress| progress.set_verified_bytes(verified_bytes);
     }
+}
+
+fn validate_session(torrent: torrent_module.Torrent, options: Options) !void {
+    try validate_options(options);
+    if (torrent.private_torrent and options.dht_bootstrap != null)
+        return error.PrivateTorrentDhtForbidden;
 }
 
 pub fn validate_options(options: Options) !void {
@@ -707,6 +716,7 @@ fn start_tracker(session: Session, target: AnnounceTarget) !?announcer.Handle {
         .fanout = session.options.tracker_policy.fanout,
         .dns_policy = session.options.tracker_policy.dns_policy,
         .scrape_interval_ms = session.options.tracker_policy.scrape_interval_ms,
+        .announce_interval_s_min = session.options.tracker_policy.announce_interval_s_min,
         .external_address = session.options.tracker_policy.external_address,
         .network = session.options.tracker_policy.network,
         .ip_filter = seed.tracker_filter(session.options),
@@ -804,7 +814,12 @@ fn serve_client(
     };
 }
 
-fn serve_outgoing(session: Session, address: Io.net.IpAddress, index: u8, timeout: Io.Timeout) !void {
+fn serve_outgoing(
+    session: Session,
+    address: Io.net.IpAddress,
+    index: u8,
+    timeout: Io.Timeout,
+) !void {
     try seed.refuse_banned(session.options, address, null);
     var source = try peer_source(session, index, timeout);
     source.outgoing_address = address;
@@ -931,7 +946,9 @@ fn peer_source(session: Session, index: u8, timeout: Io.Timeout) !Source {
         .available = session.available,
         .dynamic_live = session.dynamic_live,
         .lazy = if (session.options.seed_mode) &session.workspace.lazy else null,
+        .verified = &session.workspace.verified,
         .choker = if (session.options.choking != null) &session.workspace.choker else null,
+        .upload_requests_max = session.options.upload_requests_max,
         .class_limiter = session.options.class_limiter,
         .hooks = seed.options_hooks(session.options),
         .relay = session.relay,
@@ -1074,7 +1091,7 @@ fn serve_tracked(
     var pending: [0]?state.Pending = .{};
     var peer = try state.Peer.init(channel.layout, &source.workspace.available, &pending);
     var service = template;
-    if (seed.upload_limited(guarded)) service.request_queue_max = upload_rates.requests_max;
+    service.request_queue_max = seed.advertised_request_queue(guarded, false);
     service.upload_only = seed.local_upload_only(source.dynamic_live);
     var reserved: [8]u8 = @splat(0);
     reserved[5] = 0x10;
@@ -1111,7 +1128,7 @@ fn serve_tracked(
     try peer.negotiate_fast(.{ .local = reserved, .remote = remote.reserved });
     channel.fast_enabled = peer.fast_enabled;
     guarded.upload_peer = &peer;
-    if (peer.fast_enabled) service.request_queue_max = @import("../peer/fast.zig").uploads_max;
+    if (peer.fast_enabled) service.request_queue_max = seed.advertised_request_queue(guarded, true);
     if (peer.fast_enabled) try channel.send(.{ .bitfield = advertised });
     peer.extensions_enabled = handshake.supports_extensions(remote.reserved);
     if (peer.extensions_enabled) {
@@ -1180,8 +1197,8 @@ fn serve_handed(
     });
     var service = template;
     service.remote = handed.remote;
-    if (seed.upload_limited(guarded)) service.request_queue_max = upload_rates.requests_max;
-    if (peer.fast_enabled) service.request_queue_max = @import("../peer/fast.zig").uploads_max;
+    service.request_queue_max = seed.advertised_request_queue(guarded, false);
+    if (peer.fast_enabled) service.request_queue_max = seed.advertised_request_queue(guarded, true);
     service.upload_only = seed.local_upload_only(source.dynamic_live);
     channel.fast_enabled = peer.fast_enabled;
     try seed_relay.register(channel, source, handed.remote_handshake());
@@ -1250,6 +1267,7 @@ fn verify_file(
             options.workspace.peer(0).bytes[0..16384],
             std.math.maxInt(i64),
         );
+        options.workspace.verified.mark(@intCast(index));
         if (options.live) |live| try live.mark_verified(@intCast(index));
         verified_bytes += info.length_bytes;
         if (options.progress) |progress| progress.set_verified_bytes(verified_bytes);
@@ -1280,7 +1298,9 @@ const Source = struct {
     dynamic_live: ?*const stream_module.Live = null,
     monitor: ?*monitor_module.Monitor = null,
     lazy: ?*@import("seed_mode.zig").Shared = null,
+    verified: ?*@import("seed_mode.zig").Verified = null,
     choker: ?*@import("choker.zig").Shared = null,
+    upload_requests_max: u32 = upload_rates.requests_max,
     hooks: peer_hooks.Hooks = .{},
     origin: ?relay_origins.Origin = null,
     relay: ?*seed_relay.Relay = null,
@@ -1414,17 +1434,10 @@ fn serve_requests(
     var uploads = seed.upload_queue(source);
     seed.adopt_uploads(&uploads, source.carried_uploads);
     var publisher: pex_publish.Publisher = .{};
-    const polling = polling_required(source);
     defer if (source.choker) |choker| choker.disconnect(source.io, source.super_seed_index);
-    var receiver: ?seed_receive.Receiver = if (polling)
-        try seed_receive.Receiver.init(source.io, channel.layout, &source.workspace.receive, .{
-            .deadline = source.deadline,
-            .timeout_ms = source.operation_timeout_ms,
-        })
-    else
-        null;
+    var receiver = try seed.upload_receiver(channel, source, polling_required(source));
     var announced: seed_receive.Announcement = .{};
-    var hash_requests: u32 = 0;
+    var hash_quota: HashQuota = .{};
     while (true) {
         if (seed.super_seed_mode_changed(source)) return;
         try seed.publish_super_seed(channel, peer, source, .{
@@ -1461,7 +1474,7 @@ fn serve_requests(
         defer if (receiver) |*active| active.release();
         if (channel.fast_enabled and !peer.received_message and frame.len > 4 and
             frame[4] >= 21 and frame[4] <= 23) return error.MissingInitialAvailability;
-        if (try serve_hash_request(channel, source, frame, &hash_requests)) continue;
+        if (try serve_hash_request(channel, source, frame, &hash_quota)) continue;
         const message = (try wire.decode_with_options(frame, channel.layout, .{
             .fast_enabled = channel.fast_enabled,
         })).message;
@@ -1558,64 +1571,84 @@ fn serve_block_unchecked(channel: tcp.Channel, source: Source, request: wire.Req
         return error.InvalidBlockRange;
     if (!try seed.lazy_servable(source, request.piece_index))
         return error.UploadPieceUnavailable;
-    if (source.torrent.piece_length_bytes > tcp.piece_bytes_max) {
-        serve_staged_block(channel, source, info, request) catch |err|
-            return seed.lazy_failure(source, request.piece_index, err);
-        return seed.lazy_passed(source, request.piece_index);
-    }
-    const bytes = read_upload_piece(source, request.piece_index) catch |err|
+    const block = read_upload_block(source, info, request) catch |err|
         return seed.lazy_failure(source, request.piece_index, err);
     try seed.lazy_passed(source, request.piece_index);
-    @memset(source.workspace.bytes[bytes.len..length], 0);
     try seed.send_upload(channel, source.upload_peer, .{ .piece = .{
         .piece_index = request.piece_index,
         .begin_bytes = request.begin_bytes,
-        .block = source.workspace.bytes[request.begin_bytes..][0..request.length_bytes],
+        .block = block,
     } });
     try seed.record_upload(source, request);
 }
 
-fn read_upload_piece(source: Source, index: u32) ![]const u8 {
-    const info = try layout_module.info(source.torrent, index);
-    const workspace = source.workspace;
-    if (workspace.cached_piece == index) return workspace.bytes[0..info.length_bytes];
-    workspace.cached_piece = null;
-    const bytes = try read_verified_piece(
-        source.io,
-        source.storage,
-        source.torrent,
-        index,
-        &workspace.bytes,
-    );
-    workspace.cached_piece = index;
-    return bytes;
-}
-
-fn serve_staged_block(
-    channel: tcp.Channel,
+fn read_upload_block(
     source: Source,
     info: layout_module.Piece,
     request: wire.Request,
-) !void {
-    const workspace = source.workspace;
-    workspace.cached_piece = null;
+) ![]const u8 {
+    if (seed.verified_known(source, info.index)) {
+        if (try read_trusted_block(source, info, request)) |block| return block;
+    }
+    const block = if (source.torrent.piece_length_bytes > tcp.piece_bytes_max)
+        try read_staged_block(source, info, request)
+    else
+        try read_piece_block(source, info, request);
+    seed.mark_verified(source, info.index);
+    return block;
+}
+
+fn read_trusted_block(
+    source: Source,
+    info: layout_module.Piece,
+    request: wire.Request,
+) !?[]const u8 {
+    const block = source.workspace.bytes[0..request.length_bytes];
+    @memset(block, 0);
+    if (request.begin_bytes >= info.length_bytes) return block;
+    const stored = block[0..@min(block.len, info.length_bytes - request.begin_bytes)];
+    const offset = std.math.add(u64, info.storage_offset_bytes, request.begin_bytes) catch
+        return error.InvalidRange;
+    if (try source.storage.read(source.io, stored, offset) != stored.len)
+        return error.FileLengthMismatch;
+    if (!seed.source_unchanged(source, offset, stored.len)) return null;
+    return block;
+}
+
+fn read_piece_block(
+    source: Source,
+    info: layout_module.Piece,
+    request: wire.Request,
+) ![]const u8 {
+    const bytes = &source.workspace.bytes;
+    const piece = try read_verified_piece(
+        source.io,
+        source.storage,
+        source.torrent,
+        info.index,
+        bytes,
+    );
+    const end = @as(usize, request.begin_bytes) + request.length_bytes;
+    if (end > piece.len) @memset(bytes[piece.len..end], 0);
+    return bytes[request.begin_bytes..end];
+}
+
+fn read_staged_block(
+    source: Source,
+    info: layout_module.Piece,
+    request: wire.Request,
+) ![]const u8 {
     const stage = try source.staged_piece(info);
     const finish_ms = try seed.operation_finish_ms(
         source.io,
         source.deadline,
         source.operation_timeout_ms,
     );
-    const bytes = try stage.read_verified_block(
+    return stage.read_verified_block(
         request,
-        workspace.bytes[0..request.length_bytes],
+        source.workspace.bytes[0..request.length_bytes],
         finish_ms,
     );
-    try seed.send_upload(channel, source.upload_peer, .{ .piece = .{
-        .piece_index = request.piece_index,
-        .begin_bytes = request.begin_bytes,
-        .block = bytes,
-    } });
-    try seed.record_upload(source, request);
 }
 
 fn upload_layout_native(torrent: torrent_module.Torrent) !wire.Layout {
@@ -1641,17 +1674,39 @@ fn upload_length(torrent: torrent_module.Torrent, piece: layout_module.Piece) !u
     return layout_module.upload_length(torrent, piece);
 }
 
+pub const hash_requests_window_ms = 10_000;
+
+const HashQuota = struct {
+    window_start_ms: i64 = 0,
+    count: u32 = 0,
+
+    fn admit(self: *HashQuota, now_ms: i64) bool {
+        if (self.count == 0 or now_ms - self.window_start_ms >= hash_requests_window_ms) {
+            self.window_start_ms = now_ms;
+            self.count = 0;
+        }
+        if (self.count == hash_service.requests_max) return false;
+        self.count += 1;
+        return true;
+    }
+};
+
 fn serve_hash_request(
     channel: tcp.Channel,
     source: Source,
     frame: []const u8,
-    requests: *u32,
+    quota: *HashQuota,
 ) !bool {
     if (frame.len <= 4 or frame[4] < 21 or frame[4] > 23) return false;
     if (frame[4] != 21) return error.UnexpectedHashResponse;
-    if (requests.* == hash_service.requests_max) return error.TooManyPackets;
-    requests.* += 1;
+    const now_ms: i64 = @intCast(Io.Clock.awake.now(source.io).toMilliseconds());
+    if (!quota.admit(now_ms)) return error.TooManyPackets;
     const request = (try hash_wire.decode(frame)).request;
+    if (disk_hashes_refused(source, request)) {
+        const reject = try hash_wire.encode(.{ .reject = request }, &source.workspace.frame);
+        try write_raw(channel, reject);
+        return true;
+    }
     const response = if (source.torrent.piece_length_bytes > tcp.piece_bytes_max)
         try hash_service.respond_native_with_reader(
             source.torrent,
@@ -1669,6 +1724,14 @@ fn serve_hash_request(
         );
     try write_raw(channel, response);
     return true;
+}
+
+fn disk_hashes_refused(source: Source, request: hash_wire.Request) bool {
+    const peer = source.upload_peer orelse return false;
+    if (!peer.local_choking) return false;
+    const blocks_per_piece = source.torrent.piece_length_bytes / wire.block_bytes_max;
+    if (blocks_per_piece <= 1) return false;
+    return request.base_layer < std.math.log2_int(u64, blocks_per_piece);
 }
 
 fn overlaps(left: []const u8, right: []const u8) bool {
@@ -1794,10 +1857,8 @@ test "v2 seed: aligned short file requests verify each piece read before sending
     }));
     try temporary.dir.writeFile(io, .{ .sub_path = "source/a", .data = "bad" });
     writer = .fixed(&output);
-    try serve_block(channel, source, request);
-    const cached = (try wire.decode(writer.buffered(), channel.layout)).message;
-    try std.testing.expectEqualStrings("bc", cached.piece.block);
-    writer = .fixed(&output);
+    try std.testing.expectError(error.HashMismatch, serve_block(channel, source, request));
+    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
     try serve_block(channel, source, .{
         .piece_index = 1,
         .begin_bytes = 0,
@@ -1805,9 +1866,59 @@ test "v2 seed: aligned short file requests verify each piece read before sending
     });
     const second = (try wire.decode(writer.buffered(), channel.layout)).message;
     try std.testing.expectEqualStrings("de", second.piece.block);
+}
+
+test "v2 seed: leaf hash reads keep served bytes and verified blocks skip rehash until changed" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var fixture: Fixture = .{};
+    const torrent = try fixture.init();
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var path: [files_module.path_bytes_max]u8 = undefined;
+    const storage = try storage_module.open(io, torrent, .{
+        .path = try fixture_path(temporary.dir, &path),
+    }, &workspace.storage);
+    defer storage.close(io);
+    try storage.write(io, "abcde", 0);
+    const later_ns = Io.Clock.real.now(io).nanoseconds + std.time.ns_per_hour;
+    try workspace.verified.reset(torrent.piece_count, .fromNanoseconds(later_ns));
+    var source = fixture_source(torrent, workspace, storage);
+    source.verified = &workspace.verified;
+    var output: [128]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    const channel: tcp.Channel = .{
+        .writer = &writer,
+        .frame = &source.workspace.frame,
+        .layout = try layout_module.layout_for(torrent),
+    };
+    const request: wire.Request = .{ .piece_index = 0, .begin_bytes = 1, .length_bytes = 2 };
+    try serve_block(channel, source, request);
+    try std.testing.expect(workspace.verified.has(0) and !workspace.verified.has(1));
+    var leaves: [1]merkle.Hash = undefined;
+    _ = try source.read_piece_hashes(1, 0, &leaves);
+    _ = try source.read_piece(1, 0);
+    writer = .fixed(&output);
+    try serve_block(channel, source, request);
+    const again = (try wire.decode(writer.buffered(), channel.layout)).message;
+    try std.testing.expectEqualStrings("bc", again.piece.block);
+    try storage.write(io, "xyzXX", 0);
+    writer = .fixed(&output);
+    try serve_block(channel, source, request);
+    const trusted = (try wire.decode(writer.buffered(), channel.layout)).message;
+    try std.testing.expectEqualStrings("yz", trusted.piece.block);
+    workspace.verified.epoch = .zero;
     writer = .fixed(&output);
     try std.testing.expectError(error.HashMismatch, serve_block(channel, source, request));
     try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
+    try std.testing.expectError(error.HashMismatch, serve_block(channel, source, .{
+        .piece_index = 1,
+        .begin_bytes = 0,
+        .length_bytes = 2,
+    }));
+    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
+    try std.testing.expect(!workspace.verified.has(1));
 }
 
 test "v2 seed: every file verifies before listening or publishing a bitfield" {
@@ -1880,20 +1991,52 @@ test "v2 seed: hash requests reject unknown roots and exhaust bounded quota" {
         .length = 2,
         .proof_layers = 0,
     } }, &bytes);
-    var count: u32 = 0;
+    var quota: HashQuota = .{};
     for (0..hash_service.requests_max) |_| {
         writer = .fixed(&output);
-        try std.testing.expect(try serve_hash_request(channel, source, request, &count));
+        try std.testing.expect(try serve_hash_request(channel, source, request, &quota));
         try std.testing.expect((try hash_wire.decode(writer.buffered())) == .reject);
     }
     try std.testing.expectError(
         error.TooManyPackets,
-        serve_hash_request(channel, source, request, &count),
+        serve_hash_request(channel, source, request, &quota),
     );
-    try std.testing.expectEqual(hash_service.requests_max, count);
+    try std.testing.expectEqual(hash_service.requests_max, quota.count);
+    quota.window_start_ms -= hash_requests_window_ms;
+    writer = .fixed(&output);
+    try std.testing.expect(try serve_hash_request(channel, source, request, &quota));
+    try std.testing.expectEqual(@as(u32, 1), quota.count);
     try std.testing.expectEqual(failure_scope.Scope.transfer, serve_scope(error.HashMismatch));
     try std.testing.expectEqual(failure_scope.Scope.transfer, serve_scope(error.Canceled));
     try std.testing.expectEqual(failure_scope.Scope.peer, serve_scope(error.TooManyPackets));
+}
+
+test "v2 seed: a choked peer gets rejects for disk leaf hashes but keeps piece layer proofs" {
+    var fixture: Fixture = .{};
+    var torrent = try fixture.init();
+    var available: [1]u8 = .{0};
+    var pending: [0]?state.Pending = .{};
+    var peer = try state.Peer.init(try layout_module.layout_for(torrent), &available, &pending);
+    torrent.piece_length_bytes = 4 * wire.block_bytes_max;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var source = fixture_source(torrent, workspace, undefined);
+    const leaves: hash_wire.Request = .{
+        .root = @splat(0),
+        .base_layer = 0,
+        .index = 0,
+        .length = 2,
+        .proof_layers = 0,
+    };
+    var pieces = leaves;
+    pieces.base_layer = 2;
+    try std.testing.expect(!disk_hashes_refused(source, leaves));
+    source.upload_peer = &peer;
+    try std.testing.expect(peer.local_choking);
+    try std.testing.expect(disk_hashes_refused(source, leaves));
+    try std.testing.expect(!disk_hashes_refused(source, pieces));
+    peer.local_choking = false;
+    try std.testing.expect(!disk_hashes_refused(source, leaves));
 }
 
 test "v2 seed: startup scratch and peers reuse fixed memory with valid metadata service" {
@@ -2675,7 +2818,7 @@ fn test_large_proofs(source: Source) !void {
         .frame = &source.workspace.frame,
         .layout = try upload_layout_native(source.torrent),
     };
-    var requests: u32 = 0;
+    var requests: HashQuota = .{};
     const file = source.torrent.files[0];
     const root: merkle.Hash = source.torrent.source[file.pieces_root.?.start..][0..32].*;
     const height = try merkle.piece_height(source.torrent.piece_length_bytes);
@@ -2690,7 +2833,7 @@ fn test_large_proofs(source: Source) !void {
     try std.testing.expect(try serve_hash_request(channel, source, request, &requests));
     const response = (try hash_wire.decode(writer.buffered())).hashes;
     try hash_wire.verify(response, .{ .length_bytes = file.length_bytes, .pieces_root = root });
-    try std.testing.expectEqual(@as(u32, 1), requests);
+    try std.testing.expectEqual(@as(u32, 1), requests.count);
 }
 
 test "v2 seed: native four and sixty four MiB pieces serve payload padding and lower proofs" {
@@ -3102,6 +3245,8 @@ const UtpSeedPeer = struct {
         const root = torrent.source[file.pieces_root.?.start..][0..32].*;
         const height = try merkle.piece_height(torrent.piece_length_bytes);
         var output: [hash_wire.header_bytes]u8 = undefined;
+        try connection.send(.interested);
+        try std.testing.expect((try connection.receive()) == .unchoke);
         try connection.write_all(try hash_wire.encode(.{ .request = .{
             .root = root,
             .base_layer = 0,
@@ -3116,8 +3261,6 @@ const UtpSeedPeer = struct {
             .length_bytes = file.length_bytes,
             .pieces_root = root,
         });
-        try connection.send(.interested);
-        try std.testing.expect((try connection.receive()) == .unchoke);
     }
 
     fn block(self: *UtpSeedPeer) !void {
@@ -3622,7 +3765,7 @@ fn partial_layer_response(source: Source, request: hash_wire.Request) !hash_wire
     var frame: [hash_wire.header_bytes]u8 = undefined;
     const encoded = try hash_wire.encode(.{ .request = request }, &frame);
     var writer = Io.Writer.fixed(&source.workspace.metadata_output);
-    var requests: u32 = 0;
+    var requests: HashQuota = .{};
     try std.testing.expect(try serve_hash_request(.{
         .writer = &writer,
         .frame = &source.workspace.frame,

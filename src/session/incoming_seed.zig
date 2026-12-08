@@ -343,6 +343,7 @@ pub const Manager = struct {
             .fanout = tracker.policy.fanout,
             .dns_policy = tracker.policy.dns_policy,
             .scrape_interval_ms = tracker.policy.scrape_interval_ms,
+            .announce_interval_s_min = tracker.policy.announce_interval_s_min,
             .external_address = tracker.policy.external_address,
             .network = tracker.policy.network,
             .ip_filter = tracker.ip_filter,

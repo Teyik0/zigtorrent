@@ -14,6 +14,7 @@ pub const Entry = struct {
     generation: u64 = 0,
     ready: bool = false,
     hashes: [identities_max][20]u8 = undefined,
+    obfuscated: [identities_max][20]u8 = undefined,
     hashes_len: u8 = 0,
 };
 
@@ -62,6 +63,8 @@ pub const Registry = struct {
             .hashes_len = @intCast(registration.hashes.len),
         };
         @memcpy(replacement.hashes[0..registration.hashes.len], registration.hashes);
+        for (registration.hashes, 0..) |identity, slot|
+            replacement.obfuscated[slot] = obfuscated_hash(identity);
         self.generation = replacement.generation;
         self.table()[index] = replacement;
         return self.ticket(index);
@@ -108,8 +111,8 @@ pub const Registry = struct {
     pub fn lookup_obfuscated(self: *const Registry, route: [20]u8) ?[20]u8 {
         for (self.view()) |entry| {
             if (entry.handle == 0 or !entry.ready) continue;
-            for (entry.hashes[0..entry.hashes_len]) |identity| {
-                const expected = obfuscated_hash(identity);
+            const identities = entry.hashes[0..entry.hashes_len];
+            for (identities, entry.obfuscated[0..entry.hashes_len]) |identity, expected| {
                 if (std.crypto.timing_safe.eql([20]u8, expected, route)) return identity;
             }
         }

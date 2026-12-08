@@ -9,6 +9,7 @@ const socket_options = @import("socket_options.zig");
 const peer_handshake = @import("../peer/handshake.zig");
 const tcp_module = @import("tcp.zig");
 const utp_stream = @import("utp/stream.zig");
+const failure_scope = @import("peer_failure.zig");
 
 pub const pe_support_entries_max = 64;
 
@@ -289,6 +290,41 @@ pub const Connection = struct {
         self.stream.close(io);
     }
 };
+
+pub const AcceptRecovery = enum { retry, back_off, fatal };
+pub const accept_back_off_ms = 100;
+
+pub fn accept_recovery(err: anyerror) AcceptRecovery {
+    if (err == error.IpAddressBlocked or err == error.ConnectionCapacityExceeded) return .retry;
+    if (!failure_scope.in_set(Io.net.Server.AcceptError, err)) return .fatal;
+    return server_accept_recovery(@errorCast(err));
+}
+
+fn server_accept_recovery(err: Io.net.Server.AcceptError) AcceptRecovery {
+    return switch (err) {
+        error.ConnectionAborted, error.ProtocolFailure, error.BlockedByFirewall => .retry,
+        error.ProcessFdQuotaExceeded,
+        error.SystemFdQuotaExceeded,
+        error.SystemResources,
+        error.NetworkDown,
+        error.WouldBlock,
+        => .back_off,
+        error.SocketNotListening, error.Unexpected, error.Canceled => .fatal,
+    };
+}
+
+test "TCP peer: aborted accepts retry, exhausted descriptors back off, a closed socket ends" {
+    try std.testing.expectEqual(AcceptRecovery.retry, accept_recovery(error.ConnectionAborted));
+    try std.testing.expectEqual(AcceptRecovery.retry, accept_recovery(error.IpAddressBlocked));
+    try std.testing.expectEqual(
+        AcceptRecovery.back_off,
+        accept_recovery(error.ProcessFdQuotaExceeded),
+    );
+    try std.testing.expectEqual(AcceptRecovery.back_off, accept_recovery(error.SystemResources));
+    try std.testing.expectEqual(AcceptRecovery.fatal, accept_recovery(error.SocketNotListening));
+    try std.testing.expectEqual(AcceptRecovery.fatal, accept_recovery(error.Canceled));
+    try std.testing.expectEqual(AcceptRecovery.fatal, accept_recovery(error.Timeout));
+}
 
 pub const Incoming = struct {
     prefix: [peer_handshake.prefix_bytes_len]u8,

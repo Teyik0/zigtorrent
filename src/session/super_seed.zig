@@ -88,6 +88,9 @@ pub const Controller = struct {
     live: PeerSet align(head_alignment) = .empty,
     issued: [availability.bytes_max]u8 align(head_alignment) = @splat(0),
     peers: [peers_max]Peer = @splat(.{}),
+    holders: [availability.pieces_max]u8 = @splat(0),
+    offered_bits: [availability.bytes_max]u8 = @splat(0),
+    uploaded_bits: [availability.bytes_max]u8 = @splat(0),
 
     pub fn init(self: *Controller, piece_count: u32) !void {
         if (piece_count > availability.pieces_max) return error.TooManyPieces;
@@ -96,6 +99,7 @@ pub const Controller = struct {
         self.known = .empty;
         self.live = .empty;
         @memset(self.issued[0 .. (piece_count + 7) / 8], 0);
+        @memset(self.holders[0..piece_count], 0);
     }
 
     fn slot(self: *Controller, index: u8) *Peer {
@@ -141,6 +145,7 @@ pub const Controller = struct {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         const peer = self.get(lease) catch return;
+        self.count_holders(peer.available[0 .. (self.piece_count + 7) / 8], &.{});
         peer.active = false;
         self.live.unset(lease.index);
         peer.offered = null;
@@ -153,6 +158,7 @@ pub const Controller = struct {
         defer self.mutex.unlock(io);
         const peer = try self.get(lease);
         const length = (self.piece_count + 7) / 8;
+        self.count_holders(peer.available[0..length], bits[0..length]);
         @memcpy(peer.available[0..length], bits[0..length]);
         const full_bytes = self.piece_count / 8;
         peer.complete = std.mem.allEqual(u8, peer.available[0..full_bytes], 0xff);
@@ -189,13 +195,15 @@ pub const Controller = struct {
             peer.uploaded = false;
             peer.propagation_observed = false;
         }
+        self.collect_offers();
         var selected: ?u32 = null;
         var selected_rank: u8 = std.math.maxInt(u8);
         for (0..2) |pass| {
             for (0..self.piece_count) |raw_index| {
                 const index: u32 = @intCast(raw_index);
                 if (availability.has(&peer.available, index)) continue;
-                if (self.pending(index) and (pass == 0 or !self.uploaded_offer(index))) continue;
+                if (availability.has(&self.offered_bits, index) and
+                    (pass == 0 or !availability.has(&self.uploaded_bits, index))) continue;
                 const candidate_rank = self.rank(index);
                 if (candidate_rank >= selected_rank) continue;
                 selected = index;
@@ -279,33 +287,38 @@ pub const Controller = struct {
         return false;
     }
 
-    fn pending(self: *const Controller, index: u32) bool {
+    fn collect_offers(self: *Controller) void {
+        const length = (self.piece_count + 7) / 8;
+        @memset(self.offered_bits[0..length], 0);
+        @memset(self.uploaded_bits[0..length], 0);
         var peers = self.live.iterator(.{});
         while (peers.next()) |peer_index| {
             const peer = &self.peers[peer_index];
-            if (peer.active and peer.offered == index) return true;
+            if (!peer.active) continue;
+            const index = peer.offered orelse continue;
+            const mask = @as(u8, 0x80) >> @as(u3, @intCast(index % 8));
+            self.offered_bits[index / 8] |= mask;
+            if (peer.uploaded) self.uploaded_bits[index / 8] |= mask;
         }
-        return false;
     }
 
-    fn uploaded_offer(self: *const Controller, index: u32) bool {
-        var peers = self.live.iterator(.{});
-        while (peers.next()) |peer_index| {
-            const peer = &self.peers[peer_index];
-            if (peer.active and peer.offered == index and peer.uploaded) return true;
+    fn count_holders(self: *Controller, previous: []const u8, next_bits: []const u8) void {
+        for (previous, 0..) |old_byte, byte_index| {
+            const new_byte = if (byte_index < next_bits.len) next_bits[byte_index] else 0;
+            var changed = old_byte ^ new_byte;
+            while (changed != 0) {
+                const bit: u3 = @intCast(@clz(changed));
+                const mask = @as(u8, 0x80) >> bit;
+                changed &= ~mask;
+                const holder = &self.holders[byte_index * 8 + bit];
+                if (new_byte & mask != 0) holder.* +|= 1 else holder.* -|= 1;
+            }
         }
-        return false;
     }
 
     fn rank(self: *const Controller, index: u32) u8 {
         if (!availability.has(&self.issued, index)) return 0;
-        var count: u8 = 1;
-        var peers = self.live.iterator(.{});
-        while (peers.next()) |peer_index| {
-            const peer = &self.peers[peer_index];
-            if (peer.active and availability.has(&peer.available, index)) count += 1;
-        }
-        return count;
+        return 1 +| self.holders[index];
     }
 };
 
@@ -347,6 +360,30 @@ test "super seed: one unique offer waits for evidence from a different peer" {
     try controller.observe(io, second, &.{0x80});
     try std.testing.expectEqual(@as(?u32, 2), try controller.next(io, first));
     try std.testing.expectEqual(null, try controller.next(io, second));
+}
+
+test "super seed: holder counts follow observed bits and disconnects without scanning peers" {
+    const io = std.testing.io;
+    var controller: Controller = .{};
+    try controller.init(10);
+    const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
+    const second = try controller.register(io, .{ .index = 1, .peer_id = @splat(2) });
+    try controller.observe(io, first, &.{ 0xc0, 0x40 });
+    try controller.observe(io, second, &.{ 0x80, 0x00 });
+    try std.testing.expectEqual(@as(u8, 2), controller.holders[0]);
+    try std.testing.expectEqual(@as(u8, 1), controller.holders[1]);
+    try std.testing.expectEqual(@as(u8, 1), controller.holders[9]);
+    try controller.observe(io, first, &.{ 0x40, 0x00 });
+    try std.testing.expectEqual(@as(u8, 1), controller.holders[0]);
+    try std.testing.expectEqual(@as(u8, 0), controller.holders[9]);
+    controller.unregister(io, second);
+    try std.testing.expectEqual(@as(u8, 0), controller.holders[0]);
+    try std.testing.expectEqual(@as(u8, 1), controller.holders[1]);
+    controller.issued[0] = 0xc0;
+    try std.testing.expectEqual(@as(u8, 1), controller.rank(0));
+    try std.testing.expectEqual(@as(u8, 2), controller.rank(1));
+    controller.holders[1] = std.math.maxInt(u8);
+    try std.testing.expectEqual(std.math.maxInt(u8), controller.rank(1));
 }
 
 test "super seed: propagation advances when the recipient suppresses its redundant HAVE" {

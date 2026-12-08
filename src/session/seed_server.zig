@@ -18,6 +18,7 @@ const proxy = @import("../net/proxy/root.zig");
 const job_pool = @import("../io/job_pool.zig");
 
 pub const active_connections_max = @import("seed_monitor.zig").active_connections_max;
+pub const per_address_connections_max = 2;
 pub const peers_capacity_max = @import("seed_monitor.zig").peers_capacity_max;
 
 pub fn session_limit(session: anytype) !u8 {
@@ -255,20 +256,30 @@ pub const Server = struct {
     }
     fn accept_tcp(self: *Server, io: Io, timeout: Io.Timeout) !Connection {
         while (true) {
-            const stream = if (timeout == .none)
-                try self.transport.tcp.accept(io)
-            else
-                try tcp_deadline.accept(io, &self.transport.tcp, timeout);
+            const stream = self.accept_stream(io, timeout) catch |err| {
+                switch (tcp_peer.accept_recovery(err)) {
+                    .retry => continue,
+                    .back_off => {
+                        try io.sleep(.fromMilliseconds(tcp_peer.accept_back_off_ms), .awake);
+                        continue;
+                    },
+                    .fatal => return err,
+                }
+            };
             const connection = tcp_peer.Connection.adopt(io, stream, .{
                 .address = stream.socket.address,
                 .peer_filter = self.peer_filter,
             }) catch |err| {
-                if (err == error.IpAddressBlocked or err == error.ConnectionCapacityExceeded)
-                    continue;
+                if (tcp_peer.accept_recovery(err) == .retry) continue;
                 return err;
             };
             return .{ .tcp = connection };
         }
+    }
+
+    fn accept_stream(self: *Server, io: Io, timeout: Io.Timeout) !Io.net.Stream {
+        if (timeout == .none) return self.transport.tcp.accept(io);
+        return tcp_deadline.accept(io, &self.transport.tcp, timeout);
     }
 };
 
@@ -383,6 +394,7 @@ pub fn State(comptime Session: type, comptime operation: anytype) type {
         revision: u64 = 0,
         accepted: ?Connection = null,
         busy: [peers_capacity_max]bool = @splat(false),
+        remotes: [peers_capacity_max]?Io.net.IpAddress = undefined,
         limit: u8 = active_connections_max,
         active: u8 = 0,
         count: u16 = 0,
@@ -578,20 +590,84 @@ fn admit(self: anytype, connection: Connection) !void {
         }
     }
     const slot = index orelse return error.ConnectionCapacityExceeded;
+    const remote = admission_address(connection);
+    if (remote) |address| if (address_saturated(self, address)) return;
     const timeout = peer_timeout(self.session);
     if (self.session.options.monitor) |monitor| {
-        switch (connection) {
-            .outgoing, .handoff => try monitor.connected(),
-            else => try monitor.accepted(),
-        }
+        const counted = switch (connection) {
+            .outgoing, .handoff => monitor.connected(),
+            else => monitor.accepted(),
+        };
+        counted catch |err| switch (err) {
+            error.ConnectionCapacityExceeded,
+            error.CounterContention,
+            error.CounterExhausted,
+            => return,
+        };
     }
     admitted = true;
-    try start(self, .peer, @TypeOf(self.*).work, .{ self, connection, slot, timeout });
+    start(self, .peer, @TypeOf(self.*).work, .{ self, connection, slot, timeout }) catch |err| {
+        if (err == error.Timeout) return;
+        return err;
+    };
     started = true;
     self.busy[slot] = true;
+    self.remotes[slot] = remote;
     self.handed[slot] = if (connection == .handoff) connection.handoff else null;
     self.active += 1;
     if (self.session.options.connections_limit != 0) self.count += 1;
+}
+
+fn admission_address(connection: Connection) ?Io.net.IpAddress {
+    return switch (connection) {
+        .tcp => |value| value.stream.socket.address,
+        .routed_tcp => |accepted| if (accepted.remote_override) |origin|
+            origin.address orelse accepted.stream.socket.address
+        else
+            accepted.stream.socket.address,
+        .utp, .outgoing, .handoff => null,
+    };
+}
+
+fn address_saturated(self: anytype, address: Io.net.IpAddress) bool {
+    if (@import("../tracker/ssrf.zig").local(address)) return false;
+    var count: u8 = 0;
+    for (self.busy[0..self.limit], self.remotes[0..self.limit]) |busy, remote| {
+        if (!busy) continue;
+        const known = remote orelse continue;
+        if (same_host(known, address)) count += 1;
+    }
+    return count >= per_address_connections_max;
+}
+
+fn same_host(left: Io.net.IpAddress, right: Io.net.IpAddress) bool {
+    return switch (left) {
+        .ip4 => |value| right == .ip4 and std.mem.eql(u8, &value.bytes, &right.ip4.bytes),
+        .ip6 => |value| right == .ip6 and std.mem.eql(u8, &value.bytes, &right.ip6.bytes),
+    };
+}
+
+test "seed server: one public address holds at most two slots while local peers are exempt" {
+    const Slots = struct { busy: [4]bool, remotes: [4]?Io.net.IpAddress, limit: u8 };
+    const public: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 203, 0, 113, 5 }, .port = 1 } };
+    const other: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 203, 0, 113, 6 }, .port = 1 } };
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(1) };
+    var slots: Slots = .{
+        .busy = @splat(true),
+        .remotes = .{ public, public, local, local },
+        .limit = 4,
+    };
+    try std.testing.expect(address_saturated(&slots, .{ .ip4 = .{
+        .bytes = public.ip4.bytes,
+        .port = 9,
+    } }));
+    try std.testing.expect(!address_saturated(&slots, other));
+    try std.testing.expect(!address_saturated(&slots, local));
+    slots.busy[1] = false;
+    try std.testing.expect(!address_saturated(&slots, public));
+    slots.remotes[1] = null;
+    slots.busy[1] = true;
+    try std.testing.expect(!address_saturated(&slots, public));
 }
 
 fn start(
@@ -804,6 +880,40 @@ test "seed server cancellation: completion racing with cancellation keeps the re
         try ready.wait(io);
         try std.testing.expectError(error.Canceled, future.cancel(io));
     }
+}
+
+test "seed server: a full engine connection budget refuses one peer and keeps serving" {
+    const io = std.testing.io;
+    const seed_monitor = @import("seed_monitor.zig");
+    var budget: seed_monitor.SessionBudget = .{};
+    budget.set_limit(1);
+    var monitor: seed_monitor.Monitor = .{ .session = &budget };
+    var other_torrent: seed_monitor.Monitor = .{ .session = &budget };
+    try other_torrent.connected();
+    var ready: Io.Event = .unset;
+    const Session = State(WakeCancelSession, wake_cancel_operation);
+    var completions: [active_connections_max + 1]Completion = undefined;
+    var select = Select.init(io, &completions);
+    var state = Session{
+        .session = .{
+            .io = io,
+            .timeout = duration_ms(1000),
+            .ready = &ready,
+            .options = .{ .live = null, .monitor = &monitor },
+        },
+        .server = undefined,
+        .select = &select,
+    };
+    defer cleanup(&state);
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(1) };
+    try admit(&state, .{ .outgoing = address });
+    try std.testing.expectEqual(@as(u8, 0), state.active);
+    try std.testing.expectEqual(@as(u32, 0), monitor.snapshot().active_connections);
+    other_torrent.disconnected();
+    try admit(&state, .{ .outgoing = address });
+    try std.testing.expectEqual(@as(u8, 1), state.active);
+    try ready.wait(io);
+    try std.testing.expect((try select.await()).peer.failure == null);
 }
 
 fn blocked_routed_operation(
