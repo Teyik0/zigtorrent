@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createSocket } from "node:dgram";
 
+const announced_port_pattern = /4:porti(?<port>\d{1,5})e/u;
+
 export class Dht {
     readonly socket = createSocket("udp4");
     readonly good: string;
@@ -37,7 +39,7 @@ export class Dht {
                     assert.equal(this.readonly_mode, false);
                     assert(bytes.includes(Buffer.from("1:q13:announce_peer")));
                     assert(bytes.includes(Buffer.from("5:token4:abcd")));
-                    const port = /4:porti(?<port>\d{1,5})e/u.exec(bytes.toString("latin1"));
+                    const port = announced_port_pattern.exec(bytes.toString("latin1"));
                     assert(port?.groups);
                     this.announced_ports.add(Number(port.groups.port));
                     this.publisher_port ??= remote.port;

@@ -186,6 +186,7 @@ async function scenario(
     stop: "pause" | "close"
 ): Promise<void> {
     const engine = await plaintext(unwrap(await create(addon)));
+    unwrap(await engine.apply_settings({ min_announce_interval: 0 }));
     const directory = await mkdtemp(join(tmpdir(), `zt-auto-${kind}-${stop}-`));
     const origin = new Origin();
     origin.blocked = true;
