@@ -1317,11 +1317,11 @@ const Shared = struct {
         for (blocks) |block| self.workspace.picker.abort(worker, block) catch {};
     }
 
-    fn abort_request(self: *Shared, worker: u8, request: wire.Request) void {
+    pub fn abort_request(self: *Shared, worker: u8, request: wire.Request) void {
         self.abort_blocks(worker, &.{block_of(request)});
     }
 
-    fn abort_peer(self: *Shared, worker: u8) void {
+    pub fn abort_peer(self: *Shared, worker: u8) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         self.workspace.picker.abort_peer(worker) catch {};
@@ -1724,12 +1724,13 @@ const Shared = struct {
         try self.io.checkCancel();
         if (slot >= piece_slots_max) return error.InvalidWorkerIndex;
         if (index >= self.scheduler.piece_count) return error.InvalidPieceIndex;
-        const wanted = if (self.scheduler.wanted) |mask|
-            resume_module.has_piece(mask, index)
-        else
-            true;
-        const interrupted = self.policy_interrupt.load(.acquire);
-        if (interrupted or !wanted or resume_module.has_piece(self.scheduler.verified, index)) {
+        const wanted = self.scheduler.wanted;
+        const refused = swarm_core.commit_refused(.{
+            .verified = resume_module.has_piece(self.scheduler.verified, index),
+            .wanted = if (wanted) |mask| resume_module.has_piece(mask, index) else true,
+            .interrupted = self.policy_interrupt.load(.acquire),
+        });
+        if (refused) {
             try self.discard_slot(slot, index);
             return false;
         }
@@ -1748,7 +1749,7 @@ const Shared = struct {
     }
 
     fn discard_slot(self: *Shared, slot: u8, index: u32) !void {
-        if (self.workspace.picker.slot_piece(slot) == index) self.workspace.picker.drop(index);
+        _ = self.core.discard_piece(&self.workspace.picker, slot, index);
         if (self.scheduler.leases[slot] == index) try self.scheduler.release(slot);
     }
 
@@ -3867,8 +3868,9 @@ const Worker = struct {
     }
 
     fn rejected(self: *Worker, request: wire.Request) !void {
-        self.shared.abort_request(self.index, request);
-        self.rejected_piece = request.piece_index;
+        const shared = self.shared;
+        const piece = try swarm_core.receive_reject(shared, self.index, &self.peer, request);
+        self.rejected_piece = piece;
         self.refresh_deadline();
     }
 
@@ -4143,6 +4145,10 @@ const Worker = struct {
     }
 
     fn handle(self: *Worker, message: wire.Message) !bool {
+        if (message == .reject_request) {
+            try self.rejected(message.reject_request);
+            return false;
+        }
         const rate_idle = self.rate_gate.idle(self.peer.pending);
         const event = try self.peer.receive(message);
         try self.shared.observe(self.index, message, self.peer.available);
@@ -4151,7 +4157,7 @@ const Worker = struct {
         switch (event) {
             .choked => {
                 self.rate_gate.waiting = false;
-                if (!self.peer.fast_enabled) self.shared.abort_peer(self.index);
+                swarm_core.choked(self.shared, self.index, &self.peer);
                 if (rate_idle) self.refresh_deadline();
             },
             .block => |block| {
@@ -4169,7 +4175,6 @@ const Worker = struct {
                 try self.peer.send_upload_rejects(self.channel);
             },
             .upload_reject => try self.peer.send_upload_rejects(self.channel),
-            .request_rejected => |request| try self.rejected(request),
             else => {},
         }
         return false;
@@ -4299,17 +4304,7 @@ const Worker = struct {
     }
 
     fn claim_mask(self: *Worker) []const u8 {
-        if (!self.peer.remote_choking and self.rejected_piece == null) return self.peer.available;
-        const mask = self.workspace.claimable[0..self.peer.available.len];
-        if (self.peer.remote_choking) {
-            @memset(mask, 0);
-            const allowed = &self.peer.fast_allowed;
-            for (allowed.pieces[0..allowed.count]) |index| {
-                if (self.peer.has_piece(index)) mask[index / 8] |= piece_bit(index);
-            }
-        } else @memcpy(mask, self.peer.available);
-        if (self.rejected_piece) |index| mask[index / 8] &= ~piece_bit(index);
-        return mask;
+        return swarm_core.claim_mask(&self.peer, &self.workspace.claimable, self.rejected_piece);
     }
 
     fn flush_uploads(self: *Worker) !void {

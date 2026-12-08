@@ -877,6 +877,12 @@ pub const Shared = struct {
         self.abort(worker, &.{block_of(request)});
     }
 
+    pub fn abort_peer(self: *Shared, worker: u8) void {
+        self.lock_uncancelable();
+        defer self.unlock();
+        self.workspace.picker.abort_peer(worker) catch |err| self.record(err);
+    }
+
     pub fn accept(self: *Shared, worker: u8, block: wire.Piece) !Received {
         const writing = try self.begin_block(worker, block) orelse return .ignored;
         self.write_block(writing, block) catch |err| {
@@ -1007,12 +1013,13 @@ pub const Shared = struct {
         defer self.unlock();
         if (self.failure) |failure| return failure;
         try self.io.checkCancel();
-        const owned = self.workspace.picker.slot_piece(slot) == index;
-        if (!has(self.verified, index)) return owned;
-        if (owned) {
-            self.workspace.picker.drop(index);
+        const refused = swarm_core.commit_refused(.{
+            .verified = has(self.verified, index),
+            .wanted = self.piece_wanted(index),
+        });
+        if (!refused) return self.workspace.picker.slot_piece(slot) == index;
+        if (self.core.discard_piece(&self.workspace.picker, slot, index))
             self.slot_pieces[slot] = null;
-        }
         return false;
     }
 

@@ -67,6 +67,13 @@ pub const SwarmCore = struct {
         }
     }
 
+    pub fn discard_piece(self: *SwarmCore, picker: *Picker, slot: u8, index: u32) bool {
+        if (picker.slot_piece(slot) != index) return false;
+        self.hint_cancels(piece_requesters(picker, index));
+        picker.drop(index);
+        return true;
+    }
+
     pub fn take_cancel_hint(self: *SwarmCore, worker: u8) bool {
         return self.cancel_hint[worker].swap(false, .acq_rel);
     }
@@ -75,6 +82,62 @@ pub const SwarmCore = struct {
         self.cancel_hint[worker].store(false, .release);
     }
 };
+
+pub const CommitGate = struct {
+    verified: bool,
+    wanted: bool,
+    interrupted: bool = false,
+};
+
+pub fn commit_refused(gate: CommitGate) bool {
+    return gate.interrupted or !gate.wanted or gate.verified;
+}
+
+pub fn piece_requesters(picker: *const Picker, index: u32) block_picker.PeerMask {
+    const active = picker.entry(index) orelse return 0;
+    var mask: block_picker.PeerMask = 0;
+    for (active.requesters[0..active.block_count]) |requesters| mask |= requesters;
+    return mask;
+}
+
+pub fn choked(shared: anytype, worker: u8, peer: *const state.Peer) void {
+    if (peer.fast_enabled) return;
+    shared.abort_peer(worker);
+}
+
+pub fn receive_reject(
+    shared: anytype,
+    worker: u8,
+    peer: *state.Peer,
+    request: wire.Request,
+) !u32 {
+    if (!peer.fast_enabled) {
+        if (peer.remove_request(request)) shared.abort_request(worker, request);
+        return error.RequestRejected;
+    }
+    _ = try peer.receive(.{ .reject_request = request });
+    shared.abort_request(worker, request);
+    return request.piece_index;
+}
+
+pub fn claim_mask(peer: *const state.Peer, scratch: []u8, rejected_piece: ?u32) []const u8 {
+    if (!peer.remote_choking and rejected_piece == null) return peer.available;
+    const mask = scratch[0..peer.available.len];
+    if (peer.remote_choking) {
+        @memset(mask, 0);
+        const allowed = &peer.fast_allowed;
+        for (allowed.pieces[0..allowed.count]) |index| {
+            if (peer.has_piece(index)) mask[index / 8] |= piece_bit(index);
+        }
+    } else @memcpy(mask, peer.available);
+    const index = rejected_piece orelse return mask;
+    if (index / 8 < mask.len) mask[index / 8] &= ~piece_bit(index);
+    return mask;
+}
+
+fn piece_bit(index: u32) u8 {
+    return @as(u8, 0x80) >> @intCast(index % 8);
+}
 
 pub fn block_of(request: wire.Request) block_picker.Block {
     return .{
@@ -221,6 +284,54 @@ test "swarm core: a choked peer requests only with fast allowed pieces" {
     try std.testing.expect(!can_request_now(&peer));
     try peer.fast_allowed.add(3);
     try std.testing.expect(can_request_now(&peer));
+}
+
+test "swarm core: a refused commit drops its piece and hints every requester" {
+    try std.testing.expect(!commit_refused(.{ .verified = false, .wanted = true }));
+    try std.testing.expect(commit_refused(.{ .verified = true, .wanted = true }));
+    try std.testing.expect(commit_refused(.{ .verified = false, .wanted = false }));
+    try std.testing.expect(commit_refused(.{
+        .verified = false,
+        .wanted = true,
+        .interrupted = true,
+    }));
+    const picker = try std.testing.allocator.create(Picker);
+    defer std.testing.allocator.destroy(picker);
+    try picker.init_in_place(.{
+        .piece_count = 4,
+        .piece_length_bytes = 2 * wire.block_bytes_max,
+        .last_piece_length_bytes = 2 * wire.block_bytes_max,
+    });
+    try picker.begin_piece(1, 2);
+    picker.downloading[1].states[1] = .requested;
+    picker.downloading[1].requesters[1] = 0b1010;
+    var core: SwarmCore = .{};
+    try std.testing.expect(!core.discard_piece(picker, 0, 2));
+    try std.testing.expect(!core.take_cancel_hint(1));
+    try std.testing.expect(core.discard_piece(picker, 1, 2));
+    try std.testing.expectEqual(@as(?usize, null), picker.slot_index(2));
+    try std.testing.expect(core.take_cancel_hint(1) and core.take_cancel_hint(3));
+    try std.testing.expect(!core.take_cancel_hint(0) and !core.take_cancel_hint(2));
+}
+
+test "swarm core: the claim mask keeps fast allowed pieces and drops a rejected piece" {
+    var available: [2]u8 = undefined;
+    var peer: state.Peer = try .init(.{
+        .piece_count = 12,
+        .piece_length_bytes = wire.block_bytes_max,
+        .last_piece_length_bytes = wire.block_bytes_max,
+    }, &available, &.{});
+    peer.fast_enabled = true;
+    _ = try peer.receive(.have_all);
+    var scratch: [2]u8 = undefined;
+    peer.remote_choking = false;
+    try std.testing.expectEqual(peer.available.ptr, claim_mask(&peer, &scratch, null).ptr);
+    try std.testing.expectEqualSlices(u8, &.{ 0xdf, 0xf0 }, claim_mask(&peer, &scratch, 2));
+    peer.remote_choking = true;
+    try peer.fast_allowed.add(2);
+    try peer.fast_allowed.add(9);
+    try std.testing.expectEqualSlices(u8, &.{ 0x20, 0x40 }, claim_mask(&peer, &scratch, null));
+    try std.testing.expectEqualSlices(u8, &.{ 0x00, 0x40 }, claim_mask(&peer, &scratch, 2));
 }
 
 fn request_of(piece_index: u32, block_index: u32) wire.Request {

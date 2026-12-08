@@ -2319,6 +2319,7 @@ const Transfer = struct {
     shared: ?*v2_swarm.Shared = null,
     worker: u8 = 0,
     lease_waiting: bool = false,
+    rejected_piece: ?u32 = null,
     download_meter: rate_meter.Meter = .{},
     choke_uploaded_bytes: u64 = 0,
     choke_downloaded_bytes: u64 = 0,
@@ -2723,14 +2724,7 @@ const Transfer = struct {
     }
 
     fn claim_mask(self: *Transfer) []const u8 {
-        if (!self.peer.remote_choking) return self.peer.available;
-        const mask = self.space.claimable[0..self.peer.available.len];
-        @memset(mask, 0);
-        const allowed = &self.peer.fast_allowed;
-        for (allowed.pieces[0..allowed.count]) |index| {
-            if (self.peer.has_piece(index)) mark(mask, index);
-        }
-        return mask;
+        return swarm_core.claim_mask(&self.peer, &self.space.claimable, self.rejected_piece);
     }
 
     fn release_initial_budget(self: *Transfer) void {
@@ -2879,15 +2873,7 @@ const Transfer = struct {
         if (block.begin_bytes >= piece_bytes) return error.InvalidBlock;
         const length = @min(wire.block_bytes_max, piece_bytes - block.begin_bytes);
         if (block.block.len != length) return error.InvalidBlock;
-        const request: wire.Request = .{
-            .piece_index = block.piece_index,
-            .begin_bytes = block.begin_bytes,
-            .length_bytes = @intCast(block.block.len),
-        };
-        if (!self.peer.remove_request(request)) {
-            if (!self.peer.fast_enabled) return;
-            return error.UnsolicitedBlock;
-        }
+        if (try self.peer.receive(.{ .piece = block }) != .block) return;
         const shared = self.shared orelse return error.InvalidSwarmState;
         const received = try shared.accept(self.worker, block);
         try self.download_meter.record(@intCast(@max(accepted_ms, 0)), block.block.len);
@@ -2910,30 +2896,16 @@ const Transfer = struct {
         if (message == .choke) {
             const rate_idle = self.rate_gate.idle(self.peer.pending);
             self.rate_gate.waiting = false;
-            self.peer.remote_choking = true;
-            self.peer.received_message = true;
-            if (!self.peer.fast_enabled) self.drop_pending();
+            _ = try self.peer.receive(message);
+            if (self.shared) |shared| swarm_core.choked(shared, self.worker, &self.peer);
+            self.update_channel_timeout();
             if (rate_idle) try self.arm_useful_deadline(now_ms(self.io));
             return;
         }
         _ = try self.peer.receive(message);
+        if (message == .unchoke) self.rejected_piece = null;
         if (self.shared) |shared| try shared.observe(self.worker, message, self.peer.available);
         if (message == .not_interested or message == .interested) try self.update_choke();
-    }
-
-    fn drop_pending(self: *Transfer) void {
-        for (self.peer.pending) |*entry| {
-            const pending = entry.* orelse continue;
-            entry.* = null;
-            if (self.shared) |shared| shared.abort_request(self.worker, pending.request);
-        }
-        self.update_channel_timeout();
-    }
-
-    fn fast_reject(self: *Transfer, request: wire.Request) !void {
-        if (!self.peer.remove_request(request)) return error.UnsolicitedBlock;
-        if (self.shared) |shared| shared.abort_request(self.worker, request);
-        self.update_channel_timeout();
     }
 
     fn upload_layout(self: *const Transfer) !wire.Layout {
@@ -3366,14 +3338,11 @@ const Transfer = struct {
             .begin_bytes = std.mem.readInt(u32, frame[9..13], .big),
             .length_bytes = std.mem.readInt(u32, frame[13..17], .big),
         };
-        if (self.peer.fast_enabled) {
-            try self.fast_reject(request);
-            return null;
-        }
-        if (self.peer.remove_request(request)) {
-            if (self.shared) |shared| shared.abort_request(self.worker, request);
-        }
-        return error.RequestRejected;
+        const shared = self.shared orelse return error.InvalidSwarmState;
+        const piece = try swarm_core.receive_reject(shared, self.worker, &self.peer, request);
+        self.rejected_piece = piece;
+        self.update_channel_timeout();
+        return null;
     }
 };
 
@@ -3667,7 +3636,7 @@ test "v2 download: pipeline bounds out of order blocks and rejects unsolicited d
     try transfer.accept(.{ .piece_index = 0, .begin_bytes = 16384, .block = &block });
     try std.testing.expectEqual(@as(usize, 1), transfer.free_pending());
     transfer.peer.fast_enabled = true;
-    try std.testing.expectError(error.UnsolicitedBlock, transfer.accept(.{
+    try std.testing.expectError(error.UnexpectedPiece, transfer.accept(.{
         .piece_index = 0,
         .begin_bytes = 16384,
         .block = &block,
@@ -3725,7 +3694,7 @@ test "v2 download: choke retains fast extension requests until explicit matching
     std.mem.writeInt(u32, rejected[13..17], 16384, .big);
     try std.testing.expect(try transfer.reject(&rejected) == null);
     try std.testing.expectEqual(@as(usize, 1), transfer.free_pending());
-    try std.testing.expectError(error.UnsolicitedBlock, transfer.reject(&rejected));
+    try std.testing.expectError(error.UnexpectedReject, transfer.reject(&rejected));
     const previous_length = writer.buffered().len;
     try transfer.control(.{ .request = .{
         .piece_index = 0,
@@ -3734,6 +3703,57 @@ test "v2 download: choke retains fast extension requests until explicit matching
     } });
     try std.testing.expectEqual(previous_length + 17, writer.buffered().len);
     try std.testing.expectEqual(@as(u8, 16), writer.buffered()[previous_length + 4]);
+}
+
+fn reject_frame(request: wire.Request) [17]u8 {
+    var frame: [17]u8 = undefined;
+    std.mem.writeInt(u32, frame[0..4], 13, .big);
+    frame[4] = 16;
+    std.mem.writeInt(u32, frame[5..9], request.piece_index, .big);
+    std.mem.writeInt(u32, frame[9..13], request.begin_bytes, .big);
+    std.mem.writeInt(u32, frame[13..17], request.length_bytes, .big);
+    return frame;
+}
+
+test "v2 download: a fast reject keeps its piece out of claims until the next unchoke" {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var output: [4096]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    var transfer = try test_transfer(scratch, &writer);
+    transfer.peer.fast_enabled = true;
+    try transfer.request_blocks();
+    const request = transfer.peer.pending[0].?.request;
+    var frame = reject_frame(request);
+    try std.testing.expect(try transfer.reject(&frame) == null);
+    try std.testing.expectEqual(@as(?u32, 0), transfer.rejected_piece);
+    try std.testing.expectEqual(@as(u8, 0), transfer.claim_mask()[0]);
+    const before = writer.buffered().len;
+    try transfer.request_blocks();
+    try std.testing.expectEqual(before, writer.buffered().len);
+    try transfer.control(.unchoke);
+    try std.testing.expectEqual(@as(?u32, null), transfer.rejected_piece);
+    try std.testing.expectEqual(@as(u8, 0x80), transfer.claim_mask()[0]);
+    try transfer.request_blocks();
+    try std.testing.expectEqual(before + 17, writer.buffered().len);
+}
+
+test "v2 download: a reject from a peer without the fast extension ends only that peer" {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var output: [4096]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    var transfer = try test_transfer(scratch, &writer);
+    try transfer.request_blocks();
+    const request = transfer.peer.pending[0].?.request;
+    var frame = reject_frame(request);
+    try std.testing.expectError(error.RequestRejected, transfer.reject(&frame));
+    try std.testing.expectEqual(peer_failure.Scope.peer, session_scope(error.RequestRejected));
+    const picker = &test_swarm.shared.workspace.picker;
+    try std.testing.expectEqual(block_picker.BlockState.none, picker.block_state(.{
+        .piece_index = request.piece_index,
+        .block_index = request.begin_bytes / wire.block_bytes_max,
+    }));
 }
 
 const FallbackCase = enum { hybrid, bad_sha1, pure_v2 };

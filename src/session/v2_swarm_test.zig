@@ -765,6 +765,31 @@ test "v2 swarm smart ban: forged leaf hashes are rejected against the piece laye
     try std.testing.expect(try bench.shared.take_query(0) != null);
 }
 
+test "v2 swarm commit: a piece that lost its priority before commit is dropped not written" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "unwanted", .{ .read = true });
+    defer file.close(io);
+    var bench: Bench = undefined;
+    try bench.init(.{});
+    defer bench.deinit();
+    bench.shared.storage = .{ .single = file };
+    var blocks: [2]block_picker.Block = undefined;
+    const picked = try bench.pick(0, &blocks);
+    try std.testing.expectEqual(@as(usize, 2), picked.len);
+    const index = picked[0].piece_index;
+    try std.testing.expectEqual(index, picked[1].piece_index);
+    const remaining = bench.shared.remaining;
+    bench.priorities[index] = 0;
+    try std.testing.expectEqual(v2_swarm.Received.stored, try bench.deliver(0, picked[0], false));
+    try std.testing.expectEqual(v2_swarm.Received.stored, try bench.deliver(0, picked[1], false));
+    try std.testing.expect(!v2_swarm.has(&bench.verified, index));
+    try std.testing.expectEqual(@as(?usize, null), bench.workspace.picker.slot_index(index));
+    try std.testing.expectEqual(remaining, bench.shared.remaining);
+    try std.testing.expectEqual(@as(u64, 0), (try file.stat(io)).size);
+}
+
 test "v2 swarm smart ban: a sole contributor of a failed piece is banned immediately" {
     var bench: Bench = undefined;
     try bench.init(.{});
