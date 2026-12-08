@@ -130,13 +130,8 @@ pub const Init = struct {
 };
 
 pub const Received = enum { ignored, stored, verified, failed, banned_self };
-pub const Advertisement = union(enum) { have: u32, lost: u32 };
-pub const ChokeInput = struct {
-    interested: bool,
-    uploaded_bytes: u64 = 0,
-    downloaded_bytes: u64 = 0,
-    remote_seed: bool = false,
-};
+pub const Advertisement = swarm_core.Advertisement;
+pub const ChokeInput = swarm_core.ChokeInput;
 pub const Resolved = struct { matched: bool, banned_self: bool };
 
 const UnfinishedPiece = @import("swarm.zig").UnfinishedPiece;
@@ -1260,13 +1255,7 @@ pub const Shared = struct {
         defer self.unlock();
         const count = bitmap_length(self.torrent.piece_count);
         if (advertised.len < count) return error.BufferTooSmall;
-        for (self.verified[0..count], advertised[0..count], 0..) |bits, sent, index| {
-            const lost = sent & ~bits;
-            if (lost != 0) return .{ .lost = @intCast(index * 8 + @clz(lost)) };
-            const missing = bits & ~sent;
-            if (missing != 0) return .{ .have = @intCast(index * 8 + @clz(missing)) };
-        }
-        return null;
+        return swarm_core.next_advertisement(self.verified[0..count], advertised);
     }
 
     pub fn offers_needed(self: *Shared, offered: []const u8) !bool {
@@ -1335,14 +1324,7 @@ pub const Shared = struct {
         self.uploaded_bytes +|= input.uploaded_bytes;
         try self.apply_live_choking();
         if (self.unchoke_bypass[worker]) return input.interested;
-        const round: choker_module.Round = .{ .now_ms = clock_ms(self.io), .seeding = false };
-        const choker = &self.choker;
-        if (!choker.connected(worker)) try choker.connect(worker, round.now_ms);
-        try choker.record_upload(worker, input.uploaded_bytes);
-        try choker.record_download(worker, input.downloaded_bytes);
-        try choker.set_interested(worker, input.interested, round);
-        _ = try choker.tick(round);
-        return choker.unchoked(worker);
+        return swarm_core.choke_round(&self.choker, worker, input, clock_ms(self.io));
     }
 };
 

@@ -365,7 +365,7 @@ pub const Holepunch = struct {
 pub const ShareMode = struct { ratio_target: u32 = share_mode.ratio_target_default };
 
 const Result = struct { worker: u8, failure: ?anyerror };
-const Advertisement = union(enum) { have: u32, lost: u32 };
+const Advertisement = swarm_core.Advertisement;
 const Completion = union(enum) {
     worker: Result,
     pex: void,
@@ -454,12 +454,7 @@ const Shared = struct {
     live_sync: piece_controls.Sync = .{},
     base_wanted: ?[]const u8 = null,
 
-    const ChokeInput = struct {
-        interested: bool,
-        uploaded_bytes: u64,
-        downloaded_bytes: u64,
-        remote_seed: bool = false,
-    };
+    const ChokeInput = swarm_core.ChokeInput;
 
     fn peer_space(self: *Shared, index: u8) *PeerWorkspace {
         const arena = self.options.peer_memory orelse return &self.workspace.peers[index];
@@ -526,17 +521,8 @@ const Shared = struct {
         self.remote_seed[worker] = input.remote_seed;
         try self.apply_live();
         if (self.unchoke_bypass[worker]) return input.interested;
-        const round: choker_module.Round = .{
-            .now_ms = @intCast(@max(now_ms(self.io), 0)),
-            .seeding = false,
-        };
-        const choker = &self.choker;
-        if (!choker.connected(worker)) try choker.connect(worker, round.now_ms);
-        try choker.record_upload(worker, input.uploaded_bytes);
-        try choker.record_download(worker, input.downloaded_bytes);
-        try choker.set_interested(worker, input.interested, round);
-        _ = try choker.tick(round);
-        return choker.unchoked(worker);
+        const time_ms: u64 = @intCast(@max(now_ms(self.io), 0));
+        return swarm_core.choke_round(&self.choker, worker, input, time_ms);
     }
 
     fn peers_allowed(self: *const Shared) u8 {
@@ -793,13 +779,7 @@ const Shared = struct {
         defer self.mutex.unlock(self.io);
         const count = (try tcp.layout_for(self.torrent)).bitfield_bytes_len();
         if (advertised.len < count) return error.BufferTooSmall;
-        for (self.workspace.verified[0..count], advertised[0..count], 0..) |bits, sent, index| {
-            const lost = sent & ~bits;
-            if (lost != 0) return .{ .lost = @intCast(index * 8 + @clz(lost)) };
-            const missing = bits & ~sent;
-            if (missing != 0) return .{ .have = @intCast(index * 8 + @clz(missing)) };
-        }
-        return null;
+        return swarm_core.next_advertisement(self.workspace.verified[0..count], advertised);
     }
 
     fn copy_needed(self: *Shared, output: []u8) ![]const u8 {

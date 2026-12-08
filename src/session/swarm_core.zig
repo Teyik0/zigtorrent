@@ -10,6 +10,7 @@ const scheduler = @import("../torrent/scheduler.zig");
 const piece_stage = @import("../storage/piece_stage.zig");
 const candidates = @import("peer_candidates.zig");
 const peer_hooks = @import("peer_hooks.zig");
+const choker_module = @import("choker.zig");
 
 pub const peers_max = scheduler.swarm_peers_max;
 pub const slots_max = scheduler.swarm_slots_max;
@@ -93,6 +94,40 @@ pub fn contributor_key(pool: *const candidates.Pool, candidate: ?u8) ?PeerKey {
     const index = candidate orelse return null;
     if (index >= pool.len) return null;
     return pool.peer_key(index);
+}
+
+pub const Advertisement = union(enum) { have: u32, lost: u32 };
+
+pub fn next_advertisement(verified: []const u8, advertised: []const u8) ?Advertisement {
+    for (verified, advertised[0..verified.len], 0..) |bits, sent, index| {
+        const lost = sent & ~bits;
+        if (lost != 0) return .{ .lost = @intCast(index * 8 + @clz(lost)) };
+        const missing = bits & ~sent;
+        if (missing != 0) return .{ .have = @intCast(index * 8 + @clz(missing)) };
+    }
+    return null;
+}
+
+pub const ChokeInput = struct {
+    interested: bool,
+    uploaded_bytes: u64 = 0,
+    downloaded_bytes: u64 = 0,
+    remote_seed: bool = false,
+};
+
+pub fn choke_round(
+    choker: *choker_module.Choker,
+    worker: u8,
+    input: ChokeInput,
+    now_ms: u64,
+) !bool {
+    const round: choker_module.Round = .{ .now_ms = now_ms, .seeding = false };
+    if (!choker.connected(worker)) try choker.connect(worker, round.now_ms);
+    try choker.record_upload(worker, input.uploaded_bytes);
+    try choker.record_download(worker, input.downloaded_bytes);
+    try choker.set_interested(worker, input.interested, round);
+    _ = try choker.tick(round);
+    return choker.unchoked(worker);
 }
 
 pub const CommitGate = struct {
@@ -450,6 +485,20 @@ test "swarm core: staged trust bans a repeat offender and forgets a recycled slo
     trust.contribute(0, pool.peer_key(honest));
     pool.generations[honest] +%= 1;
     try std.testing.expectEqual(@as(usize, 0), trust.strike(&pool, 0, &output).len);
+}
+
+test "swarm core: a withdrawn piece is announced lost before a new piece is announced" {
+    const verified = [_]u8{ 0x40, 0x01 };
+    try std.testing.expectEqual(
+        Advertisement{ .lost = 0 },
+        next_advertisement(&verified, &.{ 0xc0, 0x00 }).?,
+    );
+    try std.testing.expectEqual(
+        Advertisement{ .have = 15 },
+        next_advertisement(&verified, &.{ 0x40, 0x00 }).?,
+    );
+    const settled = next_advertisement(&verified, &verified);
+    try std.testing.expectEqual(@as(?Advertisement, null), settled);
 }
 
 fn request_of(piece_index: u32, block_index: u32) wire.Request {
