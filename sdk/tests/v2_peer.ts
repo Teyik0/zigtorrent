@@ -217,14 +217,21 @@ function connect(socket: Socket): void {
     socket.on("error", () => socket.destroy());
     let pending: Buffer = Buffer.alloc(0);
     let hello = false;
+    let encrypted = false;
     const deferred: Buffer[] = [];
     const controls = new DownloadControls(pieces.length);
     socket.on("data", (bytes: Buffer) => {
         try {
             pending = Buffer.concat([pending, bytes]);
             assert(pending.length <= 65_536);
+            if (!(hello || encrypted) && pending.length >= 20 && !is_plaintext_hello(pending)) {
+                encrypted = true;
+                connections -= 1;
+                socket.destroy();
+                return;
+            }
             if (!hello) {
-                if (pending.length < 68) {
+                if (encrypted || pending.length < 68) {
                     return;
                 }
                 const handshake = pending.subarray(0, 68);
@@ -256,6 +263,9 @@ function connect(socket: Socket): void {
         }
     });
     socket.on("close", () => {
+        if (encrypted) {
+            return;
+        }
         writeFileSync("peer.requests", requested.join(","));
         writeFileSync("peer.connections", `${connections}`);
         writeFileSync("peer.ids", JSON.stringify(peer_ids));
@@ -276,6 +286,10 @@ function connect(socket: Socket): void {
             }
         });
     });
+}
+
+function is_plaintext_hello(input: Buffer): boolean {
+    return input[0] === 19 && input.subarray(1, 20).toString() === "BitTorrent protocol";
 }
 
 function download_control(phase: Phase, controls: DownloadControls, payload: Buffer): boolean {
