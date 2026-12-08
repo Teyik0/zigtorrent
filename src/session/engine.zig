@@ -42,6 +42,7 @@ const job_pool = @import("../io/job_pool.zig");
 const tracker_tiers = @import("../tracker/tiers.zig");
 const torrent_envelope = @import("torrent_envelope.zig");
 const verified_piece = @import("../storage/verified_piece.zig");
+const seed_mode_module = @import("seed_mode.zig");
 const transfer_deadline = @import("transfer_deadline.zig");
 const dht_listener = @import("../dht/listener.zig");
 pub const dht_node = @import("../dht/node.zig");
@@ -722,6 +723,7 @@ const Slot = struct {
     auto_managed: bool align(slot_head_alignment) = false,
     seed_limit_reached: bool align(slot_head_alignment) = false,
     started_ms: i64 align(slot_head_alignment) = 0,
+    read_trust_epoch: Io.Timestamp align(slot_head_alignment) = .{ .nanoseconds = 0 },
     active_remainder_ms: i64 align(slot_head_alignment) = 0,
     seeding_remainder_ms: i64 align(slot_head_alignment) = 0,
     dht_handle: ?dht_node.Handle align(slot_head_alignment) = null,
@@ -5853,6 +5855,8 @@ pub const Engine = struct {
         slot.tracker_board.requeue(self.runtime.io());
         slot.mirror_board.requeue(self.runtime.io());
         slot.started_ms = Io.Clock.awake.now(self.runtime.io()).toMilliseconds();
+        if (slot.read_trust_epoch.nanoseconds == 0)
+            slot.read_trust_epoch = trust_epoch_now(self.runtime.io());
         slot.future = try self.runtime.io().concurrent(Slot.run, .{ slot, self.runtime.io() });
         slot.state = .running;
     }
@@ -7125,13 +7129,15 @@ pub const Engine = struct {
             const begin: usize = @intCast(position - offset);
             const count = @min(info.length_bytes - begin, range.length_bytes - copied);
             const target = output[copied..][0..count];
-            if (try piece_known_verified(slot, position, count)) {
-                try read_trusted_span(io, slot.live.storage, torrent, .{
-                    .piece_index = index,
-                    .begin_bytes = @intCast(begin),
-                    .length_bytes = @intCast(count),
-                }, target);
-            } else if (info.length_bytes > self.read_piece_bytes.len) {
+            if (try read_trusted_unchanged(slot, io, torrent, .{
+                .piece_index = index,
+                .begin_bytes = @intCast(begin),
+                .length_bytes = @intCast(count),
+            }, target)) {
+                copied += count;
+                continue;
+            }
+            if (info.length_bytes > self.read_piece_bytes.len) {
                 _ = try verified_piece.capture(io, slot.live.storage, torrent, .{
                     .piece_index = index,
                     .begin_bytes = @intCast(begin),
@@ -7148,6 +7154,28 @@ pub const Engine = struct {
             copied += count;
         }
         return output[0..copied];
+    }
+
+    fn read_trusted_unchanged(
+        slot: *const Slot,
+        io: Io,
+        torrent: torrent_module.Torrent,
+        range: verified_piece.Range,
+        output: []u8,
+    ) !bool {
+        const piece_start = @as(u64, range.piece_index) * torrent.piece_length_bytes;
+        const span: verified_piece.SourceSpan = .{
+            .start_bytes = piece_start + range.begin_bytes,
+            .length_bytes = range.length_bytes,
+        };
+        if (!try piece_known_verified(slot, span.start_bytes, range.length_bytes)) return false;
+        try read_trusted_span(io, slot.live.storage, torrent, range, output);
+        return verified_piece.unchanged_since(io, slot.live.storage, slot.read_trust_epoch, span);
+    }
+
+    fn trust_epoch_now(io: Io) Io.Timestamp {
+        const now = Io.Clock.real.now(io);
+        return .fromNanoseconds(now.nanoseconds - seed_mode_module.source_change_margin_ns);
     }
 
     fn piece_known_verified(slot: *const Slot, position: u64, count: usize) !bool {
@@ -9465,10 +9493,7 @@ test "engine: seed format dispatch preserves v1 serving and borrowed metadata ow
     try fixture.engine.remove(handle);
 }
 
-test "engine: v1 reads of verified pieces copy the range without hashing the piece again" {
-    var fixture: V2Test = undefined;
-    try fixture.init();
-    defer fixture.deinit();
+fn start_trusted_read_seed(fixture: *V2Test) !u32 {
     const io = std.testing.io;
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
     var bytes: [256]u8 = undefined;
@@ -9484,17 +9509,50 @@ test "engine: v1 reads of verified pieces copy the range without hashing the pie
         .source_path = try fixture.path("a", &path),
         .announce_trackers = false,
     });
-    defer fixture.engine.remove(handle) catch {};
+    errdefer fixture.engine.remove(handle) catch {};
     _ = try wait_seed_ready(fixture.engine, handle);
+    return handle;
+}
+
+fn overwrite_trusted_read_source(fixture: *V2Test, data: []const u8) !void {
+    const io = std.testing.io;
     const file = try fixture.temporary.dir.openFile(io, "a", .{ .mode = .read_write });
     defer file.close(io);
-    try file.writePositionalAll(io, "x", 2);
+    try file.writePositionalAll(io, data, 0);
+}
+
+test "engine: v1 reads of verified pieces copy the range without hashing the piece again" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const handle = try start_trusted_read_seed(&fixture);
+    defer fixture.engine.remove(handle) catch {};
+    const slot = try fixture.engine.find(handle);
+    slot.read_trust_epoch = .fromNanoseconds(std.math.maxInt(i96));
+    try overwrite_trusted_read_source(&fixture, "abx");
     var output: [2]u8 = undefined;
     try std.testing.expectEqualStrings("bx", try fixture.engine.read(handle, .{
         .file_index = 0,
         .offset_bytes = 1,
         .length_bytes = 2,
     }, &output));
+}
+
+test "engine: v1 reads hash a verified piece again when its source changed after the epoch" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const handle = try start_trusted_read_seed(&fixture);
+    defer fixture.engine.remove(handle) catch {};
+    const slot = try fixture.engine.find(handle);
+    try std.testing.expect(slot.read_trust_epoch.nanoseconds != 0);
+    const range: FileRange = .{ .file_index = 0, .offset_bytes = 1, .length_bytes = 2 };
+    var output: [2]u8 = undefined;
+    try std.testing.expectEqualStrings("bc", try fixture.engine.read(handle, range, &output));
+    try overwrite_trusted_read_source(&fixture, "abx");
+    try std.testing.expectError(error.HashMismatch, fixture.engine.read(handle, range, &output));
+    try overwrite_trusted_read_source(&fixture, "abc");
+    try std.testing.expectEqualStrings("bc", try fixture.engine.read(handle, range, &output));
 }
 
 fn hybrid_fixture(fixture: *V2Test) !void {

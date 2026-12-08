@@ -67,6 +67,43 @@ pub fn read_trusted(
     return target;
 }
 
+pub const SourceSpan = struct { start_bytes: u64, length_bytes: u64 };
+
+pub fn unchanged_since(
+    io: Io,
+    storage: files.Storage,
+    epoch: Io.Timestamp,
+    span: SourceSpan,
+) bool {
+    return switch (storage) {
+        .single => |file| stat_before(file.stat(io) catch return false, epoch),
+        .multi => |workspace| entries_unchanged_since(io, workspace, epoch, span),
+    };
+}
+
+fn entries_unchanged_since(
+    io: Io,
+    workspace: *files.Workspace,
+    epoch: Io.Timestamp,
+    span: SourceSpan,
+) bool {
+    const entries = workspace.active_entries();
+    const end_bytes = span.start_bytes +| span.length_bytes;
+    var index = files.first_entry_at(entries, span.start_bytes);
+    while (index < entries.len and entries[index].offset_bytes < end_bytes) : (index += 1) {
+        const entry = entries[index];
+        if (entry.virtual or entry.length_bytes == 0) continue;
+        const stat = files.entry_stat(io, workspace, index) catch return false;
+        if (!stat_before(stat, epoch)) return false;
+    }
+    return true;
+}
+
+fn stat_before(stat: Io.File.Stat, epoch: Io.Timestamp) bool {
+    return stat.mtime.nanoseconds < epoch.nanoseconds and
+        stat.ctime.nanoseconds < epoch.nanoseconds;
+}
+
 fn validate_request(range: Range, output: []const u8) !void {
     if (output.len > range_bytes_max or range.length_bytes == 0 or
         range.length_bytes > range_bytes_max or range.length_bytes > output.len)
@@ -298,6 +335,26 @@ test "verified piece: trusted reads return the range without hashing the whole p
         error.FileLengthMismatch,
         read_trusted(io, storage, torrent, range, &output),
     );
+}
+
+test "verified piece: sources written at or after the trust epoch are not unchanged" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "source", .{ .read = true });
+    defer file.close(io);
+    try file.writePositionalAll(io, "abcd", 0);
+    const stat = try file.stat(io);
+    const storage: files.Storage = .{ .single = file };
+    const span: SourceSpan = .{ .start_bytes = 0, .length_bytes = 4 };
+    const newest_ns = @max(stat.mtime.nanoseconds, stat.ctime.nanoseconds);
+    try std.testing.expect(unchanged_since(io, storage, .fromNanoseconds(newest_ns + 1), span));
+    try std.testing.expect(!unchanged_since(io, storage, .fromNanoseconds(newest_ns), span));
+    try std.testing.expect(!unchanged_since(io, storage, .fromNanoseconds(0), span));
+    try std.testing.expect(stat_before(stat, .fromNanoseconds(newest_ns + 1)));
+    var touched = stat;
+    touched.ctime = .fromNanoseconds(newest_ns + 1);
+    try std.testing.expect(!stat_before(touched, .fromNanoseconds(newest_ns + 1)));
 }
 
 test "verified piece: invalid metadata ranges and overlapping buffers fail before storage access" {
