@@ -303,6 +303,8 @@ fn transfer_secure(
     workspace: *Workspace,
     request: []const u8,
 ) !void {
+    if (transport.proxy == null and proxy.route.unresolved(transport.address))
+        return error.UnresolvedAddress;
     if (transport.tls_root_der.len == 0) return error.TlsTrustRequired;
     if (transport.tls_root_der.len > trust_bundle.bytes_max) {
         return error.CertificateInputTooLarge;
@@ -649,6 +651,26 @@ test "HTTP client: SSRF mitigation refuses local non-announce targets before any
     }, workspace, &files));
     options.limits.ssrf_mitigation = false;
     try options.limits.admit_address(options.address, options.url.target);
+}
+
+test "HTTP client: unspecified tracker addresses are never dialed directly" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    for ([_][]const u8{ "http://0.0.0.0:6969/announce", "https://0.0.0.0:6969/announce" }) |url| {
+        const options: Options = .{
+            .address = .{ .ip4 = .{ .bytes = @splat(0), .port = 6969 } },
+            .url = try url_module.parse(url),
+            .info_hash = @splat(0),
+            .peer_id = @splat(0),
+            .port = 6881,
+            .left_bytes = 1,
+            .key = 0,
+        };
+        workspace.announce_attempted = false;
+        const result = announce(std.testing.io, options, workspace);
+        try std.testing.expectError(error.UnresolvedAddress, result);
+        try std.testing.expect(!workspace.announce_attempted);
+    }
 }
 
 test "HTTP client: invalid output forged URL and failed attempts never expose a response" {

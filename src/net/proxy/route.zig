@@ -76,11 +76,10 @@ pub const StreamOptions = struct {
 };
 
 pub fn connect(io: Io, options: StreamOptions) !Io.net.Stream {
-    const active = options.config orelse
-        return tcp_deadline.connect(io, options.address, options.timeout);
+    const active = options.config orelse return connect_direct(io, options);
     switch (active.route(options.use)) {
         .deny, .udp_relay => return error.SourceRouteDenied,
-        .direct => return tcp_deadline.connect(io, options.address, options.timeout),
+        .direct => return connect_direct(io, options),
         .tunnel => {},
     }
     const finish = options.timeout.toTimestamp(io) orelse return error.InvalidTimeout;
@@ -89,7 +88,14 @@ pub fn connect(io: Io, options: StreamOptions) !Io.net.Stream {
         if (active.policy.dns == .proxy and !numeric_host(name))
             destination.address = .{ .hostname = name };
     }
+    if (destination.address != .hostname and unresolved(options.address))
+        return error.UnresolvedAddress;
     return client.dial(io, active.dial_options(options.use, destination, finish));
+}
+
+fn connect_direct(io: Io, options: StreamOptions) !Io.net.Stream {
+    if (unresolved(options.address)) return error.UnresolvedAddress;
+    return tcp_deadline.connect(io, options.address, options.timeout);
 }
 
 pub fn unresolved(address: Io.net.IpAddress) bool {
@@ -153,6 +159,79 @@ test "proxy route: denied use never opens a direct socket" {
     try std.testing.expectError(error.Timeout, tcp_deadline.accept(io, &server, .{
         .duration = .{ .clock = .awake, .raw = .fromMilliseconds(50) },
     }));
+}
+
+test "proxy route: a direct dial never reaches an unspecified address" {
+    const io = std.testing.io;
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer server.deinit(io);
+    const port = server.socket.address.getPort();
+    const timeout: Io.Timeout = .{
+        .duration = .{ .clock = .awake, .raw = .fromMilliseconds(500) },
+    };
+    const direct_proxy: Config = .{
+        .address = .{ .ip4 = .loopback(1) },
+        .policy = .{ .kind = .socks5, .peers = false, .require_proxy = false },
+    };
+    for ([_]Io.net.IpAddress{
+        .{ .ip4 = .{ .bytes = @splat(0), .port = port } },
+        .{ .ip6 = .{ .bytes = @splat(0), .port = port } },
+    }) |placeholder| {
+        try std.testing.expectError(error.UnresolvedAddress, connect(io, .{
+            .config = null,
+            .use = .peer_tcp,
+            .address = placeholder,
+            .hostname = "tracker.test",
+            .timeout = timeout,
+        }));
+        try std.testing.expectEqual(policy.Route.direct, direct_proxy.route(.peer_tcp));
+        try std.testing.expectError(error.UnresolvedAddress, connect(io, .{
+            .config = direct_proxy,
+            .use = .peer_tcp,
+            .address = placeholder,
+            .hostname = "tracker.test",
+            .timeout = timeout,
+        }));
+    }
+    try std.testing.expectError(error.Timeout, tcp_deadline.accept(io, &server, .{
+        .duration = .{ .clock = .awake, .raw = .fromMilliseconds(50) },
+    }));
+}
+
+test "proxy route: a tunnel carries the placeholder only with a proxy-resolved hostname" {
+    const io = std.testing.io;
+    var proxy = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer proxy.deinit(io);
+    const config: Config = .{
+        .address = proxy.socket.address,
+        .policy = .{ .kind = .socks5 },
+    };
+    const placeholder: Io.net.IpAddress = .{ .ip4 = .{ .bytes = @splat(0), .port = 6969 } };
+    const timeout: Io.Timeout = .{
+        .duration = .{ .clock = .awake, .raw = .fromMilliseconds(200) },
+    };
+    try std.testing.expectError(error.UnresolvedAddress, connect(io, .{
+        .config = config,
+        .use = .tracker_http,
+        .address = placeholder,
+        .hostname = "127.0.0.1",
+        .timeout = timeout,
+    }));
+    try std.testing.expectError(error.Timeout, tcp_deadline.accept(io, &proxy, .{
+        .duration = .{ .clock = .awake, .raw = .fromMilliseconds(50) },
+    }));
+    var dialed = try io.concurrent(connect, .{ io, StreamOptions{
+        .config = config,
+        .use = .tracker_http,
+        .address = placeholder,
+        .hostname = "tracker.test",
+        .timeout = timeout,
+    } });
+    const accepted = try tcp_deadline.accept(io, &proxy, .{
+        .duration = .{ .clock = .awake, .raw = .fromMilliseconds(1000) },
+    });
+    accepted.close(io);
+    if (dialed.await(io)) |stream| stream.close(io) else |_| {}
 }
 
 test "proxy route: endpoint keeps numeric family and port" {

@@ -123,6 +123,30 @@ test "webseed dial: deferred endpoints never dial unspecified addresses directly
     }));
 }
 
+test "webseed dial: an unspecified web seed host is never dialed directly" {
+    const io = std.testing.io;
+    const timeout: Io.Timeout = .{ .deadline = deadline_after(io, 500) };
+    for ([_]bool{ false, true }) |local_network_allowed| {
+        try std.testing.expectError(error.UnresolvedAddress, connect(io, .{
+            .config = null,
+            .address = deferred(80),
+            .host = "0.0.0.0",
+            .timeout = timeout,
+            .local_network_allowed = local_network_allowed,
+        }));
+        try std.testing.expectError(error.UnresolvedAddress, connect(io, .{
+            .config = null,
+            .address = .{ .ip6 = .{ .bytes = @splat(0), .port = 80 } },
+            .host = "::",
+            .timeout = timeout,
+            .local_network_allowed = local_network_allowed,
+        }));
+    }
+    const adapter = @import("adapter.zig");
+    try std.testing.expect(adapter.lookup_failure(error.UnresolvedAddress));
+    try std.testing.expect(adapter.source_failure(error.UnresolvedAddress));
+}
+
 test "webseed dial: local addresses need an explicit opt in after resolution" {
     const io = std.testing.io;
     const timeout: Io.Timeout = .{ .deadline = deadline_after(io, 500) };
