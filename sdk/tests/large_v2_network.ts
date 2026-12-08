@@ -6,6 +6,7 @@ import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { before_data, capture, pause, untouched } from "./large_v2_controls.ts";
 import { block_bytes, fill } from "./large_v2_fixture.ts";
 import { finish, type Remote, remote, verify } from "./large_v2_remote.ts";
+import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
 import { stop } from "./v2_peer_fixture.ts";
 
@@ -211,7 +212,7 @@ async function main(): Promise<void> {
     );
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
-    const engine: Engine = unwrap(await create(addon));
+    const engine: Engine = await plaintext(unwrap(await create(addon)));
     try {
         for (const options of selected()) {
             await run(engine, options);

@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { is_data_handshake } from "./data_handshake.ts";
+import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
 
 const metadata_not_ready = /MetadataNotReady/u;
@@ -486,7 +487,7 @@ async function main(): Promise<void> {
     const module_path = runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js";
     const binding = await import(module_path);
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
-    const engine: Engine = unwrap(await create(addon));
+    const engine: Engine = await plaintext(unwrap(await create(addon)));
     const peer = new Peer();
     const directory = await mkdtemp(join(tmpdir(), "zigtorrent-sdk-streaming-"));
     try {

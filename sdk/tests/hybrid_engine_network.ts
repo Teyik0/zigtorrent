@@ -18,6 +18,7 @@ import {
     stop_held_hybrid,
     stop_hybrid,
 } from "./hybrid_process.ts";
+import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded, type Peer } from "./v2_peer_fixture.ts";
 
@@ -268,7 +269,7 @@ async function main(): Promise<void> {
     );
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
-    const engine: Engine = unwrap(await create(addon));
+    const engine: Engine = await plaintext(unwrap(await create(addon)));
     try {
         await download(engine);
         await download(engine, "v1_only");

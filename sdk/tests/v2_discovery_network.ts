@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { tls_root_der } from "./https_tracker.ts";
+import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
 import { Discovery } from "./v2_discovery_fixture.ts";
 import { bounded, type Peer, peer, stop } from "./v2_peer_fixture.ts";
@@ -285,7 +286,7 @@ async function main(): Promise<void> {
     );
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
-    const engine: Engine = unwrap(await create(addon));
+    const engine: Engine = await plaintext(unwrap(await create(addon)));
     try {
         for (const scenario of [
             "udp",

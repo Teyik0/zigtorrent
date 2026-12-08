@@ -6,6 +6,7 @@ import type { Result } from "../src/result.ts";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { Client, cleanup_clients, data, Origin, piece_bytes, until } from "./auto_seed_fixture.ts";
 import { AutoTracker, type Entry } from "./auto_seed_tracker_fixture.ts";
+import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
@@ -184,7 +185,7 @@ async function scenario(
     kind: "udp" | "http",
     stop: "pause" | "close"
 ): Promise<void> {
-    const engine = unwrap(await create(addon));
+    const engine = await plaintext(unwrap(await create(addon)));
     const directory = await mkdtemp(join(tmpdir(), `zt-auto-${kind}-${stop}-`));
     const origin = new Origin();
     origin.blocked = true;

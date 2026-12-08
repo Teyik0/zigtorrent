@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { data, Origin } from "./auto_seed_fixture.ts";
+import { plaintext } from "./plaintext_engine.ts";
 import { fixture, names, verify_manifest } from "./tls_profile_fixture.ts";
 import { finish, type Tracker, tracker } from "./tls_profile_remote.ts";
 import { unwrap } from "./unwrap.ts";
@@ -161,7 +162,7 @@ async function main(): Promise<void> {
     );
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
-    const engine: Engine = unwrap(await create(addon));
+    const engine: Engine = await plaintext(unwrap(await create(addon)));
     try {
         for (const name of names.filter((value) => !profile || value === profile)) {
             for (const mode of modes.filter((value) => !selected || value === selected)) {
