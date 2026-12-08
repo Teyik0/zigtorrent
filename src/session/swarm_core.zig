@@ -20,6 +20,12 @@ pub const Picker = block_picker.Picker(.{
 });
 pub const PeerKey = candidates.PeerKey;
 pub const Contributors = [blocks_max]?PeerKey;
+pub const staged_slots_max = 2;
+pub const staged_bans_max = 8;
+pub const trust_points_max = 8;
+pub const trust_points_ban = -7;
+pub const trust_points_penalty = 2;
+const CandidateSet = std.StaticBitSet(candidates.peers_max);
 
 comptime {
     std.debug.assert(peers_max <= block_picker.peers_max);
@@ -144,6 +150,80 @@ pub fn claim_mask(peer: *const state.Peer, scratch: []u8, rejected_piece: ?u32) 
 fn piece_bit(index: u32) u8 {
     return @as(u8, 0x80) >> @intCast(index % 8);
 }
+
+pub const Trust = struct {
+    staged: [staged_slots_max]CandidateSet,
+    staged_keys: [staged_slots_max][candidates.peers_max]PeerKey,
+    points: [candidates.peers_max]i8,
+    points_keys: [candidates.peers_max]PeerKey,
+
+    pub fn reset(self: *Trust) void {
+        self.clear_staged();
+        self.points = @splat(0);
+        self.points_keys = @splat(0);
+    }
+
+    pub fn clear_staged(self: *Trust) void {
+        self.staged = @splat(.empty);
+    }
+
+    pub fn clear_slot(self: *Trust, slot: u8) void {
+        if (slot < staged_slots_max) self.staged[slot] = .empty;
+    }
+
+    pub fn contribute(self: *Trust, slot: u8, key: PeerKey) void {
+        if (slot >= staged_slots_max) return;
+        const index = key_slot(key);
+        self.staged[slot].set(index);
+        self.staged_keys[slot][index] = key;
+    }
+
+    pub fn reward(self: *Trust, slot: u8) void {
+        if (slot >= staged_slots_max) return;
+        var peers = self.staged[slot].iterator(.{});
+        while (peers.next()) |position| {
+            const points = self.points_of(self.staged_keys[slot][position]);
+            if (points.* < trust_points_max) points.* += 1;
+        }
+    }
+
+    pub fn strike(
+        self: *Trust,
+        pool: *const candidates.Pool,
+        slot: u8,
+        output: *[staged_bans_max]u8,
+    ) []const u8 {
+        if (slot >= staged_slots_max) return output[0..0];
+        var count: usize = 0;
+        var peers = self.staged[slot].iterator(.{});
+        while (peers.next()) |position| {
+            const key = self.staged_keys[slot][position];
+            const index = pool.key_index(key) orelse continue;
+            const points = self.points_of(key);
+            if (points.* > trust_points_ban) points.* -= trust_points_penalty;
+            if (points.* > trust_points_ban) continue;
+            if (pool.records[index].status == .banned or count == output.len) continue;
+            output[count] = index;
+            count += 1;
+        }
+        return output[0..count];
+    }
+
+    fn points_of(self: *Trust, key: PeerKey) *i8 {
+        const index = key_slot(key);
+        if (self.points_keys[index] != key) {
+            self.points_keys[index] = key;
+            self.points[index] = 0;
+        }
+        return &self.points[index];
+    }
+
+    fn key_slot(key: PeerKey) u8 {
+        const index: u8 = @truncate(key);
+        std.debug.assert(index < candidates.peers_max);
+        return index;
+    }
+};
 
 pub fn block_of(request: wire.Request) block_picker.Block {
     return .{
@@ -338,6 +418,38 @@ test "swarm core: the claim mask keeps fast allowed pieces and drops a rejected 
     try peer.fast_allowed.add(9);
     try std.testing.expectEqualSlices(u8, &.{ 0x20, 0x40 }, claim_mask(&peer, &scratch, null));
     try std.testing.expectEqualSlices(u8, &.{ 0x00, 0x40 }, claim_mask(&peer, &scratch, 2));
+}
+
+test "swarm core: staged trust bans a repeat offender and forgets a recycled slot" {
+    var pool: candidates.Pool = .{};
+    const corrupt = try pool.admit_direct(.{ .ip4 = .loopback(1) });
+    const honest = try pool.admit_direct(.{ .ip4 = .loopback(2) });
+    const trust = try std.testing.allocator.create(Trust);
+    defer std.testing.allocator.destroy(trust);
+    trust.reset();
+    var output: [staged_bans_max]u8 = undefined;
+    for (0..3) |_| {
+        trust.contribute(0, pool.peer_key(corrupt));
+        trust.contribute(0, pool.peer_key(honest));
+        try std.testing.expectEqual(@as(usize, 0), trust.strike(&pool, 0, &output).len);
+        trust.clear_slot(0);
+    }
+    trust.contribute(1, pool.peer_key(honest));
+    trust.reward(1);
+    trust.reward(1);
+    trust.clear_slot(1);
+    trust.contribute(1, pool.peer_key(corrupt));
+    trust.contribute(1, pool.peer_key(honest));
+    try std.testing.expectEqualSlices(u8, &.{corrupt}, trust.strike(&pool, 1, &output));
+    trust.clear_slot(1);
+    pool.generations[corrupt] +%= 1;
+    trust.contribute(0, pool.peer_key(corrupt));
+    try std.testing.expectEqual(@as(usize, 0), trust.strike(&pool, 0, &output).len);
+    try std.testing.expectEqual(@as(i8, -trust_points_penalty), trust.points[corrupt]);
+    trust.clear_slot(0);
+    trust.contribute(0, pool.peer_key(honest));
+    pool.generations[honest] +%= 1;
+    try std.testing.expectEqual(@as(usize, 0), trust.strike(&pool, 0, &output).len);
 }
 
 fn request_of(piece_index: u32, block_index: u32) wire.Request {

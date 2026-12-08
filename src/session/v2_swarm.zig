@@ -82,6 +82,7 @@ pub const Workspace = struct {
     live_priorities: [tcp.pieces_max]u8,
     live_queue: [piece_slots_max]piece_controls.QueueEntry,
     unfinished: [piece_slots_max]UnfinishedPiece,
+    trust: swarm_core.Trust,
 
     pub fn scratch_piece(self: *Workspace) *[tcp.piece_bytes_max]u8 {
         return self.arena[0..tcp.piece_bytes_max];
@@ -216,6 +217,7 @@ pub const Shared = struct {
         workspace.picker.block_counts = workspace.block_counts[0..torrent.piece_count];
         try workspace.availability.reset_with(torrent.piece_count, bitmaps);
         workspace.queries = @splat(null);
+        workspace.trust.reset();
         workspace.slot_info = @splat(null);
         @memset(workspace.share_allowed[0..bitmap_length(torrent.piece_count)], 0);
         @memset(workspace.upload_checked[0..bitmap_length(torrent.piece_count)], 0);
@@ -854,6 +856,7 @@ pub const Shared = struct {
 
     fn reset_attribution(self: *Shared, slot: u8) void {
         self.core.reset_slot(&self.workspace.contributors[slot], slot);
+        self.workspace.trust.clear_slot(slot);
     }
 
     fn slot_stage(self: *Shared, slot: u8) !*piece_stage.Stage {
@@ -940,6 +943,7 @@ pub const Shared = struct {
         key: ?candidates_module.PeerKey,
     ) void {
         self.core.record_contributor(&self.workspace.contributors[slot], slot, block_index, key);
+        if (key) |value| self.workspace.trust.contribute(slot, value);
     }
 
     fn write_block(self: *Shared, writing: Writing, block: wire.Piece) !void {
@@ -975,6 +979,7 @@ pub const Shared = struct {
                 return self.piece_failed(worker, writing.slot, piece, null);
             };
             if (!stage.ready()) return error.StageNotVerified;
+            self.reward_staged(writing.slot);
             return self.commit(writing.slot, piece, null) catch |err|
                 return self.local_failure(err);
         }
@@ -1052,7 +1057,9 @@ pub const Shared = struct {
             defer self.unlock();
             try self.workspace.picker.piece_failed(piece.index);
             if (self.core.slot_mixed[slot]) {
-                if (bytes) |data| try self.open_query(slot, piece, data);
+                if (bytes) |data| try self.open_query(slot, piece, data) else {
+                    self.strike_staged(slot, &bans);
+                }
             } else if (self.core.slot_sole[slot]) |key| self.add_key(&bans, key);
             self.reset_attribution(slot);
             if (self.staged) {
@@ -1092,6 +1099,18 @@ pub const Shared = struct {
             const end = @min(begin + wire.block_bytes_max, bytes.len);
             Sha256.hash(bytes[begin..end], &query.leaves[index], .{});
         }
+    }
+
+    fn strike_staged(self: *Shared, slot: u8, bans: *Bans) void {
+        var indexes: [swarm_core.staged_bans_max]u8 = undefined;
+        const struck = self.workspace.trust.strike(self.candidates, slot, &indexes);
+        for (struck) |index| add_ban(bans, index);
+    }
+
+    fn reward_staged(self: *Shared, slot: u8) void {
+        self.lock_uncancelable();
+        defer self.unlock();
+        self.workspace.trust.reward(slot);
     }
 
     fn add_key(self: *const Shared, bans: *Bans, key: candidates_module.PeerKey) void {
@@ -1496,4 +1515,54 @@ test "v2 swarm: a local commit failure ends the swarm while cancellation does no
     const failure = shared.local_failure(error.InvalidPieceIndex);
     try std.testing.expectEqual(error.InvalidPieceIndex, failure);
     try std.testing.expectError(error.InvalidPieceIndex, shared.complete());
+}
+
+test "v2 swarm smart ban: staged failures strike every contributor and ban repeat offenders" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var pool: candidates_module.Pool = .{};
+    const corrupt = try pool.admit_direct(.{ .ip4 = .loopback(1) });
+    const honest = try pool.admit_direct(.{ .ip4 = .loopback(2) });
+    try workspace.picker.init_in_place(.{
+        .piece_count = 1,
+        .piece_length_bytes = 2 * wire.block_bytes_max,
+        .last_piece_length_bytes = 2 * wire.block_bytes_max,
+    });
+    try workspace.picker.begin_piece(0, 0);
+    workspace.trust.reset();
+    var shared: Shared = .{
+        .io = std.testing.io,
+        .torrent = undefined,
+        .storage = undefined,
+        .workspace = workspace,
+        .candidates = &pool,
+        .verified = &.{},
+        .priorities = &.{},
+        .base_priorities = &.{},
+        .finish_ms = 0,
+        .config = .{},
+        .choker = undefined,
+    };
+    shared.assigned[0] = corrupt;
+    shared.assigned[1] = honest;
+    var piece: layout_module.Piece = undefined;
+    piece.index = 0;
+    for (0..3) |_| {
+        shared.record_contributor(0, 0, pool.peer_key(corrupt));
+        shared.record_contributor(0, 1, pool.peer_key(honest));
+        try std.testing.expectEqual(Received.failed, try shared.piece_failed(2, 0, piece, null));
+    }
+    try std.testing.expect(pool.records[corrupt].status != .banned);
+    shared.record_contributor(0, 0, pool.peer_key(honest));
+    shared.reward_staged(0);
+    shared.reward_staged(0);
+    shared.reset_attribution(0);
+    shared.record_contributor(0, 0, pool.peer_key(corrupt));
+    shared.record_contributor(0, 1, pool.peer_key(honest));
+    const outcome = try shared.piece_failed(0, 0, piece, null);
+    try std.testing.expectEqual(Received.banned_self, outcome);
+    try std.testing.expectEqual(candidates_module.Status.banned, pool.records[corrupt].status);
+    try std.testing.expect(pool.records[honest].status != .banned);
+    try std.testing.expectEqual(@as(u32, 1), shared.banned_peers);
+    try std.testing.expect(!shared.evict[1].load(.acquire));
 }

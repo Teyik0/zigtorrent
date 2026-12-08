@@ -116,11 +116,7 @@ const pex_interval_ms = 60000;
 const pex_publish_bytes_max = 2048;
 const slot_blocks_max = stage_module.blocks_max;
 const ban_blocks_max = tcp.piece_bytes_max / wire.block_bytes_max;
-const trust_points_max = 8;
-const trust_points_ban = -7;
-const trust_points_penalty = 2;
-const staged_bans_max = 8;
-const CandidateSet = std.StaticBitSet(candidates.peers_max);
+const staged_bans_max = swarm_core.staged_bans_max;
 const Picker = block_picker.Picker(.{
     .downloading_max = piece_slots_max,
     .blocks_max = slot_blocks_max,
@@ -185,6 +181,7 @@ pub const Workspace = struct {
     storage: files_module.Workspace,
     trackers: TrackerExchange,
     smart_ban: smart_ban.SmartBan,
+    trust: swarm_core.Trust,
     share_allowed: [tcp.pieces_max / 8]u8,
     share_masks: [peers_inline_max][tcp.pieces_max / 8]u8,
     holepunch: holepunch_driver.Driver,
@@ -436,8 +433,6 @@ const Shared = struct {
     unfinished_len: u8 = 0,
     stages: [staged_slots_max]?stage_module.Stage = @splat(null),
     stage_mutex: [staged_slots_max]Io.Mutex = @splat(.init),
-    staged_peers: [staged_slots_max]CandidateSet = @splat(.empty),
-    trust_points: [candidates.peers_max]i8 = @splat(0),
     utp_used: [peers_capacity]bool = @splat(false),
     worker_transport: [workers_max]?u8 = @splat(null),
     holepunch_enabled: bool = false,
@@ -1307,7 +1302,7 @@ const Shared = struct {
         }
         try self.workspace.picker.begin_piece(slot, index);
         self.core.reset_slot(&self.workspace.contributors[slot], slot);
-        if (slot < staged_slots_max) self.staged_peers[slot] = .empty;
+        self.workspace.trust.clear_slot(slot);
     }
 
     fn abort_blocks(self: *Shared, worker: u8, blocks: []const block_picker.Block) void {
@@ -1353,8 +1348,8 @@ const Shared = struct {
     }
 
     fn record_contributor(self: *Shared, slot: u8, block_index: u32, candidate: ?u8) void {
-        if (candidate) |value| if (slot < staged_slots_max) self.staged_peers[slot].set(value);
         const key = swarm_core.contributor_key(&self.workspace.candidates, candidate);
+        if (key) |value| self.workspace.trust.contribute(slot, value);
         self.core.record_contributor(&self.workspace.contributors[slot], slot, block_index, key);
     }
 
@@ -1456,7 +1451,7 @@ const Shared = struct {
             try self.workspace.picker.piece_failed(index);
             if (culprit == null and bytes == null) try self.strike_staged(slot, worker, &struck);
             self.core.reset_slot(&self.workspace.contributors[slot], slot);
-            if (slot < staged_slots_max) self.staged_peers[slot] = .empty;
+            self.workspace.trust.clear_slot(slot);
             const key = culprit orelse break :ban null;
             const candidate = self.workspace.candidates.key_index(key) orelse break :ban null;
             self.evict_candidate(candidate, worker);
@@ -1484,32 +1479,21 @@ const Shared = struct {
     };
 
     fn strike_staged(self: *Shared, slot: u8, worker: u8, struck: *StagedBans) !void {
-        if (slot >= staged_slots_max) return;
         const own = self.assigned[worker];
-        var peers = self.staged_peers[slot].iterator(.{});
-        while (peers.next()) |position| {
-            const key: u8 = @intCast(position);
-            const points = &self.trust_points[key];
-            if (points.* > trust_points_ban) points.* -= trust_points_penalty;
-            if (points.* > trust_points_ban or key >= self.workspace.candidates.len) continue;
-            if (self.workspace.candidates.records[key].status == .banned) continue;
-            if (struck.len == staged_bans_max) continue;
-            self.evict_candidate(key, worker);
-            struck.addresses[struck.len] = try self.workspace.candidates.ban(key);
+        var indexes: [staged_bans_max]u8 = undefined;
+        const pool = &self.workspace.candidates;
+        for (self.workspace.trust.strike(pool, slot, &indexes)) |candidate| {
+            self.evict_candidate(candidate, worker);
+            struck.addresses[struck.len] = try pool.ban(candidate);
             struck.len += 1;
-            if (own == key) struck.own = true;
+            if (own == candidate) struck.own = true;
         }
     }
 
     fn reward_staged(self: *Shared, slot: u8) void {
-        if (slot >= staged_slots_max) return;
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        var peers = self.staged_peers[slot].iterator(.{});
-        while (peers.next()) |position| {
-            const points = &self.trust_points[position];
-            if (points.* < trust_points_max) points.* += 1;
-        }
+        self.workspace.trust.reward(slot);
     }
 
     fn slot_culprit(self: *Shared, slot: u8, index: u32, bytes: ?[]const u8) !?smart_ban.PeerKey {
@@ -1879,6 +1863,7 @@ const Shared = struct {
     }
 
     fn configure(self: *Shared) !void {
+        self.workspace.trust.reset();
         self.live_sync.attach(&self.workspace.live_deadlines);
         const piece_length = self.torrent.piece_length_bytes;
         self.staged = piece_length > tcp.piece_bytes_max;
@@ -1962,7 +1947,6 @@ const Shared = struct {
         const admission = try self.workspace.candidates.admit_incoming(
             accepted.stream.socket.address,
         );
-        if (admission.recycled) self.forget_contributor(admission.index);
         self.assigned[worker] = admission.index;
         self.incoming_worker[worker] = true;
         self.inbound_pending[worker] = accepted;
@@ -1987,11 +1971,6 @@ const Shared = struct {
         const accepted = self.inbound_pending[worker];
         self.inbound_pending[worker] = null;
         return accepted;
-    }
-
-    fn forget_contributor(self: *Shared, candidate: u8) void {
-        self.trust_points[candidate] = 0;
-        for (&self.staged_peers) |*peers| peers.unset(candidate);
     }
 
     fn refuse_inbound(self: *Shared, accepted: incoming_tcp.Accepted) void {
@@ -2098,7 +2077,7 @@ const Shared = struct {
         @memset(&self.workspace.suggested, 0);
         self.core.slot_sole = @splat(null);
         self.core.slot_mixed = @splat(false);
-        self.staged_peers = @splat(.empty);
+        self.workspace.trust.clear_staged();
         self.utp_used = @splat(false);
         self.worker_transport = @splat(null);
         self.unchoke_bypass = @splat(false);
