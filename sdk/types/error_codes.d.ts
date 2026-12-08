@@ -2517,7 +2517,8 @@ export type ErrorCode =
     | "TestTransferTimeout"
     | "HybridInconsistent"
     | "LocalTransferFailure"
-    | "TestSlotMissing";
+    | "TestSlotMissing"
+    | "PeerTimeout";
 
 export declare function error_code_names(): readonly ErrorCode[];
 export declare function error_code_at(status: number): ErrorCode | undefined;

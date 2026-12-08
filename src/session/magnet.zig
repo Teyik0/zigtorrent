@@ -1174,7 +1174,7 @@ fn resolve(io: Io, attempts: Attempts, workspace: *Workspace) !Resolved {
             .utp_relay = attempts.utp_relay,
         }, &workspace.metadata) catch |err| {
             if (download.scope(err) == .transfer) return err;
-            last_error = err;
+            last_error = peer_failure.peer_budget_failure(err);
             continue;
         };
         return .{
@@ -1186,6 +1186,10 @@ fn resolve(io: Io, attempts: Attempts, workspace: *Workspace) !Resolved {
             .peer_index = index,
         };
     }
+    _ = try transfer_deadline.remaining_ms(.{
+        .now_ms = Io.Clock.awake.now(io).toMilliseconds(),
+        .finish_ms = attempts.deadline_ms,
+    });
     return last_error;
 }
 
@@ -1280,6 +1284,26 @@ test "magnet uTP: unsupported formats and invalid seeding fail before discovery 
         .output_path = "unused-utp-auto-seed",
         .seed_after_download = .{},
     }, undefined));
+}
+
+test "magnet: a stalling metadata peer is a peer timeout while the deadline remains" {
+    const io = std.testing.io;
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer server.deinit(io);
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const peers = [_]Io.net.IpAddress{server.socket.address};
+    const now_ms = Io.Clock.awake.now(io).toMilliseconds();
+    const result = resolve(io, .{
+        .peers = &peers,
+        .info_hash = @splat(0),
+        .peer_id = @splat(1),
+        .deadline_ms = now_ms + 30000,
+        .peer_timeout_ms = 100,
+    }, workspace);
+    try std.testing.expectError(error.PeerTimeout, result);
+    try std.testing.expectEqual(peer_failure.Scope.peer, download.scope(error.PeerTimeout));
+    try std.testing.expect(@import("peer_wait.zig").awaiting(error.PeerTimeout));
 }
 
 test "magnet uTP: IPv6 metadata candidates preserve the global deadline" {

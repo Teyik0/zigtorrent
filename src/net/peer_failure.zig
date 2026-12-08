@@ -71,11 +71,27 @@ pub const remote_samples = [_]anyerror{
     error.BrokenPipe,
     error.EndOfStream,
     error.Timeout,
+    error.PeerTimeout,
     error.InvalidHandshake,
     error.InvalidMessageLength,
     error.InvalidPieceIndex,
     error.InvalidBlockRange,
 };
+
+pub const PeerBudget = error{PeerTimeout};
+
+pub fn peer_budget_failure(err: anytype) (@TypeOf(err) || PeerBudget) {
+    return if (err == error.Timeout) error.PeerTimeout else err;
+}
+
+test "peer failure: one peer's budget expiry is peer scoped and distinct from the deadline" {
+    try std.testing.expectEqual(error.PeerTimeout, peer_budget_failure(error.Timeout));
+    const refused: anyerror = error.ConnectionRefused;
+    try std.testing.expectEqual(error.ConnectionRefused, peer_budget_failure(refused));
+    try std.testing.expectEqual(error.Canceled, peer_budget_failure(error.Canceled));
+    try std.testing.expectEqual(Scope.peer, scope(Storage, error.PeerTimeout));
+    try std.testing.expect(!in_set(Local, error.PeerTimeout));
+}
 
 pub fn expect_scopes(comptime Fatal: type, peer_errors: []const anyerror) !void {
     const names = @typeInfo(Local || Fatal).error_set.error_names.?;

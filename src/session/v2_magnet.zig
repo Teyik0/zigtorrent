@@ -636,8 +636,54 @@ test "v2 magnet: one hostile metadata peer cannot end the resolution" {
         error.TooManyPexPeers,
         error.ConnectionResetByPeer,
         error.Timeout,
+        error.PeerTimeout,
         error.HashMismatch,
     });
+}
+
+test "v2 magnet: a stalling metadata peer leaves the transfer awaiting peers" {
+    const io = std.testing.io;
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer server.deinit(io);
+    const info_hash: [32]u8 = @splat(0x5a);
+    var uri_bytes: [256]u8 = undefined;
+    const uri_format = "magnet:?xt=urn:btmh:1220{s}&x.pe=127.0.0.1:{d}";
+    const uri = try std.fmt.bufPrint(&uri_bytes, uri_format, .{
+        std.fmt.bytesToHex(&info_hash, .lower),
+        server.socket.address.getPort(),
+    });
+    var parameters: [8]magnet_module.Parameter = undefined;
+    var decoded: [256]u8 = undefined;
+    const magnet = try magnet_module.parse(uri, .{
+        .parameters = &parameters,
+        .decoded = &decoded,
+    });
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var live: stream.Live = undefined;
+    in_place.assign_defaults(stream.Live, &live);
+    var catalogue: metainfo.Torrent = undefined;
+    var address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var cache: Cache = .{};
+    var progress: progress_module.Progress = .{};
+    var monitor: monitor_module.Monitor = .{};
+    const result = get(io, magnet, .{
+        .info_hash = info_hash,
+        .catalogue = &catalogue,
+        .address = &address,
+        .cache = &cache,
+        .output_path = "unused-stalling-metadata-peer",
+        .timeout_ms = 30000,
+        .source_timeout_ms = 100,
+        .progress = &progress,
+        .live = &live,
+        .network = &monitor,
+    }, workspace);
+    try std.testing.expectError(error.PeerTimeout, result);
+    try std.testing.expect(peer_wait.awaiting(error.PeerTimeout));
+    try std.testing.expect(!cache.resolved);
+    try std.testing.expectEqual(@as(u32, 1), monitor.snapshot().peer_errors);
+    try std.testing.expectEqual(error.PeerTimeout, cache.expired_failure(error.PeerTimeout));
 }
 
 test "v2 magnet: a proof verdict keeps one deadline and is reported when it expires" {
