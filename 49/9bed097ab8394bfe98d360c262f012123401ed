@@ -1,0 +1,27 @@
+src/session/peer_wait.zig
+  s_5c0b282ceb219f::t_a5a23a893c8154 4,9-15,17,20,38-40
+src/main.zig
+  s_5c0b282ceb219f::t_bb2b5549a3e609 103-111
+src/session/engine.zig
+  s_5c0b282ceb219f::t_81c22b32185907 12554-12558,12560,12580,12583-12586
+src/session/v2_seed.zig
+  s_5c0b282ceb219f::t_66b55258b2ff96 3256
+src/cli/v2_magnet.zig
+  s_5c0b282ceb219f::t_b5e3e31aab68f9 39-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "499bed097ab8394bfe98d360c262f012123401ed",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
