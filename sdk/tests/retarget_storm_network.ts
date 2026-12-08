@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import type { Engine } from "../src/types.ts";
 
 const payload_bytes = 2 * 1024 * 1024;
 const piece_bytes = 16_384;
@@ -17,7 +18,9 @@ const script = fileURLToPath(import.meta.url);
 
 type Context = { runtime: string; sdk: string; addon: string | undefined; shared: string };
 type Outcome<T> = { data: T; error: null } | { data: null; error: { message: string } };
-type AnyEngine = Record<string, (...values: never[]) => Promise<Outcome<never>>>;
+type AnyEngine = {
+    readonly [Name in keyof Engine]: (...values: never[]) => Promise<Outcome<never>>;
+};
 type Status = {
     state: string;
     is_finished: boolean;
@@ -139,8 +142,16 @@ async function start_download(engine: AnyEngine, context: Context, index: number
         } as never)
     )) as number;
     const limits = { download_limit_bytes_s, upload_limit_bytes_s: -1 };
-    await call("leech", "set_rate_limits", engine.set_rate_limits(limits as never, handle as never));
-    await call("leech", "set_auto_managed", engine.set_auto_managed(handle as never, true as never));
+    await call(
+        "leech",
+        "set_rate_limits",
+        engine.set_rate_limits(limits as never, handle as never)
+    );
+    await call(
+        "leech",
+        "set_auto_managed",
+        engine.set_auto_managed(handle as never, true as never)
+    );
     await call("leech", "admit_storage", engine.admit_storage(handle as never));
     const peer = await readFile(join(context.shared, "peer"), "utf8");
     await call("leech", "connect_peer", engine.connect_peer(handle as never, peer as never));
@@ -170,7 +181,7 @@ async function storm(engine: AnyEngine, handle: number, running: () => boolean):
 
 async function wait_finished(engine: AnyEngine, handle: number): Promise<Status> {
     const started = performance.now();
-    for (;; await delay(20)) {
+    for (; ; await delay(20)) {
         const status = (await call(
             "leech",
             "torrent_status",
