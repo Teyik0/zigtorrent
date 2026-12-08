@@ -2482,6 +2482,7 @@ pub const WorkerFatal = peer_failure.Storage ||
     PieceAlreadyDownloading,
     InvalidTimeout,
     LocalTransferFailure,
+    UploadIntegrityMismatch,
 };
 
 pub fn worker_scope(err: anyerror) peer_failure.Scope {
@@ -4824,6 +4825,10 @@ test "swarm: remote peer errors end one worker while local faults end the transf
         error.HeaderTooLarge,
         error.UnsupportedMessageType,
     });
+    try std.testing.expectEqual(
+        peer_failure.Scope.transfer,
+        worker_scope(error.UploadIntegrityMismatch),
+    );
     var monitor: network_monitor.Monitor = .{};
     var shared: Shared = .{
         .io = std.testing.io,
