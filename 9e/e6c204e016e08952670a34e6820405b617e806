@@ -1,0 +1,26 @@
+sdk/tests/proxy_seed_network.ts
+  s_5c0b282ceb219f::t_e3f265e21b89c6 114,119,198-204
+  s_5c0b282ceb219f::t_f41f7f6d8e3af8 205-206
+sdk/tests/v2_utp_large.ts
+  s_5c0b282ceb219f::t_3702da3b4b3315 109
+sdk/tests/lsd_auto_network.ts
+  s_5c0b282ceb219f::t_ff4818a2d5466d 36
+sdk/tests/creation.test.ts
+  s_5c0b282ceb219f::t_3af307fd458844 1,195-196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9ee6c204e016e08952670a34e6820405b617e806",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
