@@ -172,11 +172,14 @@ test "engine parity: a private hybrid download never registers with the DHT" {
         try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
     }
     const public_view = try engine.snapshot(public);
-    std.debug.print("DIAG public state={t} phase={t} err={s} torrents={d}\n", .{
+    const dht_view = try engine.dht_snapshot();
+    std.debug.print("DIAG public state={t} phase={t} err={s} torrents={d} dht={t} {s}\n", .{
         public_view.state,
         public_view.progress.phase,
         public_view.error_name,
-        (try engine.dht_snapshot()).torrents,
+        dht_view.torrents,
+        dht_view.ip4.phase,
+        dht_view.ip4.error_name,
     });
     try std.testing.expect((try slot_of(engine, public)).dht_handle != null);
     try std.testing.expect((try slot_of(engine, private)).dht_handle == null);

@@ -85,22 +85,6 @@ jobs:
       - name: Build
         run: zig build --summary all
 
-      - name: Linux diagnostics
-        if: runner.os == 'Linux'
-        continue-on-error: true
-        timeout-minutes: 30
-        run: |
-          ulimit -n; nproc; df -h . /tmp; mount | grep -E ' / | /tmp ' || true
-          sudo apt-get install -y strace >/dev/null 2>&1 || true
-          zig test src/root.zig -lc --test-filter "engine storage: v2 torrent with 6000" \
-            --test-no-exec -femit-bin=/tmp/storage6000
-          time /tmp/storage6000 2>&1 | tail -40 || true
-          strace -f -c -w -o /tmp/storage.strace /tmp/storage6000 >/dev/null 2>&1 || true
-          head -45 /tmp/storage.strace || true
-          zig test src/root.zig -lc --test-filter "engine parity: a private hybrid" \
-            --test-no-exec -femit-bin=/tmp/parity
-          for i in $(seq 1 12); do /tmp/parity 2>&1 | grep -E "DIAG|passed|fail" || true; done
-
       - name: Test all Zig suites
         run: zig build test --summary all
 
