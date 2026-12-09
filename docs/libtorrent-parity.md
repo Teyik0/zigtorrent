@@ -91,7 +91,7 @@ stays below libtorrent-scale use.
 | Sequential download | complete | `set_sequential_download`, resume `sequential_download`, v1 and v2 (`engine_pieces_test.zig` "sequential download verifies pieces in index order") |
 | `set_piece_deadline` / time-critical pieces | complete | `set_piece_deadline`, `reset_piece_deadline`, `clear_piece_deadlines`; the `read_piece` alert carries the bytes. Limited to 64 deadlines per torrent |
 | `piece_extent_affinity`, `whole_pieces_threshold`, `prioritize_partial_pieces`, `initial_picker_threshold`, `auto_sequential` | absent | – |
-| Smart ban / parole | partial | v1 attributes per block, bounded to 16 pieces × 256 blocks; v2 attributes by Merkle leaf; no parole mode |
+| Smart ban / parole | partial | v1 attributes per block, bounded to 16 pieces × 256 blocks; v2 attributes by Merkle leaf; a sole contributor is banned at once and a shared contributor when its trust points reach `trust_points_ban` (-7); bans go to the torrent's `banned_peers` table (200 per address family, oldest evicted when full) and never to the session IP filter; no parole mode |
 | Share mode | complete | v1 and v2 (`v2_swarm_test.zig` "v2 swarm share mode: …", `engine_settings_test.zig` "share_mode_target") |
 
 ### Choking

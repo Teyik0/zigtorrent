@@ -240,8 +240,9 @@ async function corrupted(engine: Engine): Promise<void> {
         assert.equal(snapshot.peer_errors, 1);
         assert.equal((await stat(join(remote.directory, "download/a"))).size, 0);
         assert.equal(await bounded(remote.closed), 0, remote.stderr());
-        assert.equal(unwrap(await engine.ip_filter_snapshot()).ranges_count, 1);
-        assert.equal(unwrap(await engine.set_ip_filter([])).ranges_count, 0);
+        const filter = unwrap(await engine.ip_filter_snapshot());
+        assert.equal(filter.ranges_count, 0);
+        assert.equal(filter.revision, 0n);
     } finally {
         if (handle !== undefined) {
             unwrap(await engine.remove(handle));

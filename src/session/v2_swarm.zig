@@ -13,7 +13,6 @@ const layout_module = @import("../torrent/v2_layout.zig");
 const piece_stage = @import("../storage/piece_stage.zig");
 const v2_piece = @import("../storage/v2_piece.zig");
 const files = @import("../storage/files.zig");
-const ip_filter_module = @import("../net/ip_filter_controller.zig");
 const availability = @import("availability.zig");
 const choker_module = @import("choker.zig");
 const swarm_settings = @import("swarm_settings.zig");
@@ -22,6 +21,7 @@ const stream_module = @import("stream.zig");
 const progress_module = @import("progress.zig");
 const policy_module = @import("v2_policy.zig");
 const peer_hooks = @import("peer_hooks.zig");
+const resume_controls = @import("resume_controls.zig");
 const share_mode = @import("share_mode.zig");
 const incoming_peers = @import("incoming_peers.zig");
 const piece_controls = @import("piece_controls.zig");
@@ -97,7 +97,6 @@ pub const Config = struct {
     choking: choker_module.Config = .{},
     send_redundant_have: bool = true,
     settings_live: ?swarm_settings.Subscription = null,
-    peer_filter: ?*ip_filter_module.Controller = null,
     live: ?*stream_module.Live = null,
     progress: ?*progress_module.Progress = null,
     policy_context: ?policy_module.Context = null,
@@ -1063,7 +1062,7 @@ pub const Shared = struct {
             }
             banned_self = try self.apply_bans(worker, &bans);
         }
-        try self.filter_bans(&bans);
+        self.record_bans(&bans);
         return if (banned_self) .banned_self else .failed;
     }
 
@@ -1129,15 +1128,10 @@ pub const Shared = struct {
         return banned_self;
     }
 
-    fn filter_bans(self: *Shared, bans: *const Bans) !void {
+    fn record_bans(self: *Shared, bans: *const Bans) void {
         for (bans.keys[0..bans.len]) |key| {
             if (key >= self.candidates.len) continue;
-            const address = self.candidates.records[key].address;
-            self.config.hooks.banned(self.io, address);
-            const filter = self.config.peer_filter orelse continue;
-            _ = filter.ban_peer(self.io, address) catch |err| {
-                if (err == error.Canceled) return err;
-            };
+            self.config.hooks.banned(self.io, self.candidates.records[key].address);
         }
     }
 
@@ -1222,7 +1216,7 @@ pub const Shared = struct {
             self.clear_query(query);
             banned_self = try self.apply_bans(worker, &bans);
         }
-        try self.filter_bans(&bans);
+        self.record_bans(&bans);
         return .{ .matched = true, .banned_self = banned_self };
     }
 
@@ -1504,7 +1498,9 @@ test "v2 swarm smart ban: staged failures strike every contributor and ban repea
     defer std.testing.allocator.destroy(workspace);
     var pool: candidates_module.Pool = .{};
     const corrupt = try pool.admit_direct(.{ .ip4 = .loopback(1) });
-    const honest = try pool.admit_direct(.{ .ip4 = .loopback(2) });
+    const honest = try pool.admit_direct(.{ .ip4 = .{ .bytes = .{ 127, 0, 0, 2 }, .port = 2 } });
+    var ban_records: resume_controls.BanRecords = .{};
+    var bans: resume_controls.Bans = .{ .records = &ban_records };
     try workspace.picker.init_in_place(.{
         .piece_count = 1,
         .piece_length_bytes = 2 * wire.block_bytes_max,
@@ -1522,7 +1518,7 @@ test "v2 swarm smart ban: staged failures strike every contributor and ban repea
         .priorities = &.{},
         .base_priorities = &.{},
         .finish_ms = 0,
-        .config = .{},
+        .config = .{ .hooks = .{ .bans = &bans } },
         .choker = undefined,
     };
     shared.assigned[0] = corrupt;
@@ -1547,4 +1543,6 @@ test "v2 swarm smart ban: staged failures strike every contributor and ban repea
     try std.testing.expect(pool.records[honest].status != .banned);
     try std.testing.expectEqual(@as(u32, 1), shared.banned_peers);
     try std.testing.expect(!shared.evict[1].load(.acquire));
+    try std.testing.expect(bans.banned(pool.records[corrupt].address));
+    try std.testing.expect(!bans.banned(pool.records[honest].address));
 }

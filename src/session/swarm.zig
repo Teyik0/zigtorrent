@@ -843,7 +843,7 @@ const Shared = struct {
                 count += 1;
             }
         }
-        for (banned[0..count]) |address| try self.ban_address(address);
+        for (banned[0..count]) |address| self.hooks().banned(self.io, address);
     }
 
     fn evict_candidate(self: *Shared, candidate: u8, keep: ?u8) void {
@@ -852,13 +852,6 @@ const Shared = struct {
             if (keep) |kept| if (worker == kept) continue;
             self.evict[worker].store(true, .release);
         }
-    }
-
-    fn ban_address(self: *Shared, address: Io.net.IpAddress) !void {
-        const filter = self.options.peer_filter orelse return;
-        _ = filter.ban_peer(self.io, address) catch |err| {
-            if (err == error.Canceled) return err;
-        };
     }
 
     fn upload_block(
@@ -1433,13 +1426,9 @@ const Shared = struct {
             break :ban BanResult{ .address = address, .own = own == candidate };
         };
         self.hooks().hash_failed(self.io, index);
-        for (struck.addresses[0..struck.len]) |address| {
-            self.hooks().banned(self.io, address);
-            try self.ban_address(address);
-        }
+        for (struck.addresses[0..struck.len]) |address| self.hooks().banned(self.io, address);
         const result = banned orelse return if (struck.own) error.HashMismatch else false;
         self.hooks().banned(self.io, result.address);
-        try self.ban_address(result.address);
         if (result.own) return error.HashMismatch;
         return false;
     }
@@ -6005,6 +5994,9 @@ test "swarm smart ban: corrupt sole contributor and mismatched block owners are 
     defer std.testing.allocator.destroy(filter);
     in_place.assign_defaults(@TypeOf(filter.*), filter);
     fixture.shared.options.peer_filter = filter;
+    var ban_records: resume_controls.BanRecords = .{};
+    var bans: resume_controls.Bans = .{ .records = &ban_records };
+    fixture.shared.options.bans = &bans;
     _ = try fixture.shared.take_candidate(0);
     var worker = try fixture.worker(0, false);
     _ = try worker.handle(.{ .bitfield = &.{0xf0} });
@@ -6020,8 +6012,7 @@ test "swarm smart ban: corrupt sole contributor and mismatched block owners are 
     } }));
     const records = &fixture.workspace.candidates.records;
     try std.testing.expectEqual(candidates.Status.banned, records[0].status);
-    try std.testing.expect(!filter.allows(std.testing.io, peers[0]));
-    try std.testing.expect(filter.allows(std.testing.io, peers[1]));
+    try std.testing.expect(bans.banned(peers[0]) and !bans.banned(peers[1]));
     var bad: [smart_ban.block_bytes_len + 3]u8 = @splat('a');
     var good = bad;
     bad[smart_ban.block_bytes_len] = 'b';
@@ -6030,7 +6021,54 @@ test "swarm smart ban: corrupt sole contributor and mismatched block owners are 
     _ = try fixture.workspace.smart_ban.hash_failed(9, &bad, &contributors);
     try fixture.shared.hash_passed(9, &good);
     try std.testing.expectEqual(candidates.Status.banned, records[1].status);
-    try std.testing.expect(!filter.allows(std.testing.io, peers[1]));
+    try std.testing.expect(bans.banned(peers[1]));
+    try expect_filter_untouched(filter, &peers);
+}
+
+test "swarm smart ban: a sole contributor ban stays inside its torrent" {
+    const peers = [_]Io.net.IpAddress{
+        try Io.net.IpAddress.parseLiteral("10.0.0.1:6881"),
+        try Io.net.IpAddress.parseLiteral("10.0.0.2:6881"),
+    };
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &peers);
+    defer fixture.deinit();
+    const filter = try std.testing.allocator.create(ip_filter_module.Controller);
+    defer std.testing.allocator.destroy(filter);
+    in_place.assign_defaults(@TypeOf(filter.*), filter);
+    fixture.shared.options.peer_filter = filter;
+    var ban_records: resume_controls.BanRecords = .{};
+    var bans: resume_controls.Bans = .{ .records = &ban_records };
+    fixture.shared.options.bans = &bans;
+    const shared = &fixture.shared;
+    const corrupt = (try shared.take_candidate(0)).?.index;
+    try std.testing.expect(try shared.claim_piece(1));
+    const slot: u8 = @intCast(fixture.workspace.picker.slot_index(1).?);
+    shared.record_contributor(slot, 0, corrupt);
+    shared.record_contributor(slot, 1, corrupt);
+    try std.testing.expectError(error.HashMismatch, shared.piece_failed(0, slot, 1, null));
+    try std.testing.expect(bans.banned(peers[0]) and !bans.banned(peers[1]));
+    try expect_filter_untouched(filter, &peers);
+    const same_ip = try Io.net.IpAddress.parseLiteral("10.0.0.1:7000");
+    const pool = &fixture.workspace.candidates;
+    pool.bans = &bans;
+    try std.testing.expectError(error.IpAddressBanned, pool.admit_incoming(same_ip));
+    var other_records: resume_controls.BanRecords = .{};
+    var other_bans: resume_controls.Bans = .{ .records = &other_records };
+    var other_pool: candidates.Pool = .{ .bans = &other_bans };
+    _ = try other_pool.admit_incoming(same_ip);
+    try std.testing.expect(!other_pool.refused(peers[0]));
+    try std.testing.expectEqual(candidates.Status.queued, other_pool.records[
+        try other_pool.admit_direct(peers[0])
+    ].status);
+}
+
+fn expect_filter_untouched(
+    filter: *ip_filter_module.Controller,
+    peers: []const Io.net.IpAddress,
+) !void {
+    for (peers) |peer| try std.testing.expect(filter.allows(std.testing.io, peer));
+    try std.testing.expectEqual(@as(u64, 0), filter.snapshot(std.testing.io).revision);
 }
 
 test "swarm BEP 40: yourip enables candidate priority and evicts a lower-priority peer" {
@@ -6503,6 +6541,9 @@ test "swarm smart ban: two contributors to one piece ban only the corrupt block 
     defer std.testing.allocator.destroy(filter);
     in_place.assign_defaults(@TypeOf(filter.*), filter);
     fixture.shared.options.peer_filter = filter;
+    var ban_records: resume_controls.BanRecords = .{};
+    var bans: resume_controls.Bans = .{ .records = &ban_records };
+    fixture.shared.options.bans = &bans;
     _ = try fixture.shared.take_candidate(0);
     _ = try fixture.shared.take_candidate(1);
     fixture.shared.options.max_out_request_queue = request_window.requests_max;
@@ -6531,8 +6572,8 @@ test "swarm smart ban: two contributors to one piece ban only the corrupt block 
     const records = &fixture.workspace.candidates.records;
     try std.testing.expectEqual(candidates.Status.active, records[0].status);
     try std.testing.expectEqual(candidates.Status.banned, records[1].status);
-    try std.testing.expect(filter.allows(std.testing.io, peers[0]));
-    try std.testing.expect(!filter.allows(std.testing.io, peers[1]));
+    try std.testing.expect(!bans.banned(peers[0]) and bans.banned(peers[1]));
+    try expect_filter_untouched(filter, &peers);
 }
 
 test "swarm smart ban: staged pieces strike every contributor and ban repeat offenders" {
@@ -6547,6 +6588,9 @@ test "swarm smart ban: staged pieces strike every contributor and ban repeat off
     defer std.testing.allocator.destroy(filter);
     in_place.assign_defaults(@TypeOf(filter.*), filter);
     fixture.shared.options.peer_filter = filter;
+    var ban_records: resume_controls.BanRecords = .{};
+    var bans: resume_controls.Bans = .{ .records = &ban_records };
+    fixture.shared.options.bans = &bans;
     const shared = &fixture.shared;
     const corrupt = (try shared.take_candidate(0)).?.index;
     const honest = (try shared.take_candidate(1)).?.index;
@@ -6567,8 +6611,8 @@ test "swarm smart ban: staged pieces strike every contributor and ban repeat off
     try std.testing.expectError(error.HashMismatch, shared.piece_failed(0, slot, 1, null));
     try std.testing.expectEqual(candidates.Status.banned, records[corrupt].status);
     try std.testing.expectEqual(candidates.Status.active, records[honest].status);
-    try std.testing.expect(!filter.allows(std.testing.io, peers[0]));
-    try std.testing.expect(filter.allows(std.testing.io, peers[1]));
+    try std.testing.expect(bans.banned(peers[0]) and !bans.banned(peers[1]));
+    try expect_filter_untouched(filter, &peers);
     try std.testing.expect(!shared.evict[1].load(.acquire));
 }
 

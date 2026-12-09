@@ -14,11 +14,18 @@ pub const BanRecords = struct {
     banned6: [banned_max * ip6_record_bytes]u8 = undefined,
 };
 
+comptime {
+    std.debug.assert(banned_max <= std.math.maxInt(u8) + 1);
+    std.debug.assert(banned_max * ip6_record_bytes <= std.math.maxInt(u16));
+}
+
 pub const Bans = struct {
     mutex: Io.Mutex = .init,
     records: ?*BanRecords = null,
     banned4_len: std.atomic.Value(u16) = .init(0),
     banned6_len: std.atomic.Value(u16) = .init(0),
+    oldest4: u8 = 0,
+    oldest6: u8 = 0,
 
     pub fn bind(self: *Bans, records: *BanRecords) void {
         std.debug.assert(self.records == null or self.records == records);
@@ -28,6 +35,8 @@ pub const Bans = struct {
     pub fn reset(self: *Bans) void {
         self.banned4_len.store(0, .release);
         self.banned6_len.store(0, .release);
+        self.oldest4 = 0;
+        self.oldest6 = 0;
     }
 
     pub fn load(self: *Bans, records4: []const u8, records6: []const u8) !void {
@@ -41,6 +50,8 @@ pub const Bans = struct {
         @memcpy(records.banned6[0..records6.len], records6);
         self.banned4_len.store(@intCast(records4.len), .release);
         self.banned6_len.store(@intCast(records6.len), .release);
+        self.oldest4 = 0;
+        self.oldest6 = 0;
     }
 
     pub fn peers4(self: *const Bans) []const u8 {
@@ -80,31 +91,45 @@ pub const Bans = struct {
     }
 
     pub fn ban(self: *Bans, io: Io, address: Io.net.IpAddress) !bool {
-        try self.mutex.lock(io);
+        self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         if (self.banned(address)) return false;
         const records = self.records orelse return error.TooManyBannedPeers;
         switch (ip_filter.peer_address(address)) {
             .ip4 => |value| {
-                const length = self.banned4_len.load(.acquire);
-                if (length == records.banned4.len) return error.TooManyBannedPeers;
-                const record = records.banned4[length..][0..ip4_record_bytes];
+                var record: [ip4_record_bytes]u8 = undefined;
                 record[0..4].* = value.bytes;
                 std.mem.writeInt(u16, record[4..6], value.port, .big);
-                self.banned4_len.store(length + ip4_record_bytes, .release);
+                store_record(&records.banned4, &self.banned4_len, &self.oldest4, &record);
             },
             .ip6 => |value| {
-                const length = self.banned6_len.load(.acquire);
-                if (length == records.banned6.len) return error.TooManyBannedPeers;
-                const record = records.banned6[length..][0..ip6_record_bytes];
+                var record: [ip6_record_bytes]u8 = undefined;
                 record[0..16].* = value.bytes;
                 std.mem.writeInt(u16, record[16..18], value.port, .big);
-                self.banned6_len.store(length + ip6_record_bytes, .release);
+                store_record(&records.banned6, &self.banned6_len, &self.oldest6, &record);
             },
         }
         return true;
     }
 };
+
+fn store_record(
+    table: []u8,
+    table_len: *std.atomic.Value(u16),
+    oldest: *u8,
+    record: []const u8,
+) void {
+    const used = table_len.load(.acquire);
+    if (used < table.len) {
+        @memcpy(table[used..][0..record.len], record);
+        table_len.store(used + @as(u16, @intCast(record.len)), .release);
+        return;
+    }
+    const records_count = table.len / record.len;
+    std.debug.assert(oldest.* < records_count);
+    @memcpy(table[@as(usize, oldest.*) * record.len ..][0..record.len], record);
+    oldest.* = @intCast((@as(usize, oldest.*) + 1) % records_count);
+}
 
 pub const Controls = struct {
     max_connections: i64 = unlimited,
@@ -234,11 +259,43 @@ test "resume controls: bans match mapped addresses and stay readable while appen
         try std.testing.expect(try bans.ban(io, value));
     }
     try std.testing.expectEqual(@as(usize, banned_max), bans.count());
-    const overflow: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 2, 0, 1 }, .port = 1 } };
-    try std.testing.expectError(error.TooManyBannedPeers, bans.ban(io, overflow));
-    try std.testing.expect(!bans.banned(overflow));
     bans.reset();
     try std.testing.expect(!bans.banned(address));
+}
+
+test "resume controls: a full ban table evicts its oldest address for each family" {
+    var ban_records: BanRecords = .{};
+    var bans: Bans = .{ .records = &ban_records };
+    const io = std.testing.io;
+    for (0..banned_max) |index| {
+        try std.testing.expect(try bans.ban(io, numbered4(index)));
+        try std.testing.expect(try bans.ban(io, numbered6(index)));
+    }
+    try std.testing.expectEqual(@as(usize, 2 * banned_max), bans.count());
+    try std.testing.expect(try bans.ban(io, numbered4(banned_max)));
+    try std.testing.expect(try bans.ban(io, numbered6(banned_max)));
+    try std.testing.expect(!bans.banned(numbered4(0)) and !bans.banned(numbered6(0)));
+    try std.testing.expect(bans.banned(numbered4(1)) and bans.banned(numbered6(1)));
+    try std.testing.expect(bans.banned(numbered4(banned_max)));
+    try std.testing.expect(bans.banned(numbered6(banned_max)));
+    try std.testing.expectEqual(@as(usize, 2 * banned_max), bans.count());
+    try std.testing.expect(!try bans.ban(io, numbered4(banned_max)));
+    try std.testing.expect(try bans.ban(io, numbered4(0)));
+    try std.testing.expect(!bans.banned(numbered4(1)) and bans.banned(numbered4(2)));
+    try std.testing.expectEqual(@as(usize, 2 * banned_max), bans.count());
+}
+
+fn numbered4(index: usize) Io.net.IpAddress {
+    const bytes: [4]u8 = .{ 10, 3, @intCast(index / 256), @intCast(index % 256) };
+    return .{ .ip4 = .{ .bytes = bytes, .port = 1 } };
+}
+
+fn numbered6(index: usize) Io.net.IpAddress {
+    var bytes: [16]u8 = @splat(0);
+    bytes[0] = 0x20;
+    bytes[1] = 0x01;
+    std.mem.writeInt(u16, bytes[14..16], @intCast(index), .big);
+    return .{ .ip6 = .{ .bytes = bytes, .port = 1 } };
 }
 
 test "resume controls: the bans header stays inline and records live in bound storage" {

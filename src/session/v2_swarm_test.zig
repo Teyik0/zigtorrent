@@ -20,6 +20,7 @@ const incoming_routes = @import("incoming_routes.zig");
 const class_rates = @import("class_rates.zig");
 const peer_classes = @import("peer_classes.zig");
 const download_peers = @import("download_peers.zig");
+const resume_controls = @import("resume_controls.zig");
 
 const piece_bytes = 32768;
 const file_a_bytes = 20 * piece_bytes + 8192;
@@ -655,8 +656,10 @@ test "v2 swarm BEP 40: yourip ranks candidates and evicts the lowest priority pe
 }
 
 test "v2 swarm smart ban: merkle leaves blame only the contributor of the corrupt block" {
+    var ban_records: resume_controls.BanRecords = .{};
+    var bans: resume_controls.Bans = .{ .records = &ban_records };
     var bench: Bench = undefined;
-    try bench.init(.{});
+    try bench.init(.{ .hooks = .{ .bans = &bans } });
     defer bench.deinit();
     var first: [1]block_picker.Block = undefined;
     var second: [1]block_picker.Block = undefined;
@@ -680,6 +683,7 @@ test "v2 swarm smart ban: merkle leaves blame only the contributor of the corrup
     try std.testing.expectEqual(candidates_module.Status.active, bench.pool.records[0].status);
     try std.testing.expect(bench.shared.evicted(1) and !bench.shared.evicted(0));
     try std.testing.expectEqual(@as(?hash_wire.Request, null), try bench.shared.take_query(0));
+    try std.testing.expect(bans.banned(bench.pool.records[1].address));
 }
 
 fn open_mixed_query(bench: *Bench) !void {
@@ -791,8 +795,10 @@ test "v2 swarm commit: a piece that lost its priority before commit is dropped n
 }
 
 test "v2 swarm smart ban: a sole contributor of a failed piece is banned immediately" {
+    var ban_records: resume_controls.BanRecords = .{};
+    var bans: resume_controls.Bans = .{ .records = &ban_records };
     var bench: Bench = undefined;
-    try bench.init(.{});
+    try bench.init(.{ .hooks = .{ .bans = &bans } });
     defer bench.deinit();
     var blocks: [2]block_picker.Block = undefined;
     const picked = try bench.pick(1, &blocks);
@@ -802,6 +808,8 @@ test "v2 swarm smart ban: a sole contributor of a failed piece is banned immedia
     try std.testing.expectEqual(v2_swarm.Received.banned_self, outcome);
     try std.testing.expectEqual(candidates_module.Status.banned, bench.pool.records[1].status);
     try std.testing.expectEqual(@as(?hash_wire.Request, null), try bench.shared.take_query(0));
+    try std.testing.expect(bans.banned(bench.pool.records[1].address));
+    try std.testing.expectEqual(@as(usize, 1), bans.count());
 }
 
 test "v2 swarm picker: deadlines precede stream urgency which precedes partial pieces" {
