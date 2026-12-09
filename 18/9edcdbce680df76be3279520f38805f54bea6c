@@ -1,0 +1,24 @@
+sdk/tests/large_piece_peer.ts
+  s_5c0b282ceb219f::t_18586513cb5e87 87-92
+  s_5c0b282ceb219f::t_e3d8232fa976d7 80-86,93,101-102,106
+sdk/tests/large_piece_remote.ts
+  s_5c0b282ceb219f::t_e3d8232fa976d7 84-88,103-105
+sdk/tests/large_piece_network.ts
+  s_5c0b282ceb219f::t_e3d8232fa976d7 193-197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "189edcdbce680df76be3279520f38805f54bea6c",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
