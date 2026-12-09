@@ -3,7 +3,7 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const posix = std.posix;
 const wire = @import("message.zig");
-const multicast_supported = builtin.os.tag == .macos or builtin.os.tag == .linux;
+pub const multicast_supported = builtin.os.tag == .macos or builtin.os.tag == .linux;
 
 pub const Options = struct {
     interface: Io.net.IpAddress,

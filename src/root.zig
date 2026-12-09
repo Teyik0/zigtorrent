@@ -173,6 +173,7 @@ pub const utp_download = @import("session/utp_download.zig");
 pub const utp_seed = @import("session/utp_seed.zig");
 pub const io_runtime = @import("io/runtime.zig");
 pub const operation_deadline = @import("io/operation_deadline.zig");
+pub const io_testing = @import("io/testing.zig");
 pub const socket_failure = @import("io/socket_failure.zig");
 pub const io_job_pool = @import("io/job_pool.zig");
 pub const io_thread_budget = @import("io/thread_budget.zig");
@@ -414,6 +415,7 @@ test {
     _ = io_pool;
     _ = io_runtime;
     _ = operation_deadline;
+    _ = io_testing;
     _ = io_job_pool;
     _ = io_thread_budget;
     _ = in_place;

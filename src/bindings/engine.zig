@@ -3951,6 +3951,10 @@ test "native ABI LSD: dispatch owns interfaces and rejects foreign session contr
     write_u32(&bytes, 40, address.len);
     write_u32(&bytes, 44, 8);
     @memcpy(bytes[56..], address);
+    if (!@import("../lsd/socket.zig").multicast_supported) {
+        const started = state_value.execute(&bytes, bytes.len);
+        return std.testing.expectError(error.LsdMulticastUnsupported, started);
+    }
     try state_value.execute(&bytes, bytes.len);
     @memset(&bytes, 0xff);
     var control: [40]u8 = @splat(0);

@@ -4,6 +4,7 @@ const zt = @import("zigtorrent");
 const context = @import("context.zig");
 const network = @import("network.zig");
 const Phase = zt.transfer_progress.Phase;
+const testing_io = zt.io_testing.io();
 
 const Source = struct {
     state: context.Context = undefined,
@@ -44,7 +45,7 @@ const Source = struct {
         self.workspace = try std.testing.allocator.create(zt.swarm.Workspace);
         errdefer std.testing.allocator.destroy(self.workspace);
         var root_buffer: [std.fs.max_path_bytes]u8 = undefined;
-        const root_len = try self.state.directory.dir.realPath(std.testing.io, &root_buffer);
+        const root_len = try self.state.directory.dir.realPath(testing_io, &root_buffer);
         const text = try std.fmt.bufPrint(&self.path, "{s}/output", .{root_buffer[0..root_len]});
         self.path_len = text.len;
     }
@@ -73,7 +74,7 @@ const Source = struct {
     fn open(self: *Source, resume_existing: bool, selected: ?u64) !void {
         self.progress.reset();
         self.live.reset();
-        self.storage = try zt.storage_files.open(std.testing.io, self.torrent, .{
+        self.storage = try zt.storage_files.open(testing_io, self.torrent, .{
             .path = self.path[0..self.path_len],
             .resume_existing = resume_existing,
             .selected_files = selected,
@@ -86,7 +87,7 @@ const Source = struct {
 
     fn close_output(self: *Source) void {
         self.live.storage_ready.store(false, .release);
-        if (self.storage) |storage| storage.close(std.testing.io);
+        if (self.storage) |storage| storage.close(testing_io);
         self.storage = null;
     }
 
@@ -103,7 +104,7 @@ const Source = struct {
         var offset: usize = 0;
         while (offset < self.data.len) {
             const length = @min(bytes.len, self.data.len - offset);
-            const actual = try storage.read(std.testing.io, bytes[0..length], offset);
+            const actual = try storage.read(testing_io, bytes[0..length], offset);
             try std.testing.expectEqual(length, actual);
             try std.testing.expectEqualSlices(u8, self.data[offset..][0..length], bytes[0..length]);
             offset += length;
@@ -141,17 +142,17 @@ const Peer = struct {
         self.* = .{ .source = source, .options = options };
         self.workspace = try std.testing.allocator.create(zt.utp_stream.Workspace);
         errdefer self.deinit();
-        self.listener = try zt.utp_stream.Listener.init(std.testing.io, .{
+        self.listener = try zt.utp_stream.Listener.init(testing_io, .{
             .address = options.address,
             .timeout_ms = 25000,
         });
         self.bound_address = self.listener.?.address;
-        self.future = try std.testing.io.concurrent(Peer.run, .{self});
+        self.future = try testing_io.concurrent(Peer.run, .{self});
     }
 
     fn finish_checked(self: *Peer) !void {
         if (self.future) |*future| {
-            const result = future.cancel(std.testing.io);
+            const result = future.cancel(testing_io);
             self.future = null;
             result catch |err| switch (err) {
                 error.Canceled,
@@ -187,7 +188,7 @@ const Peer = struct {
         @memset(hello[48..68], 0x51);
         try stream.write_all(&hello);
         if (self.options.before_advertise) |event|
-            try event.waitTimeout(std.testing.io, network.deadline(std.testing.io, 5000));
+            try event.waitTimeout(testing_io, network.deadline(testing_io, 5000));
         const advertised = [_]u8{ 0, 0, 0, 2, 5, self.options.mask, 0, 0, 0, 1, 1 };
         try stream.write_all(&advertised);
         for (0..4096) |_| {
@@ -221,10 +222,10 @@ const Peer = struct {
         try std.testing.expect(self.options.mask & bit != 0);
         _ = self.first.cmpxchgStrong(std.math.maxInt(u32), index, .release, .monotonic);
         _ = self.requested.fetchOr(bit, .release);
-        if (self.options.request_notice) |event| event.set(std.testing.io);
+        if (self.options.request_notice) |event| event.set(testing_io);
         if (self.options.blocked_piece == index) {
             const gate = self.options.gate orelse return error.MissingGate;
-            gate.requested.set(std.testing.io);
+            gate.requested.set(testing_io);
             return;
         }
         const offset = @as(u64, index) * self.source.torrent.piece_length_bytes + begin;
@@ -249,7 +250,7 @@ const Job = struct {
     peers: [2]Io.net.IpAddress = undefined,
     count: usize,
     selected_files: ?u64 = null,
-    io: Io = std.testing.io,
+    io: Io = testing_io,
     done: std.atomic.Value(bool) = .init(false),
     future: ?Io.Future(anyerror!void) = null,
 
@@ -296,14 +297,14 @@ const Job = struct {
 };
 
 fn now_ms() i64 {
-    return @intCast(Io.Clock.awake.now(std.testing.io).toMilliseconds());
+    return @intCast(Io.Clock.awake.now(testing_io).toMilliseconds());
 }
 
 const SyncProbe = struct {
     var active: ?*SyncProbe = null;
     handle: Io.File.Handle,
     progress: *zt.transfer_progress.Progress,
-    original: @TypeOf(std.testing.io.vtable.fileSync),
+    original: @TypeOf(testing_io.vtable.fileSync),
     block: bool = false,
     fail: bool = false,
     called: Io.Event = .unset,
@@ -316,15 +317,15 @@ const SyncProbe = struct {
         if (file.handle != self.handle) return self.original(userdata, file);
         _ = self.calls.fetchAdd(1, .release);
         self.flushing.store(self.progress.snapshot().phase == .flushing, .release);
-        self.called.set(std.testing.io);
-        if (self.block) try self.release.wait(std.testing.io);
+        self.called.set(testing_io);
+        if (self.block) try self.release.wait(testing_io);
         if (self.fail) return error.NoSpaceLeft;
         return self.original(userdata, file);
     }
 };
 
 fn wait_probe(probe: *SyncProbe) !void {
-    try probe.called.wait(std.testing.io);
+    try probe.called.wait(testing_io);
 }
 
 fn wait_tail(source: *Source) !void {
@@ -332,7 +333,7 @@ fn wait_tail(source: *Source) !void {
     for (0..300) |_| {
         source.live.range_verified(range) catch |err| {
             if (err != error.RangeNotReady) return err;
-            try std.testing.io.sleep(.fromMilliseconds(10), .awake);
+            try testing_io.sleep(.fromMilliseconds(10), .awake);
             continue;
         };
         return;
@@ -344,7 +345,7 @@ fn expect_tail(source: *Source) !void {
     var scratch: [16384]u8 = undefined;
     var bytes: [32]u8 = undefined;
     const captured = try zt.verified_piece.capture(
-        std.testing.io,
+        testing_io,
         source.storage.?,
         source.torrent,
         .{ .piece_index = 1, .begin_bytes = 0, .length_bytes = 32 },
@@ -369,27 +370,27 @@ test "integration utp swarm: complementary peers finish only after the file flus
     var probe: SyncProbe = .{
         .handle = source.storage.?.single.handle,
         .progress = &source.progress,
-        .original = std.testing.io.vtable.fileSync,
+        .original = testing_io.vtable.fileSync,
         .block = true,
     };
     SyncProbe.active = &probe;
     defer SyncProbe.active = null;
-    var vtable = std.testing.io.vtable.*;
+    var vtable = testing_io.vtable.*;
     vtable.fileSync = SyncProbe.sync;
     var job: Job = .{
         .source = &source,
         .count = 2,
         .peers = .{ first.bound_address, second.bound_address },
-        .io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable },
+        .io = .{ .userdata = testing_io.userdata, .vtable = &vtable },
     };
     defer job.deinit();
     try job.start();
-    try network.bounded(std.testing.io, wait_probe, .{&probe}, 10000);
+    try network.bounded(testing_io, wait_probe, .{&probe}, 10000);
     try std.testing.expect(probe.flushing.load(.acquire));
     try std.testing.expect(!job.done.load(.acquire));
     try std.testing.expectEqual(Phase.flushing, source.progress.snapshot().phase);
     try source.expect_full();
-    probe.release.set(std.testing.io);
+    probe.release.set(testing_io);
     try job.finish();
     try std.testing.expectEqual(Phase.completed, source.progress.snapshot().phase);
     try std.testing.expectEqual(@as(u8, 0x80), first.requested.load(.acquire));
@@ -443,7 +444,7 @@ test "integration utp swarm: priority and verified live reads survive cancellati
     try wait_tail(&source);
     try std.testing.expectEqual(@as(u32, 1), peer.first.load(.acquire));
     try expect_tail(&source);
-    try gate.requested.waitTimeout(std.testing.io, network.deadline(std.testing.io, 3000));
+    try gate.requested.waitTimeout(testing_io, network.deadline(testing_io, 3000));
     try std.testing.expectEqual(Phase.transferring, source.progress.snapshot().phase);
     try std.testing.expect(!job.done.load(.acquire));
     try std.testing.expectError(error.Canceled, job.cancel());
@@ -493,7 +494,7 @@ test "integration utp swarm: selected files and ranges omit unselected file stor
     try expect_tail(&source);
     try source.state.expect_file("output/second", source.data[32768..]);
     try std.testing.expectError(error.FileNotFound, source.state.directory.dir.openFile(
-        std.testing.io,
+        testing_io,
         "output/first",
         .{},
     ));
@@ -503,7 +504,7 @@ test "integration utp swarm: selected files and ranges omit unselected file stor
 }
 
 test "integration utp swarm: native CLI seeder supplies a staged 4MiB piece" {
-    const io = std.testing.io;
+    const io = testing_io;
     var source: Source = undefined;
     try source.init(.{ .large = true });
     defer source.deinit();
@@ -539,18 +540,18 @@ test "integration utp swarm: a real transfer with failed final sync never comple
     var probe: SyncProbe = .{
         .handle = source.storage.?.single.handle,
         .progress = &source.progress,
-        .original = std.testing.io.vtable.fileSync,
+        .original = testing_io.vtable.fileSync,
         .fail = true,
     };
     SyncProbe.active = &probe;
     defer SyncProbe.active = null;
-    var vtable = std.testing.io.vtable.*;
+    var vtable = testing_io.vtable.*;
     vtable.fileSync = SyncProbe.sync;
     var job: Job = .{
         .source = &source,
         .count = 1,
         .peers = .{ peer.bound_address, undefined },
-        .io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable },
+        .io = .{ .userdata = testing_io.userdata, .vtable = &vtable },
     };
     defer job.deinit();
     try job.start();
@@ -592,7 +593,7 @@ const PartialTcpPeer = struct {
     sent_bytes: usize = 0,
 
     fn run(self: *PartialTcpPeer) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const stream = try self.server.accept(io);
         defer stream.close(io);
         var frame: [16397]u8 = undefined;
@@ -645,11 +646,11 @@ fn tcp_prefix_case(options: struct { peer_timeout_ms: u32, timeout_ms: u32 }) !v
     try source.init(.{});
     defer source.deinit();
     try source.open(false, null);
-    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(std.testing.io, .{});
-    defer server.deinit(std.testing.io);
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(testing_io, .{});
+    defer server.deinit(testing_io);
     var tcp_peer: PartialTcpPeer = .{ .source = &source, .server = &server };
-    var tcp_future = try std.testing.io.concurrent(PartialTcpPeer.run, .{&tcp_peer});
-    defer tcp_future.cancel(std.testing.io) catch {};
+    var tcp_future = try testing_io.concurrent(PartialTcpPeer.run, .{&tcp_peer});
+    defer tcp_future.cancel(testing_io) catch {};
     var peer: Peer = undefined;
     try peer.init(&source, .{ .address = server.socket.address });
     defer peer.deinit();
@@ -664,7 +665,7 @@ fn tcp_prefix_case(options: struct { peer_timeout_ms: u32, timeout_ms: u32 }) !v
     defer job.deinit();
     try job.start();
     try job.finish();
-    try tcp_future.await(std.testing.io);
+    try tcp_future.await(testing_io);
     try source.expect_full();
     try std.testing.expectEqual(Phase.completed, source.progress.snapshot().phase);
     try std.testing.expectEqual(@as(u8, 0xc0), tcp_peer.requested);
