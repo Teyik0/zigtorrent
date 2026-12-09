@@ -42,27 +42,13 @@ pub const Cache = struct {
     resolved: bool = false,
     tracker_mask: u16 = 0,
     proof_verdict: ?peer_wait.ProofVerdict = null,
-    proof_deadline_ms: i64 = 0,
 
-    pub fn record_proof_verdict(self: *Cache, err: anyerror, deadline_ms: i64) void {
-        const verdict = peer_wait.proof_verdict(err) orelse return;
-        self.proof_verdict = verdict;
-        self.proof_deadline_ms = deadline_ms;
+    pub fn record_proof_verdict(self: *Cache, err: anyerror) void {
+        self.proof_verdict = peer_wait.proof_verdict(err) orelse return;
     }
 
     pub fn forget_proof_verdict(self: *Cache) void {
         self.proof_verdict = null;
-        self.proof_deadline_ms = 0;
-    }
-
-    pub fn attempt_deadline_ms(self: *const Cache, now: i64, timeout_ms: u32) !i64 {
-        if (self.proof_verdict == null)
-            return transfer_deadline.finish_ms(.{ .now_ms = now, .timeout_ms = timeout_ms });
-        _ = try transfer_deadline.remaining_ms(.{
-            .now_ms = now,
-            .finish_ms = self.proof_deadline_ms,
-        });
-        return self.proof_deadline_ms;
     }
 
     pub fn expired_failure(self: *const Cache, err: anyerror) anyerror {
@@ -435,7 +421,10 @@ fn create_context(io: Io, options: Options) !discovery.Context {
         .listening_address = if (options.incoming_seed) |incoming| incoming.bound_address else null,
         .peer_id = identity[0..20].*,
         .key = std.mem.readInt(u32, identity[20..24], .big),
-        .deadline_ms = try options.cache.attempt_deadline_ms(now_ms(io), options.timeout_ms),
+        .deadline_ms = try transfer_deadline.finish_ms(.{
+            .now_ms = now_ms(io),
+            .timeout_ms = options.timeout_ms,
+        }),
         .operation_timeout_ms = options.source_timeout_ms,
         .left_bytes = 1,
     };
@@ -560,7 +549,7 @@ fn resolve_batch(
         }, &scratch.resolver) catch |err| {
             if (resolve_scope(err) == .transfer) return err;
             last_error = err;
-            options.cache.record_proof_verdict(err, context.deadline_ms);
+            options.cache.record_proof_verdict(err);
             try options.network.peer_failed(io);
             continue;
         };
@@ -686,23 +675,20 @@ test "v2 magnet: a stalling metadata peer leaves the transfer awaiting peers" {
     try std.testing.expectEqual(error.PeerTimeout, cache.expired_failure(error.PeerTimeout));
 }
 
-test "v2 magnet: a proof verdict keeps one deadline and is reported when it expires" {
+test "v2 magnet: the last proof verdict is reported when the transfer deadline expires" {
     var cache: Cache = .{};
-    try std.testing.expectEqual(@as(i64, 6000), try cache.attempt_deadline_ms(1000, 5000));
-    cache.record_proof_verdict(error.ConnectionRefused, 6000);
-    cache.record_proof_verdict(error.HashMismatch, 6000);
+    cache.record_proof_verdict(error.ConnectionRefused);
+    cache.record_proof_verdict(error.HashMismatch);
     try std.testing.expect(cache.proof_verdict == null);
     try std.testing.expectEqual(error.Timeout, cache.expired_failure(error.Timeout));
-    cache.record_proof_verdict(error.MerkleRootMismatch, 6000);
+    cache.record_proof_verdict(error.MerkleRootMismatch);
     try std.testing.expect(peer_wait.awaiting(error.MerkleRootMismatch));
-    try std.testing.expectEqual(@as(i64, 6000), try cache.attempt_deadline_ms(2500, 5000));
-    try std.testing.expectError(error.Timeout, cache.attempt_deadline_ms(6000, 5000));
-    cache.record_proof_verdict(error.HashRequestRejected, 6000);
+    try std.testing.expectEqual(error.MerkleRootMismatch, cache.expired_failure(error.Timeout));
+    cache.record_proof_verdict(error.HashRequestRejected);
     try std.testing.expectEqual(error.HashRequestRejected, cache.expired_failure(error.Timeout));
     try std.testing.expectEqual(error.NoPeers, cache.expired_failure(error.NoPeers));
     cache.forget_proof_verdict();
     try std.testing.expectEqual(error.Timeout, cache.expired_failure(error.Timeout));
-    try std.testing.expectEqual(@as(i64, 7000), try cache.attempt_deadline_ms(2000, 5000));
 }
 
 fn now_ms(io: Io) i64 {

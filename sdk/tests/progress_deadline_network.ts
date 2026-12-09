@@ -61,6 +61,23 @@ async function final(engine: Engine, handle: number): Promise<TransferSnapshot> 
     }
     throw new Error("ProgressSnapshotDeadline");
 }
+async function dropped_peer(
+    engine: Engine,
+    handle: number,
+    stalled: Readonly<{ before: number; mode: string; peer: Peer }>
+): Promise<void> {
+    assert.equal(await bounded(stalled.peer.closed), 0, stalled.peer.stderr());
+    const elapsed_ms = performance.now() - stalled.before;
+    const snapshot = unwrap(await engine.snapshot(handle));
+    assert.equal(snapshot.state, "running", snapshot.error?.message ?? "");
+    assert(elapsed_ms >= 2500 && elapsed_ms < 5500, `UsefulProgressDeadline:${elapsed_ms}`);
+    assert.equal(snapshot.verified_bytes, 0n);
+    assert.equal(snapshot.written_bytes, 0n);
+    assert.equal(snapshot.received_bytes, stalled.mode === "older_pending" ? 16384n : 0n);
+    await delay(1500);
+    const waiting = unwrap(await engine.snapshot(handle));
+    assert.equal(waiting.state, "running", waiting.error?.message ?? "");
+}
 async function run(engine: Engine, mode: string): Promise<void> {
     const peer = await remote(mode);
     let handle: number | undefined;
@@ -74,9 +91,9 @@ async function run(engine: Engine, mode: string): Promise<void> {
                 torrent: new Uint8Array(await readFile(join(peer.directory, "v2.torrent"))),
             })
         );
-        const snapshot = await final(engine, handle);
-        const elapsed_ms = performance.now() - before;
         if (mode === "progress") {
+            const snapshot = await final(engine, handle);
+            const elapsed_ms = performance.now() - before;
             assert.equal(snapshot.state, "complete", snapshot.error?.message ?? "");
             assert(
                 elapsed_ms > 4500 && elapsed_ms < 10_000,
@@ -87,14 +104,10 @@ async function run(engine: Engine, mode: string): Promise<void> {
             assert.equal(snapshot.written_bytes, 105538n);
             await exact_files(peer);
         } else {
-            assert.equal(snapshot.state, "failed");
-            assert.equal(snapshot.error?.code, "Timeout");
-            assert(elapsed_ms >= 2500 && elapsed_ms < 5500, `UsefulProgressDeadline:${elapsed_ms}`);
-            assert.equal(snapshot.verified_bytes, 0n);
-            assert.equal(snapshot.written_bytes, 0n);
-            assert.equal(snapshot.received_bytes, mode === "older_pending" ? 16384n : 0n);
+            await dropped_peer(engine, handle, { before, mode, peer });
         }
         assert.equal(await bounded(peer.closed), 0, peer.stderr());
+        const elapsed_ms = performance.now() - before;
         const stats = JSON.parse(await readFile(join(peer.directory, "peer.stats"), "utf8"));
         assert.equal(stats.connections, 1);
         assert(stats.requests > 0 && stats.requests <= 8);
@@ -104,7 +117,7 @@ async function run(engine: Engine, mode: string): Promise<void> {
             assert(stats.controls > 15);
         }
         process.stdout.write(
-            `v2 ${mode}: ${Math.round(elapsed_ms)} ms, ${stats.useful_bytes} useful bytes\n`
+            `v2 ${mode}: ${Math.round(elapsed_ms)} ms until the peer closed, ${stats.useful_bytes} useful bytes\n`
         );
     } finally {
         if (handle !== undefined) {
