@@ -1,0 +1,37 @@
+src/net/peer_failure.zig
+  s_5c0b282ceb219f::t_16233568e73f24 217
+sdk/tests/progress_deadline_network.ts
+  s_5c0b282ceb219f::t_ad845498e808d7 64-80,95-96,107
+  s_5c0b282ceb219f::t_b75d09522cd455 110,120
+sdk/tests/v2_engine_network.ts
+  s_5c0b282ceb219f::t_5703c5f4439e70 216-217
+docs/native-transfer-timeouts.md
+  s_5c0b282ceb219f::t_3184e0f0b903bf 69-72,83,120-121
+src/session/swarm.zig
+  s_5c0b282ceb219f::t_287c9bbff2d61c 4877
+  s_5c0b282ceb219f::t_91a39d7e7c12b3 4860-4876,4878-4880
+  s_5c0b282ceb219f::t_920620da115936 894-895,897-902,3423
+  s_5c0b282ceb219f::t_0068a6b53a085d 4881-4882
+src/session/v2_download.zig
+  s_5c0b282ceb219f::t_e3bb9bd6bba7f9 4830,4856,4918,5261,5826,6068,6253,6394,6427
+  s_5c0b282ceb219f::t_995a376d0bb823 5204
+  s_5c0b282ceb219f::t_16233568e73f24 1445-1447,2157,2851,2855,2857,2861-2863
+  s_5c0b282ceb219f::t_6af5a9595bf400 4779-4793,6044-6046
+  s_5c0b282ceb219f::t_074e818943a758 2864-2865,4794-4795
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0de67488b25d2580d1cebc139d568c9395094465",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
