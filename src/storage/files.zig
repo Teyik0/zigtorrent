@@ -661,7 +661,7 @@ pub fn release_unselected_store(
         try part.free(io, piece);
         freed = true;
     }
-    if (freed) try part.file.sync(io);
+    if (freed) try part.sync_frees(io);
 }
 
 fn remove_unselected_store(

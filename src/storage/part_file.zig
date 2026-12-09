@@ -41,6 +41,7 @@ pub const PartFile = struct {
     slots: []u32,
     used: []u64,
     allocated_count: u32 = 0,
+    frees_unsynced: bool = false,
 
     pub fn open(io: Io, file: Io.File, layout: Layout, buffers: Buffers) !PartFile {
         try layout.validate();
@@ -145,6 +146,7 @@ pub const PartFile = struct {
 
     fn allocate(self: *PartFile, io: Io, piece: u32) !u32 {
         if (self.slots[piece] != slot_unallocated) return self.slots[piece];
+        try self.sync_frees(io);
         const slot = self.first_free_slot() orelse return error.InvalidPartFile;
         var entry: [4]u8 = undefined;
         std.mem.writeInt(u32, &entry, slot, .big);
@@ -183,6 +185,13 @@ pub const PartFile = struct {
         self.mark_used(slot, false);
         self.slots[piece] = slot_unallocated;
         self.allocated_count -= 1;
+        self.frees_unsynced = true;
+    }
+
+    pub fn sync_frees(self: *PartFile, io: Io) !void {
+        if (!self.frees_unsynced) return;
+        try self.file.sync(io);
+        self.frees_unsynced = false;
     }
 
     fn check_range(self: *const PartFile, piece: u32, offset_in_piece: u32, length: usize) !void {
@@ -260,4 +269,24 @@ test "part file: hostile headers are rejected" {
     const expected = name(@splat(0xab));
     try std.testing.expect(std.mem.startsWith(u8, &expected, ".abab"));
     try std.testing.expect(std.mem.endsWith(u8, &expected, ".parts"));
+}
+
+test "part file: a freed slot is reused only after its free is durable" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "p.parts", .{ .read = true });
+    defer file.close(io);
+    var slots: [4]u32 = undefined;
+    var used: [1]u64 = undefined;
+    const layout: Layout = .{ .pieces_count = 4, .piece_length_bytes = 16 };
+    var part = try PartFile.open(io, file, layout, .{ .slots = &slots, .used = &used });
+    try part.write(io, 0, 0, "ab");
+    try std.testing.expect(!part.frees_unsynced);
+    try part.free(io, 0);
+    try std.testing.expect(part.frees_unsynced);
+    try part.write(io, 0, 0, "ab");
+    try std.testing.expect(!part.frees_unsynced);
+    try part.write(io, 3, 0, "cd");
+    try std.testing.expect(!part.frees_unsynced);
 }
