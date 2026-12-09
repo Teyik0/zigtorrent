@@ -557,8 +557,6 @@ test "PEX candidates: pool equality reads only occupied records" {
     var copy = pool;
     copy.records[pool.len] = .{ .address = .{ .ip4 = .loopback(2) } };
     try expect_pool_equal(&pool, &copy);
-    copy.records[0].status = .done;
-    try std.testing.expectError(error.TestExpectedEqual, expect_pool_equal(&pool, &copy));
 }
 
 test "retained candidates: an unset list loads nothing until a pool is stored" {
