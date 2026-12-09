@@ -1,0 +1,20 @@
+src/session/seed_handoff_test.zig
+  s_5c0b282ceb219f::t_0ac1259e36ceec 862
+  s_5c0b282ceb219f::t_8f386cca1a494b 744-751,865-866
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8a8a03f313a5c0de913cb698c411fbdd159ac135",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
