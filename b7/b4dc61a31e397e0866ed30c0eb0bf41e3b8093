@@ -1,0 +1,23 @@
+.github/workflows/ci.yaml
+  s_5c0b282ceb219f::t_aebcc3f0ef6c05 88-103
+src/session/engine_parity_test.zig
+  s_5c0b282ceb219f::t_aebcc3f0ef6c05 174-180
+src/session/engine_storage_test.zig
+  s_5c0b282ceb219f::t_aebcc3f0ef6c05 135-144,146-147,157-158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b7b4dc61a31e397e0866ed30c0eb0bf41e3b8093",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
