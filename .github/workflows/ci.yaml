@@ -4,33 +4,40 @@ on:
   push:
     branches: [main, "stabilize/**", "audit/**"]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      sdk_all_os:
+        description: Run the SDK network suite on macOS and Windows too
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
+
+env:
+  ZIG_VERSION: 0.17.0
+  BUN_VERSION: 1.4.5
+  NODE_VERSION: 24
 
 jobs:
-  sdk:
-    name: SDK types, lint and bundle (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    defaults:
-      run:
-        shell: bash
+  lint:
+    name: Format, SDK types, lint and bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Zig
-        uses: mlugg/setup-zig@v1
+      - uses: mlugg/setup-zig@v2
         with:
-          version: 0.17.0
+          version: ${{ env.ZIG_VERSION }}
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Check Zig formatting
+        run: zig fmt --check build.zig src tests
 
       - name: Install SDK tooling
         working-directory: sdk
@@ -51,6 +58,7 @@ jobs:
   native:
     name: Zig build and tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -61,31 +69,50 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Zig
-        uses: mlugg/setup-zig@v1
+      - uses: mlugg/setup-zig@v2
         with:
-          version: 0.17.0
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Build
+        run: zig build --summary all
+
+      - name: Test all Zig suites
+        run: zig build test --summary all
+
+  sdk:
+    name: SDK network suite (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: >-
+          ${{ fromJSON(
+            ((github.event_name == 'push' && github.ref == 'refs/heads/main')
+              || inputs.sdk_all_os)
+            && '["ubuntu-latest","macos-latest","windows-latest"]'
+            || '["ubuntu-latest"]') }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: ${{ env.BUN_VERSION }}
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Install SDK tooling
         working-directory: sdk
         run: bun install --frozen-lockfile
-
-      - name: Check formatting
-        run: zig fmt --check build.zig src tests
-
-      - name: Build
-        run: zig build
-
-      - name: Test all Zig suites
-        run: zig build test --summary all
 
       - name: Test SDK
         run: zig build test-sdk --summary all
