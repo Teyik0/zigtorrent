@@ -8,6 +8,7 @@ const credentials = @import("../ice/credentials.zig");
 const ice = @import("../ice/types.zig");
 const sctp = @import("../sctp/root.zig");
 const turn = @import("../turn/client.zig");
+const signaling = @import("native_signaling.zig");
 const Io = std.Io;
 
 pub const Role = enum { offerer, answerer };
@@ -368,9 +369,7 @@ pub fn remaining_ms(io: Io, timeout: Io.Timeout) !u32 {
         end.raw.nanoseconds,
         Io.Clock.awake.now(io).nanoseconds,
     ) catch return error.InvalidDeadline;
-    if (remaining < std.time.ns_per_ms) return error.Timeout;
-    if (remaining > timeout_ms_max * std.time.ns_per_ms) return error.InvalidTimeout;
-    return @intCast(@divFloor(remaining, std.time.ns_per_ms));
+    return signaling.whole_ms_remaining(remaining, timeout_ms_max);
 }
 
 fn now_ms(io: Io) u64 {
