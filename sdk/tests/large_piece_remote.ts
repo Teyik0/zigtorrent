@@ -81,7 +81,11 @@ export async function verify_file(path: string, offset: number, length: number):
         await file.close();
     }
 }
-export async function untouched(path: string, bytes_max: number): Promise<void> {
+export async function untouched(
+    path: string,
+    bytes_max: number,
+    zeroed_bytes = bytes_max
+): Promise<void> {
     assert(Number.isSafeInteger(bytes_max) && bytes_max >= 0);
     const file = await open(path, "r").catch((cause: NodeJS.ErrnoException) => {
         if (cause.code === "ENOENT") {
@@ -96,8 +100,9 @@ export async function untouched(path: string, bytes_max: number): Promise<void> 
         const { size } = await file.stat();
         assert(Number.isSafeInteger(size) && size >= 0 && size <= bytes_max);
         const bytes = Buffer.alloc(chunk_bytes_max);
-        for (let position = 0; position < size; position += chunk_bytes_max) {
-            const length = Math.min(chunk_bytes_max, size - position);
+        const zeroed = Math.min(size, zeroed_bytes);
+        for (let position = 0; position < zeroed; position += chunk_bytes_max) {
+            const length = Math.min(chunk_bytes_max, zeroed - position);
             const result: { bytesRead: number } = await file.read(bytes, 0, length, position);
             assert.equal(result.bytesRead, length);
             assert(bytes.subarray(0, result.bytesRead).every((value) => value === 0));
