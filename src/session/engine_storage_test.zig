@@ -132,19 +132,8 @@ fn hybrid_source(allocator: std.mem.Allocator, count: usize) ![]u8 {
     return writer.toOwnedSlice();
 }
 
-fn diag(engine: *Engine, handle: u32, poll: usize) void {
-    if (poll % 500 != 0) return;
-    const v = engine.snapshot(handle) catch return;
-    std.debug.print("DIAG poll={d} state={t} phase={t} verified={d}/{d} written={d} err={s}\n", .{
-        poll,                      v.state,                v.progress.phase,
-        v.progress.verified_bytes, v.progress.total_bytes, v.progress.written_bytes,
-        v.error_name,
-    });
-}
-
 fn wait_seed_ready(engine: *Engine, handle: u32) !engine_module.Snapshot {
-    for (0..polls_max) |poll| {
-        diag(engine, handle, poll);
+    for (0..polls_max) |_| {
         const snapshot = try engine.snapshot(handle);
         if (snapshot.state == .failed) return error.UnexpectedTransferFailure;
         if (snapshot.network.listening and snapshot.progress.phase == .seeding) return snapshot;
@@ -154,8 +143,7 @@ fn wait_seed_ready(engine: *Engine, handle: u32) !engine_module.Snapshot {
 }
 
 fn wait_complete(engine: *Engine, handle: u32) !void {
-    for (0..polls_max) |poll| {
-        diag(engine, handle, poll);
+    for (0..polls_max) |_| {
         engine.completion(handle) catch |err| {
             if (err != error.TransferNotFinished) return err;
             try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
