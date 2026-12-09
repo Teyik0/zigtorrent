@@ -2711,7 +2711,11 @@ fn run_epoch_with(shared: *Shared, comptime operation: anytype) !Epoch {
         const starved = try start_idle(&select, shared, state.active[0..allowed], operation);
         const idle = std.mem.allEqual(bool, state.active[0..limit], false);
         if (idle) {
-            if (!starved and shared.inbound == null) return state.last_error;
+            if (!starved and shared.inbound == null) return exhausted_failure(
+                state.last_error,
+                now_ms(shared.io),
+                shared.options.deadline_ms,
+            );
             if (now_ms(shared.io) >= shared.options.deadline_ms) return error.Timeout;
             if (starved) {
                 try shared.io.sleep(.fromMilliseconds(1), .awake);
@@ -2723,6 +2727,23 @@ fn run_epoch_with(shared: *Shared, comptime operation: anytype) !Epoch {
             try shared.consider_eviction();
         if (try state.handle(shared, try select.await())) |epoch| return epoch;
     }
+}
+
+fn exhausted_failure(last_error: anyerror, current_ms: i64, deadline_ms: i64) anyerror {
+    if (current_ms >= deadline_ms) return last_error;
+    return peer_failure.peer_budget_failure(last_error);
+}
+
+test "swarm: exhausted peers that timed out before the deadline keep the transfer waiting" {
+    const peer_wait = @import("peer_wait.zig");
+    const exhausted = exhausted_failure(error.Timeout, 1000, 2000);
+    try std.testing.expectEqual(error.PeerTimeout, exhausted);
+    try std.testing.expect(peer_wait.awaiting(exhausted));
+    try std.testing.expectEqual(error.Timeout, exhausted_failure(error.Timeout, 2000, 2000));
+    try std.testing.expect(!peer_wait.awaiting(exhausted_failure(error.Timeout, 2001, 2000)));
+    const refused = exhausted_failure(error.ConnectionRefused, 1000, 2000);
+    try std.testing.expectEqual(error.ConnectionRefused, refused);
+    try std.testing.expectEqual(error.NoPeers, exhausted_failure(error.NoPeers, 1000, 2000));
 }
 
 const EpochState = struct {
