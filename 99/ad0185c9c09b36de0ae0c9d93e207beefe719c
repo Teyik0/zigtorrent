@@ -1,0 +1,21 @@
+sdk/tests/hash_reject_transport.ts
+  s_5c0b282ceb219f::t_5b48a9872b5d69 36
+sdk/tests/hybrid_btih.ts
+  s_5c0b282ceb219f::t_5b48a9872b5d69 304
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "99ad0185c9c09b36de0ae0c9d93e207beefe719c",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
