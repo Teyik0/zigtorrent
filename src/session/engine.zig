@@ -5956,6 +5956,7 @@ pub const Engine = struct {
     fn read_snapshot(self: *Engine, handle: u32) !Snapshot {
         const slot = try self.find(handle);
         slot.reap(self.runtime.io());
+        self.expire_overdue(slot);
         const listener_failure: ?anyerror = if (slot.shared_incoming != null)
             self.incoming_tcp.snapshot(self.runtime.io()).failure
         else
@@ -6258,18 +6259,24 @@ pub const Engine = struct {
         slot.reap(io);
         if (slot.state == .running and !policy_waiting) return;
         if (slot.state != .running and slot.state != .failed) return;
+        if (now_ms >= slot.transfer_deadline_ms) return self.expire_waiting(slot);
         if (slot.peer_retry_due_ms == 0) {
             slot.peer_retry_due_ms = slot.peer_retry_due(now_ms);
             return;
         }
         if (now_ms < slot.peer_retry_due_ms) return;
         slot.peer_retry_due_ms = 0;
-        if (now_ms >= slot.transfer_deadline_ms) return self.expire_waiting(slot);
         slot.peer_retries +|= 1;
         self.relaunch_waiting(slot) catch |err| {
             slot.awaiting_peers.store(false, .release);
             self.fail_slot(slot, err);
         };
+    }
+
+    fn expire_overdue(self: *Engine, slot: *Slot) void {
+        if (slot.mode != .download or !slot.awaiting_peers.load(.acquire)) return;
+        const now_ms = Io.Clock.awake.now(self.runtime.io()).toMilliseconds();
+        if (now_ms >= slot.transfer_deadline_ms) self.expire_waiting(slot);
     }
 
     fn expire_waiting(self: *Engine, slot: *Slot) void {
