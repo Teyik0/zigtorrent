@@ -394,7 +394,8 @@ test "piece stage: real anonymous file receives four and sixty four MiB out of o
     defer stage.close();
     const stat = try stage.file.?.stat(std.testing.io);
     try std.testing.expectEqual(@as(u64, 0), stat.nlink);
-    try std.testing.expectEqual(@as(u32, 0o600), stat.permissions.toMode() & 0o777);
+    if (builtin.os.tag != .windows)
+        try std.testing.expectEqual(@as(u32, 0o600), stat.permissions.toMode() & 0o777);
     const block: [block_bytes_max]u8 = @splat(0x5a);
     const finish_ms = test_finish_ms();
     for ([_]u32{ 4 * 1024 * 1024, piece_bytes_max }) |length| {

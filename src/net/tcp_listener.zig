@@ -97,7 +97,7 @@ fn supported() bool {
 }
 
 test "TCP listener: address reuse keeps exclusive ownership without reuseport" {
-    if (!supported()) return error.SkipZigTest;
+    if (comptime !supported()) return error.SkipZigTest;
     const io = std.testing.io;
     var first = try listen(io, .{ .address = .{ .ip4 = .loopback(0) } });
     defer first.deinit(io);
@@ -142,7 +142,7 @@ fn close_first(io: Io, address: Io.net.IpAddress, server: *Io.net.Server) !void 
 }
 
 test "TCP listener: server initiated FIN permits immediate exclusive restart on its real port" {
-    if (!supported()) return error.SkipZigTest;
+    if (comptime !supported()) return error.SkipZigTest;
     const io = std.testing.io;
     var first = try listen(io, .{ .address = .{ .ip4 = .loopback(0) } });
     var closed = false;

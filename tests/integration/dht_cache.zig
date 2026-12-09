@@ -4,6 +4,8 @@ const context = @import("context.zig");
 const process = @import("process.zig");
 const network = @import("network.zig");
 const wire = @import("dht_server.zig");
+const cache_dir_permissions: Io.File.Permissions =
+    if (@import("builtin").os.tag == .windows) .default_dir else .fromMode(0o700);
 
 const Cached = struct {
     session: wire.Session,
@@ -147,7 +149,7 @@ test "integration DHT cache: clean restart revalidates saved contacts without bo
 }
 
 fn stale_cache(state: *context.Context, endpoint: Io.net.IpAddress) !void {
-    try state.directory.dir.createDir(std.testing.io, "cache", .fromMode(0o700));
+    try state.directory.dir.createDir(std.testing.io, "cache", cache_dir_permissions);
     var bytes: [90]u8 = @splat(0);
     @memcpy(bytes[0..4], "ZDR1");
     bytes[4] = 4;
@@ -183,7 +185,7 @@ test "integration DHT cache: corrupted input is refused before bind and left unt
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();
-    try state.directory.dir.createDir(std.testing.io, "cache", .fromMode(0o700));
+    try state.directory.dir.createDir(std.testing.io, "cache", cache_dir_permissions);
     const invalid = "ZDR1truncated-unrelated-cache";
     try state.write("cache/routing.bin", invalid);
     const result = try state.invoke(&.{ "dht-serve-cache", "127.0.0.1:0", "cache", "300" });
@@ -312,7 +314,7 @@ fn many_cached_contacts(
     hash.update(bytes[0..32]);
     hash.update(bytes[64..]);
     hash.final(bytes[32..64]);
-    try state.directory.dir.createDir(std.testing.io, "cache", .fromMode(0o700));
+    try state.directory.dir.createDir(std.testing.io, "cache", cache_dir_permissions);
     try state.write("cache/routing.bin", bytes);
     return bytes;
 }

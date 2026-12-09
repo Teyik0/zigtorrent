@@ -1705,7 +1705,7 @@ fn link_windows_system_libraries(b: *std.Build) void {
         const module = compile.root_module;
         const resolved = module.resolved_target orelse continue;
         if (resolved.result.os.tag != .windows) continue;
-        module.linkSystemLibrary("iphlpapi", .{});
+        module.linkSystemLibrary("iphlpapi", .{ .use_pkg_config = .no });
     }
 }
 

@@ -531,7 +531,10 @@ test "TLS client: caller transport receives records and preserves write failures
     var workspace: Workspace = undefined;
     var connection: Connection = .{
         .io = std.testing.io,
-        .stream = .{ .socket = .{ .handle = -1, .address = .{ .ip4 = .loopback(42) } } },
+        .stream = .{ .socket = .{
+            .handle = @import("../net/fake_socket.zig").unused(),
+            .address = .{ .ip4 = .loopback(42) },
+        } },
         .options = .{
             .address = .{ .ip4 = .loopback(42) },
             .hostname = "localhost",

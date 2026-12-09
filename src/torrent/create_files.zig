@@ -872,7 +872,7 @@ test "creation files: executable sources emit BEP 47 attributes and aligned padd
     try fixture.temporary.dir.createDirPath(io, "tree");
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "tree/a", .data = "ab" });
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "tree/b", .data = "cde" });
-    try fixture.temporary.dir.setFilePermissions(io, "tree/a", .fromMode(0o755), .{});
+    try fixture.temporary.dir.setFilePermissions(io, "tree/a", .executable_file, .{});
     var path_buffer: [path_bytes_max]u8 = undefined;
     const result = try fixture.run(.{
         .path = try fixture.path("tree", &path_buffer),

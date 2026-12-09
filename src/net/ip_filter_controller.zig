@@ -411,7 +411,8 @@ const TestShutdown = struct {
         if (fail) return error.SystemResources;
     }
 
-    fn stream(handle: Io.net.Socket.Handle) Io.net.Stream {
+    fn stream(handle_value: u32) Io.net.Stream {
+        const handle = @import("fake_socket.zig").handle(handle_value);
         return .{ .socket = .{ .handle = handle, .address = .{ .ip4 = .loopback(1234) } } };
     }
 };

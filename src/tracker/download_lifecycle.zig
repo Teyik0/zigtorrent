@@ -1815,7 +1815,10 @@ test "download tracker: virtual UDP idle refresh preserves global bytes and expi
     workspace.records[0] = .{
         .query = .{ .address = address, .port = 6881, .left_bytes = 10 },
         .session = .{
-            .socket = .{ .handle = 37, .address = .{ .ip4 = .loopback(1) } },
+            .socket = .{
+                .handle = @import("../net/fake_socket.zig").handle(37),
+                .address = .{ .ip4 = .loopback(1) },
+            },
             .address = address,
             .key = 3,
             .connection = 123,

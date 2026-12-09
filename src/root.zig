@@ -408,6 +408,7 @@ test {
     _ = dns_client;
     _ = ip_filter;
     _ = ip_filter_controller;
+    _ = @import("net/fake_socket.zig");
     _ = metadata_abi;
     _ = metadata_v2_abi;
     _ = io_pool;
