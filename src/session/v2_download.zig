@@ -1645,8 +1645,9 @@ const Connection = struct {
         defer self.unlock_pool();
         const pool = &self.scratch.candidates;
         const index = try admit_discovered(pool, self.options.address) orelse return;
-        if (self.scratch.candidates.records[index].status == .banned) return;
-        try self.scratch.candidates.activate(index);
+        const status = pool.records[index].status;
+        if (status == .banned or status == .active) return;
+        try pool.activate(index);
         self.current_candidate = index;
     }
 
@@ -5700,6 +5701,38 @@ test "v2 download: a banned direct peer is refused before any connection" {
     if (result) |_| return error.TestUnexpectedResult else |_| {}
     try std.testing.expectEqual(@as(u8, 1), scratch.candidates.len);
     try std.testing.expect(scratch.candidates.records[0].status == .banned);
+}
+
+test "v2 download: a preferred peer a helper already claimed is skipped not a swarm failure" {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    const preferred: Io.net.IpAddress = .{ .ip4 = .loopback(1) };
+    const queued: Io.net.IpAddress = .{ .ip6 = .loopback(2) };
+    scratch.candidates = try candidates_module.Pool.init(&.{ preferred, queued }, 0);
+    const helper_claim = scratch.candidates.next() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u8, 0), helper_claim.index);
+    var primary: Connection = .{
+        .io = std.testing.io,
+        .torrent = undefined,
+        .scratch = scratch,
+        .options = .{ .address = preferred, .output_path = "unused" },
+        .finish_ms = now_ms(std.testing.io) + 10000,
+        .peer_id = @splat(0),
+        .layout = undefined,
+    };
+    try std.testing.expect(session_scope(error.InvalidPeerIndex) == .transfer);
+    try primary.claim_direct();
+    try std.testing.expectEqual(@as(?u8, null), primary.current_candidate);
+    try primary.select_peer();
+    try std.testing.expectEqual(@as(?u8, 1), primary.current_candidate);
+    try std.testing.expect(std.meta.eql(queued, primary.options.address));
+    try std.testing.expect(scratch.candidates.records[0].status == .active);
+    try std.testing.expect(scratch.candidates.records[1].status == .active);
+    primary.current_candidate = null;
+    primary.options.address = preferred;
+    try std.testing.expectError(error.NoPeers, primary.select_peer());
+    try std.testing.expect(session_scope(error.NoPeers) == .peer);
+    try std.testing.expect(scratch.candidates.records[0].status == .active);
 }
 
 test "v2 download: PEX node capacity and source aliases reject before storage or sockets" {
