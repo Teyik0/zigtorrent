@@ -15,7 +15,6 @@ pub const BanRecords = struct {
 };
 
 comptime {
-    std.debug.assert(banned_max <= std.math.maxInt(u8) + 1);
     std.debug.assert(banned_max * ip6_record_bytes <= std.math.maxInt(u16));
 }
 
@@ -24,8 +23,6 @@ pub const Bans = struct {
     records: ?*BanRecords = null,
     banned4_len: std.atomic.Value(u16) = .init(0),
     banned6_len: std.atomic.Value(u16) = .init(0),
-    oldest4: u8 = 0,
-    oldest6: u8 = 0,
 
     pub fn bind(self: *Bans, records: *BanRecords) void {
         std.debug.assert(self.records == null or self.records == records);
@@ -35,8 +32,6 @@ pub const Bans = struct {
     pub fn reset(self: *Bans) void {
         self.banned4_len.store(0, .release);
         self.banned6_len.store(0, .release);
-        self.oldest4 = 0;
-        self.oldest6 = 0;
     }
 
     pub fn load(self: *Bans, records4: []const u8, records6: []const u8) !void {
@@ -50,8 +45,6 @@ pub const Bans = struct {
         @memcpy(records.banned6[0..records6.len], records6);
         self.banned4_len.store(@intCast(records4.len), .release);
         self.banned6_len.store(@intCast(records6.len), .release);
-        self.oldest4 = 0;
-        self.oldest6 = 0;
     }
 
     pub fn peers4(self: *const Bans) []const u8 {
@@ -100,35 +93,24 @@ pub const Bans = struct {
                 var record: [ip4_record_bytes]u8 = undefined;
                 record[0..4].* = value.bytes;
                 std.mem.writeInt(u16, record[4..6], value.port, .big);
-                store_record(&records.banned4, &self.banned4_len, &self.oldest4, &record);
+                return store_record(&records.banned4, &self.banned4_len, &record);
             },
             .ip6 => |value| {
                 var record: [ip6_record_bytes]u8 = undefined;
                 record[0..16].* = value.bytes;
                 std.mem.writeInt(u16, record[16..18], value.port, .big);
-                store_record(&records.banned6, &self.banned6_len, &self.oldest6, &record);
+                return store_record(&records.banned6, &self.banned6_len, &record);
             },
         }
-        return true;
     }
 };
 
-fn store_record(
-    table: []u8,
-    table_len: *std.atomic.Value(u16),
-    oldest: *u8,
-    record: []const u8,
-) void {
+fn store_record(table: []u8, table_len: *std.atomic.Value(u16), record: []const u8) bool {
     const used = table_len.load(.acquire);
-    if (used < table.len) {
-        @memcpy(table[used..][0..record.len], record);
-        table_len.store(used + @as(u16, @intCast(record.len)), .release);
-        return;
-    }
-    const records_count = table.len / record.len;
-    std.debug.assert(oldest.* < records_count);
-    @memcpy(table[@as(usize, oldest.*) * record.len ..][0..record.len], record);
-    oldest.* = @intCast((@as(usize, oldest.*) + 1) % records_count);
+    if (used + record.len > table.len) return false;
+    @memcpy(table[used..][0..record.len], record);
+    table_len.store(used + @as(u16, @intCast(record.len)), .release);
+    return true;
 }
 
 pub const Controls = struct {
@@ -263,7 +245,7 @@ test "resume controls: bans match mapped addresses and stay readable while appen
     try std.testing.expect(!bans.banned(address));
 }
 
-test "resume controls: a full ban table evicts its oldest address for each family" {
+test "resume controls: a full ban table keeps its records and refuses new addresses" {
     var ban_records: BanRecords = .{};
     var bans: Bans = .{ .records = &ban_records };
     const io = std.testing.io;
@@ -272,16 +254,11 @@ test "resume controls: a full ban table evicts its oldest address for each famil
         try std.testing.expect(try bans.ban(io, numbered6(index)));
     }
     try std.testing.expectEqual(@as(usize, 2 * banned_max), bans.count());
-    try std.testing.expect(try bans.ban(io, numbered4(banned_max)));
-    try std.testing.expect(try bans.ban(io, numbered6(banned_max)));
-    try std.testing.expect(!bans.banned(numbered4(0)) and !bans.banned(numbered6(0)));
-    try std.testing.expect(bans.banned(numbered4(1)) and bans.banned(numbered6(1)));
-    try std.testing.expect(bans.banned(numbered4(banned_max)));
-    try std.testing.expect(bans.banned(numbered6(banned_max)));
-    try std.testing.expectEqual(@as(usize, 2 * banned_max), bans.count());
     try std.testing.expect(!try bans.ban(io, numbered4(banned_max)));
-    try std.testing.expect(try bans.ban(io, numbered4(0)));
-    try std.testing.expect(!bans.banned(numbered4(1)) and bans.banned(numbered4(2)));
+    try std.testing.expect(!try bans.ban(io, numbered6(banned_max)));
+    try std.testing.expect(bans.banned(numbered4(0)) and bans.banned(numbered6(0)));
+    try std.testing.expect(!bans.banned(numbered4(banned_max)));
+    try std.testing.expect(!bans.banned(numbered6(banned_max)));
     try std.testing.expectEqual(@as(usize, 2 * banned_max), bans.count());
 }
 
