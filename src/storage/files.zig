@@ -161,6 +161,7 @@ pub const Workspace = struct {
     pool_torrent: ?torrent_module.Torrent = null,
     read_only: bool = false,
     part: ?part_file.PartFile = null,
+    unselected_store: UnselectedStorage = .omit,
 
     pub fn capacity(self: *const Workspace) usize {
         return @max(files_inline_max, self.external_entries.len);
@@ -199,6 +200,7 @@ pub const Workspace = struct {
         self.pool_torrent = null;
         self.read_only = false;
         self.part = null;
+        self.unselected_store = .omit;
         self.external_entries = settings.memory.entries;
         self.order = settings.memory.order;
         self.pool_slots = settings.memory.pool_slots;
@@ -549,14 +551,164 @@ fn open_multi(
     if (!options.read_only) try create_root(io, options);
     workspace.root = try Io.Dir.cwd().openDir(io, options.path, .{ .follow_symlinks = false });
     workspace.total_bytes = torrent.length_bytes;
-    if (selection.partial() or options.dynamic_selection) switch (options.unselected_storage) {
-        .sidecar => workspace.sidecar = try open_sidecar(io, workspace.root.?, torrent, options),
-        .part_file => try open_part_file(io, torrent, options, workspace),
-        .omit => {},
-    };
+    try open_unselected_store(io, torrent, options, selection, workspace);
     try open_entries(io, torrent, options, selection, workspace);
     if (options.allocation == .allocate) try allocate_entries(io, workspace);
     return storage;
+}
+
+fn open_unselected_store(
+    io: Io,
+    torrent: torrent_module.Torrent,
+    options: Options,
+    selection: Selection,
+    workspace: *Workspace,
+) !void {
+    if (!selection.partial() and !options.dynamic_selection) return;
+    workspace.unselected_store = options.unselected_storage;
+    if (options.unselected_storage == .omit) return;
+    if (!store_wanted(torrent, selection) and !try store_present(io, torrent, workspace)) return;
+    switch (options.unselected_storage) {
+        .sidecar => workspace.sidecar = try open_sidecar(io, workspace.root.?, torrent, options),
+        .part_file => try open_part_file(io, torrent, options, workspace),
+        .omit => {},
+    }
+}
+
+fn store_wanted(torrent: torrent_module.Torrent, selection: Selection) bool {
+    for (0..torrent.files.len) |index| {
+        if (!selection.wanted(index)) return true;
+    }
+    return false;
+}
+
+fn store_present(io: Io, torrent: torrent_module.Torrent, workspace: *Workspace) !bool {
+    var bytes: [store_name_bytes_max]u8 = undefined;
+    const name = try store_name(torrent, workspace, &bytes);
+    _ = workspace.root.?.statFile(io, name, .{ .follow_symlinks = false }) catch |err| {
+        if (err == error.FileNotFound) return false;
+        return err;
+    };
+    return true;
+}
+
+const store_name_bytes_max = 96;
+
+fn store_name(
+    torrent: torrent_module.Torrent,
+    workspace: *const Workspace,
+    output: []u8,
+) ![]const u8 {
+    switch (workspace.unselected_store) {
+        .omit => return error.InvalidStorage,
+        .sidecar => return mapped_sidecar_name(torrent, workspace.file_paths, output),
+        .part_file => {
+            const name = part_file.name(torrent.info_hash);
+            @memcpy(output[0..name.len], &name);
+            return output[0..name.len];
+        },
+    }
+}
+
+pub fn holds_unselected_store(workspace: *const Workspace) bool {
+    return workspace.unselected_store != .omit;
+}
+
+pub fn ensure_unselected_store(
+    io: Io,
+    torrent: torrent_module.Torrent,
+    workspace: *Workspace,
+) !void {
+    const options: Options = .{
+        .path = "",
+        .resume_existing = true,
+        .file_paths = workspace.file_paths,
+        .memory = .{ .part_slots = workspace.part_slots, .part_used = workspace.part_used },
+    };
+    switch (workspace.unselected_store) {
+        .omit => {},
+        .sidecar => if (workspace.sidecar == null) {
+            if (!torrent.multi_file) return error.InvalidStorage;
+            workspace.sidecar = try open_sidecar(io, workspace.root.?, torrent, options);
+        },
+        .part_file => if (workspace.part == null) {
+            try open_part_file(io, torrent, options, workspace);
+        },
+    }
+}
+
+pub fn release_unselected_store(
+    io: Io,
+    torrent: torrent_module.Torrent,
+    workspace: *Workspace,
+) !void {
+    const guard = lock_pool(io, workspace);
+    defer unlock_pool(io, workspace, guard);
+    const entries = workspace.active_entries();
+    if (!holds_unselected_bytes(entries)) return remove_unselected_store(io, torrent, workspace);
+    const part = if (workspace.part) |*part| part else return;
+    if (part.allocated_count == 0) return;
+    try sync_evicted_entries(io, workspace);
+    var remaining = part.allocated_count;
+    var freed = false;
+    var piece: u32 = 0;
+    while (remaining != 0 and piece < part.layout.pieces_count) : (piece += 1) {
+        if (!part.contains(piece)) continue;
+        remaining -= 1;
+        const start = @as(u64, piece) * part.layout.piece_length_bytes;
+        if (range_holds_unselected(entries, start, start + part.layout.piece_length_bytes))
+            continue;
+        try part.free(io, piece);
+        freed = true;
+    }
+    if (freed) try part.file.sync(io);
+}
+
+fn remove_unselected_store(
+    io: Io,
+    torrent: torrent_module.Torrent,
+    workspace: *Workspace,
+) !void {
+    if (!torrent.multi_file) return;
+    if (workspace.sidecar == null and workspace.part == null) return;
+    var bytes: [store_name_bytes_max]u8 = undefined;
+    const name = try store_name(torrent, workspace, &bytes);
+    try sync_evicted_entries(io, workspace);
+    if (workspace.sidecar) |sidecar| sidecar.close(io);
+    if (workspace.part) |part| part.file.close(io);
+    workspace.sidecar = null;
+    workspace.part = null;
+    workspace.root.?.deleteFile(io, name) catch |err| {
+        if (err != error.FileNotFound) return err;
+    };
+}
+
+fn sync_evicted_entries(io: Io, workspace: *Workspace) !void {
+    if (!workspace.pooled()) return;
+    for (workspace.active_entries(), 0..) |entry, index| {
+        if (!entry.materialized or entry.virtual or entry.handle_open) continue;
+        const file = try acquire_file(io, workspace, index);
+        try file.sync(io);
+    }
+}
+
+fn holds_unselected_bytes(entries: []const Entry) bool {
+    for (entries) |entry| {
+        if (unselected_bytes(entry)) return true;
+    }
+    return false;
+}
+
+fn range_holds_unselected(entries: []const Entry, start: u64, end: u64) bool {
+    var index = first_entry_at(entries, start);
+    while (index < entries.len and entries[index].offset_bytes < end) : (index += 1) {
+        if (unselected_bytes(entries[index])) return true;
+    }
+    return false;
+}
+
+fn unselected_bytes(entry: Entry) bool {
+    return !entry.selected and !entry.virtual and entry.length_bytes != 0;
 }
 
 fn create_root(io: Io, options: Options) !void {
@@ -638,6 +790,7 @@ fn open_dynamic_single(
         if (std.ascii.eqlIgnoreCase(path[0..end], sidecar)) return error.ConflictingPaths;
     }
     workspace.sidecar = try open_named_sidecar(io, workspace.root.?, torrent, options, sidecar);
+    workspace.unselected_store = .sidecar;
     if (options.output_opened) |opened| opened.store(true, .release);
     const wanted = selection.wanted(0);
     const file: Io.File = if (wanted and mapped != null)
@@ -1283,6 +1436,7 @@ pub fn commit_transaction(source: *Workspace, target: *const Workspace) void {
 }
 
 pub fn abort_transaction(io: Io, source: *Workspace, target: *Workspace) void {
+    if (target.part) |part| source.part = part;
     const staged = target.active_entries();
     if (target.pooled()) {
         for (target.pool_slots[0..target.pool_count]) |index| staged[index].file.close(io);
@@ -1347,13 +1501,13 @@ pub fn first_entry_at(entries: []const Entry, offset_bytes: u64) usize {
 }
 
 fn retained_file(workspace: *const Workspace, entry: Entry) bool {
-    return workspace.dynamic_selection and workspace.sidecar == null and workspace.part == null and
+    return workspace.dynamic_selection and workspace.unselected_store == .omit and
         entry.materialized;
 }
 
 pub fn reopen_materialized(io: Io, torrent: torrent_module.Torrent, workspace: *Workspace) !void {
-    if (!workspace.dynamic_selection or workspace.sidecar != null or workspace.root == null or
-        workspace.count != torrent.files.len) return error.InvalidStorage;
+    if (!workspace.dynamic_selection or workspace.unselected_store == .sidecar or
+        workspace.root == null or workspace.count != torrent.files.len) return error.InvalidStorage;
     try validate_scaled(torrent, workspace.order);
     for (workspace.active_entries(), 0..) |*entry, index| {
         if (entry.materialized or entry.virtual) continue;
@@ -1372,7 +1526,7 @@ pub fn reopen_materialized(io: Io, torrent: torrent_module.Torrent, workspace: *
 }
 
 fn validate_selected_range(workspace: *Workspace, offset_bytes: u64, length: usize) !void {
-    if (length == 0 or workspace.sidecar != null or workspace.part != null) return;
+    if (length == 0 or workspace.unselected_store != .omit) return;
     const end = offset_bytes + length;
     const entries = workspace.active_entries();
     var index = first_entry_at(entries, offset_bytes);

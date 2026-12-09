@@ -5,6 +5,7 @@ const bencode = @import("../bencode.zig");
 const torrent_module = @import("../torrent/metainfo.zig");
 const engine_module = @import("engine.zig");
 const file_policy = @import("file_policy.zig");
+const files_module = @import("../storage/files.zig");
 
 const piece_bytes_len = 16384;
 const pieces_count = 4;
@@ -307,6 +308,14 @@ fn expect_output_file(swarm: *Swarm, name: []const u8, expected: []const u8) !vo
     try std.testing.expectEqualSlices(u8, expected, written);
 }
 
+fn expect_parts_file_gone(swarm: *Swarm) !void {
+    const sub_path = "output/" ++ files_module.sidecar_name;
+    try std.testing.expectError(
+        error.FileNotFound,
+        swarm.temporary.dir.statFile(std.testing.io, sub_path, .{}),
+    );
+}
+
 fn fetch_ignored_file(swarm: *Swarm, file_index: u32, length_bytes: u64) !void {
     const reservation = try swarm.leecher.reserve_range(swarm.handle, .{
         .file_index = file_index,
@@ -337,6 +346,7 @@ test "dynamic handover: widening a handed over selection imports part file data 
     try expect_settled(swarm.leecher, swarm.handle);
     try expect_output_file(swarm, "a", swarm.setup.content[0..first_file_bytes_len]);
     try expect_output_file(swarm, "b", second);
+    try expect_parts_file_gone(swarm);
     try download_from_handed_over_seed(swarm);
     _ = try swarm.leecher.pause(swarm.handle);
     _ = try swarm.leecher.resume_transfer(swarm.handle);
@@ -345,4 +355,5 @@ test "dynamic handover: widening a handed over selection imports part file data 
     try expect_settled(swarm.leecher, swarm.handle);
     try swarm.expect_reserved_read(1, second);
     try expect_output_file(swarm, "b", second);
+    try expect_parts_file_gone(swarm);
 }
