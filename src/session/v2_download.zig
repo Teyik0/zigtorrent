@@ -1050,7 +1050,6 @@ const Connection = struct {
                 .choking = self.options.choking,
                 .send_redundant_have = self.options.send_redundant_have,
                 .settings_live = self.options.settings_live,
-                .peer_filter = self.options.peer_filter,
                 .live = self.options.live,
                 .progress = self.options.progress,
                 .policy_context = self.policy_context,
