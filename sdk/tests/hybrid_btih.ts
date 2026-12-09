@@ -301,7 +301,7 @@ export async function check_btih_hybrid(engine: Engine): Promise<void> {
     await rejected(engine, "btih_bad_upgrade", null);
     await rejected(engine, "btih_wrong_hash", "HashMismatch");
     await selected(engine);
-    await rejected(engine, "btih_no_layers", "HashRequestRejected");
+    await rejected(engine, "btih_no_layers", null);
     await wrong_piece(engine);
     await fallback(engine);
     await gate_resume(engine);

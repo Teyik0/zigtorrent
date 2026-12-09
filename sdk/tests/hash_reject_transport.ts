@@ -33,7 +33,7 @@ async function run(engine: Engine, options: Case): Promise<void> {
             await engine.start({
                 magnet: magnet(value, peer.address, options.route),
                 output_path,
-                timeout_ms: 12_000,
+                timeout_ms: options.explicit ? 3000 : 12_000,
                 transport: options.explicit ? "tcp" : "auto",
             })
         );
