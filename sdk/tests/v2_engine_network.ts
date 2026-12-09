@@ -213,7 +213,8 @@ async function magnet_failure(engine: Engine, mode: string): Promise<void> {
         );
         assert.equal(snapshot.written_bytes, 0n);
         if (mode === "magnet_stall") {
-            assert(Date.now() - begin < 4000);
+            const elapsed_ms = Date.now() - begin;
+            assert(elapsed_ms >= 4500 && elapsed_ms < 6500, `TransferDeadline:${elapsed_ms}`);
         } else {
             assert.equal((await engine.metadata(handle)).error?.code, "MetadataNotReady");
             assert.equal(await stat(join(remote.directory, "download")).catch(() => null), null);

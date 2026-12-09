@@ -214,6 +214,7 @@ pub fn transport_retryable(err: anyerror) bool {
         error.NetworkDown,
         error.ConnectionTimedOut,
         error.Timeout,
+        error.PeerTimeout,
         error.EndOfStream,
         error.UnexpectedEof,
         error.TruncatedFrame,

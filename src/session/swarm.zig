@@ -891,9 +891,15 @@ const Shared = struct {
 
     fn failed(self: *Shared, cause: anyerror) anyerror {
         if (worker_scope(cause) == .transfer) return self.record_failure(cause);
-        const monitor = self.options.network orelse return cause;
+        const failure = self.peer_scoped(cause);
+        const monitor = self.options.network orelse return failure;
         monitor.peer_failed(self.io) catch |err| return self.record_failure(err);
-        return cause;
+        return failure;
+    }
+
+    fn peer_scoped(self: *const Shared, cause: anyerror) anyerror {
+        if (now_ms(self.io) >= self.options.deadline_ms) return cause;
+        return peer_failure.peer_budget_failure(cause);
     }
 
     fn outcome(self: *const Shared, err: anyerror) anyerror {
@@ -3414,7 +3420,7 @@ const Worker = struct {
             if (!shared.options.transport_fallback or !peer_failure.transport_retryable(err))
                 return err;
             const failure = shared.failed(err);
-            if (failure != err) return failure;
+            if (worker_scope(failure) == .transfer) return failure;
             shared.release(index);
             if (try shared.complete()) return;
             const transport: tcp.Transport = if (shared.options.transport == .tcp) .utp else .tcp;
@@ -4849,6 +4855,29 @@ test "swarm: remote peer errors end one worker while local faults end the transf
     try std.testing.expectEqual(error.NoSpaceLeft, shared.failed(error.NoSpaceLeft));
     try std.testing.expectEqual(error.InvalidPieceLease, shared.failure.?);
     try std.testing.expectEqual(counted, monitor.snapshot().peer_errors);
+}
+
+test "swarm: a peer budget expiry before the transfer deadline is PeerTimeout" {
+    var shared: Shared = .{
+        .io = std.testing.io,
+        .torrent = undefined,
+        .workspace = undefined,
+        .scheduler = undefined,
+        .options = .{
+            .storage = .{ .single = .stdin() },
+            .peers = &.{},
+            .peer_id = @splat(0),
+            .deadline_ms = std.math.maxInt(i64),
+            .peer_timeout_ms = 1000,
+        },
+    };
+    try std.testing.expectEqual(error.PeerTimeout, shared.failed(error.Timeout));
+    try std.testing.expectEqual(error.EndOfStream, shared.failed(error.EndOfStream));
+    try std.testing.expectEqual(peer_failure.Scope.peer, worker_scope(error.PeerTimeout));
+    try std.testing.expect(@import("peer_wait.zig").awaiting(error.PeerTimeout));
+    shared.options.deadline_ms = 0;
+    try std.testing.expectEqual(error.Timeout, shared.failed(error.Timeout));
+    try std.testing.expect(shared.failure == null);
 }
 
 test "swarm: a local commit failure ends the transfer whatever its error name" {

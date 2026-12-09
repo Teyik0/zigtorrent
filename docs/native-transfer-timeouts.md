@@ -66,8 +66,10 @@ including a fragmented frame prefix or body. Keepalives, HAVE/choke, uploads and
 do not renew useful progress. Only a complete requested block accepted by the receiver does;
 cryptographic verification still happens for the complete piece before writing.
 
-Each request expires independently, even if another block arrived recently. Expiration is
-terminal `Timeout`, with no immediate reissue loop. A choke retains outstanding requests
+Each request expires independently, even if another block arrived recently. Expiration of a
+request, useful-progress or inactivity budget drops that peer with `PeerTimeout`, a peer-scoped
+failure: the transfer tries its next peer, then awaits peers with backoff. Only the overall
+deadline ends the transfer with `Timeout`. The v1 swarm classifies peer budgets the same way. A choke retains outstanding requests
 until acceptance, explicit rejection or expiry. Global time remains fixed across progress.
 Direct Engine v2 uses 3000 ms. V2/hybrid magnets retain their configured
 `peer_timeout_ms` for inactivity and handshake; useful progress and requests use
@@ -78,8 +80,7 @@ legacy overall deadline. Complete offline resume does not arm a network progress
 Decoded PIECE payload is counted as received before request-age acceptance. Expired or
 unsolicited bytes cannot advance verified/written progress. Filesystem/hash/upload work
 while waiting also consumes the active budget; it does not artificially renew it. This
-is not preemption of arbitrary filesystem calls. Broader v2 peer replacement remains a gap;
-a terminal timeout is not a claim of automatic recovery in the same session.
+is not preemption of arbitrary filesystem calls.
 
 Native execution uses Zig's `.awake` clock, excluding system suspension. An application
 deadline based on `Date.now()` counts suspended time differently. Tests reproduced a macOS
@@ -116,7 +117,8 @@ partial handshake bytes do not reset that absolute deadline.
 `zig build test-v2-progress-network -j1` runs four additional scenarios per runtime:
 keepalive/HAVE every 100 ms, a PIECE frame delivered one byte per 100 ms, an old request retained
 while its second block arrives, and regular requested blocks taking more than 3 s overall.
-The first three fail around 3 s with exact received/verified/written counters; the positive
+The first three drop the peer around 3 s with exact received/verified/written counters while
+the transfer keeps awaiting peers under the maximum overall budget; the positive
 case transfers 105538 exact bytes in approximately 6.4 s. The fixture first reproduced the
 pre-fix keepalive stall against the maximum overall budget, with its 10 s guard expiring.
 Deterministic native tests separately cover oldest-request expiry, control traffic,

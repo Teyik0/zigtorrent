@@ -1442,8 +1442,9 @@ const Connection = struct {
         if (active.hub) |hub| hub.connected(self.io, self.worker, self.options.address);
         defer if (active.hub) |hub| hub.disconnected(self.io, self.worker);
         active.download() catch |err| {
-            active.stats.disconnect(self.io, err);
-            return err;
+            const failure = active.session_failure(err);
+            active.stats.disconnect(self.io, failure);
+            return failure;
         };
         active.stats.disconnect(self.io, null);
     }
@@ -2153,6 +2154,7 @@ fn handshake_fallback(err: anyerror) bool {
         error.SocketUnconnected,
         error.ConnectionTimedOut,
         error.Timeout,
+        error.PeerTimeout,
         error.InfoHashMismatch,
         error.InvalidProtocol,
         error.UnexpectedEof,
@@ -2846,13 +2848,19 @@ const Transfer = struct {
 
     fn check_activity(self: *Transfer, current_ms: i64) !void {
         try self.io.checkCancel();
+        if (current_ms >= self.finish_ms) return error.Timeout;
         try self.scan_candidates(current_ms);
         if (self.peer_timeout_ms() != null) {
             const expired = try self.peer.expire(@intCast(@max(current_ms, 0)));
-            if (expired != 0) return error.Timeout;
+            if (expired != 0) return error.PeerTimeout;
         }
-        if (current_ms >= self.active_finish_ms()) return error.Timeout;
+        if (current_ms >= self.active_finish_ms()) return error.PeerTimeout;
         self.update_channel_timeout();
+    }
+
+    fn session_failure(self: *const Transfer, err: anyerror) anyerror {
+        if (now_ms(self.io) >= self.finish_ms) return err;
+        return peer_failure.peer_budget_failure(err);
     }
 
     fn free_pending(self: *const Transfer) usize {
@@ -4768,6 +4776,23 @@ fn activity_transfer(scratch: *Workspace, writer: *Io.Writer, options: ActivityT
     return transfer;
 }
 
+test "v2 download: a peer budget expiry is PeerTimeout and only the deadline is Timeout" {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var output: [32]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    var transfer = try activity_transfer(scratch, &writer, .{ .now_ms = 1000 });
+    try transfer.check_activity(3999);
+    try std.testing.expectError(error.PeerTimeout, transfer.check_activity(4000));
+    try std.testing.expectEqual(peer_failure.Scope.peer, session_scope(error.PeerTimeout));
+    try std.testing.expectError(error.Timeout, transfer.check_activity(transfer.finish_ms));
+    transfer.finish_ms = std.math.maxInt(i64);
+    try std.testing.expectEqual(error.PeerTimeout, transfer.session_failure(error.Timeout));
+    try std.testing.expectEqual(error.EndOfStream, transfer.session_failure(error.EndOfStream));
+    transfer.finish_ms = 0;
+    try std.testing.expectEqual(error.Timeout, transfer.session_failure(error.Timeout));
+}
+
 test "v2 download: oldest pending expires despite another requested block making progress" {
     const scratch = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(scratch);
@@ -4802,7 +4827,7 @@ test "v2 download: oldest pending expires despite another requested block making
         picker.block_state(.{ .piece_index = 0, .block_index = 0 }),
     );
     try transfer.check_activity(3999);
-    try std.testing.expectError(error.Timeout, transfer.accept_at(.{
+    try std.testing.expectError(error.PeerTimeout, transfer.accept_at(.{
         .piece_index = 0,
         .begin_bytes = first.begin_bytes,
         .block = &block,
@@ -4828,7 +4853,7 @@ test "v2 download: keepalive availability and choke never renew useful data dead
     try transfer.check_activity(2999);
     try std.testing.expectEqual(@as(?i64, 3000), transfer.useful_finish_ms);
     try std.testing.expectEqual(@as(i64, 3000), transfer.active_finish_ms());
-    try std.testing.expectError(error.Timeout, transfer.check_activity(3000));
+    try std.testing.expectError(error.PeerTimeout, transfer.check_activity(3000));
 }
 
 test "v2 download: nullable peer timeout preserves the legacy overall and pending contracts" {
@@ -4890,7 +4915,7 @@ test "v2 download: short idle timeout retains a separate three second useful and
     try std.testing.expectEqual(@as(u64, 4000), scratch.peers[0].pending[0].?.deadline_ms);
     try transfer.check_activity(3999);
     try std.testing.expectEqual(@as(?u32, 100), transfer.channel.network.?.idle_timeout_ms);
-    try std.testing.expectError(error.Timeout, transfer.check_activity(4000));
+    try std.testing.expectError(error.PeerTimeout, transfer.check_activity(4000));
 }
 
 const UtpCase = enum {
@@ -5176,7 +5201,7 @@ fn run_utp_transport_case(scenario: UtpCase, ipv6: bool, fallback: bool) !void {
         .bad_sha256 => try std.testing.expectError(error.HashMismatch, result),
         .bad_hash => try std.testing.expectError(error.InfoHashMismatch, result),
         .stall => {
-            try std.testing.expectError(error.Timeout, result);
+            try std.testing.expectError(error.PeerTimeout, result);
             try std.testing.expect(now_ms(io) - started_ms < 500);
         },
         else => try result,
@@ -5233,7 +5258,7 @@ test "v2 download: uTP channel preserves useful and oldest pending deadlines" {
     try std.testing.expectEqual(@as(i64, 4000), transfer.active_finish_ms());
     const timeout = transfer.channel.utp_timeout orelse return error.TestDeadlineMissing;
     try std.testing.expectEqual(@as(i64, 4000), timeout.deadline.raw.toMilliseconds());
-    try std.testing.expectError(error.Timeout, transfer.check_activity(4000));
+    try std.testing.expectError(error.PeerTimeout, transfer.check_activity(4000));
     try std.testing.expectEqual(@as(usize, requests_max), transfer.free_pending());
 }
 
@@ -5798,7 +5823,7 @@ test "v2 rate wait: local credit stalls spare only unrequested useful deadlines"
         .length_bytes = wire.block_bytes_max,
     }, .{ .now_ms = 5000, .timeout_ms = 3000 });
     try std.testing.expect(transfer.active_finish_ms() <= 8000);
-    try std.testing.expectError(error.Timeout, transfer.check_activity(8000));
+    try std.testing.expectError(error.PeerTimeout, transfer.check_activity(8000));
     try std.testing.expectError(error.Timeout, transfer.check_activity(10000));
 }
 
@@ -6016,6 +6041,9 @@ test "v2 transport fallback: cancellation identity resource and storage failures
     }) |failure| try std.testing.expect(!peer_failure.transport_retryable(failure));
     try std.testing.expect(peer_failure.transport_retryable(error.ConnectionRefused));
     try std.testing.expect(peer_failure.transport_retryable(error.Timeout));
+    try std.testing.expect(peer_failure.transport_retryable(error.PeerTimeout));
+    try std.testing.expect(handshake_fallback(error.Timeout));
+    try std.testing.expect(handshake_fallback(error.PeerTimeout));
 }
 
 test "v2 transport fallback: unavailable UDP reaches authenticated TCP provider" {
@@ -6037,7 +6065,7 @@ test "v2 peer budget: initial inactivity survives timer refresh and releases on 
     try transfer.arm_useful_deadline(2000);
     try std.testing.expectEqual(@as(i64, 2500), transfer.active_finish_ms());
     try transfer.check_activity(2499);
-    try std.testing.expectError(error.Timeout, transfer.check_activity(2500));
+    try std.testing.expectError(error.PeerTimeout, transfer.check_activity(2500));
     transfer = try activity_transfer(scratch, &writer, .{ .now_ms = 1000 });
     transfer.initial_finish_ms = 2500;
     const request: wire.Request = .{
@@ -6222,7 +6250,7 @@ test "v2 dynamic candidates: queued replacement bounds an already waiting data p
     try std.testing.expectEqual(@as(?i64, 1300), transfer.initial_finish_ms);
     try transfer.check_activity(200);
     try std.testing.expectEqual(@as(?i64, 1300), transfer.initial_finish_ms);
-    try std.testing.expectError(error.Timeout, transfer.check_activity(1300));
+    try std.testing.expectError(error.PeerTimeout, transfer.check_activity(1300));
     try std.testing.expectEqual(@as(i64, 2500), transfer.finish_ms);
 }
 
@@ -6363,7 +6391,7 @@ test "v2 dynamic candidates: late replacement bounds a stall after useful progre
     try transfer.arm_useful_deadline(1200);
     try transfer.check_activity(1300);
     try std.testing.expectEqual(@as(i64, 2400), transfer.active_finish_ms());
-    try std.testing.expectError(error.Timeout, transfer.check_activity(2400));
+    try std.testing.expectError(error.PeerTimeout, transfer.check_activity(2400));
 }
 
 test "v2 dynamic candidates: existing requests cannot outlive the reserved inactivity" {
@@ -6396,7 +6424,7 @@ test "v2 dynamic candidates: existing requests cannot outlive the reserved inact
     }, 900);
     try std.testing.expectEqual(@as(?i64, 2100), transfer.useful_finish_ms);
     try std.testing.expectEqual(@as(i64, 1300), transfer.active_finish_ms());
-    try std.testing.expectError(error.Timeout, transfer.check_activity(1300));
+    try std.testing.expectError(error.PeerTimeout, transfer.check_activity(1300));
 }
 
 test "v2 dynamic candidates: local quota wait does not consume replacement inactivity" {
