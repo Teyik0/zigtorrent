@@ -96,6 +96,15 @@ fn wait_registered(engine: *Engine, handles: []const u32, torrents: u16) !void {
     return error.Timeout;
 }
 
+fn wait_awaiting_peers(engine: *Engine, handle: u32) !void {
+    for (0..polls_max) |_| {
+        _ = try engine.snapshot(handle);
+        if ((try slot_of(engine, handle)).awaiting_peers.load(.acquire)) return;
+        try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
 fn slot_of(engine: *Engine, handle: u32) !*@TypeOf(engine.slots[0]) {
     for (engine.slots) |*slot| if (slot.handle == handle) return slot;
     return error.InvalidTransferHandle;
@@ -166,6 +175,8 @@ test "engine parity: a private hybrid download never registers with the DHT" {
         .timeout_ms = 60000,
     });
     try wait_registered(engine, &.{ private, public }, 1);
+    try wait_awaiting_peers(engine, public);
+    try std.testing.expect((try slot_of(engine, public)).dht_handle != null);
     for (0..8) |_| {
         _ = try engine.snapshot(private);
         _ = try engine.snapshot(public);

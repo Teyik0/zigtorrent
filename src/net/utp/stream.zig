@@ -310,7 +310,8 @@ pub const Stream = struct {
         if (end_us <= current_us) return error.Timeout;
         const graceful_us = end_us - @min(@as(u64, 5000), end_us - current_us);
         self.finish_until(graceful_us) catch |err| {
-            self.abort_until(end_us) catch {};
+            const reset_us = (now_us(self.io) catch return err) + abandon_reset_us_max;
+            self.abort_until(@max(end_us, reset_us)) catch {};
             return err;
         };
     }

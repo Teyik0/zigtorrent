@@ -741,6 +741,14 @@ const V2Source = struct {
     }
 };
 
+fn await_connected(io: Io, connected: *const std.atomic.Value(bool)) !void {
+    const finish_ms = now_ms(io) + timeout_ms;
+    while (!connected.load(.acquire)) {
+        if (now_ms(io) >= finish_ms) return error.TestLeecherMissing;
+        try io.sleep(.fromMilliseconds(5), .awake);
+    }
+}
+
 const V2Downloader = struct {
     base: Downloader,
     scratch: *v2_download.Workspace,
@@ -845,17 +853,21 @@ test "seed handoff v2: a leecher stays connected across auto-seed and keeps rece
         .table = downloader.base.table,
         .reserved = .{ 0, 0, 0, 0, 0, 0, 0, 0x10 },
     };
-    try downloader.live.peers.push(io, leecher_endpoint.address());
     var leecher_task = try io.concurrent(Leecher.run, .{ &leecher, io });
     defer _ = leecher_task.cancel(io) catch {};
     var downloader_task = try io.concurrent(V2Downloader.run, .{
         &downloader,
         io,
         torrent,
-        source_address,
+        leecher_endpoint.address(),
     });
     defer _ = downloader_task.cancel(io) catch {};
-    try leecher_task.await(io);
+    try await_connected(io, &leecher.connected);
+    try downloader.live.peers.push(io, source_address);
+    leecher_task.await(io) catch |err| {
+        std.debug.print("leecher failed: {s}\n", .{@errorName(err)});
+        return err;
+    };
     try leecher.expect_no_reconnect(io);
     try std.testing.expectEqual(@as(u32, 1), leecher.accepts);
     try leecher.expect_same_lease();

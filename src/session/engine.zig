@@ -3701,7 +3701,9 @@ pub const Engine = struct {
     }
 
     fn sync_dht(self: *Engine, slot: *Slot, value: Snapshot) void {
-        const wanted = self.dht_eligible(slot) and slot.state == .running and
+        const active = slot.state == .running or
+            (slot.state == .failed and slot.awaiting_peers.load(.acquire));
+        const wanted = self.dht_eligible(slot) and active and
             slot.announces.dht and !dht_private(slot) and self.dht_listening();
         if (!wanted) return self.detach_dht(slot);
         const port = self.dht_announce_port(slot, value);
@@ -9296,13 +9298,17 @@ test "engine: empty v2 completes after flush with published progress and no netw
     return error.Timeout;
 }
 
+const complete_wait_ms = 10_000;
+
 fn wait_v2_complete(engine: *Engine, handle: u32) !void {
-    for (0..1000) |_| {
+    const io = engine.runtime.io();
+    const finish_ms = Io.Clock.awake.now(io).toMilliseconds() + complete_wait_ms;
+    while (Io.Clock.awake.now(io).toMilliseconds() < finish_ms) {
         const snapshot = try engine.snapshot(handle);
         if (snapshot.state == .failed)
             return (try engine.find(handle)).failure orelse error.UnexpectedTransferFailure;
         if (snapshot.state == .complete) return;
-        try engine.runtime.io().sleep(.fromMilliseconds(1), .awake);
+        try io.sleep(.fromMilliseconds(1), .awake);
     }
     return error.Timeout;
 }
@@ -12447,6 +12453,13 @@ test "rate network: v2 staged uTP reservation retains quota and deadlines" {
     try test_download_rate(.{ .transport = .utp, .format = .v2, .staged = true });
 }
 
+fn expect_transfer_running(engine: *Engine, handle: u32) !void {
+    const state = (try engine.snapshot(handle)).state;
+    if (state != .running) if ((try engine.find(handle)).failure) |failure|
+        std.debug.print("transfer {d} failure: {s}\n", .{ handle, @errorName(failure) });
+    try std.testing.expectEqual(State.running, state);
+}
+
 fn test_upload_rate(options: RateCase) !void {
     var fixture: V2Test = undefined;
     try fixture.init();
@@ -12457,12 +12470,12 @@ fn test_upload_rate(options: RateCase) !void {
     const source = try rate_seed(&fixture, options);
     const handle = try rate_download(&fixture, source, options.transport, options.format);
     try io.sleep(.fromMilliseconds(75), .awake);
-    try std.testing.expectEqual(State.running, (try engine.snapshot(handle)).state);
+    try expect_transfer_running(engine, handle);
     try std.testing.expectEqual(@as(u64, 0), (try engine.snapshot(source)).network.uploaded_bytes);
     _ = try engine.set_rate_limits(source, .{ .upload_limit_bytes_s = 0 });
     _ = try engine.set_rate_limits(0, .{ .upload_limit_bytes_s = 3 });
     try io.sleep(.fromMilliseconds(75), .awake);
-    try std.testing.expectEqual(State.running, (try engine.snapshot(handle)).state);
+    try expect_transfer_running(engine, handle);
     _ = try engine.set_rate_limits(source, .{ .upload_limit_bytes_s = 3 });
     try wait_v2_complete(engine, handle);
     var bytes: [3]u8 = undefined;
