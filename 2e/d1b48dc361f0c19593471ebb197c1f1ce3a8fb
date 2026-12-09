@@ -1,0 +1,31 @@
+src/session/engine.zig
+  s_5c0b282ceb219f::t_3a8a83790aa30c 752-753,1166-1169,1171-1182,1212-1215,1255
+  s_5c0b282ceb219f::t_e01cb55e9c7cf2 1332-1338,1342-1343,1382
+  s_5c0b282ceb219f::t_454c1f9b0e7bfd 11949-11986,11988,11990-12006,12008,12010-12032,12034-12040
+  s_5c0b282ceb219f::t_286f61f9138cbb 11989,12009
+  s_5c0b282ceb219f::t_b2486899bbd1df 1170
+  s_5c0b282ceb219f::t_a5a2a2c1157af5 12033
+  s_5c0b282ceb219f::t_d9c5a7942ce614 9421,9437-9438
+  s_5c0b282ceb219f::t_3d2e8d3a0f2e2d 11987,12007
+  s_5c0b282ceb219f::t_38cf90fa2672c0 5907,6267,6275-6280,6302-6303
+src/session/v2_magnet.zig
+  s_5c0b282ceb219f::t_aac7990134a89d 46-47,424-427,552,678,680-681,684,686-687
+docs/native-transfer-timeouts.md
+  s_5c0b282ceb219f::t_e54b0b40ce1fb3 44-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2ed1b48dc361f0c19593471ebb197c1f1ce3a8fb",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
