@@ -2,14 +2,19 @@ name: CI
 
 on:
   push:
-    branches: [main, "stabilize/**", "audit/**"]
+    branches: [main, audit/fixes]
   pull_request:
   workflow_dispatch:
     inputs:
-      sdk_all_os:
-        description: Run the SDK network suite on macOS and Windows too
+      os:
+        description: Operating systems for the native and SDK jobs
+        type: choice
+        options: [all, ubuntu-latest, macos-latest, windows-latest]
+        default: all
+      sdk:
+        description: Run the SDK network suite
         type: boolean
-        default: false
+        default: true
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -62,7 +67,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: >-
+          ${{ fromJSON(
+            (github.event_name == 'workflow_dispatch' && inputs.os != 'all')
+            && format('["{0}"]', inputs.os)
+            || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -81,6 +90,7 @@ jobs:
 
   sdk:
     name: SDK network suite (${{ matrix.os }})
+    if: github.event_name != 'workflow_dispatch' || inputs.sdk
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -88,10 +98,12 @@ jobs:
       matrix:
         os: >-
           ${{ fromJSON(
-            ((github.event_name == 'push' && github.ref == 'refs/heads/main')
-              || inputs.sdk_all_os)
-            && '["ubuntu-latest","macos-latest","windows-latest"]'
-            || '["ubuntu-latest"]') }}
+            (github.event_name == 'workflow_dispatch' && inputs.os != 'all')
+            && format('["{0}"]', inputs.os)
+            || ((github.event_name == 'workflow_dispatch'
+                || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+              && '["ubuntu-latest","macos-latest","windows-latest"]'
+              || '["ubuntu-latest"]')) }}
     defaults:
       run:
         shell: bash
