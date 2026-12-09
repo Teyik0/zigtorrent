@@ -1,0 +1,21 @@
+src/dht/routing_store.zig
+  s_5c0b282ceb219f::t_a744d0b34fee1a 271-275,277
+  s_5c0b282ceb219f::t_89218887e0ed62 438-451
+  s_5c0b282ceb219f::t_4625e2d2e362c2 452-453
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4d595a4f1f90b4d27b4693f71fa177a0d6686e3c",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
