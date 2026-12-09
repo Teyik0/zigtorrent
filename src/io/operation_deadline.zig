@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("testing.zig").io();
 const builtin = @import("builtin");
 const Io = std.Io;
 const windows = std.os.windows;
@@ -184,7 +185,7 @@ fn timeout_ms(milliseconds: i64) Io.Timeout {
 }
 
 test "operation deadline: an idle receive expires and a queued datagram is delivered" {
-    const io = std.testing.io;
+    const io = testing_io;
     const receiver = try loopback_socket(io);
     defer receiver.close(io);
     const sender = try loopback_socket(io);
@@ -210,7 +211,7 @@ test "operation deadline: an idle receive expires and a queued datagram is deliv
 }
 
 test "operation deadline: a single network batch completes in place of the default path" {
-    const io = std.testing.io;
+    const io = testing_io;
     const receiver = try loopback_socket(io);
     defer receiver.close(io);
     const sender = try loopback_socket(io);
@@ -257,7 +258,7 @@ fn write_paced(io: Io, stream: Io.net.Stream, bytes: []const u8) !void {
 }
 
 test "operation deadline: reads expiring every millisecond lose no byte of a paced stream" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     const client = try server.socket.address.connect(io, .{ .mode = .stream, .protocol = .tcp });
@@ -282,7 +283,7 @@ test "operation deadline: reads expiring every millisecond lose no byte of a pac
 }
 
 test "operation deadline: an idle read expires and a closed peer reads as end of stream" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     const client = try server.socket.address.connect(io, .{ .mode = .stream, .protocol = .tcp });
@@ -300,7 +301,7 @@ test "operation deadline: an idle read expires and a closed peer reads as end of
 }
 
 test "operation deadline: sends and non-network batches keep their default paths" {
-    const io = std.testing.io;
+    const io = testing_io;
     const receiver = try loopback_socket(io);
     defer receiver.close(io);
     const sender = try loopback_socket(io);

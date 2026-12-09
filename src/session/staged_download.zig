@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const stage_module = @import("../storage/piece_stage.zig");
 const piece_module = @import("../torrent/piece.zig");
@@ -191,7 +192,7 @@ const TestSource = struct {
 };
 
 fn test_staged_transfer(length_bytes: u32, corrupted: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const scratch = try std.testing.allocator.create(stage_module.Workspace);
     defer std.testing.allocator.destroy(scratch);
     var stage = try stage_module.Stage.open(io, scratch);

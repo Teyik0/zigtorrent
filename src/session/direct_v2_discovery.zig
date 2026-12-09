@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const trust_bundle = @import("../crypto/trust_bundle.zig");
 const Io = std.Io;
@@ -244,8 +245,8 @@ const Test = struct {
     }
 
     fn deinit(self: *Test) void {
-        self.manager.stop(std.testing.io) catch {};
-        self.live.close(std.testing.io);
+        self.manager.stop(testing_io) catch {};
+        self.live.close(testing_io);
         std.testing.allocator.destroy(self.seed_workspace);
         std.testing.allocator.destroy(self.workspace);
     }
@@ -378,7 +379,7 @@ fn wait_announces(io: Io, tracker: *Tracker, count: u32) !void {
 }
 
 test "direct v2 discovery: empty selection keeps the real listener and global left until stop" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Test = .{};
     try fixture.init();
     defer fixture.deinit();
@@ -516,7 +517,7 @@ fn dht_text(tree: bencode.Tree, parent: bencode.NodeIndex, key: []const u8) ![]c
 const DhtScenario = struct { transport: @import("../net/tcp.zig").Transport, ipv6: bool };
 
 fn dht_publication(scenario: DhtScenario) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Test = .{};
     try fixture.init();
     defer fixture.deinit();

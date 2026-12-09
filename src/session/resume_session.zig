@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const lazy_memory = @import("../io/lazy_memory.zig");
 const Io = std.Io;
 const resume_data = @import("../storage/resume_data.zig");
@@ -516,7 +517,7 @@ test "resume session: partial pieces become a trusted bitfield only when stamps 
 }
 
 test "resume session: published download queue becomes libtorrent unfinished bitmasks" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     const live = try allocator.create(stream_module.Live);
     defer allocator.destroy(live);

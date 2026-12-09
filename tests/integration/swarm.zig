@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const fixture = @import("fixture.zig");
@@ -308,7 +309,7 @@ fn send_fragmented(connection: network.Connection, bytes: []const u8) !void {
 }
 
 fn transfer(options: TransferOptions) !struct { records: [2]Record, elapsed_ms: i64 } {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

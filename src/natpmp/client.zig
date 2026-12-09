@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const wire = @import("message.zig");
 const leases = @import("lease.zig");
@@ -193,12 +194,12 @@ fn request_mapping(client: *Client, io: Io, options: Options) !wire.Response {
 const SuspendedClock = struct {
     fn now(userdata: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
         if (clock == .awake) return .{ .nanoseconds = 0 };
-        return std.testing.io.vtable.now(userdata, clock);
+        return testing_io.vtable.now(userdata, clock);
     }
 };
 
 test "NAT-PMP client: lease timing includes system suspension" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try Gateway.init(io);
     defer gateway.deinit(io);
     var future = try io.concurrent(Gateway.run, .{ &gateway, io });
@@ -237,7 +238,7 @@ test "NAT-PMP client: retry intervals are finite and match the nine standard att
 }
 
 test "NAT-PMP client: real UDP retries retain their socket and discard unrelated replies" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try Gateway.init(io);
     defer gateway.deinit(io);
     gateway.drop_first = true;
@@ -256,7 +257,7 @@ test "NAT-PMP client: real UDP retries retain their socket and discard unrelated
 }
 
 test "NAT-PMP client: router refusal is a terminal response without a direct fallback" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try Gateway.init(io);
     defer gateway.deinit(io);
     gateway.refusal = true;
@@ -271,7 +272,7 @@ test "NAT-PMP client: router refusal is a terminal response without a direct fal
 }
 
 test "NAT-PMP client: a valid response from another source port cannot create a lease" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try Gateway.init(io);
     defer gateway.deinit(io);
     gateway.forgery_only = true;
@@ -287,7 +288,7 @@ test "NAT-PMP client: a valid response from another source port cannot create a 
 }
 
 test "NAT-PMP client: cancellation joins a pending request and releases admission" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try Gateway.init(io);
     defer gateway.deinit(io);
     var client = try Client.init(io, .{ .gateway = gateway.socket.address });
@@ -307,7 +308,7 @@ test "NAT-PMP client: cancellation joins a pending request and releases admissio
 }
 
 test "NAT-PMP client: malformed UDP flooding exhausts its packet budget" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try Gateway.init(io);
     defer gateway.deinit(io);
     gateway.flood = true;
@@ -323,7 +324,7 @@ test "NAT-PMP client: malformed UDP flooding exhausts its packet budget" {
 }
 
 test "NAT-PMP client: silence and invalid admission have bounded failure without sends" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try Gateway.init(io);
     defer gateway.deinit(io);
     var client = try Client.init(io, .{ .gateway = gateway.socket.address });

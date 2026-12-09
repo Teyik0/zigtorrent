@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const process = @import("process.zig");
@@ -6,7 +7,7 @@ const network = @import("network.zig");
 
 fn script_path(buffer: []u8) ![]const u8 {
     const length = try Io.Dir.cwd().realPathFile(
-        std.testing.io,
+        testing_io,
         "sdk/tests/v2_peer.ts",
         buffer,
     );
@@ -15,7 +16,7 @@ fn script_path(buffer: []u8) ![]const u8 {
 
 fn peer(test_context: *context.Context, mode: []const u8) !std.process.Child {
     var buffer: [std.fs.max_path_bytes]u8 = undefined;
-    return std.process.spawn(std.testing.io, .{
+    return std.process.spawn(testing_io, .{
         .argv = &.{ "node", try script_path(&buffer), mode },
         .cwd = .{ .dir = test_context.directory.dir },
         .stdin = .ignore,
@@ -28,7 +29,7 @@ fn fixture(test_context: *context.Context) !void {
     var path: [std.fs.max_path_bytes]u8 = undefined;
     var stdout: [4096]u8 = undefined;
     var stderr: [4096]u8 = undefined;
-    const result = try process.run(std.testing.io, .{
+    const result = try process.run(testing_io, .{
         .argv = &.{ "node", try script_path(&path), "fixture" },
         .cwd = .{ .dir = test_context.directory.dir },
     }, &stdout, &stderr);
@@ -45,12 +46,12 @@ pub fn compare_file(test_context: *context.Context, name: []const u8) !void {
     var expected_bytes: [200000]u8 = undefined;
     var actual_bytes: [200000]u8 = undefined;
     const expected = try test_context.directory.dir.readFile(
-        std.testing.io,
+        testing_io,
         try std.fmt.bufPrint(&source_path, "expected/{s}", .{name}),
         &expected_bytes,
     );
     const actual = try test_context.directory.dir.readFile(
-        std.testing.io,
+        testing_io,
         try std.fmt.bufPrint(&output_path, "download/{s}", .{name}),
         &actual_bytes,
     );
@@ -58,13 +59,13 @@ pub fn compare_file(test_context: *context.Context, name: []const u8) !void {
 }
 
 fn copy_existing(test_context: *context.Context, corrupt: bool) !void {
-    try test_context.directory.dir.createDirPath(std.testing.io, "download/nested");
+    try test_context.directory.dir.createDirPath(testing_io, "download/nested");
     for ([_][]const u8{ "a", "nested/c", "nested/empty" }) |name| {
         var source_path: [128]u8 = undefined;
         var output_path: [128]u8 = undefined;
         var bytes: [200000]u8 = undefined;
         const input = try test_context.directory.dir.readFile(
-            std.testing.io,
+            testing_io,
             try std.fmt.bufPrint(&source_path, "expected/{s}", .{name}),
             &bytes,
         );
@@ -76,7 +77,7 @@ fn copy_existing(test_context: *context.Context, corrupt: bool) !void {
 fn finish_peer(child: *std.process.Child) !void {
     var stdout: [4096]u8 = undefined;
     var stderr: [4096]u8 = undefined;
-    const result = try process.finish(std.testing.io, child, 3000, &stdout, &stderr);
+    const result = try process.finish(testing_io, child, 3000, &stdout, &stderr);
     if (result.term != .exited or result.term.exited != 0) {
         std.debug.print("v2 peer failed: {s}\n", .{result.stderr});
     }
@@ -94,7 +95,7 @@ fn transfer(options: Options) !void {
     try test_context.init();
     defer test_context.deinit();
     var child = try peer(&test_context, options.mode);
-    defer child.kill(std.testing.io);
+    defer child.kill(testing_io);
     var ready: [128]u8 = undefined;
     const address = try context.ready(&child, &ready);
     if (options.resume_existing) try copy_existing(&test_context, true);
@@ -114,7 +115,7 @@ fn transfer(options: Options) !void {
     try context.expect_result(result, options.expected);
     if (std.mem.eql(u8, options.mode, "bad_layers")) {
         try std.testing.expectError(error.FileNotFound, test_context.directory.dir.openDir(
-            std.testing.io,
+            testing_io,
             "download",
             .{},
         ));
@@ -137,7 +138,7 @@ fn transfer(options: Options) !void {
     }
     var trace: [512]u8 = undefined;
     const directory = test_context.directory.dir;
-    const requests = try directory.readFile(std.testing.io, "peer.requests", &trace);
+    const requests = try directory.readFile(testing_io, "peer.requests", &trace);
     if (options.resume_existing) try std.testing.expectEqualStrings("0,0", requests);
     if (std.mem.eql(u8, options.mode, "upload_request")) {
         try test_context.expect_file("peer.upload_rejects", "1");
@@ -232,7 +233,7 @@ test "integration v2 transfer: metadata exhaustion and timeout bounds reject bef
         "fetch-v2", "v2.torrent", "127.0.0.1:1", "download", "0",
     }), "InvalidTimeout");
     try std.testing.expectError(error.FileNotFound, test_context.directory.dir.openDir(
-        std.testing.io,
+        testing_io,
         "download",
         .{},
     ));
@@ -286,11 +287,11 @@ fn metadata_transfer(options: MetadataOptions) !void {
     try test_context.init();
     defer test_context.deinit();
     var child = try peer(&test_context, options.mode);
-    defer child.kill(std.testing.io);
+    defer child.kill(testing_io);
     var ready: [128]u8 = undefined;
     const address = try context.ready(&child, &ready);
     var hash: [64]u8 = undefined;
-    const actual = try test_context.directory.dir.readFile(std.testing.io, "v2.hash", &hash);
+    const actual = try test_context.directory.dir.readFile(testing_io, "v2.hash", &hash);
     try std.testing.expectEqual(hash.len, actual.len);
     if (options.tail_hash) hash[63] = if (hash[63] == '0') '1' else '0';
     if (options.existing) try test_context.write("info.output", "keep");
@@ -303,7 +304,7 @@ fn metadata_transfer(options: MetadataOptions) !void {
     if (options.existing) return test_context.expect_file("info.output", "keep");
     if (options.expected != null) {
         try std.testing.expectError(error.FileNotFound, test_context.directory.dir.openFile(
-            std.testing.io,
+            testing_io,
             "info.output",
             .{},
         ));
@@ -311,7 +312,7 @@ fn metadata_transfer(options: MetadataOptions) !void {
     }
     var expected: [16384]u8 = undefined;
     const bytes = try test_context.directory.dir.readFile(
-        std.testing.io,
+        testing_io,
         "expected.info",
         &expected,
     );
@@ -349,11 +350,11 @@ fn magnet_transfer(options: MagnetOptions) !void {
     try test_context.init();
     defer test_context.deinit();
     var child = try peer(&test_context, options.mode);
-    defer child.kill(std.testing.io);
+    defer child.kill(testing_io);
     var ready: [128]u8 = undefined;
     const address = try context.ready(&child, &ready);
     var hash: [64]u8 = undefined;
-    const bytes = try test_context.directory.dir.readFile(std.testing.io, "v2.hash", &hash);
+    const bytes = try test_context.directory.dir.readFile(testing_io, "v2.hash", &hash);
     try std.testing.expectEqual(hash.len, bytes.len);
     var uri: [512]u8 = undefined;
     var address_text: [128]u8 = undefined;
@@ -375,7 +376,7 @@ fn magnet_transfer(options: MagnetOptions) !void {
     try finish_peer(&child);
     if (options.expected != null) {
         try std.testing.expectError(error.FileNotFound, test_context.directory.dir.openDir(
-            std.testing.io,
+            testing_io,
             "download",
             .{},
         ));
@@ -478,7 +479,7 @@ const DiscoveryTracker = struct {
     listener: ?Io.net.Server = null,
 
     fn serve(self: *DiscoveryTracker) !void {
-        try network.bounded(std.testing.io, serve_bounded, .{self}, 8000);
+        try network.bounded(testing_io, serve_bounded, .{self}, 8000);
     }
 
     fn serve_bounded(self: *DiscoveryTracker) !void {
@@ -490,7 +491,7 @@ const DiscoveryTracker = struct {
     }
 
     fn udp_request(self: *DiscoveryTracker, socket: Io.net.Socket) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         var bytes: [256]u8 = undefined;
         const packet = try socket.receiveTimeout(io, &bytes, network.deadline(io, 6000));
         try std.testing.expect(!packet.flags.trunc and packet.data.len >= 16);
@@ -528,7 +529,7 @@ const DiscoveryTracker = struct {
     }
 
     fn http_request(self: *DiscoveryTracker) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const stream = try self.listener.?.accept(io);
         defer stream.close(io);
         const connection: network.Connection = .{
@@ -622,7 +623,7 @@ fn tracker_binary(source: []const u8, output: *[20]u8) !void {
 }
 
 fn tracker_transfer(http: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -684,7 +685,7 @@ const DiscoveryDht = struct {
     peer_port: u16,
 
     fn serve(self: *DiscoveryDht) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         var bytes: [512]u8 = undefined;
         const packet = try self.socket.receiveTimeout(io, &bytes, network.deadline(io, 6000));
         try std.testing.expect(!packet.flags.trunc);
@@ -724,7 +725,7 @@ const DiscoveryDht = struct {
 };
 
 test "integration v2 discovery: explicit DHT bootstrap resolves SHA256 prefix and transfers" {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -764,7 +765,7 @@ test "integration v2 discovery: explicit DHT bootstrap resolves SHA256 prefix an
 }
 
 fn seed_transfer(magnet_mode: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -810,7 +811,7 @@ test "integration v2 seeding: metadata layers and data resolve from a Zig seeder
 }
 
 test "integration v2 seeding: corrupt sources fail before listening and remain unchanged" {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

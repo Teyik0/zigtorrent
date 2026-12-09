@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const tracker_monitor = @import("../tracker/monitor.zig");
 const dht_monitor = @import("../dht/monitor.zig");
@@ -246,8 +247,8 @@ test "seed monitor: publication counters and reset have explicit ownership" {
     try monitor.accepted();
     try monitor.accepted();
     try std.testing.expectError(error.ConnectionCapacityExceeded, monitor.accepted());
-    try monitor.sent(std.testing.io, 16384);
-    try monitor.peer_failed(std.testing.io);
+    try monitor.sent(testing_io, 16384);
+    try monitor.peer_failed(testing_io);
     const active = monitor.snapshot();
     try std.testing.expect(active.listening);
     try std.testing.expectEqual(@as(u16, 1234), active.bound_address.?.getPort());
@@ -270,8 +271,8 @@ test "seed monitor: publication counters and reset have explicit ownership" {
 
 test "seed monitor: exhausted counters never wrap" {
     var monitor: Monitor = .{};
-    try monitor.sent(std.testing.io, std.math.maxInt(u64));
-    try std.testing.expectError(error.CounterExhausted, monitor.sent(std.testing.io, 1));
+    try monitor.sent(testing_io, std.math.maxInt(u64));
+    try std.testing.expectError(error.CounterExhausted, monitor.sent(testing_io, 1));
     try std.testing.expectEqual(std.math.maxInt(u64), monitor.snapshot().uploaded_bytes);
     monitor.connections_accepted.store(std.math.maxInt(u32), .monotonic);
     try monitor.accepted();
@@ -279,7 +280,7 @@ test "seed monitor: exhausted counters never wrap" {
     try std.testing.expectEqual(@as(u32, 1), monitor.snapshot().active_connections);
     monitor.disconnected();
     monitor.peer_errors.store(std.math.maxInt(u32), .monotonic);
-    try std.testing.expectError(error.CounterExhausted, monitor.peer_failed(std.testing.io));
+    try std.testing.expectError(error.CounterExhausted, monitor.peer_failed(testing_io));
     try std.testing.expectEqual(std.math.maxInt(u32), monitor.snapshot().peer_errors);
 }
 
@@ -301,7 +302,7 @@ const ConcurrentCounters = struct {
 };
 
 test "seed monitor: concurrent uploads and errors preserve every increment" {
-    const io = std.testing.io;
+    const io = testing_io;
     var counters: ConcurrentCounters = .{};
     var first = try io.concurrent(ConcurrentCounters.run, .{ &counters, io });
     defer _ = first.cancel(io) catch {};
@@ -333,12 +334,12 @@ test "network monitor: outgoing connections do not increment listener accepts" {
 
 test "seed monitor: received payload counts duplicates without wrapping and resets" {
     var monitor: Monitor = .{};
-    try monitor.received(std.testing.io, 16384);
-    try monitor.received(std.testing.io, 16384);
+    try monitor.received(testing_io, 16384);
+    try monitor.received(testing_io, 16384);
     try std.testing.expectEqual(@as(u64, 32768), monitor.received_bytes.load(.acquire));
     try std.testing.expectEqual(@as(u64, 0), monitor.uploaded_bytes.load(.acquire));
     monitor.received_bytes.store(std.math.maxInt(u64), .release);
-    try std.testing.expectError(error.CounterExhausted, monitor.received(std.testing.io, 1));
+    try std.testing.expectError(error.CounterExhausted, monitor.received(testing_io, 1));
     try std.testing.expectEqual(std.math.maxInt(u64), monitor.received_bytes.load(.acquire));
     monitor.reset();
     try std.testing.expectEqual(@as(u64, 0), monitor.received_bytes.load(.acquire));

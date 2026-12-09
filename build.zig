@@ -410,6 +410,11 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     }));
+    integration_tests.root_module.addImport("io_testing", b.createModule(.{
+        .root_source_file = b.path("src/io/testing.zig"),
+        .target = target,
+        .optimize = optimize,
+    }));
     const integration_run = b.addRunArtifact(integration_tests);
     integration_run.has_side_effects = true;
     const integration_step = b.step("test-integration", "Run real-process Zig integration tests");

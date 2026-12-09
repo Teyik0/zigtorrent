@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 const alerts = @import("alerts.zig");
@@ -90,7 +91,7 @@ const Fixture = struct {
         directory: *std.testing.TmpDir,
         tuning: Tuning,
     ) !*Fixture {
-        const io = std.testing.io;
+        const io = testing_io;
         const fixture = try std.testing.allocator.create(Fixture);
         errdefer std.testing.allocator.destroy(fixture);
         fixture.engine.prepare();
@@ -148,7 +149,7 @@ const Fixture = struct {
     ) !*const engine_module.TrackerEntry {
         for (0..polls_max) |_| {
             if (try self.listed(url)) |entry| if (ready(entry)) return entry;
-            try std.testing.io.sleep(.fromMilliseconds(poll_ms), .awake);
+            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
         }
         return error.TrackerEntryTimeout;
     }
@@ -165,7 +166,7 @@ const Fixture = struct {
                 };
                 if (tracker_index == index) return alert;
             }
-            try std.testing.io.sleep(.fromMilliseconds(poll_ms), .awake);
+            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
         }
         return error.AlertTimeout;
     }
@@ -192,7 +193,7 @@ fn contains(haystack: []const u8, needle: []const u8) bool {
 }
 
 test "engine trackers: tier failover warning tracker id scrape and runtime add over HTTP" {
-    const io = std.testing.io;
+    const io = testing_io;
     var primary = try script.ScriptHttpTracker.init(io, &.{
         announce_warning,
         announce_plain,
@@ -252,7 +253,7 @@ test "engine trackers: tier failover warning tracker id scrape and runtime add o
 }
 
 test "engine trackers: UDP scrape replies and replaced tiers promote the working tracker" {
-    const io = std.testing.io;
+    const io = testing_io;
     var remote = try UdpTracker.open(io);
     defer remote.socket.close(io);
     var future = try io.concurrent(UdpTracker.serve, .{ &remote, io });
@@ -317,7 +318,7 @@ const SimilarTorrent = struct {
 };
 
 test "engine trackers: BEP 38 similar torrents match listed info hashes in both directions" {
-    const io = std.testing.io;
+    const io = testing_io;
     const engine = try std.testing.allocator.create(Engine);
     defer std.testing.allocator.destroy(engine);
     engine.prepare();
@@ -383,7 +384,7 @@ fn announced_versions(entries: []const engine_module.TrackerEntry, url: []const 
 }
 
 test "engine trackers: hybrid seeds report the v1 and the v2 announce of each tracker" {
-    const io = std.testing.io;
+    const io = testing_io;
     var remote = try UdpTracker.open(io);
     defer remote.socket.close(io);
     var future = try io.concurrent(UdpTracker.serve, .{ &remote, io });

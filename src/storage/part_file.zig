@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 
 pub const header_alignment_bytes = 1024;
@@ -194,7 +195,7 @@ pub const PartFile = struct {
 };
 
 test "part file: libtorrent header layout slots and reload" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "p.parts", .{ .read = true });
@@ -229,7 +230,7 @@ test "part file: libtorrent header layout slots and reload" {
 }
 
 test "part file: hostile headers are rejected" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "p.parts", .{ .read = true });

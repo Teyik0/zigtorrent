@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const process = @import("process.zig");
@@ -17,11 +18,11 @@ const Options = struct {
 fn spawn(state: *context.Context, options: Options) !std.process.Child {
     var path: [std.fs.max_path_bytes]u8 = undefined;
     const length = try Io.Dir.cwd().realPathFile(
-        std.testing.io,
+        testing_io,
         "sdk/tests/v2_selection_peer.ts",
         &path,
     );
-    return std.process.spawn(std.testing.io, .{
+    return std.process.spawn(testing_io, .{
         .argv = &.{
             "node",
             path[0..length],
@@ -45,8 +46,8 @@ fn magnet(
 ) ![]const u8 {
     var hash1: [40]u8 = undefined;
     var hash2: [64]u8 = undefined;
-    const first = try state.directory.dir.readFile(std.testing.io, "v1.hash", &hash1);
-    const second = try state.directory.dir.readFile(std.testing.io, "v2.hash", &hash2);
+    const first = try state.directory.dir.readFile(testing_io, "v1.hash", &hash1);
+    const second = try state.directory.dir.readFile(testing_io, "v2.hash", &hash2);
     if (options.route == .btih) {
         return std.fmt.bufPrint(output, "magnet:?xt=urn:btih:{s}&x.pe={f}&so={s}", .{
             first, address, options.uri_indices,
@@ -64,7 +65,7 @@ fn magnet(
 }
 
 fn check_files(state: *context.Context, selected: u3) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     for ([_][]const u8{ "a", "nested/c", "nested/empty" }, 0..) |name, index| {
         const bit = @as(u3, 1) << @as(u2, @intCast(index));
         if (selected & bit != 0) {
@@ -94,14 +95,14 @@ fn check_files(state: *context.Context, selected: u3) !void {
 
 fn close_peer(peer: *std.process.Child) void {
     if (peer.stdin) |input| {
-        input.close(std.testing.io);
+        input.close(testing_io);
         peer.stdin = null;
     }
-    peer.kill(std.testing.io);
+    peer.kill(testing_io);
 }
 
 fn run(options: Options) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();

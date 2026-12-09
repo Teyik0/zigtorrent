@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const ssl_peer = @import("../net/ssl_peer.zig");
@@ -828,12 +829,12 @@ fn create_service(seed: u8, issuer_seed: u8) !*Service {
     var credentials: Credentials = undefined;
     in_place.assign_defaults(Credentials, &credentials);
     try credentials.init(seed, issuer_seed);
-    try service.set_certificate(std.testing.io, credentials.certificate());
+    try service.set_certificate(testing_io, credentials.certificate());
     return service;
 }
 
 fn destroy_service(service: *Service) void {
-    service.stop(std.testing.io);
+    service.stop(testing_io);
     std.testing.allocator.destroy(service);
 }
 
@@ -847,7 +848,7 @@ fn wait_failure(service: *Service, io: Io) !peer_relay.Snapshot {
 }
 
 test "SSL torrents: relay carries peer wire bytes through mutual TLS into the target" {
-    const io = std.testing.io;
+    const io = testing_io;
     var target: echo.Server = .{};
     try target.start(io);
     defer target.stop(io);
@@ -878,7 +879,7 @@ test "SSL torrents: relay carries peer wire bytes through mutual TLS into the ta
 }
 
 test "SSL torrents: peer certificate from another root is rejected before the target" {
-    const io = std.testing.io;
+    const io = testing_io;
     var target: echo.Server = .{};
     try target.start(io);
     defer target.stop(io);
@@ -937,7 +938,7 @@ fn create_pem_service(certificate: Certificate) !*Service {
     errdefer std.testing.allocator.destroy(service);
     in_place.assign_defaults(Service, service);
     service.now_sec = test_now_sec;
-    try service.set_certificate(std.testing.io, certificate);
+    try service.set_certificate(testing_io, certificate);
     return service;
 }
 
@@ -959,7 +960,7 @@ fn rsa_certificate(alias: ?InfoHash, seeding: bool) Certificate {
 }
 
 test "SSL torrents: hybrid torrent dials by truncated v2 alias with RSA and P-256 PEM keys" {
-    const io = std.testing.io;
+    const io = testing_io;
     const alias: InfoHash = @splat(0x2e);
     var listening: Listening = .{
         .seeder = try create_pem_service(rsa_certificate(alias, true)),
@@ -986,7 +987,7 @@ test "SSL torrents: hybrid torrent dials by truncated v2 alias with RSA and P-25
 }
 
 test "SSL torrents: outgoing SSL dial is tunneled through the configured SOCKS5 proxy" {
-    const io = std.testing.io;
+    const io = testing_io;
     var listening: Listening = .{ .seeder = try create_service(2, 1), .address = undefined };
     defer destroy_service(listening.seeder);
     try start_seeder(io, &listening);
@@ -1015,7 +1016,7 @@ test "SSL torrents: outgoing SSL dial is tunneled through the configured SOCKS5 
 }
 
 test "SSL torrents: blocked real address is refused before any SSL dial" {
-    const io = std.testing.io;
+    const io = testing_io;
     var listening: Listening = .{ .seeder = try create_service(2, 1), .address = undefined };
     defer destroy_service(listening.seeder);
     try start_seeder(io, &listening);
@@ -1034,7 +1035,7 @@ test "SSL torrents: blocked real address is refused before any SSL dial" {
 }
 
 test "SSL torrents: startup memory scales certificate and requirement tables with transfers" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var memory = try Memory.init(allocator, relays_max);
     defer memory.deinit(allocator);

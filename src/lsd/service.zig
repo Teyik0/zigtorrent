@@ -548,6 +548,7 @@ fn read_test_announcement(peer: *transport.Socket, io: Io) !void {
 }
 
 test "LSD service: multicast reaches peer inbox and unsubscribe retires the borrowed context" {
+    if (!transport.multicast_supported) return error.SkipZigTest;
     const harness = try TestHarness.init();
     defer harness.deinit();
     const io = harness.runtime.io();
@@ -580,6 +581,7 @@ test "LSD service: multicast reaches peer inbox and unsubscribe retires the borr
 }
 
 test "LSD service: private publication stays suppressed and metadata changes are refreshed" {
+    if (!transport.multicast_supported) return error.SkipZigTest;
     const harness = try TestHarness.init();
     defer harness.deinit();
     const io = harness.runtime.io();
@@ -625,6 +627,7 @@ test "LSD service: disabled admission opens no sockets and invalid configuration
 }
 
 test "LSD service: failed partial startup closes sockets and permits corrected interfaces" {
+    if (!transport.multicast_supported) return error.SkipZigTest;
     const harness = try TestHarness.init();
     defer harness.deinit();
     const io = harness.runtime.io();
@@ -650,6 +653,7 @@ test "LSD service: failed partial startup closes sockets and permits corrected i
 }
 
 test "LSD service: disabling for proxy retires the worker and closes memberships" {
+    if (!transport.multicast_supported) return error.SkipZigTest;
     const harness = try TestHarness.init();
     defer harness.deinit();
     const io = harness.runtime.io();
@@ -667,6 +671,7 @@ test "LSD service: disabling for proxy retires the worker and closes memberships
 }
 
 test "LSD service: restart preserves announcement pacing and interface identity" {
+    if (!transport.multicast_supported) return error.SkipZigTest;
     const harness = try TestHarness.init();
     defer harness.deinit();
     const io = harness.runtime.io();
@@ -702,6 +707,7 @@ const TestWorkerGate = struct {
 };
 
 test "LSD service: worker saturation closes every startup socket without growing the pool" {
+    if (!transport.multicast_supported) return error.SkipZigTest;
     const harness = try TestHarness.init();
     defer harness.deinit();
     const io = harness.runtime.io();

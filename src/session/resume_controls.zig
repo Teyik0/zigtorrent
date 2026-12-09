@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const resume_data = @import("../storage/resume_data.zig");
 const choker = @import("choker.zig");
@@ -202,8 +203,8 @@ test "resume controls: limits, flags and banned peers load from libtorrent field
     try std.testing.expect(controls.banned(ip6));
     const other: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 8 }, .port = 1 } };
     try std.testing.expect(!controls.banned(other));
-    try std.testing.expect(try controls.ban(std.testing.io, other));
-    try std.testing.expect(!try controls.ban(std.testing.io, other));
+    try std.testing.expect(try controls.ban(testing_io, other));
+    try std.testing.expect(!try controls.ban(testing_io, other));
     try std.testing.expectEqual(@as(usize, 12), controls.banned_peers().len);
     try std.testing.expectError(error.InvalidResumeData, controls.load(.{ .banned_peers = "x" }));
     try controls.load(.{ .max_connections = 16777215, .max_uploads = -1 });
@@ -215,7 +216,7 @@ test "resume controls: limits, flags and banned peers load from libtorrent field
 test "resume controls: bans match mapped addresses and stay readable while appending" {
     var ban_records: BanRecords = .{};
     var bans: Bans = .{ .records = &ban_records };
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 192, 0, 2, 7 }, .port = 6881 } };
     var mapped: Io.net.IpAddress = .{ .ip6 = .{ .bytes = @splat(0), .port = 51413 } };
     mapped.ip6.bytes[10] = 0xff;
@@ -245,11 +246,11 @@ test "resume controls: the bans header stays inline and records live in bound st
     try std.testing.expect(@sizeOf(Bans) <= 24);
     var controls: Controls = .{};
     const address: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 7 }, .port = 1 } };
-    try std.testing.expectError(error.TooManyBannedPeers, controls.ban(std.testing.io, address));
+    try std.testing.expectError(error.TooManyBannedPeers, controls.ban(testing_io, address));
     try std.testing.expectEqual(@as(usize, 0), controls.banned_peers().len);
     var ban_records: BanRecords = .{};
     controls.bans.bind(&ban_records);
-    try std.testing.expect(try controls.ban(std.testing.io, address));
+    try std.testing.expect(try controls.ban(testing_io, address));
     try std.testing.expect(controls.banned(address));
     controls.reset();
     try std.testing.expect(!controls.banned(address));

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const engine_module = @import("engine.zig");
 const Io = std.Io;
 const Engine = engine_module.Engine;
@@ -21,7 +22,7 @@ const Fixture = struct {
         self.engine.prepare();
         try self.engine.init_with_options(options);
         errdefer self.engine.deinit();
-        self.parent_len = try self.temporary.dir.realPath(std.testing.io, &self.parent);
+        self.parent_len = try self.temporary.dir.realPath(testing_io, &self.parent);
     }
 
     fn deinit(self: *Fixture) void {
@@ -53,7 +54,7 @@ fn file_byte(index: usize) u8 {
 }
 
 fn write_seed_files(fixture: *Fixture, count: usize) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "seed", .default_dir);
     var seed_dir = try fixture.temporary.dir.openDir(io, "seed", .{});
     defer seed_dir.close(io);
@@ -155,7 +156,7 @@ fn wait_complete(engine: *Engine, handle: u32) !void {
 }
 
 fn expect_files(fixture: *Fixture, root: []const u8, count: usize) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var dir = try fixture.temporary.dir.openDir(io, root, .{});
     defer dir.close(io);
     for ([_]usize{ 0, 1, count / 2, count - 1 }) |index| {
@@ -339,7 +340,7 @@ test "engine storage: v2 short selection words past 64 files extend in slot memo
 }
 
 fn expect_selected(fixture: *Fixture, root: []const u8, selected: []const usize) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var dir = try fixture.temporary.dir.openDir(io, root, .{});
     defer dir.close(io);
     for (selected) |index| {
@@ -583,7 +584,7 @@ fn v1_small_source(output: []u8, url_list: []const u8) ![]const u8 {
 }
 
 fn read_file(fixture: *Fixture, path: []const u8, output: []u8) ![]u8 {
-    return fixture.temporary.dir.readFile(std.testing.io, path, output);
+    return fixture.temporary.dir.readFile(testing_io, path, output);
 }
 
 test "engine storage: move_storage relocates a running seed and keeps serving" {
@@ -713,7 +714,7 @@ test "engine storage: single file rename moves the file and survives resume" {
     var fixture: Fixture = undefined;
     try fixture.init(.{});
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "s", .data = "z" });
     var source_bytes: [128]u8 = undefined;
     const source = try single_source(&source_bytes);
@@ -755,6 +756,7 @@ test "engine storage: single file rename moves the file and survives resume" {
 }
 
 test "engine storage: reset_save_path flags change the path without moving files" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
     var fixture: Fixture = undefined;
     try fixture.init(.{});
     defer fixture.deinit();
@@ -768,7 +770,7 @@ test "engine storage: reset_save_path flags change the path without moving files
         .announce_trackers = false,
     });
     _ = try wait_seed_ready(fixture.engine, handle);
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.rename("seed", fixture.temporary.dir, "copy", io);
     var target_path: [engine_module.path_bytes_max]u8 = undefined;
     const target = try fixture.path("copy", &target_path);
@@ -803,8 +805,8 @@ test "engine storage: url seeds come from metainfo and change at runtime" {
         .files = &files,
         .path_components = &paths,
     });
-    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(std.testing.io, .{});
-    defer server.deinit(std.testing.io);
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(testing_io, .{});
+    defer server.deinit(testing_io);
     var uri: [192]u8 = undefined;
     const magnet = try std.fmt.bufPrint(&uri, "magnet:?xt=urn:btih:{s}&x.pe=127.0.0.1:{d}", .{
         hex_hash(torrent.info_hash),

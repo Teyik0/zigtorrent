@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 const Engine = engine_module.Engine;
@@ -33,7 +34,7 @@ const Fixture = struct {
         self.engine.prepare();
         try self.engine.init_with_options(.{ .transfers_limit = 3 });
         errdefer self.engine.deinit();
-        self.parent_len = try self.temporary.dir.realPath(std.testing.io, &self.parent);
+        self.parent_len = try self.temporary.dir.realPath(testing_io, &self.parent);
         try self.write_seed();
     }
 
@@ -48,7 +49,7 @@ const Fixture = struct {
     }
 
     fn write_seed(self: *Fixture) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         for (&self.data, 0..) |*byte, index| byte.* = @truncate(index *% 31 +% 7);
         try self.temporary.dir.createDir(io, "seed", .default_dir);
         var seed_dir = try self.temporary.dir.openDir(io, "seed", .{});
@@ -391,7 +392,7 @@ test "engine pieces: resume limits, disable flags and banned peers apply and sav
     try std.testing.expectEqual(engine.download_peers_max, arena.peers_count);
     const hooks: @import("peer_hooks.zig").Hooks = .{ .bans = slot.options.bans };
     const smart: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 11 }, .port = 8 } };
-    hooks.banned(std.testing.io, smart);
+    hooks.banned(testing_io, smart);
     try std.testing.expectError(error.PeerBanned, engine.connect_peer(restored, smart));
     const saved = try engine_module.resume_data.decode(
         try engine.save_resume_data(restored, output),
@@ -500,7 +501,7 @@ test "engine pieces: dht autostart starts the shared node at init when enabled" 
 const check_rounds = 40;
 
 fn write_truncated_copy(fixture: *Fixture, name: []const u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, name, .default_dir);
     var directory = try fixture.temporary.dir.openDir(io, name, .{});
     defer directory.close(io);

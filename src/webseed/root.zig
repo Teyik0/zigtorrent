@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 pub const client = @import("client.zig");
 pub const catalog = @import("catalog.zig");
@@ -430,7 +431,7 @@ fn test_torrent(source: *[21]u8) v1.Torrent {
 }
 
 fn proxied_transfer(kind: @import("../net/proxy/test_relay.zig").Kind) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const test_relay = @import("../net/proxy/test_relay.zig");
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);

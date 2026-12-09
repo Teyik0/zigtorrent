@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const hoffman = @import("hoffman.zig");
 const client = @import("client.zig");
@@ -308,7 +309,7 @@ const TestSink = struct {
 };
 
 test "hoffman client: loopback seed serves whole pieces 503 retries and wrong lengths" {
-    const io = std.testing.io;
+    const io = testing_io;
     var listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer listener.deinit(io);
     const responses = [_][]const u8{
@@ -356,7 +357,7 @@ test "hoffman client: loopback seed serves whole pieces 503 retries and wrong le
 }
 
 test "hoffman client: invalid deadlines routes and ports fail before connecting" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const request: hoffman.Request = .{
@@ -382,7 +383,7 @@ test "hoffman client: invalid deadlines routes and ports fail before connecting"
 }
 
 test "hoffman client: configured socks5 proxy tunnels the seed request and denial stays offline" {
-    const io = std.testing.io;
+    const io = testing_io;
     const test_relay = @import("../net/proxy/test_relay.zig");
     var listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer listener.deinit(io);

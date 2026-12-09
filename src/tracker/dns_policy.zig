@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const dns = @import("../net/dns.zig");
 const dns_client = @import("../net/dns_client.zig");
@@ -271,7 +272,7 @@ fn serve_policy(io: Io, socket: Io.net.Socket, record: []const u8) !void {
 }
 
 test "tracker DNS policy: resolver queries TXT once then serves the cached decision" {
-    const io = std.testing.io;
+    const io = testing_io;
     const server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
         .mode = .dgram,
         .protocol = .udp,
@@ -295,7 +296,7 @@ test "tracker DNS policy: resolver queries TXT once then serves the cached decis
 }
 
 test "tracker DNS policy: failed TXT lookups fail open with a short negative cache" {
-    const io = std.testing.io;
+    const io = testing_io;
     const server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
         .mode = .dgram,
         .protocol = .udp,

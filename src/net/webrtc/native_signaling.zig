@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../../io/testing.zig").io();
 const in_place = @import("../../io/in_place.zig");
 const websocket = @import("../websocket/client.zig");
 const protocol = @import("../../tracker/websocket_session.zig");
@@ -304,7 +305,7 @@ test "native signaling: numeric tracker binding and caller resolved hostname sta
 }
 
 test "native signaling: deadline is absolute awake and never reconstructed from duration" {
-    const io = std.testing.io;
+    const io = testing_io;
     try std.testing.expectError(error.RtcDeadlineRequired, remaining_ms(io, .none));
     try std.testing.expectError(error.RtcDeadlineRequired, remaining_ms(io, .{
         .duration = .{ .clock = .awake, .raw = .fromSeconds(30) },
@@ -332,7 +333,7 @@ test "native signaling: factory rejects privacy policy before touching startup w
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     try std.testing.expectError(error.RtcTrackerProxyRequired, Signaling.connect(
-        std.testing.io,
+        testing_io,
         .{
             .endpoint = .{
                 .url = "ws://127.0.0.1:12345/announce",

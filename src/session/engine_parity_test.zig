@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const engine_module = @import("engine.zig");
 const resume_data = @import("../storage/resume_data.zig");
 const dht_fixture = @import("../dht/node_fixture.zig");
@@ -19,7 +20,7 @@ const Fixture = struct {
     seed_path_len: usize = 0,
 
     fn init(self: *Fixture) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         self.temporary = std.testing.tmpDir(.{});
         errdefer self.temporary.cleanup();
         self.engine = try std.testing.allocator.create(Engine);
@@ -150,7 +151,7 @@ test "engine parity: a private hybrid download never registers with the DHT" {
     var private_torrent: [640]u8 = undefined;
     const private_len = try encode_torrent(&private_torrent, .{ .hybrid = true, .private = true });
     var parent: [engine_module.path_bytes_max]u8 = undefined;
-    const parent_len = try fixture.temporary.dir.realPath(std.testing.io, &parent);
+    const parent_len = try fixture.temporary.dir.realPath(testing_io, &parent);
     var private_path: [engine_module.path_bytes_max]u8 = undefined;
     var public_path: [engine_module.path_bytes_max]u8 = undefined;
     const private = try engine.start_v2(.{
@@ -184,7 +185,7 @@ test "engine parity: close writes every resume file past one that fails" {
     try fixture.init();
     defer fixture.deinit();
     const engine = fixture.engine;
-    const io = std.testing.io;
+    const io = testing_io;
     const pure = try fixture.seed(false, "");
     const hybrid = try fixture.seed(true, "");
     try wait_ready(engine, pure);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const process = @import("process.zig");
@@ -6,7 +7,7 @@ const v2 = @import("v2_transfer.zig");
 
 fn script_path(buffer: []u8) ![]const u8 {
     const length = try Io.Dir.cwd().realPathFile(
-        std.testing.io,
+        testing_io,
         "sdk/tests/hybrid_peer.ts",
         buffer,
     );
@@ -15,7 +16,7 @@ fn script_path(buffer: []u8) ![]const u8 {
 
 fn spawn(test_context: *context.Context, mode: []const u8) !std.process.Child {
     var path: [std.fs.max_path_bytes]u8 = undefined;
-    return std.process.spawn(std.testing.io, .{
+    return std.process.spawn(testing_io, .{
         .argv = &.{ "node", try script_path(&path), mode },
         .cwd = .{ .dir = test_context.directory.dir },
         .stdin = .ignore,
@@ -27,7 +28,7 @@ fn spawn(test_context: *context.Context, mode: []const u8) !std.process.Child {
 fn generate(test_context: *context.Context, mode: []const u8) !void {
     var child = try spawn(test_context, mode);
     const result = try process.finish(
-        std.testing.io,
+        testing_io,
         &child,
         3000,
         &test_context.stdout,
@@ -46,7 +47,7 @@ fn magnet(
 ) ![]const u8 {
     var hash1: [40]u8 = undefined;
     var hash2: [64]u8 = undefined;
-    const first = try test_context.directory.dir.readFile(std.testing.io, "v1.hash", &hash1);
+    const first = try test_context.directory.dir.readFile(testing_io, "v1.hash", &hash1);
     if (topic == .btih_wrong_hash) {
         var digest: [20]u8 = undefined;
         _ = try std.fmt.hexToBytes(&digest, first);
@@ -58,7 +59,7 @@ fn magnet(
             first, address, if (topic == .btih_selected) "&so=0" else "",
         });
     }
-    const second = try test_context.directory.dir.readFile(std.testing.io, "v2.hash", &hash2);
+    const second = try test_context.directory.dir.readFile(testing_io, "v2.hash", &hash2);
     return std.fmt.bufPrint(buffer, "magnet:?xt=urn:btmh:1220{s}&xt=urn:btih:{s}&x.pe={f}", .{
         second, first, address,
     });
@@ -68,7 +69,7 @@ fn compare(test_context: *context.Context) !void {
     for ([_][]const u8{ "a", "nested/c", "nested/empty" }) |name|
         try v2.compare_file(test_context, name);
     try std.testing.expectError(error.FileNotFound, test_context.directory.dir.openDir(
-        std.testing.io,
+        testing_io,
         "download/.pad",
         .{},
     ));
@@ -82,7 +83,7 @@ const TransferOptions = struct {
 };
 
 fn transfer(options: TransferOptions) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -137,7 +138,7 @@ fn compare_selected(test_context: *context.Context) !void {
     }) |path| {
         try std.testing.expectError(
             error.FileNotFound,
-            test_context.directory.dir.access(std.testing.io, path, .{}),
+            test_context.directory.dir.access(testing_io, path, .{}),
         );
     }
 }
@@ -159,14 +160,14 @@ test "integration v2 hybrid: malformed padding fails before storage or peer acce
         "fetch-v2", "hybrid.torrent", "127.0.0.1:1", "download", "1000",
     }), "HybridMismatch");
     try std.testing.expectError(error.FileNotFound, test_context.directory.dir.openDir(
-        std.testing.io,
+        testing_io,
         "download",
         .{},
     ));
 }
 
 fn seed_transfer(topic: Topic) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -249,12 +250,12 @@ fn lower_hash_command(
     var script_relative: [128]u8 = undefined;
     const relative = try std.fmt.bufPrint(&script_relative, "sdk/tests/{s}", .{script_name});
     var script: [std.fs.max_path_bytes]u8 = undefined;
-    const length = try Io.Dir.cwd().realPathFile(std.testing.io, relative, &script);
+    const length = try Io.Dir.cwd().realPathFile(testing_io, relative, &script);
     var argv: [8][]const u8 = undefined;
     argv[0] = "node";
     argv[1] = script[0..length];
     @memcpy(argv[2..][0..args.len], args);
-    return process.run(std.testing.io, .{
+    return process.run(testing_io, .{
         .argv = argv[0 .. args.len + 2],
         .cwd = .{ .dir = test_context.directory.dir },
         .timeout_ms = 6000,
@@ -262,7 +263,7 @@ fn lower_hash_command(
 }
 
 fn lower_hash_corrupt(test_context: *context.Context) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const file = try test_context.directory.dir.openFile(
         io,
         "expected/a",
@@ -278,7 +279,7 @@ fn lower_hash_corrupt(test_context: *context.Context) !void {
 const LowerHashesOptions = struct { hybrid: bool = false, corrupt: bool = false };
 
 fn lower_hashes(options: LowerHashesOptions) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const builtin = @import("builtin");
 const policy = @import("policy.zig");
 const netlink = @import("../net/interfaces_netlink.zig");
@@ -472,7 +473,7 @@ test "LSD interfaces: real startup query uses caller storage without joining mul
     if (builtin.os.tag != .macos) return error.SkipZigTest;
     var bytes: [bytes_max]u8 = undefined;
     var output: [policy.interfaces_max]policy.Network = undefined;
-    const networks = try discover(std.testing.io, &bytes, &output);
+    const networks = try discover(testing_io, &bytes, &output);
     for (networks) |network| {
         try network.validate();
         try std.testing.expectEqual(@as(u16, 0), network.address.getPort());
@@ -624,7 +625,7 @@ test "LSD interfaces: real windows adapter query uses caller storage" {
     if (builtin.os.tag != .windows) return error.SkipZigTest;
     var bytes: [bytes_max]u8 = undefined;
     var output: [policy.interfaces_max]policy.Network = undefined;
-    const networks = try discover(std.testing.io, &bytes, &output);
+    const networks = try discover(testing_io, &bytes, &output);
     for (networks) |network| try network.validate();
 }
 

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const file_selection = @import("../torrent/selection.zig");
 const in_place = @import("../io/in_place.zig");
 const transport_attempt = @import("../net/transport_attempt.zig");
@@ -3535,19 +3536,19 @@ fn finish_storage(io: Io, completion: Completion) !void {
 
 test "v2 download: invalid options fail before torrent storage or transport access" {
     for ([_]u32{ 0, 60001 }) |peer_timeout_ms| {
-        try std.testing.expectError(error.InvalidTimeout, fetch(std.testing.io, undefined, .{
+        try std.testing.expectError(error.InvalidTimeout, fetch(testing_io, undefined, .{
             .address = .{ .ip4 = .loopback(1) },
             .output_path = "unused-v2-download",
             .timeout_ms = std.math.maxInt(u32),
             .peer_timeout_ms = peer_timeout_ms,
         }, undefined));
     }
-    try std.testing.expectError(error.InvalidTimeout, fetch(std.testing.io, undefined, .{
+    try std.testing.expectError(error.InvalidTimeout, fetch(testing_io, undefined, .{
         .address = .{ .ip4 = .loopback(1) },
         .output_path = "unused-v2-download",
         .timeout_ms = 0,
     }, undefined));
-    try std.testing.expectError(error.InvalidPort, fetch(std.testing.io, undefined, .{
+    try std.testing.expectError(error.InvalidPort, fetch(testing_io, undefined, .{
         .address = .{ .ip4 = .loopback(0) },
         .output_path = "unused-v2-download",
     }, undefined));
@@ -3582,25 +3583,25 @@ fn test_transfer(scratch: *Workspace, writer: *Io.Writer) !Transfer {
     @memset(&scratch.verified, 0);
     scratch.priorities[0] = block_picker.priority_default;
     test_swarm.shared = try v2_swarm.Shared.init(.{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = torrent,
         .storage = undefined,
         .workspace = &scratch.swarm,
         .candidates = &scratch.candidates,
         .verified = scratch.verified[0..1],
         .priorities = scratch.priorities[0..1],
-        .finish_ms = now_ms(std.testing.io) + 3000,
+        .finish_ms = now_ms(testing_io) + 3000,
         .seed = 1,
     });
     const space = &scratch.peers[0];
     var result: Transfer = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = torrent,
         .storage = undefined,
         .scratch = scratch,
         .space = space,
         .shared = &test_swarm.shared,
-        .finish_ms = now_ms(std.testing.io) + 3000,
+        .finish_ms = now_ms(testing_io) + 3000,
         .channel = .{ .writer = writer, .frame = &space.outgoing, .layout = layout },
         .peer = try state.Peer.init(layout, &space.available, space.pending[0..requests_max]),
     };
@@ -3912,7 +3913,7 @@ fn test_fallback(scenario: FallbackCase) !void {
 }
 
 fn test_fallback_transport(scenario: FallbackCase, fallback: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const scratch = try std.testing.allocator.create(Workspace);
@@ -4024,7 +4025,7 @@ const UploadFixture = struct {
 
     fn init(self: *UploadFixture, scenario: FallbackCase) !void {
         in_place.assign_defaults(@TypeOf(self.*), self);
-        const io = std.testing.io;
+        const io = testing_io;
         self.temporary = std.testing.tmpDir(.{});
         errdefer self.temporary.cleanup();
         self.scratch = try std.testing.allocator.create(Workspace);
@@ -4078,7 +4079,7 @@ const UploadFixture = struct {
         const candidate = try self.scratch.candidates.admit_direct(.{ .ip4 = .loopback(7) });
         try self.scratch.candidates.activate(candidate);
         self.shared = try v2_swarm.Shared.init(.{
-            .io = std.testing.io,
+            .io = testing_io,
             .torrent = self.torrent,
             .storage = self.storage,
             .workspace = &self.scratch.swarm,
@@ -4094,7 +4095,7 @@ const UploadFixture = struct {
     }
 
     fn deinit(self: *UploadFixture) void {
-        self.storage.close(std.testing.io);
+        self.storage.close(testing_io);
         std.testing.allocator.destroy(self.scratch);
         self.temporary.cleanup();
     }
@@ -4140,7 +4141,7 @@ test "v2 download: uploads require verified pieces interest and bounded quota" {
     });
     try std.testing.expectEqual(@as(u16, 0), fixture.transfer.upload_requests);
     fixture.transfer.upload_requests = upload_requests_max;
-    fixture.transfer.upload_window_start_ms = now_ms(std.testing.io);
+    fixture.transfer.upload_window_start_ms = now_ms(testing_io);
     try expect_upload_reject(&fixture, upload_first);
     try std.testing.expectEqual(@as(u64, 0), fixture.monitor.uploaded_bytes.load(.acquire));
     fixture.transfer.protocol_v2 = false;
@@ -4161,7 +4162,7 @@ test "v2 download: the upload quota is a window that reopens instead of a lifeti
     defer fixture.deinit();
     mark(&fixture.scratch.verified, 0);
     try fixture.interested();
-    const current_ms = now_ms(std.testing.io);
+    const current_ms = now_ms(testing_io);
     fixture.transfer.upload_requests = upload_requests_max;
     fixture.transfer.upload_window_start_ms = current_ms;
     try expect_upload_reject(&fixture, upload_first);
@@ -4176,7 +4177,7 @@ test "v2 download: the upload quota is a window that reopens instead of a lifeti
 }
 
 test "v2 download: a full rate limited upload queue refuses the request and keeps the peer" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: UploadFixture = undefined;
     in_place.assign_defaults(UploadFixture, &fixture);
     try fixture.init(.hybrid);
@@ -4207,7 +4208,7 @@ test "v2 download: a piece checked once in the swarm is later served by a truste
     try std.testing.expect(!try fixture.shared.upload_checked(0));
     try fixture.transfer.control(.{ .request = upload_first });
     try std.testing.expect(try fixture.shared.upload_checked(0));
-    try fixture.storage.write(std.testing.io, "X", 0);
+    try fixture.storage.write(testing_io, "X", 0);
     fixture.reset_output();
     try fixture.transfer.control(.{ .request = upload_first });
     const encoded = fixture.writer.buffered();
@@ -4232,7 +4233,7 @@ test "v2 download: the hash request budget is a window that reopens instead of a
     var frame: [hash_wire.header_bytes]u8 = undefined;
     const encoded = try hash_wire.encode(.{ .request = request }, &frame);
     fixture.transfer.hash_requests = hash_service.requests_max;
-    fixture.transfer.hash_window_start_ms = now_ms(std.testing.io);
+    fixture.transfer.hash_window_start_ms = now_ms(testing_io);
     try std.testing.expectError(
         error.TooManyPackets,
         fixture.transfer.receive_hash_request(encoded),
@@ -4307,7 +4308,7 @@ test "v2 download: upload revalidation rejects SHA1 mismatch corruption and expi
         defer fixture.deinit();
         mark(&fixture.scratch.verified, 0);
         try fixture.interested();
-        if (scenario == .hybrid) try fixture.storage.write(std.testing.io, "X", 0);
+        if (scenario == .hybrid) try fixture.storage.write(testing_io, "X", 0);
         try std.testing.expectError(
             error.HashMismatch,
             fixture.transfer.control(.{ .request = upload_first }),
@@ -4322,7 +4323,7 @@ test "v2 download: upload revalidation rejects SHA1 mismatch corruption and expi
     defer fixture.deinit();
     mark(&fixture.scratch.verified, 0);
     try fixture.interested();
-    fixture.transfer.finish_ms = now_ms(std.testing.io) - 1;
+    fixture.transfer.finish_ms = now_ms(testing_io) - 1;
     try std.testing.expectError(
         error.Timeout,
         fixture.transfer.control(.{ .request = upload_first }),
@@ -4335,7 +4336,7 @@ fn have_order(scenario: FallbackCase) !void {
     in_place.assign_defaults(UploadFixture, &fixture);
     try fixture.init(scenario);
     defer fixture.deinit();
-    try fixture.storage.write(std.testing.io, "zzz", 0);
+    try fixture.storage.write(testing_io, "zzz", 0);
     var frame: [32]u8 = undefined;
     const bytes = try wire.encode(.{ .piece = .{
         .piece_index = 0,
@@ -4371,7 +4372,7 @@ fn have_order(scenario: FallbackCase) !void {
     var actual: [3]u8 = undefined;
     try std.testing.expectEqual(
         @as(usize, 3),
-        try fixture.storage.read(std.testing.io, &actual, 0),
+        try fixture.storage.read(testing_io, &actual, 0),
     );
     try std.testing.expectEqualStrings(if (scenario == .bad_sha1) "zzz" else "abc", &actual);
 }
@@ -4459,13 +4460,13 @@ const SelectionFixture = struct {
 
     fn output_path(self: *SelectionFixture, output: []u8) ![]const u8 {
         var parent: [4096]u8 = undefined;
-        const length = try self.temporary.dir.realPath(std.testing.io, &parent);
+        const length = try self.temporary.dir.realPath(testing_io, &parent);
         return std.fmt.bufPrint(output, "{s}/selected", .{parent[0..length]});
     }
 };
 
 test "v2 download: selection requests only wanted pieces omits files and resumes offline" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: SelectionFixture = undefined;
     try fixture.init(false);
     defer fixture.deinit();
@@ -4515,7 +4516,7 @@ test "v2 download: selection requests only wanted pieces omits files and resumes
 }
 
 test "v2 download: zero selection and selected empty files flush without a peer or fake bits" {
-    const io = std.testing.io;
+    const io = testing_io;
     for ([_]bool{ false, true }) |empty| {
         var fixture: SelectionFixture = undefined;
         try fixture.init(empty);
@@ -4546,8 +4547,8 @@ test "v2 download: zero selection and selected empty files flush without a peer 
 }
 
 fn trusted_resume_options(fixture: *SelectionFixture, path: []u8) !Options {
-    try fixture.temporary.dir.createDir(std.testing.io, "selected", .default_dir);
-    try fixture.temporary.dir.writeFile(std.testing.io, .{
+    try fixture.temporary.dir.createDir(testing_io, "selected", .default_dir);
+    try fixture.temporary.dir.writeFile(testing_io, .{
         .sub_path = "selected/b",
         .data = "XY",
     });
@@ -4561,7 +4562,7 @@ fn trusted_resume_options(fixture: *SelectionFixture, path: []u8) !Options {
 }
 
 test "v2 download: trusted resume bits skip rehash and publish verified progress" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: SelectionFixture = undefined;
     try fixture.init(false);
     defer fixture.deinit();
@@ -4587,7 +4588,7 @@ test "v2 download: trusted resume bits skip rehash and publish verified progress
 }
 
 test "v2 download: invalid trusted resume bits fail before storage access" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: SelectionFixture = undefined;
     try fixture.init(false);
     defer fixture.deinit();
@@ -4627,7 +4628,7 @@ fn duplicate_torrent(source: []u8, buffers: torrent_module.Buffers) !torrent_mod
 }
 
 test "v2 download: duplicate roots use a selected verified copy without reading omitted files" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: SelectionFixture = undefined;
     try fixture.init(false);
     defer fixture.deinit();
@@ -4712,7 +4713,7 @@ const SlowHandshake = struct {
 };
 
 test "v2 download: handshake deadline cannot be extended by trickled bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     var peer: SlowHandshake = .{ .io = io, .server = &server };
@@ -4759,7 +4760,7 @@ fn activity_transfer(scratch: *Workspace, writer: *Io.Writer, options: ActivityT
     var transfer = try test_transfer(scratch, writer);
     transfer.finish_ms = options.global_finish_ms;
     transfer.channel.network = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .stream = undefined,
         .timeout = deadline(options.global_finish_ms),
         .idle_timeout_ms = options.peer_timeout_ms,
@@ -5212,7 +5213,7 @@ test "v2 download: uTP channel preserves useful and oldest pending deadlines" {
     var writer: Io.Writer = .fixed(&output);
     var transfer = try activity_transfer(scratch, &writer, .{ .now_ms = 1000 });
     var transport: utp.Stream = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .socket = undefined,
         .address = .{ .ip4 = .loopback(1) },
         .finish_us = 10000000,
@@ -5238,7 +5239,7 @@ test "v2 download: uTP channel preserves useful and oldest pending deadlines" {
 }
 
 test "v2 download: uTP rejects scoped address before storage and transport access" {
-    try std.testing.expectError(error.ScopedAddressUnsupported, fetch(std.testing.io, undefined, .{
+    try std.testing.expectError(error.ScopedAddressUnsupported, fetch(testing_io, undefined, .{
         .transport = .utp,
         .address = try Io.net.IpAddress.parseLiteral("[fe80::1]:1"),
         .output_path = "unused-v2-utp-ipv6",
@@ -5251,7 +5252,7 @@ test "v2 download: IPv6 uTP transfers pure hybrid namespaces and authenticated l
 }
 
 test "v2 download streams: a captured range mutation renews an active operation budget only once" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: SelectionFixture = undefined;
     try fixture.init(false);
     defer fixture.deinit();
@@ -5317,7 +5318,7 @@ test "v2 download streams: a captured range mutation renews an active operation 
 }
 
 test "v2 download: discovery fallback never revisits the initial data peer" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(@import("discovery.zig").Workspace);
     defer std.testing.allocator.destroy(workspace);
     workspace.peers[0] = .{ .ip4 = .loopback(1) };
@@ -5387,7 +5388,7 @@ const PexHandshakeTest = struct {
 };
 
 fn check_pex_handshake(options: PexHandshakeTest) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var monitor: network_module.Monitor = .{};
     var incoming = try incoming_seed.Manager.init(.{
         .transport = options.transport,
@@ -5537,7 +5538,7 @@ const PexRelayPeer = struct {
 };
 
 test "v2 download: a data relay supplies the sole useful PEX peer then disconnects" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const scratch = try std.testing.allocator.create(Workspace);
@@ -5594,7 +5595,7 @@ fn relay_outcome(options: struct {
     relay_address: Io.net.IpAddress,
     bans: ?*@import("resume_controls.zig").Bans = null,
 }) !RelayOutcome {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const scratch = try std.testing.allocator.create(Workspace);
@@ -5656,7 +5657,7 @@ test "v2 download: disable_pex withholds ut_pex and ignores PEX peers from the s
 test "v2 download: banned peers learned through PEX are never admitted or dialed" {
     var ban_records: @import("resume_controls.zig").BanRecords = .{};
     var bans: @import("resume_controls.zig").Bans = .{ .records = &ban_records };
-    _ = try bans.ban(std.testing.io, .{ .ip4 = .loopback(1) });
+    _ = try bans.ban(testing_io, .{ .ip4 = .loopback(1) });
     const outcome = try relay_outcome(.{
         .pex = true,
         .relay_address = .{ .ip6 = .loopback(0) },
@@ -5668,7 +5669,7 @@ test "v2 download: banned peers learned through PEX are never admitted or dialed
 }
 
 test "v2 download: a banned direct peer is refused before any connection" {
-    const io = std.testing.io;
+    const io = testing_io;
     var ban_records: @import("resume_controls.zig").BanRecords = .{};
     var bans: @import("resume_controls.zig").Bans = .{ .records = &ban_records };
     _ = try bans.ban(io, .{ .ip4 = .loopback(1) });
@@ -5704,7 +5705,7 @@ test "v2 download: a banned direct peer is refused before any connection" {
 
 test "v2 download: PEX node capacity and source aliases reject before storage or sockets" {
     var short: [pex_module.nodes_min - 1]bencode.Node = undefined;
-    try std.testing.expectError(error.BufferTooSmall, fetch(std.testing.io, undefined, .{
+    try std.testing.expectError(error.BufferTooSmall, fetch(testing_io, undefined, .{
         .address = .{ .ip4 = .loopback(1) },
         .output_path = "unused-pex-invalid-buffers",
         .pex_nodes = &short,
@@ -5716,17 +5717,17 @@ test "v2 download: PEX node capacity and source aliases reject before storage or
     torrent.source = std.mem.sliceAsBytes(&nodes);
     torrent.files = &.{};
     torrent.path_components = &.{};
-    try std.testing.expectError(error.OverlappingBuffers, fetch(std.testing.io, torrent, .{
+    try std.testing.expectError(error.OverlappingBuffers, fetch(testing_io, torrent, .{
         .address = .{ .ip4 = .loopback(1) },
         .output_path = "unused-pex-invalid-buffers",
         .pex_nodes = &nodes,
     }, scratch));
-    const access = Io.Dir.cwd().access(std.testing.io, "unused-pex-invalid-buffers", .{});
+    const access = Io.Dir.cwd().access(testing_io, "unused-pex-invalid-buffers", .{});
     try std.testing.expectError(error.FileNotFound, access);
 }
 
 test "v2 download: independent direct source promotes a transport filtered PEX candidate" {
-    const io = std.testing.io;
+    const io = testing_io;
     const source_workspace = try std.testing.allocator.create(@import("discovery.zig").Workspace);
     defer std.testing.allocator.destroy(source_workspace);
     const scratch = try std.testing.allocator.create(Workspace);
@@ -5818,7 +5819,7 @@ test "v2 upload rates: pending cancellation preserves payload credit and verifie
     var fixture: UploadFixture = undefined;
     try fixture.init(.hybrid);
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: transfer_rates.Controller = .{};
     try controller.configure(io, 0, .{ .upload_limit_bytes_s = 0 });
     fixture.transfer.uploads = upload_rates.Queue.init(
@@ -5849,20 +5850,20 @@ test "v2 upload rates: queued data is authenticated again before sending" {
     defer fixture.deinit();
     var controller: transfer_rates.Controller = .{};
     fixture.transfer.uploads = upload_rates.Queue.init(
-        std.testing.io,
+        testing_io,
         .{ .controller = &controller, .index = 1 },
     );
     try fixture.interested();
     fixture.scratch.verified[0] = 0x80;
     try fixture.transfer.control(.{ .request = upload_first });
-    try fixture.storage.write(std.testing.io, "xbcde", 0);
+    try fixture.storage.write(testing_io, "xbcde", 0);
     try std.testing.expectError(error.HashMismatch, fixture.transfer.flush_uploads());
     try std.testing.expectEqual(@as(usize, 0), fixture.writer.buffered().len);
     try std.testing.expectEqual(@as(u64, 0), fixture.monitor.snapshot().uploaded_bytes);
 }
 
 test "v2 download: outgoing publication uses the remote mapping and incoming listen endpoint" {
-    const io = std.testing.io;
+    const io = testing_io;
     const scratch = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(scratch);
     var output: [512]u8 = undefined;
@@ -5909,7 +5910,7 @@ test "v2 download: outgoing publication uses the remote mapping and incoming lis
 }
 
 test "v2 download: swarm workers publish ut_pex added and dropped peers" {
-    const io = std.testing.io;
+    const io = testing_io;
     const scratch = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(scratch);
     var output: [1024]u8 = undefined;
@@ -5952,7 +5953,7 @@ test "v2 download: swarm workers publish ut_pex added and dropped peers" {
 }
 
 test "v2 download: lt_tex merges received trackers and shares contacted ones" {
-    const io = std.testing.io;
+    const io = testing_io;
     const scratch = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(scratch);
     var output: [1024]u8 = undefined;
@@ -6068,7 +6069,7 @@ test "v2 peer budget: local rate waiting releases initial inactivity before requ
     defer std.testing.allocator.destroy(scratch);
     var output: [256]u8 = undefined;
     var writer: Io.Writer = .fixed(&output);
-    const start = now_ms(std.testing.io);
+    const start = now_ms(testing_io);
     var transfer = try activity_transfer(scratch, &writer, .{
         .now_ms = start,
         .global_finish_ms = start + 10000,
@@ -6089,10 +6090,10 @@ test "v2 peer budget: alternate transport cannot extend the current candidate ce
     const b: Io.net.IpAddress = .{ .ip6 = .loopback(2) };
     scratch.candidates = try candidates_module.Pool.init(&.{ a, b }, 0);
     _ = scratch.candidates.next();
-    const current_ms = now_ms(std.testing.io);
+    const current_ms = now_ms(testing_io);
     const reserved_finish = current_ms + 100;
     var connection: Connection = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = undefined,
         .scratch = scratch,
         .options = .{
@@ -6113,7 +6114,7 @@ test "v2 peer budget: alternate transport cannot extend the current candidate ce
 
 test "v2 peer budget: discovered candidate ceiling survives transfer cleanup" {
     var connection: Connection = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = undefined,
         .scratch = undefined,
         .options = .{
@@ -6145,9 +6146,9 @@ test "v2 peer budget: transport budgets preserve the original global connection 
     const b: Io.net.IpAddress = .{ .ip6 = .loopback(2) };
     scratch.candidates = try candidates_module.Pool.init(&.{ a, b }, 0);
     _ = scratch.candidates.next();
-    const current_ms = now_ms(std.testing.io);
+    const current_ms = now_ms(testing_io);
     var connection: Connection = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = undefined,
         .scratch = scratch,
         .options = .{
@@ -6227,7 +6228,7 @@ test "v2 dynamic candidates: queued replacement bounds an already waiting data p
 }
 
 test "v2 dynamic candidates: live inbox drains during data wait without renewing the budget" {
-    const io = std.testing.io;
+    const io = testing_io;
     const scratch = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(scratch);
     var output: [32]u8 = undefined;
@@ -6285,7 +6286,7 @@ test "v2 dynamic candidates: strict transport ignores unsupported PEX alternativ
 }
 
 test "v2 dynamic candidates: inbox peers beyond a full pool are dropped and consumed" {
-    const io = std.testing.io;
+    const io = testing_io;
     var pool: candidates_module.Pool = .{};
     for (0..candidates_module.peers_max) |index| {
         _ = try pool.admit_direct(.{ .ip4 = .loopback(@intCast(index + 1)) });
@@ -6308,7 +6309,7 @@ test "v2 dynamic candidates: inbox peers beyond a full pool are dropped and cons
 }
 
 test "v2 peer budget: short byte idle does not become a whole block deadline" {
-    const io = std.testing.io;
+    const io = testing_io;
     const scratch = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(scratch);
     const first: Io.net.IpAddress = .{ .ip4 = .loopback(1) };
@@ -6543,7 +6544,7 @@ test "v2 dynamic handshake: late contact reserves time and cancels the stalled s
 }
 
 test "v2 dynamic handshake: caller cancellation joins the opener and closes its socket" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: UploadFixture = undefined;
     in_place.assign_defaults(UploadFixture, &fixture);
     try fixture.init(.pure_v2);
@@ -6594,7 +6595,7 @@ fn completed_opening(established: Established) anyerror!Established {
 }
 
 test "v2 dynamic handshake: discarding completed success closes the unclaimed socket once" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     const client = try connect.connect(io, server.socket.address, timeout_ms(1000));
@@ -6637,7 +6638,7 @@ test "v2 dynamic handshake: discarding completed success closes the unclaimed so
 }
 
 test "v2 download: completion syncs then applies executable bits and symlinks" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var source: [512]u8 = undefined;
@@ -6680,7 +6681,7 @@ test "v2 download: completion syncs then applies executable bits and symlinks" {
 }
 
 test "v2 download: an initial word set configures more than sixty four files" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var entries: [130]torrent_module.File = undefined;
     for (&entries, 0..) |*entry, index| entry.* = .{

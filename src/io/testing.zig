@@ -65,3 +65,8 @@ test "testing io: a socket receive deadline expires on every platform" {
     } };
     try std.testing.expectError(error.Timeout, socket.receiveTimeout(test_io, &buffer, timeout));
 }
+
+pub fn delete_directory_link(test_io: Io, directory: Io.Dir, sub_path: []const u8) !void {
+    if (builtin.os.tag == .windows) return directory.deleteDir(test_io, sub_path);
+    return directory.deleteFile(test_io, sub_path);
+}

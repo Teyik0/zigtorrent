@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const builtin = @import("builtin");
 const Io = std.Io;
 const posix = std.posix;
@@ -167,7 +168,7 @@ fn duration_ms(milliseconds: u32) Io.Timeout {
 
 test "LSD socket: native loopback multicast is received by both shared-port members" {
     if (!multicast_supported) return error.SkipZigTest;
-    const io = std.testing.io;
+    const io = testing_io;
     var first = try Socket.open(io, .{ .interface = .{ .ip4 = .loopback(0) } });
     defer first.close(io);
     var second = try Socket.open(io, .{ .interface = .{ .ip4 = .loopback(0) } });
@@ -192,7 +193,7 @@ test "LSD socket: native loopback multicast is received by both shared-port memb
 }
 
 fn receive_matching(socket: *Socket, buffer: []u8, expected: []const u8) !Io.net.IncomingMessage {
-    const io = std.testing.io;
+    const io = testing_io;
     const timeout: Io.Timeout = .{ .deadline = duration_ms(1000).toTimestamp(io).? };
     for (0..32) |_| {
         const packet = try socket.receive(io, buffer, timeout);
@@ -202,7 +203,7 @@ fn receive_matching(socket: *Socket, buffer: []u8, expected: []const u8) !Io.net
 }
 
 test "LSD socket: invalid startup options and oversized sends fail explicitly" {
-    const io = std.testing.io;
+    const io = testing_io;
     if (!multicast_supported) {
         const options: Options = .{ .interface = .{ .ip4 = .loopback(0) } };
         try std.testing.expectError(error.LsdMulticastUnsupported, Socket.open(io, options));
@@ -224,7 +225,7 @@ test "LSD socket: invalid startup options and oversized sends fail explicitly" {
 
 test "LSD socket: oversized incoming datagrams are rejected without exposing a truncated packet" {
     if (!multicast_supported) return error.SkipZigTest;
-    const io = std.testing.io;
+    const io = testing_io;
     var socket = try Socket.open(io, .{ .interface = .{ .ip4 = .loopback(0) } });
     defer socket.close(io);
     var competitor = try Socket.open(io, .{ .interface = .{ .ip4 = .loopback(0) } });
@@ -246,7 +247,7 @@ test "LSD socket: oversized incoming datagrams are rejected without exposing a t
 
 test "LSD socket: IPv6 loopback interface joins the prescribed group" {
     if (!multicast_supported) return error.SkipZigTest;
-    const io = std.testing.io;
+    const io = testing_io;
     const name = try Io.net.Interface.Name.fromSlice(if (builtin.os.tag == .macos) "lo0" else "lo");
     var address: Io.net.IpAddress = .{ .ip6 = .loopback(0) };
     address.ip6.interface = try name.resolve(io);
@@ -274,7 +275,7 @@ const CanceledReceive = struct {
 
 test "LSD socket: blocked receive is canceled and joined before close" {
     if (!multicast_supported) return error.SkipZigTest;
-    const io = std.testing.io;
+    const io = testing_io;
     var socket = try Socket.open(io, .{ .interface = .{ .ip4 = .loopback(0) } });
     defer socket.close(io);
     var receiver: CanceledReceive = .{ .socket = &socket };

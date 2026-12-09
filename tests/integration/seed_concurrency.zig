@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -21,19 +22,19 @@ const Session = struct {
         self.child = try self.test_context.spawn(&.{
             "seed", "data.torrent", "127.0.0.1:0", "source", "6000", limit,
         });
-        errdefer self.child.kill(std.testing.io);
+        errdefer self.child.kill(testing_io);
         var line: [128]u8 = undefined;
         self.address = try context.ready(&self.child, &line);
     }
 
     fn deinit(self: *Session) void {
-        self.child.kill(std.testing.io);
+        self.child.kill(testing_io);
         self.test_context.deinit();
     }
 
     fn finish(self: *Session, expected: ?[]const u8) !void {
         const result = try process.finish(
-            std.testing.io,
+            testing_io,
             &self.child,
             7000,
             &self.test_context.stdout,
@@ -50,7 +51,7 @@ const Client = struct {
     closed: bool = false,
 
     fn raw(session: *Session, extension_id: ?u8) !Client {
-        const io = std.testing.io;
+        const io = testing_io;
         const stream = try network.connect(io, session.address, 3000);
         errdefer stream.close(io);
         const connection = network.Connection{
@@ -105,7 +106,7 @@ const Client = struct {
     }
 
     fn close(self: *Client) void {
-        if (!self.closed) self.connection.stream.close(std.testing.io);
+        if (!self.closed) self.connection.stream.close(testing_io);
         self.closed = true;
     }
 
@@ -181,7 +182,7 @@ test "integration seed concurrency: third peer waits for a reusable bounded slot
     defer third.close();
     var byte: [1]u8 = undefined;
     var probe = third.connection;
-    probe.timeout = network.deadline(std.testing.io, 100);
+    probe.timeout = network.deadline(testing_io, 100);
     try std.testing.expectError(error.Timeout, probe.read_exact(&byte));
     const second_block = [3]u32{ 0, 8191, 97 };
     try second.connection.write_all(&seed.request(0, 8191, 97));
@@ -203,7 +204,7 @@ const Transfer = struct {
     index: u1,
 
     fn run(self: Transfer) !void {
-        try self.gate.waitTimeout(std.testing.io, network.deadline(std.testing.io, 4000));
+        try self.gate.waitTimeout(testing_io, network.deadline(testing_io, 4000));
         for (0..8) |batch| {
             var requests: [4][3]u32 = undefined;
             for (&requests, 0..) |*request, offset| {
@@ -220,7 +221,7 @@ const Transfer = struct {
 };
 
 test "integration seed concurrency: overlapping pipelined uploads keep independent caches" {
-    const io = std.testing.io;
+    const io = testing_io;
     var session: Session = undefined;
     try session.start("2");
     defer session.deinit();

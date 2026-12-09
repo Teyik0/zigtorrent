@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const in_place = @import("../io/in_place.zig");
 const bencode = @import("../bencode.zig");
@@ -164,7 +165,7 @@ const Fixture = struct {
 };
 
 fn run_transfer(corrupt_first: bool, fixture: *Fixture) !HookSeed {
-    const io = std.testing.io;
+    const io = testing_io;
     var data: [piece_count * piece_bytes]u8 = undefined;
     for (&data, 0..) |*byte, index| byte.* = @truncate((index *% 37) ^ (index >> 7));
     var metadata: HookTorrent = .{};
@@ -202,7 +203,7 @@ fn run_transfer(corrupt_first: bool, fixture: *Fixture) !HookSeed {
 }
 
 test "swarm hooks: loopback transfer publishes peer info client flags and totals" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init(io);
     defer fixture.deinit();
@@ -237,7 +238,7 @@ test "swarm hooks: loopback transfer publishes peer info client flags and totals
 }
 
 test "swarm hooks: a corrupt piece posts hash_failed for that piece" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init(io);
     defer fixture.deinit();

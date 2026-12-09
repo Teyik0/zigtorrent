@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -165,7 +166,7 @@ pub const Session = struct {
         timeout_ms: u32,
         bootstrap: ?Io.net.IpAddress,
     ) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         self.node_id = null;
         try self.state.init();
         errdefer self.state.deinit();
@@ -201,8 +202,8 @@ pub const Session = struct {
     }
 
     pub fn deinit(self: *Session) void {
-        self.child.kill(std.testing.io);
-        self.socket.close(std.testing.io);
+        self.child.kill(testing_io);
+        self.socket.close(testing_io);
         self.state.deinit();
     }
 
@@ -213,7 +214,7 @@ pub const Session = struct {
         transaction: []const u8,
         kind: []const u8,
     ) ![]const u8 {
-        const io = std.testing.io;
+        const io = testing_io;
         try socket.sendTimeout(io, &self.address, request, network.deadline(io, 1000));
         const packet = try socket.receiveTimeout(io, &self.response, network.deadline(io, 1000));
         try std.testing.expect(packet.from.eql(&self.address));
@@ -336,11 +337,11 @@ test "integration DHT server: token binds the source IP not merely transaction" 
     defer session.deinit();
     const token = try session.token();
     const other = try Io.net.IpAddress.parseLiteral("127.0.0.2:0");
-    const attacker = other.bind(std.testing.io, .{ .mode = .dgram, .protocol = .udp }) catch |err| {
+    const attacker = other.bind(testing_io, .{ .mode = .dgram, .protocol = .udp }) catch |err| {
         if (err == error.AddressUnavailable) return error.SkipZigTest;
         return err;
     };
-    defer attacker.close(std.testing.io);
+    defer attacker.close(testing_io);
     var request: [512]u8 = undefined;
     try expect_error(try session.exchange(attacker, try encode(.{
         .method = .announce_peer,
@@ -364,7 +365,7 @@ test "integration DHT server: unknown method 204 malformed argument 203 and empt
 }
 
 test "integration DHT server: noise oversize and unsolicited replies drop then ping recovers" {
-    const io = std.testing.io;
+    const io = testing_io;
     var session: Session = undefined;
     try session.init(false, 3000);
     defer session.deinit();
@@ -395,7 +396,7 @@ test "integration DHT server: configured timeout is a normal clean exit" {
     try session.init(false, 250);
     defer session.deinit();
     const result = try process.finish(
-        std.testing.io,
+        testing_io,
         &session.child,
         1500,
         &session.state.stdout,
@@ -425,7 +426,7 @@ test "integration DHT server: invalid CLI bind address rejects before listening"
 }
 
 fn await_announcement(session: *Session, seed_address: Io.net.IpAddress) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     for (0..10) |_| {
         const reply = try session.success(try session.query(.{ .method = .get_peers }));
         if ((try field(reply, "values")) != null) return expect_peer(reply, seed_address);
@@ -435,7 +436,7 @@ fn await_announcement(session: *Session, seed_address: Io.net.IpAddress) !void {
 }
 
 test "integration DHT server: seed-dht registry discovery magnet-dht and disk flush interoperate" {
-    const io = std.testing.io;
+    const io = testing_io;
     var session: Session = undefined;
     try session.init(false, 7000);
     defer session.deinit();

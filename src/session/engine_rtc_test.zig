@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const engine_module = @import("engine.zig");
 const fixture = @import("../rtc_tracker_fixture.zig");
@@ -157,7 +158,7 @@ test "engine RTC: sibling sessions never receive each other's offers and converg
 }
 
 test "engine RTC: an unanswered offer is replaced within seconds" {
-    const io = std.testing.io;
+    const io = testing_io;
     const started = Io.Clock.awake.now(io).toMilliseconds();
     try native_transfer(.{ .prefer_downloaders = true, .offers_drop_first = 1 });
     const elapsed = Io.Clock.awake.now(io).toMilliseconds() - started;
@@ -174,7 +175,7 @@ fn wait_rtc_slots(engine: *Engine, handle: u32, slots: u32) !void {
 }
 
 fn native_transfer(case: NativeCase) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try std.testing.allocator.create(Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.*), setup);
@@ -298,7 +299,7 @@ const V2Setup = struct {
 };
 
 fn transfer_v2(format: Format) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try std.testing.allocator.create(V2Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.*), setup);
@@ -376,7 +377,7 @@ test {
 const TurnCase = enum { relayed, rejected };
 
 fn turn_transfer(case: TurnCase) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try std.testing.allocator.create(Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.*), setup);

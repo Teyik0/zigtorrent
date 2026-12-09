@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const wire = @import("../peer/message.zig");
 const class_rates = @import("class_rates.zig");
@@ -264,7 +265,7 @@ test "transfer rates: global and torrent zero independently block without chargi
 }
 
 test "transfer rates: a failed scope reservation refunds the class reservation" {
-    const io = std.testing.io;
+    const io = testing_io;
     const peer_classes = @import("peer_classes.zig");
     var registry: peer_classes.Registry = .{};
     _ = try registry.set(io, .tcp, .{ .download_limit_bytes_s = wire.block_bytes_max });
@@ -368,7 +369,7 @@ const Concurrent = struct {
 };
 
 test "transfer rates: concurrent torrents cannot oversubscribe the shared global burst" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.configure(io, 0, .{ .download_limit_bytes_s = 1 });
     var gate: Io.Event = .unset;

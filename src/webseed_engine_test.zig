@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("session/engine.zig");
 const Server = @import("webseed_scheduler_test.zig").Server;
@@ -48,7 +49,7 @@ fn magnet(output: []u8, value: Metadata, format: Format) ![]const u8 {
 }
 
 fn wait_complete(engine: *engine_module.Engine, handle: u32) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const finish = Io.Clock.awake.now(io).addDuration(.fromSeconds(8));
     while (Io.Clock.awake.now(io).nanoseconds < finish.nanoseconds) {
         const state = try engine.snapshot(handle);
@@ -100,7 +101,7 @@ fn replay_offline(
 }
 
 fn transfer(format: Format, direct: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const engine = try std.testing.allocator.create(engine_module.Engine);
@@ -215,7 +216,7 @@ fn source_url(output: []u8, listener: *const Io.net.Server) ![]const u8 {
 }
 
 fn wait_requests(server: *const Server) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const finish = Io.Clock.awake.now(io).addDuration(.fromSeconds(5));
     while (@atomicLoad(u32, &server.requests, .acquire) == 0) {
         if (Io.Clock.awake.now(io).nanoseconds >= finish.nanoseconds)
@@ -225,7 +226,7 @@ fn wait_requests(server: *const Server) !void {
 }
 
 test "webseed Engine: direct v2 picks up a web seed added at runtime" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const engine = try std.testing.allocator.create(engine_module.Engine);
@@ -280,7 +281,7 @@ test "webseed Engine: direct v2 picks up a web seed added at runtime" {
 const test_relay = @import("net/proxy/test_relay.zig");
 
 fn proxied_transfer(format: Format, kind: test_relay.Kind) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const engine = try std.testing.allocator.create(engine_module.Engine);
@@ -349,7 +350,7 @@ const EngineFixture = struct {
     path: []const u8 = "",
 
     fn init(fixture: *EngineFixture) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         fixture.temporary = std.testing.tmpDir(.{});
         fixture.engine = try std.testing.allocator.create(engine_module.Engine);
         fixture.engine.prepare();
@@ -383,7 +384,7 @@ const EngineFixture = struct {
 };
 
 fn hostname_transfer(format: Format, kind: ProxyKind) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: EngineFixture = .{ .engine = undefined, .temporary = undefined };
     try fixture.init();
     defer fixture.deinit();
@@ -431,7 +432,7 @@ test "webseed Engine: sources without an address resolve locally or through prox
 }
 
 test "webseed Engine: proxy-only hostname sources fail closed without direct traffic" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: EngineFixture = .{ .engine = undefined, .temporary = undefined };
     try fixture.init();
     defer fixture.deinit();
@@ -483,7 +484,7 @@ test "webseed Engine: proxy-only hostname sources fail closed without direct tra
 const exact_fixture = @import("webseed/exact_source_test.zig");
 
 fn exact_source_transfer(kind: ProxyKind) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: EngineFixture = .{ .engine = undefined, .temporary = undefined };
     try fixture.init();
     defer fixture.deinit();
@@ -547,7 +548,7 @@ test "webseed Engine: magnet xs metadata feeds ws and url-list sources directly 
 }
 
 fn exact_source_v2_transfer(format: Format) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const engine = try std.testing.allocator.create(engine_module.Engine);
@@ -607,7 +608,7 @@ fn exact_magnet(output: []u8, value: Metadata, format: Format, ports: ExactPorts
 
 fn temporary_path(temporary: *std.testing.TmpDir, output: []u8) ![]const u8 {
     var parent: [4096]u8 = undefined;
-    const length = try temporary.dir.realPath(std.testing.io, &parent);
+    const length = try temporary.dir.realPath(testing_io, &parent);
     return std.fmt.bufPrint(output, "{s}/output", .{parent[0..length]});
 }
 
@@ -636,7 +637,7 @@ fn start_magnet_web_seed(
 }
 
 test "webseed Engine: magnet web seeds on the local network wait for allow_local_web_seeds" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: EngineFixture = .{ .engine = undefined, .temporary = undefined };
     try fixture.init();
     defer fixture.deinit();
@@ -666,7 +667,7 @@ test "webseed Engine: magnet web seeds on the local network wait for allow_local
 }
 
 test "webseed Engine: user web seeds on the local network work under the default setting" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: EngineFixture = .{ .engine = undefined, .temporary = undefined };
     try fixture.init();
     defer fixture.deinit();

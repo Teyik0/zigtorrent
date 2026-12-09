@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const lazy_memory = @import("../io/lazy_memory.zig");
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
@@ -340,7 +341,7 @@ fn now_us(io: Io) u64 {
 }
 
 test "uTP ingress: crossed inbound uTP stream is relayed byte-exact to the TCP target" {
-    const io = std.testing.io;
+    const io = testing_io;
     var target = try @import("../net/tcp_listener.zig").listen(io, .{
         .address = .{ .ip4 = .loopback(0) },
         .kernel_backlog = 1,
@@ -386,7 +387,7 @@ test "uTP ingress: crossed inbound uTP stream is relayed byte-exact to the TCP t
 }
 
 test "uTP ingress: a silent uTP peer is abandoned before it reaches the TCP target" {
-    const io = std.testing.io;
+    const io = testing_io;
     var target = try @import("../net/tcp_listener.zig").listen(io, .{
         .address = .{ .ip4 = .loopback(0) },
         .kernel_backlog = 1,
@@ -422,7 +423,7 @@ test "uTP ingress: a silent uTP peer is abandoned before it reaches the TCP targ
 }
 
 test "uTP ingress: IP filter drops a blocked SYN before any relay starts" {
-    const io = std.testing.io;
+    const io = testing_io;
     const filter = try std.testing.allocator.create(ip_filter.Controller);
     defer std.testing.allocator.destroy(filter);
     in_place.assign_defaults(ip_filter.Controller, filter);
@@ -449,7 +450,7 @@ test "uTP ingress: IP filter drops a blocked SYN before any relay starts" {
 }
 
 test "uTP ingress: relayed connection reaches the TCP listener with the real uTP address" {
-    const io = std.testing.io;
+    const io = testing_io;
     const listener_module = @import("incoming_listener.zig");
     const allocator = std.testing.allocator;
     const origins = try allocator.create(relay_origins.Table);
@@ -500,7 +501,7 @@ test "uTP ingress: relayed connection reaches the TCP listener with the real uTP
 }
 
 test "uTP ingress: endpoint and bridge capacities come from startup regions" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     const service = try allocator.create(Service);
     defer allocator.destroy(service);

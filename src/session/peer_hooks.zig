@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const alerts = @import("alerts.zig");
 const peer_stats = @import("peer_stats.zig");
@@ -207,7 +208,7 @@ test "peer hooks: distributed copies count local pieces and fraction above the m
 }
 
 test "peer hooks: lifecycle without a table is inert and with a table publishes flags" {
-    const io = std.testing.io;
+    const io = testing_io;
     var inert: Peer = .{};
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(1) };
     inert.connect(io, .{}, .{ .endpoint = loopback, .utp = false, .outgoing = true });
@@ -261,10 +262,10 @@ test "peer hooks: a smart ban records the endpoint in the torrent ban table" {
     var bans: resume_controls.Bans = .{ .records = &ban_records };
     const hooks: Hooks = .{ .bans = &bans };
     const address: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 203, 0, 113, 5 }, .port = 6881 } };
-    hooks.banned(std.testing.io, address);
-    hooks.banned(std.testing.io, address);
+    hooks.banned(testing_io, address);
+    hooks.banned(testing_io, address);
     try std.testing.expect(bans.banned(address));
     try std.testing.expectEqual(@as(usize, 1), bans.count());
     const unbound: Hooks = .{};
-    unbound.banned(std.testing.io, address);
+    unbound.banned(testing_io, address);
 }

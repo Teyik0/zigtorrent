@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../../io/testing.zig").io();
 const Io = std.Io;
 const sam = @import("sam.zig");
 const destination = @import("destination.zig");
@@ -254,7 +255,7 @@ fn start_session(io: Io, bridge: *fake.Bridge, name: []const u8) !Session {
 }
 
 test "I2P session: handshake session create and naming lookup through fake SAM" {
-    const io = std.testing.io;
+    const io = testing_io;
     var bridge = try fake.Bridge.init(io, .none);
     defer bridge.deinit();
     try bridge.start();
@@ -282,7 +283,7 @@ test "I2P session: handshake session create and naming lookup through fake SAM" 
 }
 
 test "I2P session: SAM error replies surface explicit errors" {
-    const io = std.testing.io;
+    const io = testing_io;
     const cases = [_]struct { fake.Fault, anyerror }{
         .{ .noversion, error.SamNoVersion },
         .{ .duplicated_id, error.SamDuplicatedId },
@@ -300,7 +301,7 @@ test "I2P session: SAM error replies surface explicit errors" {
 }
 
 test "I2P session: connect errors and accept timeout reply" {
-    const io = std.testing.io;
+    const io = testing_io;
     const cases = [_]struct { fake.Fault, anyerror }{
         .{ .cant_reach_peer, error.SamCantReachPeer },
         .{ .timeout, error.SamTimeout },
@@ -358,7 +359,7 @@ fn exchange_handshake(io: Io, stream: Io.net.Stream, peer_id: [20]u8) ![20]u8 {
 }
 
 test "I2P session: two zig peers exchange peer wire bytes over SAM bridged streams" {
-    const io = std.testing.io;
+    const io = testing_io;
     var bridge = try fake.Bridge.init(io, .none);
     defer bridge.deinit();
     try bridge.start();
@@ -386,7 +387,7 @@ test "I2P session: two zig peers exchange peer wire bytes over SAM bridged strea
     const PeerSide = struct {
         fn run(stream: Io.net.Stream, result: *[20]u8, failure: *?anyerror) Io.Cancelable!void {
             const peer_id = "-ZT0001-seeder000000".*;
-            result.* = exchange_handshake(std.testing.io, stream, peer_id) catch |err| {
+            result.* = exchange_handshake(testing_io, stream, peer_id) catch |err| {
                 failure.* = err;
                 return;
             };

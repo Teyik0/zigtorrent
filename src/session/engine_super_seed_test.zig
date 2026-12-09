@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const engine_module = @import("engine.zig");
 const Io = std.Io;
 const Engine = engine_module.Engine;
@@ -76,7 +77,7 @@ fn verified_bytes(engine: *Engine, handle: u32) !u64 {
 }
 
 test "engine super seeding: two downloaders complete by exchanging pieces with each other" {
-    const io = std.testing.io;
+    const io = testing_io;
     const payload = try std.testing.allocator.create(Payload);
     defer std.testing.allocator.destroy(payload);
     try payload.encode();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const udp = @import("udp.zig");
 const http_response = @import("http_response.zig");
@@ -429,7 +430,7 @@ test "tracker status: alerts carry peers counts warnings and scrape results" {
     const queue = try std.testing.allocator.create(alerts.Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
-    const io = std.testing.io;
+    const io = testing_io;
     try queue.configure(io, 16, alerts.mask_all);
     const sink: alerts.Sink = .{ .queue = queue, .handle = 4 };
     const alerting: Alerting = .{ .sink = &sink };
@@ -477,7 +478,7 @@ test "tracker status: alerts carry peers counts warnings and scrape results" {
 }
 
 test "tracker board: runtime additions replacement banks and published copies are bounded" {
-    const io = std.testing.io;
+    const io = testing_io;
     const board = try std.testing.allocator.create(Board);
     defer std.testing.allocator.destroy(board);
     const storage = try std.testing.allocator.create(Board.Storage);
@@ -552,7 +553,7 @@ test "tracker status: a tracker id in the response posts trackerid after tracker
     const queue = try std.testing.allocator.create(alerts.Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
-    const io = std.testing.io;
+    const io = testing_io;
     try queue.configure(io, 16, alerts.mask_all);
     const sink: alerts.Sink = .{ .queue = queue, .handle = 2 };
     const alerting: Alerting = .{ .sink = &sink };

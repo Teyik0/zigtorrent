@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const codec = @import("udp.zig");
 const udp_options = @import("udp_options.zig");
@@ -512,17 +513,17 @@ test "tracker UDP client: invalid options fail before socket creation" {
         .port = 6881,
         .timeout_ms = 0,
     };
-    try std.testing.expectError(error.InvalidTimeout, discover(std.testing.io, options, buffers));
+    try std.testing.expectError(error.InvalidTimeout, discover(testing_io, options, buffers));
     options.timeout_ms = 60001;
-    try std.testing.expectError(error.InvalidTimeout, discover(std.testing.io, options, buffers));
+    try std.testing.expectError(error.InvalidTimeout, discover(testing_io, options, buffers));
     options.timeout_ms = 100;
     options.port = 0;
-    try std.testing.expectError(error.InvalidPort, discover(std.testing.io, options, buffers));
+    try std.testing.expectError(error.InvalidPort, discover(testing_io, options, buffers));
     options.port = 6881;
     options.num_want = -2;
-    try std.testing.expectError(error.InvalidNumWant, discover(std.testing.io, options, buffers));
+    try std.testing.expectError(error.InvalidNumWant, discover(testing_io, options, buffers));
     options.num_want = 1;
-    try std.testing.expectError(error.BufferTooSmall, discover(std.testing.io, options, .{
+    try std.testing.expectError(error.BufferTooSmall, discover(testing_io, options, .{
         .packet = packet[0..19],
         .peers = &peers,
     }));
@@ -538,10 +539,10 @@ test "tracker UDP client: extreme absolute deadlines stay bounded without conver
         .timeout_ms = 100,
         .deadline = .{ .clock = .awake, .raw = .fromNanoseconds(std.math.maxInt(i96)) },
     };
-    const bounded = try deadline_ms(std.testing.io, options);
-    try std.testing.expect(bounded <= now_ms(std.testing.io) + options.timeout_ms);
+    const bounded = try deadline_ms(testing_io, options);
+    try std.testing.expect(bounded <= now_ms(testing_io) + options.timeout_ms);
     options.deadline = .{ .clock = .awake, .raw = .fromNanoseconds(std.math.minInt(i96)) };
-    try std.testing.expectError(error.Timeout, deadline_ms(std.testing.io, options));
+    try std.testing.expectError(error.Timeout, deadline_ms(testing_io, options));
 }
 
 test "tracker UDP client: session connection lifetime excludes the exact minute boundary" {
@@ -626,13 +627,13 @@ test "tracker UDP client: session rejects endpoint changes before using its sock
     };
     try std.testing.expectError(
         error.InvalidTrackerAddress,
-        session.announce(std.testing.io, options, .{
+        session.announce(testing_io, options, .{
             .packet = &packet,
             .peers = &peers,
         }),
     );
-    const first = session.next_transaction(std.testing.io);
-    try std.testing.expect(first != session.next_transaction(std.testing.io));
+    const first = session.next_transaction(testing_io);
+    try std.testing.expect(first != session.next_transaction(testing_io));
 }
 
 const TestScrapeTracker = struct {
@@ -671,7 +672,7 @@ const TestScrapeTracker = struct {
 };
 
 test "tracker UDP client: BEP 15 scrape connects then decodes ordered statistics" {
-    const io = std.testing.io;
+    const io = testing_io;
     var remote = TestScrapeTracker{
         .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
             .mode = .dgram,
@@ -705,22 +706,22 @@ test "tracker UDP client: scrape validates counts timeouts and buffers before so
         .info_hashes = &hashes,
     };
     const buffers = ScrapeBuffers{ .packet = &packet, .stats = &stats };
-    try std.testing.expectError(error.BufferTooSmall, scrape(std.testing.io, options, .{
+    try std.testing.expectError(error.BufferTooSmall, scrape(testing_io, options, .{
         .packet = &packet,
         .stats = stats[0..1],
     }));
-    try std.testing.expectError(error.BufferTooSmall, scrape(std.testing.io, options, .{
+    try std.testing.expectError(error.BufferTooSmall, scrape(testing_io, options, .{
         .packet = packet[0..31],
         .stats = &stats,
     }));
     options.info_hashes = hashes[0..0];
-    try std.testing.expectError(error.InvalidScrapeCount, scrape(std.testing.io, options, buffers));
+    try std.testing.expectError(error.InvalidScrapeCount, scrape(testing_io, options, buffers));
     options.info_hashes = &hashes;
     options.timeout_ms = 0;
-    try std.testing.expectError(error.InvalidTimeout, scrape(std.testing.io, options, buffers));
+    try std.testing.expectError(error.InvalidTimeout, scrape(testing_io, options, buffers));
     options.timeout_ms = 100;
     options.address = .{ .ip4 = .loopback(0) };
-    try std.testing.expectError(error.InvalidPort, scrape(std.testing.io, options, buffers));
+    try std.testing.expectError(error.InvalidPort, scrape(testing_io, options, buffers));
 }
 
 const TestUdpRelay = struct {
@@ -776,7 +777,7 @@ fn test_write(io: Io, stream: Io.net.Stream, bytes: []const u8) !void {
 }
 
 test "tracker UDP client: SOCKS5 UDP association relays scrape without direct tracker packets" {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var tracker = TestScrapeTracker{
         .socket = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp }),
@@ -813,7 +814,7 @@ test "tracker UDP client: SOCKS5 UDP association relays scrape without direct tr
 test "tracker UDP client: required proxy without UDP association denies before sockets" {
     var packet: [64]u8 = undefined;
     var stats: [1]codec.Scrape = undefined;
-    try std.testing.expectError(error.SourceRouteDenied, scrape(std.testing.io, .{
+    try std.testing.expectError(error.SourceRouteDenied, scrape(testing_io, .{
         .address = .{ .ip4 = .loopback(6969) },
         .info_hashes = &.{@as([20]u8, @splat(9))},
         .proxy = .{ .address = .{ .ip4 = .loopback(1080) }, .policy = .{ .kind = .socks5 } },
@@ -821,7 +822,7 @@ test "tracker UDP client: required proxy without UDP association denies before s
 }
 
 test "tracker UDP client: a direct session never sends to an unspecified address" {
-    const io = std.testing.io;
+    const io = testing_io;
     const finish: Io.Clock.Timestamp = .{ .clock = .awake, .raw = .fromNanoseconds(0) };
     for ([_]Io.net.IpAddress{
         .{ .ip4 = .{ .bytes = @splat(0), .port = 6969 } },

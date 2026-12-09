@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const in_place = @import("../io/in_place.zig");
 const lifecycle = @import("download_lifecycle.zig");
@@ -150,7 +151,7 @@ fn http_query(remote: *const ScriptHttpTracker, url: []const u8, tier: u8) !life
 }
 
 test "download tracker parity: warning tracker id min interval failure and status" {
-    const io = std.testing.io;
+    const io = testing_io;
     var remote = try ScriptHttpTracker.init(io, &.{
         "d8:intervali1800e12:min intervali600e5:peers0:10:tracker id4:tid7" ++
             "15:warning message4:slowe",
@@ -224,7 +225,7 @@ const TierCase = struct {
 };
 
 fn tier_case(case: TierCase) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var primary = try ScriptHttpTracker.init(io, case.first);
     defer primary.server.deinit(io);
     var backup = try ScriptHttpTracker.init(io, case.second);
@@ -290,7 +291,7 @@ test "download tracker parity: announce_to_all_tiers announces every tier" {
 }
 
 test "download tracker parity: BEP 7 addresses peers6 numwant 200 and HTTP scrape" {
-    const io = std.testing.io;
+    const io = testing_io;
     const hash: [20]u8 = @splat(1);
     var remote = try ScriptHttpTracker.init(io, &.{
         "d8:intervali60e5:peers0:e",
@@ -369,7 +370,7 @@ const ScrapeUdpTracker = struct {
 };
 
 test "download tracker parity: BEP 15 cached connection id serves announces and scrape" {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var remote: ScrapeUdpTracker = .{
         .socket = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp }),
@@ -411,7 +412,7 @@ test "download tracker parity: BEP 15 cached connection id serves announces and 
 }
 
 test "download tracker parity: options reject invalid scrape interval numwant and stop budget" {
-    const io = std.testing.io;
+    const io = testing_io;
     const harness = try Harness.create(io);
     defer harness.destroy();
     var service = harness.service(io);
@@ -433,7 +434,7 @@ test "download tracker parity: options reject invalid scrape interval numwant an
 }
 
 test "download tracker parity: IP filtered tracker is never contacted and stays unrecorded" {
-    const io = std.testing.io;
+    const io = testing_io;
     const ip_filter_controller = @import("../net/ip_filter_controller.zig");
     const ip_filter = @import("../net/ip_filter.zig");
     var remote = try ScriptHttpTracker.init(io, &.{"d8:intervali60e5:peers0:e"});

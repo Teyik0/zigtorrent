@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const tcp = @import("../net/tcp.zig");
 const wire = @import("../peer/message.zig");
@@ -135,7 +136,7 @@ fn test_options(index: u32, begin: u32, length: u32) Options {
 }
 
 test "download upload: verified blocks own output across cache hits eviction and external writes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "source", .{ .read = true });
@@ -194,7 +195,7 @@ test "download upload: verified blocks own output across cache hits eviction and
 }
 
 test "download upload: unavailable pieces hostile requests and short output cannot populate cache" {
-    const io = std.testing.io;
+    const io = testing_io;
     const fixture = TestTorrent.init();
     const torrent = fixture.torrent();
     const workspace = try std.testing.allocator.create(Workspace);
@@ -247,7 +248,7 @@ test "download upload: unavailable pieces hostile requests and short output cann
 }
 
 test "download upload: truncated piece invalidates an earlier cache without touching output" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "source", .{ .read = true });
@@ -295,7 +296,7 @@ const ReadFailure = struct {
 };
 
 test "download upload: cancellation and disk resource failures propagate with invalidated cache" {
-    const base_io = std.testing.io;
+    const base_io = testing_io;
     const storage = files_module.Storage{ .single = .stdin() };
     const fixture = TestTorrent.init();
     const torrent = fixture.torrent();
@@ -325,7 +326,7 @@ test "download upload: cancellation and disk resource failures propagate with in
 }
 
 test "download upload: verified piece reading crosses files and empty entries" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const left = try temporary.dir.createFile(io, "left", .{ .read = true });
@@ -378,7 +379,7 @@ fn fuzz_requests(context: FuzzContext, smith: *std.testing.Smith) !void {
         .begin_bytes = if (smith.value(bool)) smith.value(u32) else @intCast(smith.index(5)),
         .length_bytes = if (smith.value(bool)) smith.value(u32) else @intCast(smith.index(5)),
     };
-    if (read_block(std.testing.io, .{ .multi = &storage }, torrent, .{
+    if (read_block(testing_io, .{ .multi = &storage }, torrent, .{
         .request = request,
         .verified_piece = false,
     }, &output, context.workspace)) |_| return error.TestUnexpectedResult else |err| {

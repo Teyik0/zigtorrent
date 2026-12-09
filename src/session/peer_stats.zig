@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const alerts = @import("alerts.zig");
 const peer_id = @import("../peer/peer_id.zig");
@@ -527,7 +528,7 @@ fn printable_prefix(text: []const u8, limit: usize) usize {
 }
 
 test "peer stats: connect update and disconnect publish snapshots counts and alerts" {
-    const io = std.testing.io;
+    const io = testing_io;
     const queue = try std.testing.allocator.create(alerts.Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
@@ -600,7 +601,7 @@ test "peer stats: connect update and disconnect publish snapshots counts and ale
 }
 
 test "peer stats: relayed WebRTC bridges report the remote origin as rtc once" {
-    const io = std.testing.io;
+    const io = testing_io;
     var storage: Storage = .{};
     var table: Table = .{ .storage = &storage };
     table.reset(.{});
@@ -640,7 +641,7 @@ test "peer stats: relayed WebRTC bridges report the remote origin as rtc once" {
 }
 
 test "peer stats: table capacity is bounded and extension version wins over peer id" {
-    const io = std.testing.io;
+    const io = testing_io;
     var storage: Storage = .{};
     var table: Table = .{ .storage = &storage };
     table.reset(.{});
@@ -674,7 +675,7 @@ test "peer stats: table capacity is bounded and extension version wins over peer
 }
 
 test "peer stats: an attached table lists every connection up to its startup capacity" {
-    const io = std.testing.io;
+    const io = testing_io;
     const external = try std.testing.allocator.alloc(Entry, peers_max * 4);
     defer std.testing.allocator.free(external);
     var storage: Storage = .{};
@@ -698,7 +699,7 @@ test "peer stats: an attached table lists every connection up to its startup cap
 }
 
 test "peer stats: known connectable peers export as bounded compact peers and peers6" {
-    const io = std.testing.io;
+    const io = testing_io;
     const table = try std.testing.allocator.create(Table);
     defer std.testing.allocator.destroy(table);
     const storage = try std.testing.allocator.create(Storage);
@@ -739,7 +740,7 @@ test "peer stats: the table header stays small and its arrays live in bound stor
     var table: Table = .{};
     table.bind(&storage);
     table.reset(.{});
-    table.remember(std.testing.io, .{ .ip4 = .loopback(6881) });
+    table.remember(testing_io, .{ .ip4 = .loopback(6881) });
     try std.testing.expectEqual(@as(u16, 1), table.known_len);
     try std.testing.expect(storage.known[0].eql(&.{ .ip4 = .loopback(6881) }));
 }

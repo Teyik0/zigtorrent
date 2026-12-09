@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const io_event = @import("../io/event.zig");
 const job_pool = @import("../io/job_pool.zig");
@@ -207,7 +208,7 @@ test "tracker monitor: failures remain visible and exhausted counters never wrap
 }
 
 test "tracker reannounce: queued requests survive until the service starts" {
-    const io = std.testing.io;
+    const io = testing_io;
     var monitor: Monitor = .{};
     try std.testing.expect(monitor.queue_reannounce(io));
     monitor.phase.store(.announcing, .release);
@@ -219,7 +220,7 @@ test "tracker reannounce: queued requests survive until the service starts" {
 }
 
 test "tracker reannounce: inactive services reject requests and active requests coalesce" {
-    const io = std.testing.io;
+    const io = testing_io;
     var monitor: Monitor = .{};
     try std.testing.expectError(error.InvalidTrackerStatus, monitor.request_reannounce(io));
     for ([_]Phase{ .announcing, .waiting }) |phase| {
@@ -236,7 +237,7 @@ test "tracker reannounce: inactive services reject requests and active requests 
 }
 
 test "tracker reannounce: a hybrid mirror announcer receives the same manual request" {
-    const io = std.testing.io;
+    const io = testing_io;
     var primary: Monitor = .{};
     var mirror: Monitor = .{};
     primary.phase.store(.waiting, .release);
@@ -274,7 +275,7 @@ const ReannounceClock = struct {
 
 test "tracker reannounce: spurious waits preserve absolute expiry and cancellation" {
     var clock: ReannounceClock = .{};
-    var vtable = std.testing.io.vtable.*;
+    var vtable = testing_io.vtable.*;
     vtable.now = ReannounceClock.now;
     vtable.checkCancel = ReannounceClock.check_cancel;
     vtable.futexWait = ReannounceClock.wait;

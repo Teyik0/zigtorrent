@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const Ed25519 = std.crypto.sign.Ed25519;
@@ -446,7 +447,7 @@ fn serve_once(io: Io, socket: Io.net.Socket, prepared: *const Publication, full:
 }
 
 test "BEP46 resolution: scripted DHT node returns the latest signed info hash" {
-    const io = std.testing.io;
+    const io = testing_io;
     const key_pair = try Ed25519.KeyPair.generateDeterministic(@splat(11));
     const source = try Source.init(key_pair.public_key.toBytes(), "");
     const prepared = try publication(.{

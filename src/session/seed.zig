@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const lazy_memory = @import("../io/lazy_memory.zig");
 const trust_bundle = @import("../crypto/trust_bundle.zig");
@@ -875,7 +876,7 @@ test "seed: peer isolation never hides storage integrity cancellation or exhaust
 test "seed: private torrents never wake a connection for peer exchange publication" {
     var registry: pex_publish.Registry = .{};
     var source: Source = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .storage = .{ .single = undefined },
         .torrent = .{
             .source = "",
@@ -1015,7 +1016,7 @@ test "seed: per-peer parser admits the densest bounded extension handshake" {
 }
 
 test "seed: disk operations renew bounded deadlines without extending a hard limit" {
-    const io = std.testing.io;
+    const io = testing_io;
     const first = try operation_finish_ms(io, null, 500);
     try io.sleep(.fromMilliseconds(10), .awake);
     try std.testing.expect(try operation_finish_ms(io, null, 500) > first);
@@ -1057,7 +1058,7 @@ const PersistentFixture = struct {
     task: ?Io.Future(ServeResult) = null,
 
     fn start(self: *PersistentFixture, transport: tcp.Transport) !torrent_module.Torrent {
-        const io = std.testing.io;
+        const io = testing_io;
         self.live.bind_inboxes(&self.live_inboxes);
         self.workspace = try std.testing.allocator.create(Workspace);
         errdefer std.testing.allocator.destroy(self.workspace);
@@ -1110,7 +1111,7 @@ const PersistentFixture = struct {
     }
 
     fn address(self: *PersistentFixture) !Io.net.IpAddress {
-        const io = std.testing.io;
+        const io = testing_io;
         const end = Io.Clock.awake.now(io).nanoseconds + 3000000000;
         while (Io.Clock.awake.now(io).nanoseconds < end) {
             const snapshot = self.monitor.snapshot();
@@ -1121,8 +1122,8 @@ const PersistentFixture = struct {
     }
 
     fn deinit(self: *PersistentFixture) void {
-        if (self.task) |*task| _ = task.cancel(std.testing.io) catch {};
-        self.live.close(std.testing.io);
+        if (self.task) |*task| _ = task.cancel(testing_io) catch {};
+        self.live.close(testing_io);
         self.temporary.cleanup();
         std.testing.allocator.destroy(self.workspace);
     }
@@ -1135,7 +1136,7 @@ const PersistentPeer = struct {
     layout: wire.Layout = undefined,
 
     fn connect(self: *PersistentPeer, transport: tcp.Transport, address: Io.net.IpAddress) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         self.workspace = try std.testing.allocator.create(utp.Workspace);
         errdefer std.testing.allocator.destroy(self.workspace);
         self.raw = switch (transport) {
@@ -1153,7 +1154,7 @@ const PersistentPeer = struct {
     }
 
     fn channel(self: *PersistentPeer) tcp.Channel {
-        const io = std.testing.io;
+        const io = testing_io;
         return switch (self.raw) {
             .tcp => |stream| .{
                 .network = .{ .io = io, .stream = stream, .timeout = duration_ms(1000) },
@@ -1210,7 +1211,7 @@ const PersistentPeer = struct {
     }
 
     fn deinit(self: *PersistentPeer) void {
-        const io = std.testing.io;
+        const io = testing_io;
         switch (self.raw) {
             .tcp => |stream| stream.close(io),
             .utp => |*stream| {
@@ -1234,7 +1235,7 @@ fn utp_fetch(
     encryption: mse.policy.Settings,
     name: []const u8,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const utp_download = @import("utp_download.zig");
     const workspace = try std.testing.allocator.create(utp_download.Workspace);
     defer std.testing.allocator.destroy(workspace);
@@ -1278,7 +1279,7 @@ test "seed MSE: enabled uTP policies accept MSE and plaintext downloaders" {
 }
 
 fn test_persistent_peer(transport: tcp.Transport, ipv6: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PersistentFixture = .{
         .listen_address = if (ipv6) .{ .ip6 = .loopback(0) } else .{ .ip4 = .loopback(0) },
     };
@@ -1321,7 +1322,7 @@ test "seed: persistent uTP operations outlive peer timeout and cancellation reta
 }
 
 test "seed: an invalid extension handshake ends only that peer and seeding continues" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PersistentFixture = .{};
     const torrent = try fixture.start(.tcp);
     defer fixture.deinit();
@@ -1359,7 +1360,7 @@ test "seed: an invalid extension handshake ends only that peer and seeding conti
 }
 
 test "seed: persistent uTP peers share one port and isolate an idle replacement" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PersistentFixture = .{ .peer_timeout_ms = 1000 };
     const torrent = try fixture.start(.utp);
     defer fixture.deinit();
@@ -1401,7 +1402,7 @@ test "seed: persistent uTP peers share one port and isolate an idle replacement"
 }
 
 test "seed: a startup arena of eight peer workspaces serves eight concurrent downloaders" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var arena = try seed_peers.Arena.init(allocator, 8);
     defer arena.deinit(allocator);
@@ -1513,7 +1514,7 @@ const PartialSeedFixture = struct {
 };
 
 test "seed: partial source advertises exactly its authenticated snapshot" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -1536,7 +1537,7 @@ test "seed: partial source advertises exactly its authenticated snapshot" {
 }
 
 test "seed: unavailable requests are rejected before reading stored bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -1558,7 +1559,7 @@ test "seed: unavailable requests are rejected before reading stored bytes" {
 }
 
 test "seed: partial verification skips absent pieces and authenticates available bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -1591,7 +1592,7 @@ test "seed: partial verification skips absent pieces and authenticates available
 }
 
 fn wait_seed_address(monitor: *monitor_module.Monitor) !Io.net.IpAddress {
-    const io = std.testing.io;
+    const io = testing_io;
     const finish_ns = Io.Clock.awake.now(io).nanoseconds + 3000000000;
     while (Io.Clock.awake.now(io).nanoseconds < finish_ns) {
         if (monitor.snapshot().bound_address) |address| return address;
@@ -1627,7 +1628,7 @@ fn reject_partial_peer(
 }
 
 fn test_partial_existing(transport: tcp.Transport) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -1694,7 +1695,7 @@ test "seed: existing uTP partial snapshot is copied and serves only verified sto
 }
 
 test "seed: partial cross file pieces authenticate sidecar bytes without ignored files" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.cross_file_torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -1749,7 +1750,7 @@ test "seed: partial cross file pieces authenticate sidecar bytes without ignored
 }
 
 test "seed: hostile partial bitmaps and layouts fail before the first wire byte" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -1799,7 +1800,7 @@ test "seed: hostile partial bitmaps and layouts fail before the first wire byte"
 }
 
 test "seed: borrowed availability survives initialization of remote peer bitfields" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -1866,7 +1867,7 @@ fn prepared_peer(
 }
 
 fn wait_prepared_busy(prepared: *Prepared) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const finish_ns = Io.Clock.awake.now(io).nanoseconds + 1000000000;
     while (Io.Clock.awake.now(io).nanoseconds < finish_ns) {
         if (prepared.busy.load(.acquire)) return;
@@ -1882,7 +1883,7 @@ fn prepared_epoch(
     mask: u8,
     index: u32,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var task = try io.concurrent(Prepared.run, .{ prepared, server });
     var joined = false;
     defer if (!joined) {
@@ -1909,7 +1910,7 @@ fn prepared_epoch(
 }
 
 fn test_prepared_epochs(transport: tcp.Transport) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try seed_server.Server.bind(io, transport, .{ .ip4 = .loopback(0) });
     defer server.stop(io) catch {};
     const address_value = try server.address(io);
@@ -1971,7 +1972,7 @@ fn route_prepared_peer(
     ticket: @import("incoming_routes.zig").Ticket,
     filter: *@import("../net/ip_filter_controller.zig").Controller,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var peer: PersistentPeer = .{};
     try peer.connect(.tcp, listener.socket.address);
     defer peer.deinit();
@@ -2006,7 +2007,7 @@ fn route_prepared_peer(
 }
 
 test "seed routed TCP: prepared handler serves verified bytes after prefix ownership transfer" {
-    const io = std.testing.io;
+    const io = testing_io;
     const filter = try std.testing.allocator.create(
         @import("../net/ip_filter_controller.zig").Controller,
     );
@@ -2082,7 +2083,7 @@ test "seed: prepared uTP keeps one listener and dispatcher across cancelled join
 }
 
 test "seed: prepared updates validate before mutation and reject foreign servers" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -2136,7 +2137,7 @@ test "seed: prepared updates validate before mutation and reject foreign servers
 }
 
 test "seed: prepared super-seed updates reject partial availability before mutation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -2184,7 +2185,7 @@ fn dynamic_peer(
     transport: tcp.Transport,
     live: *stream_module.Live,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var task = try io.concurrent(Prepared.run, .{ prepared, server });
     var joined = false;
     defer if (!joined) {
@@ -2215,7 +2216,7 @@ fn dynamic_peer(
 }
 
 fn test_dynamic_peer(transport: tcp.Transport) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try seed_server.Server.bind(io, transport, .{ .ip4 = .loopback(0) });
     defer server.stop(io) catch {};
     var fixture: PartialSeedFixture = .{};
@@ -2260,7 +2261,7 @@ test "seed: dynamic uTP publishes HAVE while retaining a fragmented request" {
 }
 
 test "seed: dynamic source captures live bits and still verifies actual bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -2298,7 +2299,7 @@ const OutgoingTestListener = union(enum) {
     utp: utp.Listener,
 
     fn bind(transport: tcp.Transport) !OutgoingTestListener {
-        const io = std.testing.io;
+        const io = testing_io;
         return switch (transport) {
             .tcp => .{ .tcp = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{}) },
             .utp => .{ .utp = try utp.Listener.init(io, .{
@@ -2320,7 +2321,7 @@ const OutgoingTestListener = union(enum) {
         errdefer std.testing.allocator.destroy(peer.workspace);
         peer.raw = switch (self.*) {
             .tcp => |*server| .{ .tcp = try @import("../net/tcp_deadline.zig").accept(
-                std.testing.io,
+                testing_io,
                 server,
                 duration_ms(3000),
             ) },
@@ -2330,7 +2331,7 @@ const OutgoingTestListener = union(enum) {
 
     fn deinit(self: *OutgoingTestListener) void {
         switch (self.*) {
-            .tcp => |*server| server.deinit(std.testing.io),
+            .tcp => |*server| server.deinit(testing_io),
             .utp => |*server| server.deinit(),
         }
     }
@@ -2345,7 +2346,7 @@ test "seed outgoing: v1 TCP and uTP initiate exact upload while retaining incomi
             const incoming_address = try fixture.address();
             var listener = try OutgoingTestListener.bind(transport);
             defer listener.deinit();
-            try fixture.live.peers.push(std.testing.io, listener.address());
+            try fixture.live.peers.push(testing_io, listener.address());
             var peer: PersistentPeer = .{};
             try listener.accept(&peer);
             defer peer.deinit();
@@ -2358,7 +2359,7 @@ test "seed outgoing: v1 TCP and uTP initiate exact upload while retaining incomi
             try incoming.request();
             for (0..1000) |_| {
                 if (fixture.monitor.snapshot().uploaded_bytes == 6) break;
-                try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+                try testing_io.sleep(.fromMilliseconds(1), .awake);
             }
             const snapshot = fixture.monitor.snapshot();
             try std.testing.expectEqual(@as(u32, 2), snapshot.active_connections);
@@ -2376,7 +2377,7 @@ test "seed outgoing: finite peer limit cancels an idle accept and joins after up
         _ = try fixture.address();
         var listener = try OutgoingTestListener.bind(transport);
         defer listener.deinit();
-        try fixture.live.peers.push(std.testing.io, listener.address());
+        try fixture.live.peers.push(testing_io, listener.address());
         var peer: PersistentPeer = .{};
         try listener.accept(&peer);
         var peer_open = true;
@@ -2385,7 +2386,7 @@ test "seed outgoing: finite peer limit cancels an idle accept and joins after up
         try peer.request();
         peer.deinit();
         peer_open = false;
-        try fixture.task.?.await(std.testing.io);
+        try fixture.task.?.await(testing_io);
         try std.testing.expect(!fixture.monitor.snapshot().listening);
         try std.testing.expectEqual(@as(u32, 0), fixture.monitor.snapshot().active_connections);
     }
@@ -2398,8 +2399,8 @@ const PublicationGate = struct {
 
     fn drain(writer: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
         const self: *PublicationGate = @fieldParentPtr("writer", writer);
-        self.ready.set(std.testing.io);
-        self.release.wait(std.testing.io) catch return error.WriteFailed;
+        self.ready.set(testing_io);
+        self.release.wait(testing_io) catch return error.WriteFailed;
         if (data.len == 0) return error.WriteFailed;
         writer.end = 0;
         var length: usize = 0;
@@ -2414,8 +2415,8 @@ test "seed publication: ready listening cannot retain the verifying phase" {
         var fixture: PersistentFixture = .{ .status = &gate.writer };
         _ = try fixture.start(transport);
         defer fixture.deinit();
-        defer gate.release.set(std.testing.io);
-        try gate.ready.wait(std.testing.io);
+        defer gate.release.set(testing_io);
+        try gate.ready.wait(testing_io);
         try std.testing.expect(fixture.monitor.snapshot().listening);
         const phase = fixture.progress.snapshot().phase;
         try std.testing.expectEqual(progress_module.Phase.seeding, phase);
@@ -2423,7 +2424,7 @@ test "seed publication: ready listening cannot retain the verifying phase" {
 }
 
 test "super seed: v1 withdrawn data and queued requests are silently dropped" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -2476,7 +2477,7 @@ test "super seed: v1 withdrawn data and queued requests are silently dropped" {
 }
 
 fn test_live_super_seed_mode(transport: tcp.Transport) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PersistentFixture = .{ .payload = "abcdef", .peer_timeout_ms = 3000 };
     const torrent = try fixture.start(transport);
     defer fixture.deinit();
@@ -2525,7 +2526,7 @@ test "super seed mode: live uTP changes retire peers and preserve listener and s
 }
 
 fn test_fast_static(transport: tcp.Transport) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -2584,7 +2585,7 @@ test "fast session: v1 uTP allowed data and unavailable reject while choked" {
 }
 
 test "seed IP filter: TCP incoming and outgoing exact uploads retain leases through a live ban" {
-    const io = std.testing.io;
+    const io = testing_io;
     const filter = try std.testing.allocator.create(
         @import("../net/ip_filter_controller.zig").Controller,
     );
@@ -2685,7 +2686,7 @@ fn upload_only_exchange(
 }
 
 test "seed BEP 21: seeds advertise upload_only and close seed or upload-only peers" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -2726,7 +2727,7 @@ test "seed BEP 21: seeds advertise upload_only and close seed or upload-only pee
 }
 
 test "seed BEP 20: local peer ids use the ZigTorrent Azureus prefix" {
-    const first = try local_peer_id(std.testing.io);
+    const first = try local_peer_id(testing_io);
     try std.testing.expectEqualStrings("-ZT0001-", first[0..8]);
     try std.testing.expect(peer_id_module.is_own(&first));
     try std.testing.expect(local_upload_only(null));
@@ -2749,7 +2750,7 @@ fn exchanged_messages(
 }
 
 test "seed mode: lazy verification serves good pieces and drops a corrupt one" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -2785,7 +2786,7 @@ test "seed mode: lazy verification serves good pieces and drops a corrupt one" {
 }
 
 test "seed: a verified piece is served by block reads until its file changes on disk" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -2823,7 +2824,7 @@ test "seed: a verified piece is served by block reads until its file changes on 
 }
 
 test "seed choker: a zero slot configuration keeps an interested peer choked" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -2869,7 +2870,7 @@ fn class_source(options: struct {
     address: Io.net.IpAddress,
 }) Source {
     return .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = options.torrent,
         .storage = .{ .single = options.file },
         .workspace = options.workspace,
@@ -2895,7 +2896,7 @@ const local_test_address: Io.net.IpAddress = .{ .ip4 = .{
 } };
 
 test "seed classes: a zero global upload limit queues remote peers while local peers serve" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -2926,7 +2927,7 @@ test "seed classes: a zero global upload limit queues remote peers while local p
 }
 
 test "seed classes: local peers are unchoked without consuming a zero slot choker" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     var temporary = std.testing.tmpDir(.{});
@@ -2983,7 +2984,7 @@ fn class_loopback_served(transport: tcp.Transport, limiter: *class_rates.Limiter
 }
 
 test "seed classes: a zero TCP class blocks loopback TCP uploads while uTP still serves" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: peer_classes.Registry = .{};
     _ = try registry.set(io, .tcp, .{ .upload_limit_bytes_s = 0 });
     var limiter = class_rates.Limiter.init(&registry);
@@ -3009,7 +3010,7 @@ test "seed classes: a local loopback peer is unchoked by a zero slot seed choker
 }
 
 test "seed resume: trusted bits skip rehash of corrupt storage and publish verified pieces" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PersistentFixture = .{
         .payload = "abcdef",
         .stored = "abcXYZ",
@@ -3036,7 +3037,7 @@ test "seed resume: trusted bitfields require exact length and zero spare bits" {
 }
 
 test "seed resume: invalid trusted bits fail before storage or listener" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: PartialSeedFixture = .{};
     const torrent = try fixture.torrent();
     const workspace = try std.testing.allocator.create(Workspace);
@@ -3060,7 +3061,7 @@ test "seed resume: invalid trusted bits fail before storage or listener" {
 }
 
 fn await_uploaded(monitor: *monitor_module.Monitor, bytes: u64) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const deadline_ms = Io.Clock.awake.now(io).toMilliseconds() + 5000;
     while (monitor.snapshot().uploaded_bytes < bytes) {
         if (Io.Clock.awake.now(io).toMilliseconds() >= deadline_ms) return;
@@ -3069,7 +3070,7 @@ fn await_uploaded(monitor: *monitor_module.Monitor, bytes: u64) !void {
 }
 
 test "seed tracker: announces carry the BEP 7 ipv4 parameter from the announce network" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     const Script = @import("../tracker/download_lifecycle_test.zig").ScriptHttpTracker;
     const reply = "d8:intervali60e5:peers0:e";

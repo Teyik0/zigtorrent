@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const builtin = @import("builtin");
 const Io = std.Io;
 
@@ -83,7 +84,7 @@ fn claim(file: Io.File, mode: Mode) !void {
 }
 
 test "file lock: an exclusive claim refuses a second claim and leaves the data readable" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const owner = try create(io, temporary.dir, "data", .{ .read = true });
@@ -105,7 +106,7 @@ test "file lock: an exclusive claim refuses a second claim and leaves the data r
 }
 
 test "file lock: shared claims coexist and the claim ends with its handle" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const created = try create(io, temporary.dir, "data", .{});

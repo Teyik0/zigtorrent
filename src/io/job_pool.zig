@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("testing.zig").io();
 const Io = std.Io;
 
 pub const jobs_max = 512;
@@ -182,7 +183,7 @@ const Probe = struct {
 };
 
 test "job pool: blocked jobs never delay others and parked jobs wake once per signal" {
-    const io = std.testing.io;
+    const io = testing_io;
     const pool = try std.testing.allocator.create(Pool);
     defer std.testing.allocator.destroy(pool);
     pool.* = .{};
@@ -205,7 +206,7 @@ test "job pool: blocked jobs never delay others and parked jobs wake once per si
 }
 
 test "job pool: deadlines rerun a job, finished jobs stay idle and cancel joins a running step" {
-    const io = std.testing.io;
+    const io = testing_io;
     const pool = try std.testing.allocator.create(Pool);
     defer std.testing.allocator.destroy(pool);
     pool.* = .{};

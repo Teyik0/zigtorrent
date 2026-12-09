@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const builtin = @import("builtin");
 const download_machine = @import("../peer/download_machine.zig");
@@ -760,7 +761,7 @@ const SyncFailure = struct {
 };
 
 test "tcp: disk failure and cancellation never publish completed" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "flush", .{ .read = true });
@@ -782,7 +783,7 @@ test "tcp: disk failure and cancellation never publish completed" {
 }
 
 test "tcp: a failed second file flush prevents multi-file completion" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const first = try temporary.dir.createFile(io, "first", .{ .read = true });
@@ -834,7 +835,7 @@ test "tcp: complete resume publishes verified bytes without counting them as wri
         .files = &files,
         .path_components = &paths,
     });
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "complete", .{ .read = true });
@@ -1154,7 +1155,7 @@ fn write_test_piece(io: Io, file: Io.File, offset: u64, length: u32, byte: u8) !
 }
 
 test "tcp: staged four MiB piece followed by short tail commits and resumes over a real peer" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const source = try temporary.dir.createFile(io, "source", .{ .read = true });
@@ -1249,7 +1250,7 @@ const FilterSocketPair = struct {
 };
 
 test "tcp IP filter: a real denied peer gets EOF and copied channels retain lease ownership" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(ip_filter_module.Controller);
     defer std.testing.allocator.destroy(controller);
     in_place.assign_defaults(@TypeOf(controller.*), controller);
@@ -1288,7 +1289,7 @@ test "tcp IP filter: a real denied peer gets EOF and copied channels retain leas
 }
 
 test "tcp IP filter: IPv4 ban terminates a mapped remote registration on a real socket" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(ip_filter_module.Controller);
     defer std.testing.allocator.destroy(controller);
     in_place.assign_defaults(@TypeOf(controller.*), controller);
@@ -1324,7 +1325,7 @@ const FilterConcurrentRead = struct {
 };
 
 test "tcp IP filter: concurrent read and ban terminate before the original deadline" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(ip_filter_module.Controller);
     defer std.testing.allocator.destroy(controller);
     in_place.assign_defaults(@TypeOf(controller.*), controller);
@@ -1377,7 +1378,7 @@ test "tcp: shared channel partial reads preserve memory EOF and raw truncation" 
 }
 
 test "tcp: bounded finish sends EOF and times out when remote keeps sending side open" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     const timeout = bounded_timeout(io, .none, 2000);
@@ -1402,7 +1403,7 @@ test "tcp: bounded finish sends EOF and times out when remote keeps sending side
 }
 
 test "tcp: partial socket timeout is recoverable and channel deadlines remain restrictive" {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var listener = try address.listen(io, .{});
     defer listener.deinit(io);
@@ -1448,7 +1449,7 @@ test "tcp: partial socket timeout is recoverable and channel deadlines remain re
 }
 
 test "tcp: persistent uTP channel defaults stay finite and explicit setters override them" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(utp_stream.Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };

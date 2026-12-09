@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const incoming_seed = @import("incoming_seed.zig");
 const file_policy = @import("file_policy.zig");
@@ -454,7 +455,7 @@ fn test_context() discovery.Context {
         .info_hash = hash,
         .peer_id = @splat(1),
         .key = 2,
-        .deadline_ms = now_ms(std.testing.io) + 2000,
+        .deadline_ms = now_ms(testing_io) + 2000,
         .operation_timeout_ms = 500,
     };
 }
@@ -463,7 +464,7 @@ test "hybrid magnet: explicit selection preserves bounded timeout admission" {
     var source: discovery.Source = .{ .workspace = undefined };
     source.selection.explicit = true;
     try std.testing.expectError(error.InvalidTimeout, get(
-        std.testing.io,
+        testing_io,
         &.{},
         &source,
         test_context(),
@@ -472,7 +473,7 @@ test "hybrid magnet: explicit selection preserves bounded timeout admission" {
     ));
     source.selection.explicit = false;
     try std.testing.expectError(error.InvalidTimeout, get(
-        std.testing.io,
+        testing_io,
         &.{},
         &source,
         test_context(),
@@ -514,7 +515,7 @@ test "hybrid magnet: cached BTIH authenticates before tracker replay or publicat
     var context = test_context();
     context.info_hash[19] ^= 1;
     var live: stream.Live = .{};
-    try std.testing.expectError(error.HashMismatch, get(std.testing.io, &.{}, &source, context, .{
+    try std.testing.expectError(error.HashMismatch, get(testing_io, &.{}, &source, context, .{
         .output_path = "unused",
         .nodes = &nodes,
         .cache = &cache,
@@ -525,7 +526,7 @@ test "hybrid magnet: cached BTIH authenticates before tracker replay or publicat
 }
 
 test "hybrid magnet: retained hydrated catalogue resumes without raw metadata or source lookup" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const workspace = try std.testing.allocator.create(Workspace);
@@ -576,7 +577,7 @@ test "hybrid magnet: oversized raw metadata rejects before hashing or workspace 
     defer std.testing.allocator.free(input);
     var source: discovery.Source = .{ .workspace = undefined };
     try std.testing.expectError(error.SourceTooLarge, get(
-        std.testing.io,
+        testing_io,
         input,
         &source,
         test_context(),

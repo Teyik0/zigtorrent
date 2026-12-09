@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const fixture = @import("fixture.zig");
@@ -14,7 +15,7 @@ const Options = struct {
 };
 
 fn transfer(options: Options) ![2]u8 {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

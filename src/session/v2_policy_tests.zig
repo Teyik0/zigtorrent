@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const policy_module = @import("v2_policy.zig");
@@ -77,7 +78,7 @@ const Fixture = struct {
     }
 
     fn open(self: *Fixture, dir: Io.Dir, mask: u64) !files.Storage {
-        const io = std.testing.io;
+        const io = testing_io;
         var parent: [4096]u8 = undefined;
         var path: [4096]u8 = undefined;
         const length = try dir.realPath(io, &parent);
@@ -118,7 +119,7 @@ fn fixture_create() !*Fixture {
 }
 
 test "v2 policy context: initialize retains applied priorities and a newer pending intent" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try fixture_create();
@@ -160,7 +161,7 @@ test "v2 policy context: initialize retains applied priorities and a newer pendi
 }
 
 test "v2 policy context: exclusion preserves global verified bytes and cumulative writes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try fixture_create();
@@ -203,7 +204,7 @@ const FailedSync = struct {
 };
 
 fn test_failed_apply(failure: Io.File.SyncError) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try fixture_create();
@@ -258,7 +259,7 @@ const SyncProbe = struct {
     var early_completion: bool = false;
 
     fn reset(value: *Fixture) void {
-        base_io = std.testing.io;
+        base_io = testing_io;
         fixture = value;
         calls = 0;
         fail_at = null;
@@ -285,14 +286,14 @@ fn context_with_sync(
     storage: files.Storage,
     vtable: *Io.VTable,
 ) !policy_module.Context {
-    const io = std.testing.io;
+    const io = testing_io;
     vtable.* = io.vtable.*;
     vtable.fileSync = SyncProbe.sync;
     return fixture.context(.{ .userdata = io.userdata, .vtable = vtable }, storage);
 }
 
 test "v2 policy context: completion follows every file sync and survives no earlier publication" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try fixture_create();
@@ -316,7 +317,7 @@ test "v2 policy context: completion follows every file sync and survives no earl
 }
 
 test "v2 policy context: failed second sync prevents selected and global completion" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try fixture_create();
@@ -344,7 +345,7 @@ test "v2 policy context: failed second sync prevents selected and global complet
 }
 
 test "v2 policy context: request during sync retains pending intent without selected completion" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try fixture_create();
@@ -372,7 +373,7 @@ test "v2 policy context: request during sync retains pending intent without sele
 }
 
 test "v2 policy context: a committed piece keeps selected and global counters distinct" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try fixture_create();

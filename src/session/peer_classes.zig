@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const filter = @import("../net/ip_filter.zig");
 
@@ -150,7 +151,7 @@ fn ip4(bytes: [4]u8) Io.net.IpAddress {
 
 test "peer classes: local peers bypass global class and ignore unchoke slots by default" {
     var registry: Registry = .{};
-    const io = std.testing.io;
+    const io = testing_io;
     _ = try registry.set(io, .global, .{ .upload_limit_bytes_s = 1000 });
     _ = try registry.set(io, .tcp, .{ .upload_limit_bytes_s = 500, .download_limit_bytes_s = 64 });
     const remote = registry.resolve(io, ip4(.{ 203, 0, 113, 9 }), .tcp);
@@ -167,7 +168,7 @@ test "peer classes: local peers bypass global class and ignore unchoke slots by 
 
 test "peer classes: invalid settings preserve the previous class and revision" {
     var registry: Registry = .{};
-    const io = std.testing.io;
+    const io = testing_io;
     const revision = try registry.set(io, .utp, .{ .download_limit_bytes_s = 7 });
     try std.testing.expectError(
         error.InvalidPeerClass,

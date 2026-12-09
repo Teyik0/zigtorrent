@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const module = @import("port_mapping.zig");
@@ -341,7 +342,7 @@ fn loopback_config(tcp_port: u16, udp_port: u16) module.Config {
 }
 
 test "port mapping: NAT-PMP and PCP map both protocols vote and delete on stop" {
-    const io = std.testing.io;
+    const io = testing_io;
     var natpmp_gateway = try NatPmpGateway.init(io);
     defer natpmp_gateway.socket.close(io);
     var pcp_gateway = try PcpGateway.init(io);
@@ -391,7 +392,7 @@ test "port mapping: NAT-PMP and PCP map both protocols vote and delete on stop" 
 }
 
 test "port mapping: NAT-PMP external address reaches the shared tally only when public" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try NatPmpGateway.init(io);
     defer gateway.socket.close(io);
     var remote = try io.concurrent(NatPmpGateway.run, .{ &gateway, io });
@@ -420,7 +421,7 @@ test "port mapping: NAT-PMP external address reaches the shared tally only when 
 }
 
 test "port mapping: UPnP IGD adds refreshes and deletes owned mappings" {
-    const io = std.testing.io;
+    const io = testing_io;
     const igd = try std.testing.allocator.create(Igd);
     defer std.testing.allocator.destroy(igd);
     igd.* = try Igd.init(io);
@@ -459,7 +460,7 @@ test "port mapping: UPnP IGD adds refreshes and deletes owned mappings" {
 }
 
 test "port mapping: unreachable UPnP origin is a provider admission failure" {
-    const io = std.testing.io;
+    const io = testing_io;
     const service = try std.testing.allocator.create(module.Service);
     defer std.testing.allocator.destroy(service);
     in_place.assign_defaults(@TypeOf(service.*), service);
@@ -488,7 +489,7 @@ fn ipv6_mapped(value: module.Snapshot) bool {
 }
 
 test "port mapping fallback: PCP version refusal falls back to NAT-PMP" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try NatPmpGateway.init(io);
     defer gateway.socket.close(io);
     var remote = try io.concurrent(NatPmpGateway.run, .{ &gateway, io });
@@ -514,7 +515,7 @@ test "port mapping fallback: PCP version refusal falls back to NAT-PMP" {
 }
 
 test "port mapping fallback: silent PCP and NAT-PMP reach SSDP-discovered UPnP" {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const silent_pcp = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer silent_pcp.close(io);
@@ -570,7 +571,7 @@ test "port mapping fallback: silent PCP and NAT-PMP reach SSDP-discovered UPnP" 
 }
 
 test "port mapping: listen port changes delete old mappings and map new ports" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try NatPmpGateway.init(io);
     defer gateway.socket.close(io);
     var remote = try io.concurrent(NatPmpGateway.run, .{ &gateway, io });
@@ -594,7 +595,7 @@ test "port mapping: listen port changes delete old mappings and map new ports" {
 }
 
 test "port mapping: IPv6 PCP lane maps beside the IPv4 chain and votes its address" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway4 = try PcpGateway.init(io);
     defer gateway4.socket.close(io);
     var gateway6 = try PcpGateway.init_at(io, .{ .ip6 = .loopback(0) });
@@ -661,7 +662,7 @@ fn wait_engine_ports(
 }
 
 test "port mapping engine: listeners auto-map through the explicit gateway and remap" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try NatPmpGateway.init(io);
     defer gateway.socket.close(io);
     var remote = try io.concurrent(NatPmpGateway.run, .{ &gateway, io });
@@ -746,7 +747,7 @@ fn expect_prompt_stop(service: *module.Service, io: Io) !void {
 }
 
 fn stall_upnp(answer_description: bool, requests: u32, settle_ms: i64) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const igd = try std.testing.allocator.create(StalledIgd);
     defer std.testing.allocator.destroy(igd);
@@ -790,7 +791,7 @@ test "port mapping stop: UPnP gateway stalled between requests" {
 }
 
 test "port mapping stop: blackholed UPnP connect" {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const tcp_deadline = @import("../net/tcp_deadline.zig");
     var server = try loopback.listen(io, .{ .kernel_backlog = 1 });
@@ -856,7 +857,7 @@ const FickleNatPmp = struct {
 };
 
 test "port mapping stop: cancellation absorbed by NAT-PMP cleanup never reaches UPnP" {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const igd = try std.testing.allocator.create(StalledIgd);
     defer std.testing.allocator.destroy(igd);
@@ -900,7 +901,7 @@ test "port mapping stop: cancellation absorbed by NAT-PMP cleanup never reaches 
 }
 
 test "port mapping stop: gateways silent after granting mappings stay bounded" {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var gateway: FickleNatPmp = .{
         .socket = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp }),
@@ -932,7 +933,7 @@ test "port mapping stop: gateways silent after granting mappings stay bounded" {
 }
 
 test "port mapping stop: listener changes retire a silent UPnP gateway promptly" {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const igd = try std.testing.allocator.create(Igd);
     defer std.testing.allocator.destroy(igd);
@@ -972,7 +973,7 @@ test "port mapping stop: listener changes retire a silent UPnP gateway promptly"
 }
 
 test "port mapping stop: engine listener stop and close stay prompt behind a silent gateway" {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const igd = try std.testing.allocator.create(StalledIgd);
     defer std.testing.allocator.destroy(igd);

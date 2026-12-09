@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const dns = @import("../net/dns.zig");
 const dns_srv = @import("../net/dns_srv.zig");
@@ -359,7 +360,7 @@ const FakeDns = struct {
 };
 
 test "local tracker: BEP 22 PTR then iterative SRV finds the ISP tracker URL" {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var server: FakeDns = .{
         .socket = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp }),
@@ -383,7 +384,7 @@ test "local tracker: BEP 22 PTR then iterative SRV finds the ISP tracker URL" {
 }
 
 test "local tracker: service publishes one discovered tracker per generation and stops" {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var server: FakeDns = .{
         .socket = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp }),
@@ -418,7 +419,7 @@ test "local tracker: service publishes one discovered tracker per generation and
 }
 
 test "local tracker: private torrents disabled config and private addresses never query" {
-    const io = std.testing.io;
+    const io = testing_io;
     var workspace: Workspace = .{};
     const base: Options = .{
         .server = .{ .ip4 = .loopback(53) },

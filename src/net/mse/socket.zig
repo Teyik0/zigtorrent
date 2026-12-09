@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../../io/testing.zig").io();
 const handshake = @import("handshake.zig");
 const duplex_module = @import("duplex.zig");
 const policy = @import("policy.zig");
@@ -360,7 +361,7 @@ fn expect_negotiated(
 }
 
 test "MSE socket: allowed levels and prefer_rc4 negotiate over loopback with SKEY lookup" {
-    const io = std.testing.io;
+    const io = testing_io;
     try std.testing.expectEqual(policy.Mode.rc4, try expect_negotiated(io, .rc4, .rc4, false));
     try std.testing.expectEqual(policy.Mode.rc4, try expect_negotiated(io, .both, .rc4, false));
     try std.testing.expectEqual(
@@ -375,7 +376,7 @@ test "MSE socket: allowed levels and prefer_rc4 negotiate over loopback with SKE
 }
 
 test "MSE socket: incompatible levels fail on both ends without a selection" {
-    const io = std.testing.io;
+    const io = testing_io;
     try std.testing.expectError(
         error.UnsupportedCryptoProvide,
         expect_negotiated(io, .plaintext, .rc4, true),
@@ -383,7 +384,7 @@ test "MSE socket: incompatible levels fail on both ends without a selection" {
 }
 
 test "MSE socket: unknown SKEY is rejected by the responder" {
-    const io = std.testing.io;
+    const io = testing_io;
     var pair: TestPair = undefined;
     try pair.init(io);
     defer pair.deinit(io);
@@ -413,7 +414,7 @@ fn write_raw(io: Io, stream: Io.net.Stream, bytes: []const u8) !void {
 }
 
 test "MSE socket: garbage after a valid public key never synchronizes within 532 bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var pair: TestPair = undefined;
     try pair.init(io);
     defer pair.deinit(io);
@@ -432,7 +433,7 @@ test "MSE socket: garbage after a valid public key never synchronizes within 532
 }
 
 test "MSE socket: truncated public key and truncated padding are explicit stream errors" {
-    const io = std.testing.io;
+    const io = testing_io;
     var lookup: TestHashes = .{ .hashes = &.{@splat(1)} };
     for ([_]usize{ 0, 50, 96, 200 }) |length| {
         var pair: TestPair = undefined;
@@ -454,7 +455,7 @@ test "MSE socket: truncated public key and truncated padding are explicit stream
 }
 
 test "MSE socket: initiator rejects a responder whose VC is absent within 520 bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var pair: TestPair = undefined;
     try pair.init(io);
     defer pair.deinit(io);
@@ -472,7 +473,7 @@ test "MSE socket: initiator rejects a responder whose VC is absent within 520 by
 }
 
 test "MSE socket: handshake deadline bounds a silent peer" {
-    const io = std.testing.io;
+    const io = testing_io;
     var pair: TestPair = undefined;
     try pair.init(io);
     defer pair.deinit(io);

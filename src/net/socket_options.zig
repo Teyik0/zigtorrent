@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const builtin = @import("builtin");
 const Io = std.Io;
 const posix = std.posix;
@@ -73,7 +74,7 @@ fn read(handle: posix.socket_t, level: i32, name: u32) !c_int {
 
 test "socket options: buffers, not-sent watermark and DSCP reach a real TCP socket" {
     if (!supported) return error.SkipZigTest;
-    const io = std.testing.io;
+    const io = testing_io;
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var server = try local.listen(io, .{ .reuse_address = true });
     defer server.deinit(io);

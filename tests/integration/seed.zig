@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const process = @import("process.zig");
@@ -13,14 +14,14 @@ pub const Seeder = struct {
         var child = try test_context.spawn(&.{
             "seed", "data.torrent", "127.0.0.1:0", "source", timeout, "1",
         });
-        errdefer child.kill(std.testing.io);
+        errdefer child.kill(testing_io);
         var line: [128]u8 = undefined;
         return .{ .child = child, .address = try context.ready(&child, &line) };
     }
 
     pub fn finish(self: *Seeder, test_context: *context.Context, expected: ?[]const u8) !void {
         const result = try process.finish(
-            std.testing.io,
+            testing_io,
             &self.child,
             5000,
             &test_context.stdout,
@@ -31,7 +32,7 @@ pub const Seeder = struct {
 };
 
 pub fn connect(address: Io.net.IpAddress, data: *const fixture.Fixture) !network.Connection {
-    const io = std.testing.io;
+    const io = testing_io;
     const stream = try network.connect(io, address, 3000);
     errdefer stream.close(io);
     const connection: network.Connection = .{
@@ -75,10 +76,10 @@ test "integration seed: test_independent_peer_non_aligned_and_pipelined_requests
     try initialize(&test_context);
     defer test_context.deinit();
     var seeder = try Seeder.start(&test_context, "3000");
-    defer seeder.child.kill(std.testing.io);
+    defer seeder.child.kill(testing_io);
     const connection = try connect(seeder.address, &test_context.data);
     {
-        defer connection.stream.close(std.testing.io);
+        defer connection.stream.close(testing_io);
         const requests = [_][3]u32{ .{ 0, 3, 17 }, .{ 1, 7220, 13 }, .{ 0, 16384, 16384 } };
         for (requests) |item| try connection.write_all(&request(item[0], item[1], item[2]));
         var buffer: [16393]u8 = undefined;
@@ -104,7 +105,7 @@ test "integration seed: test_zigtorrent_to_zigtorrent" {
     try initialize(&test_context);
     defer test_context.deinit();
     var seeder = try Seeder.start(&test_context, "3000");
-    defer seeder.child.kill(std.testing.io);
+    defer seeder.child.kill(testing_io);
     var endpoint: [64]u8 = undefined;
     const address = try std.fmt.bufPrint(&endpoint, "{f}", .{seeder.address});
     try context.expect_result(try test_context.invoke(&.{
@@ -119,20 +120,20 @@ fn rejected_request(mode: enum { invalid, truncated, changed }) !void {
     try initialize(&test_context);
     defer test_context.deinit();
     var seeder = try Seeder.start(&test_context, "3000");
-    defer seeder.child.kill(std.testing.io);
+    defer seeder.child.kill(testing_io);
     if (mode == .changed) {
         test_context.data.data[0] ^= 1;
         try test_context.write("source", &test_context.data.data);
     }
     const connection = try connect(seeder.address, &test_context.data);
     {
-        defer connection.stream.close(std.testing.io);
+        defer connection.stream.close(testing_io);
         switch (mode) {
             .invalid => try connection.write_all(&request(1, 7233, 1)),
             .changed => try connection.write_all(&request(0, 0, 16384)),
             .truncated => {
                 try connection.write_all("\x00\x00\x00\x0d\x06\x00");
-                try connection.stream.shutdown(std.testing.io, .send);
+                try connection.stream.shutdown(testing_io, .send);
             },
         }
         var byte: [1]u8 = undefined;
@@ -161,13 +162,13 @@ test "integration seed: test_silent_peer_times_out" {
     try initialize(&test_context);
     defer test_context.deinit();
     var seeder = try Seeder.start(&test_context, "100");
-    defer seeder.child.kill(std.testing.io);
-    const stream = try network.connect(std.testing.io, seeder.address, 3000);
-    defer stream.close(std.testing.io);
+    defer seeder.child.kill(testing_io);
+    const stream = try network.connect(testing_io, seeder.address, 3000);
+    defer stream.close(testing_io);
     const connection: network.Connection = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .stream = stream,
-        .timeout = network.deadline(std.testing.io, 3000),
+        .timeout = network.deadline(testing_io, 3000),
     };
     var hello: [68]u8 = undefined;
     try connection.read_exact(&hello);
@@ -179,10 +180,10 @@ test "integration seed: test_no_client_expires" {
     try initialize(&test_context);
     defer test_context.deinit();
     var seeder = try Seeder.start(&test_context, "100");
-    defer seeder.child.kill(std.testing.io);
+    defer seeder.child.kill(testing_io);
     try seeder.finish(&test_context, "Timeout");
-    if (network.connect(std.testing.io, seeder.address, 1000)) |stream| {
-        stream.close(std.testing.io);
+    if (network.connect(testing_io, seeder.address, 1000)) |stream| {
+        stream.close(testing_io);
         return error.ListenerStillOpen;
     } else |err| switch (err) {
         error.ConnectionRefused => {},

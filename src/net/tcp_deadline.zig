@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 
 const Completion = union(enum) {
@@ -98,7 +99,7 @@ fn timeout_ms(milliseconds: u32) Io.Timeout {
 }
 
 test "TCP deadline: absent client expires and listener remains usable" {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var server = try address.listen(io, .{ .kernel_backlog = 1 });
     defer server.deinit(io);
@@ -117,7 +118,7 @@ fn blocked_task(io: Io) anyerror!Io.net.Stream {
 }
 
 test "TCP deadline: pending operation is canceled and expired deadline starts nothing" {
-    const io = std.testing.io;
+    const io = testing_io;
     try std.testing.expectError(error.Timeout, race(io, blocked_task, .{io}, timeout_ms(10)));
     try std.testing.expectError(error.Timeout, race(io, blocked_task, .{io}, timeout_ms(0)));
     try std.testing.expectError(error.InvalidTimeout, race(io, blocked_task, .{io}, .none));
@@ -129,7 +130,7 @@ fn late_resource_task(io: Io, stream: Io.net.Stream) anyerror!Io.net.Stream {
 }
 
 test "TCP deadline: socket returned during cancellation is closed" {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var server = try address.listen(io, .{ .kernel_backlog = 1 });
     defer server.deinit(io);
@@ -153,7 +154,7 @@ test "TCP deadline: socket returned during cancellation is closed" {
 }
 
 test "TCP deadline: caller cancellation reaps the pending accept" {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var server = try address.listen(io, .{ .kernel_backlog = 1 });
     defer server.deinit(io);
@@ -183,7 +184,7 @@ const TestCapacity = struct {
 };
 
 test "TCP deadline: temporary task pressure cannot open partial connections" {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var server = try address.listen(io, .{ .kernel_backlog = 4 });
     defer server.deinit(io);
@@ -228,15 +229,15 @@ fn verify_reconnect(io: Io, address: Io.net.IpAddress) !void {
 }
 
 test "TCP deadline: IPv4 reconnect stress releases every returned descriptor" {
-    try verify_reconnect(std.testing.io, .{ .ip4 = .loopback(0) });
+    try verify_reconnect(testing_io, .{ .ip4 = .loopback(0) });
 }
 
 test "TCP deadline: IPv6 reconnect stress preserves address family" {
-    try verify_reconnect(std.testing.io, .{ .ip6 = .loopback(0) });
+    try verify_reconnect(testing_io, .{ .ip6 = .loopback(0) });
 }
 
 test "TCP deadline: caller cancellation during repeated connect closes successful races" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{
         .kernel_backlog = 8,
     });
@@ -258,7 +259,7 @@ test "TCP deadline: caller cancellation during repeated connect closes successfu
 }
 
 test "TCP deadline: connect rejects missing and expired deadlines before opening a socket" {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(1) };
     try std.testing.expectError(error.InvalidTimeout, connect(io, address, .none));
     try std.testing.expectError(error.Timeout, connect(io, address, timeout_ms(0)));
@@ -303,7 +304,7 @@ fn probe_descriptor() !std.posix.fd_t {
 test "TCP deadline: saturated loopback connect times out and cancellation leaks no descriptor" {
     const os = @import("builtin").os.tag;
     if (os != .macos and os != .linux) return;
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{
         .kernel_backlog = 1,
     });

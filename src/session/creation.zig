@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const lazy_memory = @import("../io/lazy_memory.zig");
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
@@ -276,9 +277,9 @@ const TestFixture = struct {
         self.job = try std.testing.allocator.create(Job);
         errdefer std.testing.allocator.destroy(self.job);
         in_place.assign_defaults(@TypeOf(self.job.*), self.job);
-        try self.temporary.dir.writeFile(std.testing.io, .{ .sub_path = "sample", .data = "abc" });
+        try self.temporary.dir.writeFile(testing_io, .{ .sub_path = "sample", .data = "abc" });
         self.path_length = try self.temporary.dir.realPathFile(
-            std.testing.io,
+            testing_io,
             "sample",
             &self.path,
         );
@@ -411,7 +412,7 @@ const HoldWorkers = struct {
     release: Io.Event = .unset,
 
     fn run(io: Io, self: *HoldWorkers) void {
-        const maximum = @import("../io/runtime.zig").workers_max;
+        const maximum = @import("../io/runtime.zig").tasks_max;
         if (self.count.fetchAdd(1, .acq_rel) + 1 == maximum) self.ready.set(io);
         self.release.wait(io) catch {};
     }
@@ -424,7 +425,7 @@ test "creation job: worker saturation rejects admission without consuming an id"
     var hold: HoldWorkers = .{};
     var group: Io.Group = .init;
     defer group.cancel(io);
-    for (0..@import("../io/runtime.zig").workers_max) |_|
+    for (0..@import("../io/runtime.zig").tasks_max) |_|
         try group.concurrent(io, HoldWorkers.run, .{ io, &hold });
     try hold.ready.wait(io);
     try std.testing.expectError(

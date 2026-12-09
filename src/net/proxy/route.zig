@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../../io/testing.zig").io();
 const Io = std.Io;
 const policy = @import("policy.zig");
 const socks5 = @import("socks5.zig");
@@ -143,7 +144,7 @@ test "proxy route: fail-closed exposure disables every direct side channel" {
 }
 
 test "proxy route: denied use never opens a direct socket" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     const config: Config = .{
@@ -162,7 +163,7 @@ test "proxy route: denied use never opens a direct socket" {
 }
 
 test "proxy route: a direct dial never reaches an unspecified address" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     const port = server.socket.address.getPort();
@@ -199,7 +200,7 @@ test "proxy route: a direct dial never reaches an unspecified address" {
 }
 
 test "proxy route: a tunnel carries the placeholder only with a proxy-resolved hostname" {
-    const io = std.testing.io;
+    const io = testing_io;
     var proxy = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer proxy.deinit(io);
     const config: Config = .{

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const lazy_memory = @import("../io/lazy_memory.zig");
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
@@ -625,7 +626,7 @@ const TestFixture = struct {
         self.workspace = try std.testing.allocator.create(Workspace);
         errdefer std.testing.allocator.destroy(self.workspace);
         in_place.assign_defaults(@TypeOf(self.workspace.*), self.workspace);
-        self.parent_length = try self.temporary.dir.realPath(std.testing.io, &self.parent);
+        self.parent_length = try self.temporary.dir.realPath(testing_io, &self.parent);
         return self;
     }
 
@@ -641,7 +642,7 @@ const TestFixture = struct {
     }
 
     fn run(self: *TestFixture, options: Options) !creator.Result {
-        return create(std.testing.io, options, .{
+        return create(testing_io, options, .{
             .workspace = self.workspace,
             .output = &self.output,
         });
@@ -661,7 +662,7 @@ test "creation files: single source hashes exact partial final piece without sou
     defer fixture.deinit();
     var data: [32769]u8 = undefined;
     for (&data, 0..) |*byte, index| byte.* = @truncate(index);
-    try fixture.temporary.dir.writeFile(std.testing.io, .{ .sub_path = "sample", .data = &data });
+    try fixture.temporary.dir.writeFile(testing_io, .{ .sub_path = "sample", .data = &data });
     var path_buffer: [path_bytes_max]u8 = undefined;
     const result = try fixture.run(.{
         .path = try fixture.path("sample", &path_buffer),
@@ -688,7 +689,7 @@ test "creation files: single source hashes exact partial final piece without sou
 test "creation files: sorted directory includes empty files and hashes across file boundaries" {
     var fixture = try TestFixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDirPath(io, "tree/dir");
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "tree/z", .data = "cde" });
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "tree/dir/empty", .data = "" });
@@ -727,7 +728,7 @@ test "creation files: sorted directory includes empty files and hashes across fi
 test "creation files: rejects symlinks private discovery and invalid options before hashing" {
     var fixture = try TestFixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "tree", .default_dir);
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "outside", .data = "secret" });
     try fixture.temporary.dir.symLink(io, "../outside", "tree/link", .{});
@@ -754,7 +755,7 @@ test "creation files: rejects symlinks private discovery and invalid options bef
 test "creation files: empty sources file saturation and buffer aliases preserve cleanup" {
     var fixture = try TestFixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "tree", .default_dir);
     var path_buffer: [path_bytes_max]u8 = undefined;
     const path = try fixture.path("tree", &path_buffer);
@@ -785,7 +786,7 @@ test "creation files: empty sources file saturation and buffer aliases preserve 
 test "creation files: opened source rejects a same-length mutation" {
     var fixture = try TestFixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "sample", .data = "abc" });
     var path_buffer: [path_bytes_max]u8 = undefined;
     const path = try fixture.path("sample", &path_buffer);
@@ -809,7 +810,7 @@ test "creation files: opened source rejects a same-length mutation" {
 test "creation files: deep and directory-exhausted trees unwind every iterator" {
     var fixture = try TestFixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "deep", .default_dir);
     var nested: [256]u8 = undefined;
     @memcpy(nested[0..4], "deep");
@@ -840,7 +841,7 @@ test "creation files: deep and directory-exhausted trees unwind every iterator" 
 test "creation files: reopened path rejects a replacement with identical bytes" {
     var fixture = try TestFixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "sample", .data = "abc" });
     var path_buffer: [path_bytes_max]u8 = undefined;
     const path = try fixture.path("sample", &path_buffer);
@@ -868,11 +869,12 @@ test "creation files: reopened path rejects a replacement with identical bytes" 
 test "creation files: executable sources emit BEP 47 attributes and aligned padding" {
     var fixture = try TestFixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDirPath(io, "tree");
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "tree/a", .data = "ab" });
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "tree/b", .data = "cde" });
-    try fixture.temporary.dir.setFilePermissions(io, "tree/a", .executable_file, .{});
+    if (Io.File.Permissions.has_executable_bit)
+        try fixture.temporary.dir.setFilePermissions(io, "tree/a", .executable_file, .{});
     var path_buffer: [path_bytes_max]u8 = undefined;
     const result = try fixture.run(.{
         .path = try fixture.path("tree", &path_buffer),
@@ -898,7 +900,7 @@ test "creation files: executable sources emit BEP 47 attributes and aligned padd
 }
 
 test "creation files: thousands of files create parse and download into storage" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var fixture = try TestFixture.init();
     defer fixture.deinit();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const pex = @import("../peer/pex.zig");
 const holepunch = @import("../peer/holepunch/root.zig");
@@ -165,7 +166,7 @@ fn now_ms(io: Io) u64 {
 }
 
 test "holepunch hub: relay connect message becomes a dial and stale sends drop on disconnect" {
-    const io = std.testing.io;
+    const io = testing_io;
     const hub = try std.testing.allocator.create(Hub);
     defer std.testing.allocator.destroy(hub);
     @import("../io/in_place.zig").assign_defaults(Hub, hub);

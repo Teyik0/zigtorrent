@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const in_place = @import("../io/in_place.zig");
 const bencode = @import("../bencode.zig");
@@ -71,7 +72,7 @@ const Swarm = struct {
     seed_handle: u32 = 0,
 
     fn init(self: *Swarm, priorities: []const u8) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         try self.setup.encode();
         self.temporary = std.testing.tmpDir(.{});
         try self.temporary.dir.createDirPath(io, "source");
@@ -131,7 +132,7 @@ const Swarm = struct {
             if (self.leecher.completion(self.handle)) |_| return else |err| {
                 if (err != error.TransferNotFinished) return err;
             }
-            try std.testing.io.sleep(.fromMilliseconds(2), .awake);
+            try testing_io.sleep(.fromMilliseconds(2), .awake);
         }
         return error.Timeout;
     }
@@ -140,7 +141,7 @@ const Swarm = struct {
         for (0..poll_rounds_max) |_| {
             _ = try self.leecher.snapshot(self.handle);
             if ((try self.slot()).host_entry != null) return;
-            try std.testing.io.sleep(.fromMilliseconds(2), .awake);
+            try testing_io.sleep(.fromMilliseconds(2), .awake);
         }
         return error.Timeout;
     }
@@ -170,13 +171,13 @@ const Swarm = struct {
         for (0..poll_rounds_max) |_| {
             const fence = self.leecher.request_read_fence(self.handle, token) catch |err| {
                 if (err != error.StreamNotReady) return err;
-                try std.testing.io.sleep(.fromMilliseconds(2), .awake);
+                try testing_io.sleep(.fromMilliseconds(2), .awake);
                 continue;
             };
             for (0..poll_rounds_max) |_| {
                 const state = try self.leecher.read_fence(self.handle, fence.ticket);
                 if (state.status == .ready) return fence.ticket;
-                try std.testing.io.sleep(.fromMilliseconds(2), .awake);
+                try testing_io.sleep(.fromMilliseconds(2), .awake);
             }
             return error.Timeout;
         }
@@ -218,7 +219,7 @@ fn wait_peer_memory_discarded(swarm: *Swarm) !void {
     const page = std.heap.pageSize();
     for (0..poll_rounds_max) |_| {
         if (std.mem.allEqual(u8, arena.bytes[0..page], 0)) return;
-        try std.testing.io.sleep(.fromMilliseconds(2), .awake);
+        try testing_io.sleep(.fromMilliseconds(2), .awake);
     }
     return error.Timeout;
 }
@@ -240,7 +241,7 @@ fn download_from_handed_over_seed(swarm: *Swarm) !void {
         if (receiver.completion(handle)) |_| break else |err| {
             if (err != error.TransferNotFinished) return err;
         }
-        try std.testing.io.sleep(.fromMilliseconds(2), .awake);
+        try testing_io.sleep(.fromMilliseconds(2), .awake);
     } else return error.Timeout;
     var bytes: [second_file_bytes_len]u8 = undefined;
     try std.testing.expectEqualSlices(u8, swarm.setup.content[first_file_bytes_len..], try receiver.read(
@@ -292,7 +293,7 @@ test "dynamic handover: a partial selection releases peer memory and hands over 
     for (0..poll_rounds_max) |_| {
         if ((try swarm.slot()).host_entry != null) break;
         _ = swarm.seeder.connect_peer(swarm.seed_handle, swarm.listening) catch {};
-        try std.testing.io.sleep(.fromMilliseconds(20), .awake);
+        try testing_io.sleep(.fromMilliseconds(20), .awake);
     } else return error.Timeout;
     try expect_download_released(swarm);
     try expect_settled(swarm.leecher, swarm.handle);
@@ -303,7 +304,7 @@ fn expect_output_file(swarm: *Swarm, name: []const u8, expected: []const u8) !vo
     var path: [16]u8 = undefined;
     const sub_path = try std.fmt.bufPrint(&path, "output/{s}", .{name});
     var bytes: [content_bytes_len + 1]u8 = undefined;
-    const written = try swarm.temporary.dir.readFile(std.testing.io, sub_path, &bytes);
+    const written = try swarm.temporary.dir.readFile(testing_io, sub_path, &bytes);
     try std.testing.expectEqualSlices(u8, expected, written);
 }
 
@@ -316,7 +317,7 @@ fn fetch_ignored_file(swarm: *Swarm, file_index: u32, length_bytes: u64) !void {
     for (0..poll_rounds_max) |_| {
         if ((try swarm.slot()).host_entry != null) break;
         _ = swarm.seeder.connect_peer(swarm.seed_handle, swarm.listening) catch {};
-        try std.testing.io.sleep(.fromMilliseconds(20), .awake);
+        try testing_io.sleep(.fromMilliseconds(20), .awake);
     } else return error.Timeout;
     _ = try swarm.leecher.release_range(swarm.handle, reservation.token);
 }

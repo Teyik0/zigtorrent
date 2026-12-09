@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const files = @import("files.zig");
 const stage = @import("piece_stage.zig");
@@ -312,7 +313,7 @@ fn write_piece(io: Io, file: Io.File, options: Write) !Hashes {
 }
 
 fn test_deadline() i64 {
-    return Io.Clock.awake.now(std.testing.io).toMilliseconds() + 30000;
+    return Io.Clock.awake.now(testing_io).toMilliseconds() + 30000;
 }
 
 fn verify_fixture(io: Io, file: Io.File, fixture: *const Fixture, hybrid: bool) !void {
@@ -376,7 +377,7 @@ fn verify_leaves(length_bytes: u32, leaves: []const merkle.Hash, count: usize) !
 }
 
 test "v2 piece: real four and sixty four MiB files authenticate tails and virtual hybrid padding" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "source", .{ .read = true });
@@ -392,7 +393,7 @@ test "v2 piece: real four and sixty four MiB files authenticate tails and virtua
 }
 
 test "v2 piece: expected geometry loads a real Stage with both authenticated hashes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "source", .{ .read = true });
@@ -421,7 +422,7 @@ test "v2 piece: expected geometry loads a real Stage with both authenticated has
 }
 
 test "v2 piece: SHA1 Merkle corruption and truncation erase captured bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "source", .{ .read = true });
@@ -518,7 +519,7 @@ const ReadMutation = struct {
 };
 
 test "v2 piece: captures authenticate the scan bytes and invalidate on cancellation or elapsed IO" {
-    const base = std.testing.io;
+    const base = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(base, "source", .{ .read = true });
@@ -589,7 +590,7 @@ test "v2 piece: captures authenticate the scan bytes and invalidate on cancellat
 }
 
 test "v2 piece: bounded output and hostile ranges fail before storage access" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "source", .{ .read = true });
@@ -689,7 +690,7 @@ const StackCheck = struct {
         var scratch: [block_bytes_max]u8 = undefined;
         var output: [range_bytes_max]u8 = undefined;
         const torrent = self.fixture.torrent(true);
-        const io = std.testing.io;
+        const io = testing_io;
         const storage: files.Storage = .{ .single = self.file };
         try verify_storage(io, storage, torrent, 0, &scratch, test_deadline());
         _ = try capture(io, storage, torrent, .{
@@ -701,7 +702,7 @@ const StackCheck = struct {
 };
 
 test "v2 piece: dual hash scan and sixty four KiB capture fit an actual 256 KiB stack" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "source", .{ .read = true });
@@ -715,7 +716,7 @@ test "v2 piece: dual hash scan and sixty four KiB capture fit an actual 256 KiB 
 }
 
 test "v2 piece: leaf errors clear only the bounded caller region with sentinels preserved" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "source", .{ .read = true });

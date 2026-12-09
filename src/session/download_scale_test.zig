@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const builtin = @import("builtin");
 const Io = std.Io;
 const tcp = @import("../net/tcp.zig");
@@ -146,7 +147,7 @@ fn serve_seed(
 const Outcome = struct { elapsed_ms: i64, contributing: u32 };
 
 fn run_scenario(scenario: Scenario) !Outcome {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var content: Content = .{ .data = &.{}, .hashes = &.{}, .info = &.{} };
     try content.init(allocator, scenario);
@@ -233,7 +234,7 @@ test "download scale: sixty four TCP seeds complete one v1 download with exact b
 }
 
 test "seed bans: incoming uTP from a banned address is refused before any upload" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     const scenario: Scenario = .{
         .transport = .utp,
@@ -291,7 +292,7 @@ test "torrent limits: a live max_connections keeps a v1 download on that many pe
     const live = try std.testing.allocator.create(stream.Live);
     defer std.testing.allocator.destroy(live);
     live.* = .{};
-    defer live.close(std.testing.io);
+    defer live.close(testing_io);
     try live.limits.store(.{ .max_connections = 2 });
     const outcome = try run_scenario(.{
         .transport = .tcp,

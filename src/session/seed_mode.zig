@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 
 pub const pieces_max = 65536;
@@ -158,7 +159,7 @@ test "seed mode: pieces are checked once and a failure drops only that piece" {
 }
 
 test "seed mode: shared ledger drops a piece whose later read no longer verifies" {
-    const io = std.testing.io;
+    const io = testing_io;
     const shared = try std.testing.allocator.create(Shared);
     defer std.testing.allocator.destroy(shared);
     shared.* = .{};

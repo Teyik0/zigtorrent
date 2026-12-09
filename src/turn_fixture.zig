@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io/testing.zig").io();
 const stun = @import("net/stun/packet.zig");
 const wire = @import("net/turn/wire.zig");
 const turn = @import("net/turn/client.zig");
@@ -340,7 +341,7 @@ const Probe = struct {
 };
 
 fn probe_allocation(server: *Server, password: []const u8) !wire.Allocation {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const socket = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer socket.close(io);
@@ -358,7 +359,7 @@ fn probe_allocation(server: *Server, password: []const u8) !wire.Allocation {
 }
 
 test "TURN fixture: long-term credentials allocate a loopback relay and reject bad keys" {
-    const io = std.testing.io;
+    const io = testing_io;
     const server = try std.testing.allocator.create(Server);
     defer std.testing.allocator.destroy(server);
     try server.init(io, .{ .username = "user", .password = "secret" });

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const metainfo = @import("../torrent/metainfo_v2.zig");
 const layout = @import("../torrent/v2_layout.zig");
@@ -559,7 +560,7 @@ const StreamFixture = struct {
     }
 
     fn open(self: *StreamFixture, directory: Io.Dir) !storage_module.Storage {
-        const io = std.testing.io;
+        const io = testing_io;
         var parent: [4096]u8 = undefined;
         var path: [4096]u8 = undefined;
         const length = try directory.realPath(io, &parent);
@@ -603,7 +604,7 @@ const StreamFixture = struct {
     }
 
     fn admit(self: *StreamFixture) !u64 {
-        return (try self.policy.reserve_range(std.testing.io, .{
+        return (try self.policy.reserve_range(testing_io, .{
             .geometry = .{
                 .file_index = 1,
                 .piece_count = 2,
@@ -614,7 +615,7 @@ const StreamFixture = struct {
                 .urgent_first_piece = 1,
                 .urgent_end_piece = 2,
             },
-            .now_ms = Io.Clock.awake.now(std.testing.io).toMilliseconds(),
+            .now_ms = Io.Clock.awake.now(testing_io).toMilliseconds(),
         })).token;
     }
 };
@@ -628,7 +629,7 @@ fn apply_stream_fixture(context: Context) !void {
 }
 
 test "v2 streams: ignored files activate without changing persistent intent and flush before read" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(StreamFixture);
@@ -731,7 +732,7 @@ const StreamSyncFailure = struct {
 };
 
 test "v2 streams: failed activation settles the owner and advancing the same file needs no sync" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(StreamFixture);
@@ -771,7 +772,7 @@ test "v2 streams: failed activation settles the owner and advancing the same fil
 }
 
 test "v2 streams: admissions before context initialization remain pending until joined work" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(StreamFixture);
@@ -801,7 +802,7 @@ test "v2 streams: admissions before context initialization remain pending until 
 }
 
 test "v2 streams: persistent changes revalidate corrupt files despite unchanged routing" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(StreamFixture);
@@ -839,7 +840,7 @@ test "v2 streams: persistent changes revalidate corrupt files despite unchanged 
 }
 
 test "v2 streams: selection plans enable immutable geometry before metadata publication" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: StreamFixture = .{};
     const torrent = try fixture.torrent();
     const plan = try selection_plan(io, torrent, .{ .explicit = true, .bits = 1 }, &fixture.policy);

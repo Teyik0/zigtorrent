@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const bencode = @import("../bencode.zig");
@@ -88,15 +89,15 @@ const V1Fixture = struct {
 
 fn output_path(dir: Io.Dir, buffer: []u8) ![]const u8 {
     var parent: [files.path_bytes_max]u8 = undefined;
-    const length = try dir.realPath(std.testing.io, &parent);
+    const length = try dir.realPath(testing_io, &parent);
     return std.fmt.bufPrint(buffer, "{s}/output", .{parent[0..length]});
 }
 
 fn exists(dir: Io.Dir, name: []const u8) bool {
     var path: [64]u8 = undefined;
     const relative = std.fmt.bufPrint(&path, "output/{s}", .{name}) catch return false;
-    const file = dir.openFile(std.testing.io, relative, .{}) catch return false;
-    file.close(std.testing.io);
+    const file = dir.openFile(testing_io, relative, .{}) catch return false;
+    file.close(testing_io);
     return true;
 }
 
@@ -133,7 +134,7 @@ const V1Memory = struct {
 };
 
 test "file capacity: 5000 file v1 priorities materialize only selected files at runtime" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
@@ -187,7 +188,7 @@ fn expect_v1_initial(
     controller: *file_policy.Controller,
     live: *const live_module.Live,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     try expect_created(dir, 0, true);
     try expect_created(dir, 9, true);
     try expect_created(dir, v1_files_count - 1, true);
@@ -207,7 +208,7 @@ fn expect_v1_initial(
 }
 
 fn reprioritize_v1(context: swarm_policy.Context, fixture: *V1Fixture, dir: Io.Dir) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     fixture.priorities[2500] = 7;
     fixture.priorities[0] = 0;
     const generation = try context.controller.request(io, &fixture.priorities, false);
@@ -237,7 +238,7 @@ fn reprioritize_v1(context: swarm_policy.Context, fixture: *V1Fixture, dir: Io.D
 }
 
 test "file capacity: 5000 file v1 static selection keeps unselected bytes in the part file" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
@@ -336,7 +337,7 @@ const V2Fixture = struct {
 };
 
 test "file capacity: 300 file v2 selection reselects and recovers existing data at runtime" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();

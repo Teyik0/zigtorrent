@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const lookup_module = @import("lookup.zig");
@@ -373,7 +374,7 @@ const Remote = struct {
 };
 
 test "DHT announcer: periodic token refresh keeps socket identity and exact TCP port" {
-    const io = std.testing.io;
+    const io = testing_io;
     var remote = Remote{
         .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
             .mode = .dgram,
@@ -421,7 +422,7 @@ test "DHT announcer: periodic token refresh keeps socket identity and exact TCP 
 }
 
 test "DHT announcer: source transaction identity and deadline gate every ACK" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     in_place.assign_defaults(@TypeOf(workspace.*), workspace);
@@ -472,7 +473,7 @@ test "DHT announcer: source transaction identity and deadline gate every ACK" {
 }
 
 test "DHT announcer: cancellation interrupts lookup and closes its UDP socket" {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const remote = try address.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer remote.close(io);
@@ -581,7 +582,7 @@ test "DHT announcer: terminal monitor saturation is observable without wrapping"
 }
 
 test "DHT announcer: forwarding retains peers once and excludes its own listener" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var monitor: monitor_module.Monitor = .{};

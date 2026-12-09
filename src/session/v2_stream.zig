@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const metainfo = @import("../torrent/metainfo_v2.zig");
 const layout = @import("../torrent/v2_layout.zig");
@@ -372,7 +373,7 @@ test "v2 stream: selection skips unwanted pieces without fake verification and b
     var output: [1]u8 = undefined;
     var scratch: [1]u8 = undefined;
     try std.testing.expectError(error.FileNotSelected, read(
-        std.testing.io,
+        testing_io,
         torrent,
         &live,
         try range(torrent, 0, 0, 1),

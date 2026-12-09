@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const network = @import("network.zig");
 
@@ -27,14 +28,14 @@ pub const Identity = struct {
     ready: Io.Event = .unset,
 
     pub fn observe(self: *Identity, bytes: []const u8) !void {
-        try self.mutex.lock(std.testing.io);
-        defer self.mutex.unlock(std.testing.io);
+        try self.mutex.lock(testing_io);
+        defer self.mutex.unlock(testing_io);
         if (self.set) {
             try std.testing.expectEqualSlices(u8, &self.bytes, bytes);
         } else {
             @memcpy(&self.bytes, bytes);
             self.set = true;
-            self.ready.set(std.testing.io);
+            self.ready.set(testing_io);
         }
     }
 };

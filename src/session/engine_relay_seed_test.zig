@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 const udp_fixture = @import("../net/proxy/udp_fixture.zig");
@@ -131,7 +132,7 @@ const Fixture = struct {
     root_len: usize = 0,
 
     fn init(self: *Fixture, options: udp_fixture.Options) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         self.* = .{
             .temporary = std.testing.tmpDir(.{}),
             .relay = undefined,
@@ -154,7 +155,7 @@ const Fixture = struct {
     }
 
     fn deinit(self: *Fixture) void {
-        const io = std.testing.io;
+        const io = testing_io;
         close_engine(self.seeder);
         if (self.serving) |*serving| _ = serving.cancel(io) catch {};
         self.tracker.socket.close(io);
@@ -239,7 +240,7 @@ fn wait_recorded(tracker: *const RecordingTracker, external: Io.net.IpAddress) !
     for (0..polls_max) |_| {
         const count = tracker.seeds_len.load(.acquire);
         for (tracker.seeds[0..count]) |seed| if (seed.eql(&external)) return;
-        try std.testing.io.sleep(.fromMilliseconds(poll_ms), .awake);
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
     }
     return error.Timeout;
 }
@@ -264,7 +265,7 @@ fn wait_stopped(engine: *Engine, handle: u32) !void {
 }
 
 test "engine relayed seed: a required SOCKS5 seed serves uTP through the UDP associate" {
-    const io = std.testing.io;
+    const io = testing_io;
     const fixture = try std.testing.allocator.create(Fixture);
     defer std.testing.allocator.destroy(fixture);
     try fixture.init(.{});
@@ -308,7 +309,7 @@ test "engine relayed seed: TCP seeding stays refused behind a required SOCKS5 pr
 }
 
 test "engine relayed seed: a broken associate stops seeding without direct exposure" {
-    const io = std.testing.io;
+    const io = testing_io;
     const fixture = try std.testing.allocator.create(Fixture);
     defer std.testing.allocator.destroy(fixture);
     try fixture.init(.{});
@@ -354,7 +355,7 @@ fn reannounce_until(fixture: *Fixture, seed: u32, condition: anytype) !void {
     for (0..300) |_| {
         if (condition.met(fixture)) return;
         _ = fixture.seeder.reannounce(seed) catch {};
-        try std.testing.io.sleep(.fromMilliseconds(100), .awake);
+        try testing_io.sleep(.fromMilliseconds(100), .awake);
     }
     return error.Timeout;
 }
@@ -374,7 +375,7 @@ const AnnouncedAtLeast = struct {
 };
 
 test "engine relayed seed: a lost tracker associate is re-associated on reannounce" {
-    const io = std.testing.io;
+    const io = testing_io;
     const fixture = try std.testing.allocator.create(Fixture);
     defer std.testing.allocator.destroy(fixture);
     try fixture.init(.{});
@@ -427,7 +428,7 @@ fn reannounce_until_verified(engine: *Engine, handle: u32) !void {
 }
 
 test "engine relayed seed: a downloader behind a late SOCKS5 proxy completes once it is up" {
-    const io = std.testing.io;
+    const io = testing_io;
     const fixture = try std.testing.allocator.create(Fixture);
     defer std.testing.allocator.destroy(fixture);
     try fixture.init(.{});
@@ -497,7 +498,7 @@ fn relayed_seed_after_download_with(
     options: udp_fixture.Options,
 ) !void {
     const dynamic = download.dynamic;
-    const io = std.testing.io;
+    const io = testing_io;
     const fixture = try std.testing.allocator.create(Fixture);
     defer std.testing.allocator.destroy(fixture);
     try fixture.init(options);
@@ -590,13 +591,13 @@ fn wait_announced_listener(fixture: *Fixture, handle: u32) !Io.net.IpAddress {
         if (bound) |address| for (fixture.tracker.seeds[0..count]) |seed| {
             if (seed.eql(&address)) return address;
         };
-        try std.testing.io.sleep(.fromMilliseconds(poll_ms), .awake);
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
     }
     return error.Timeout;
 }
 
 fn serve_tracker_leecher(fixture: *Fixture, round: usize) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const leecher = try open_engine();
     defer close_engine(leecher);
     try leecher.load_state("d19:enable_incoming_tcpi0e19:enable_outgoing_tcpi0ee");
@@ -643,7 +644,7 @@ fn require_proxy_utp_only(engine: *Engine, state: []u8, port: u16) !void {
 }
 
 fn strict_relay_seed(options: udp_fixture.Options) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const fixture = try std.testing.allocator.create(Fixture);
     defer std.testing.allocator.destroy(fixture);
     try fixture.init(options);
@@ -702,7 +703,7 @@ test "engine relayed seed: a finished download seeds behind an always-upstream S
 fn wait_refused_after(fixture: *Fixture, refused: u32) !bool {
     for (0..200) |_| {
         if (fixture.relay.counters.refused.load(.acquire) > refused) return true;
-        try std.testing.io.sleep(.fromMilliseconds(50), .awake);
+        try testing_io.sleep(.fromMilliseconds(50), .awake);
     }
     return false;
 }
@@ -710,7 +711,7 @@ fn wait_refused_after(fixture: *Fixture, refused: u32) !bool {
 fn break_all(fixture: *Fixture) !void {
     for (0..udp_fixture.associations_max) |index| {
         if (fixture.relay.relay_address(@intCast(index)) == null) break;
-        fixture.relay.break_association(std.testing.io, @intCast(index)) catch {};
+        fixture.relay.break_association(testing_io, @intCast(index)) catch {};
     }
 }
 
@@ -728,11 +729,11 @@ test "engine relayed seed: one reannounce after a refused associate retries the 
     for (0..udp_fixture.associations_max) |index| {
         if (index == seed_index) continue;
         if (fixture.relay.relay_address(@intCast(index)) == null) break;
-        fixture.relay.break_association(std.testing.io, @intCast(index)) catch {};
+        fixture.relay.break_association(testing_io, @intCast(index)) catch {};
     }
     try reannounce_until(fixture, seed, RefusedAtLeast{ .count = 1 });
     for (0..2) |_| {
-        try std.testing.io.sleep(.fromMilliseconds(1500), .awake);
+        try testing_io.sleep(.fromMilliseconds(1500), .awake);
         const refused = fixture.relay.counters.refused.load(.acquire);
         _ = try fixture.seeder.reannounce(seed);
         try std.testing.expect(try wait_refused_after(fixture, refused));
@@ -751,13 +752,13 @@ test "engine relayed seed: a relayed download re-associates its tracker on one r
     const handle = try fixture.start_download(downloader, "pending");
     for (0..polls_max) |_| {
         if (fixture.tracker.announces.load(.acquire) >= 1) break;
-        try std.testing.io.sleep(.fromMilliseconds(poll_ms), .awake);
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
     }
     try std.testing.expect(fixture.tracker.announces.load(.acquire) >= 1);
     fixture.relay.set_refusing(true);
     try break_all(fixture);
     for (0..3) |_| {
-        try std.testing.io.sleep(.fromMilliseconds(1500), .awake);
+        try testing_io.sleep(.fromMilliseconds(1500), .awake);
         const refused = fixture.relay.counters.refused.load(.acquire);
         _ = try downloader.reannounce(handle);
         try std.testing.expect(try wait_refused_after(fixture, refused));
@@ -767,7 +768,7 @@ test "engine relayed seed: a relayed download re-associates its tracker on one r
     _ = try downloader.reannounce(handle);
     for (0..200) |_| {
         if (fixture.tracker.announces.load(.acquire) > announced) break;
-        try std.testing.io.sleep(.fromMilliseconds(50), .awake);
+        try testing_io.sleep(.fromMilliseconds(50), .awake);
     }
     try std.testing.expect(fixture.tracker.announces.load(.acquire) > announced);
     try downloader.remove(handle);
@@ -776,7 +777,7 @@ test "engine relayed seed: a relayed download re-associates its tracker on one r
 const LatePeers = enum { exact_peer, manual };
 
 fn late_proxy_peers(kind: LatePeers) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const fixture = try std.testing.allocator.create(Fixture);
     defer std.testing.allocator.destroy(fixture);
     try fixture.init(.{});
@@ -829,7 +830,7 @@ const ProbeExpectation = enum { relay, upstream };
 
 fn probe_learns(options: udp_fixture.Options, expected: ProbeExpectation) !void {
     const seed_utp_relay = @import("seed_utp_relay.zig");
-    const io = std.testing.io;
+    const io = testing_io;
     var relay = try udp_fixture.Server.init(io, options);
     defer relay.deinit(io);
     try relay.start(io);
@@ -860,7 +861,7 @@ const quick_close_rounds = 8;
 fn close_right_after_start(relay: *udp_fixture.Server) !void {
     const seed_utp_relay = @import("seed_utp_relay.zig");
     const mux = @import("../net/utp/multiplexer.zig");
-    const io = std.testing.io;
+    const io = testing_io;
     const multiplexer = try std.testing.allocator.create(mux.Multiplexer);
     defer std.testing.allocator.destroy(multiplexer);
     @import("../io/in_place.zig").assign_defaults(mux.Multiplexer, multiplexer);
@@ -876,7 +877,7 @@ fn close_right_after_start(relay: *udp_fixture.Server) !void {
 }
 
 test "engine relayed seed: a listener closed as soon as it starts stops its watcher" {
-    const io = std.testing.io;
+    const io = testing_io;
     for (0..quick_close_rounds) |_| {
         var relay = try udp_fixture.Server.init(io, .{});
         defer relay.deinit(io);
@@ -927,7 +928,7 @@ test "engine relayed seed: auto transport without incoming TCP still seeds over 
 }
 
 test "engine relayed seed: a CONNECT-only proxy downloads over TCP and seeds outgoing only" {
-    const io = std.testing.io;
+    const io = testing_io;
     const test_relay = @import("../net/proxy/test_relay.zig");
     const fixture = try std.testing.allocator.create(Fixture);
     defer std.testing.allocator.destroy(fixture);

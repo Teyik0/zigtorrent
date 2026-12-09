@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const protocol = @import("server_protocol.zig");
@@ -938,7 +939,7 @@ test "DHT server routing: query identity or readonly flags cannot evict a live c
     changed.id = @splat(3);
     workspace.parser.observation = .{ .contact = changed, .read_only = false };
     var service: Service = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .socket = undefined,
         .workspace = workspace,
         .finish_ms = 1000,
@@ -962,7 +963,7 @@ test "DHT server routing: query identity or readonly flags cannot evict a live c
 test "DHT server quota: replies to our routing queries bypass a saturated inbound quota" {
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
-    const initial_ms = try now_ms(std.testing.io);
+    const initial_ms = try now_ms(testing_io);
     workspace.state = .init(.{ .node_id = @splat(3), .secret = @splat(4) });
     workspace.quota = .init_limited(initial_ms, .{
         .global = .{ .packets_per_second = 1, .burst_packets = 1 },
@@ -974,7 +975,7 @@ test "DHT server quota: replies to our routing queries bypass a saturated inboun
         .secret = @splat(5),
     });
     var service: Service = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .socket = undefined,
         .workspace = workspace,
         .finish_ms = initial_ms + 60_000,
@@ -1022,7 +1023,7 @@ test "DHT server identity: votes change the node ID at a bounded rate and keep c
     }
     const contacts_before = try workspace.table.good_count(0);
     var service: Service = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .socket = undefined,
         .workspace = workspace,
         .finish_ms = std.math.maxInt(u64),
@@ -1070,7 +1071,7 @@ test "DHT routing cache: replay cursor respects candidate saturation without tru
     }
     const saved = try cache_codec.decode(try encoder.finish());
     var service: Service = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .socket = undefined,
         .workspace = workspace,
         .finish_ms = 1000,
@@ -1111,7 +1112,7 @@ test "DHT routing cache: overlapping service memory is rejected before state acc
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const store: *cache_store.Store = @ptrCast(@alignCast(workspace));
-    try std.testing.expectError(error.BufferOverlap, serve(std.testing.io, .{
+    try std.testing.expectError(error.BufferOverlap, serve(testing_io, .{
         .address = .{ .ip4 = .loopback(0) },
         .cache = store,
     }, workspace));
@@ -1121,7 +1122,7 @@ test "DHT listener: overlapping control state is refused before uninitialized re
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const control: *shared_state.Control = @ptrCast(@alignCast(workspace));
-    try std.testing.expectError(error.BufferOverlap, serve(std.testing.io, .{
+    try std.testing.expectError(error.BufferOverlap, serve(testing_io, .{
         .address = .{ .ip4 = .loopback(0) },
         .control = control,
         .timeout_ms = null,

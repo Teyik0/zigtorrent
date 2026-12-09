@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -26,7 +27,7 @@ const Tracker = struct {
         else
             .{ .ip4 = .loopback(0) };
         return .{
-            .socket = address.bind(std.testing.io, .{
+            .socket = address.bind(testing_io, .{
                 .mode = .dgram,
                 .protocol = .udp,
             }) catch |err| {
@@ -38,7 +39,7 @@ const Tracker = struct {
     }
 
     fn connect(self: *Tracker) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         var bytes: [256]u8 = undefined;
         const packet = try self.socket.receiveTimeout(io, &bytes, network.deadline(io, 5000));
         try std.testing.expect(!packet.flags.trunc);
@@ -65,7 +66,7 @@ const Tracker = struct {
     }
 
     fn receive(self: *Tracker, event: u32, reply: Reply) !u64 {
-        const io = std.testing.io;
+        const io = testing_io;
         var bytes: [256]u8 = undefined;
         const packet = try self.socket.receiveTimeout(io, &bytes, network.deadline(io, 5000));
         try std.testing.expect(!packet.flags.trunc);
@@ -122,7 +123,7 @@ fn connect_peer(
     data: *const fixture.Fixture,
     identity: [20]u8,
 ) !network.Connection {
-    const io = std.testing.io;
+    const io = testing_io;
     const stream = try network.connect(io, address, 3000);
     errdefer stream.close(io);
     const connection: network.Connection = .{
@@ -166,7 +167,7 @@ fn periodic_upload(tracker: *Tracker) !void {
 }
 
 fn lifecycle(ipv6: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -206,7 +207,7 @@ test "integration seed tracker: IPv6 listener and tracker preserve identity and 
 const IdleFloor = enum { one_second, default };
 
 fn idle_timeout(floor: IdleFloor) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -253,7 +254,7 @@ fn write_tiers(
 }
 
 fn tier_fallback() !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -299,7 +300,7 @@ test "integration seed tracker: rejection falls back across ordered tiers with s
 }
 
 fn lost_started_response() !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

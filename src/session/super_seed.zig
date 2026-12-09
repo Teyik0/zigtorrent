@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const availability = @import("seed_availability.zig");
 
@@ -323,7 +324,7 @@ pub const Controller = struct {
 };
 
 test "super seed: a disabled start leaves the controller untouched until first use" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     controller.piece_count = 99;
     var start: Start = .{};
@@ -346,7 +347,7 @@ test "super seed: a disabled start leaves the controller untouched until first u
 }
 
 test "super seed: one unique offer waits for evidence from a different peer" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.init(4);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -363,7 +364,7 @@ test "super seed: one unique offer waits for evidence from a different peer" {
 }
 
 test "super seed: holder counts follow observed bits and disconnects without scanning peers" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.init(10);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -387,7 +388,7 @@ test "super seed: holder counts follow observed bits and disconnects without sca
 }
 
 test "super seed: propagation advances when the recipient suppresses its redundant HAVE" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.init(3);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -401,7 +402,7 @@ test "super seed: propagation advances when the recipient suppresses its redunda
 }
 
 test "super seed: a completed peer releases the last offer for an incomplete peer" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.init(3);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -421,7 +422,7 @@ test "super seed: a completed peer releases the last offer for an incomplete pee
 }
 
 test "super seed: an unuploaded offer already present elsewhere need not block" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.init(3);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -433,7 +434,7 @@ test "super seed: an unuploaded offer already present elsewhere need not block" 
 }
 
 test "super seed: observed propagation survives the witness disconnecting" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.init(2);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -454,7 +455,7 @@ test "super seed: already advertised offers do not repeat HAVE on each poll" {
             self.count += 1;
         }
     };
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.init(2);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -471,7 +472,7 @@ test "super seed: already advertised offers do not repeat HAVE on each poll" {
 }
 
 test "super seed: issued uploaded offers cannot starve the remaining incomplete peer" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.init(3);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -490,7 +491,7 @@ test "super seed: issued uploaded offers cannot starve the remaining incomplete 
 }
 
 test "super seed: duplicate offers remain forbidden before any actual upload" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.init(1);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -526,7 +527,7 @@ test "super seed: negotiated withdrawal keeps later offers from exposing a full 
             }
         }
     };
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.init(2);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -554,7 +555,7 @@ test "super seed: negotiated withdrawal keeps later offers from exposing a full 
 }
 
 test "super seed: reconnect cannot use stale work or its own identity as propagation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.init(3);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -573,7 +574,7 @@ test "super seed: reconnect cannot use stale work or its own identity as propaga
 }
 
 test "super seed: validation and generation exhaustion preserve live state" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try std.testing.expectError(error.TooManyPieces, controller.init(65537));
     try controller.init(9);
@@ -597,7 +598,7 @@ test "super seed: validation and generation exhaustion preserve live state" {
 }
 
 test "super seed: preparation rejects partial availability before replacing state" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.prepare(9, &.{ 0xff, 0x80 });
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -609,7 +610,7 @@ test "super seed: preparation rejects partial availability before replacing stat
 }
 
 test "super seed: disconnected assignments can be redistributed in rarity order" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.init(3);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -625,7 +626,7 @@ test "super seed: disconnected assignments can be redistributed in rarity order"
 }
 
 test "super seed: the maximum piece index remains bounded and representable" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.prepare(availability.pieces_max, null);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -637,7 +638,7 @@ test "super seed: the maximum piece index remains bounded and representable" {
 }
 
 test "super seed: a peer already owning an unuploaded offer can receive a missing piece" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: Controller = .{};
     try controller.prepare(3, null);
     const first = try controller.register(io, .{ .index = 0, .peer_id = @splat(1) });
@@ -653,27 +654,27 @@ test "super seed mode: only effective changes advance the bounded connection rev
     var mode: Mode = .{};
     try std.testing.expect(!mode.enabled(false));
     try std.testing.expect(mode.enabled(true));
-    try std.testing.expect(!try mode.set(std.testing.io, false));
+    try std.testing.expect(!try mode.set(testing_io, false));
     const disabled_revision = mode.current();
     try std.testing.expect(disabled_revision != 0);
     try std.testing.expect(!mode.enabled(true));
-    try std.testing.expect(!try mode.set(std.testing.io, false));
+    try std.testing.expect(!try mode.set(testing_io, false));
     try std.testing.expectEqual(disabled_revision, mode.current());
-    try std.testing.expect(try mode.set(std.testing.io, true));
+    try std.testing.expect(try mode.set(testing_io, true));
     try std.testing.expect(mode.enabled(false));
     try std.testing.expect(mode.current() > disabled_revision);
     const enabled_revision = mode.current();
-    try std.testing.expect(try mode.set(std.testing.io, true));
+    try std.testing.expect(try mode.set(testing_io, true));
     try std.testing.expectEqual(enabled_revision, mode.current());
-    try std.testing.expect(!try mode.set(std.testing.io, false));
+    try std.testing.expect(!try mode.set(testing_io, false));
     try std.testing.expect(mode.current() > enabled_revision);
 }
 
 test "super seed mode: revision exhaustion preserves mode and old connection identity" {
     var mode = Mode.init(true);
     mode.revision.store(std.math.maxInt(u64), .release);
-    try std.testing.expectError(error.GenerationExhausted, mode.set(std.testing.io, false));
+    try std.testing.expectError(error.GenerationExhausted, mode.set(testing_io, false));
     try std.testing.expect(mode.enabled(false));
     try std.testing.expectEqual(std.math.maxInt(u64), mode.current());
-    try std.testing.expect(try mode.set(std.testing.io, true));
+    try std.testing.expect(try mode.set(testing_io, true));
 }

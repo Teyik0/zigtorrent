@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Sha1 = @import("../crypto/sha1.zig").Sha1;
 const Io = std.Io;
 const torrent_module = @import("../torrent/metainfo.zig");
@@ -151,7 +152,7 @@ test "resume: partial and corrupt pieces are revalidated without writing" {
         .files = &files,
         .path_components = &paths,
     });
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "partial", .{ .read = true });
@@ -257,7 +258,7 @@ test "resume: the observer sees each verified piece with the running verified by
         .files = &files,
         .path_components = &paths,
     });
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "observed", .{ .read = true });

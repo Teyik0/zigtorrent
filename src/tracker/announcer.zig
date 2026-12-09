@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const trust_bundle = @import("../crypto/trust_bundle.zig");
 const Io = std.Io;
@@ -907,7 +908,7 @@ const TestGate = struct {
 
 fn test_wait(io: Io, gate: *TestGate) void {
     const count = gate.count.fetchAdd(1, .acq_rel) + 1;
-    if (count == @import("../io/runtime.zig").workers_max) gate.ready.set(io);
+    if (count == @import("../io/runtime.zig").tasks_max) gate.ready.set(io);
     gate.release.wait(io) catch {};
 }
 
@@ -920,7 +921,7 @@ test "tracker announcer: worker exhaustion publishes stopped and releases task s
     var gate: TestGate = .{};
     var group: Io.Group = .init;
     defer group.cancel(io);
-    for (0..runtime_module.workers_max) |_| try group.concurrent(io, test_wait, .{ io, &gate });
+    for (0..runtime_module.tasks_max) |_| try group.concurrent(io, test_wait, .{ io, &gate });
     try gate.ready.wait(io);
     var workspace: Workspace = undefined;
     in_place.assign_defaults(Workspace, &workspace);
@@ -954,7 +955,7 @@ test "tracker announcer: HTTP seed options preserve address identity counters an
     var monitor: monitor_module.Monitor = .{};
     var uploaded: std.atomic.Value(u64) = .init(9007199254740993);
     const task: Task = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .tls_root_der = "root DER",
         .monitor = &monitor,
@@ -998,7 +999,7 @@ test "tracker announcer: HTTP family matching and explicit unsupported TLS" {
     var monitor: monitor_module.Monitor = .{};
     var uploaded: std.atomic.Value(u64) = .init(0);
     const task: Task = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .monitor = &monitor,
         .uploaded_bytes = &uploaded,
@@ -1027,7 +1028,7 @@ test "tracker announcer: automatic seeding keeps real received bytes in UDP and 
     var uploaded: std.atomic.Value(u64) = .init(7);
     var downloaded: std.atomic.Value(u64) = .init(9007199254740993);
     const task: Task = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .monitor = &monitor,
         .uploaded_bytes = &uploaded,
@@ -1073,7 +1074,7 @@ test "tracker announcer: BEP 31 hints skip deferred and retired trackers in late
     var monitor: monitor_module.Monitor = .{};
     var uploaded: std.atomic.Value(u64) = .init(0);
     const task: Task = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .monitor = &monitor,
         .uploaded_bytes = &uploaded,
@@ -1087,11 +1088,11 @@ test "tracker announcer: BEP 31 hints skip deferred and retired trackers in late
     const second = try task.record("http://b/announce");
     task.defer_record(first, .unspecified);
     try std.testing.expect(task.deferred("http://a/announce"));
-    try std.testing.expect(first.retry_after_ms <= now_ms(std.testing.io) + 15000);
+    try std.testing.expect(first.retry_after_ms <= now_ms(testing_io) + 15000);
     try std.testing.expectEqual(@as(u8, 1), first.failed_rounds);
     task.defer_record(first, .{ .minutes = 3 });
     try std.testing.expect(task.deferred("http://a/announce"));
-    try std.testing.expect(first.retry_after_ms >= now_ms(std.testing.io) + 2 * 60000);
+    try std.testing.expect(first.retry_after_ms >= now_ms(testing_io) + 2 * 60000);
     task.defer_record(second, .never);
     try std.testing.expect(second.retired);
     try std.testing.expect(task.deferred("http://b/announce"));
@@ -1104,7 +1105,7 @@ fn test_task(workspace: *Workspace, monitor: *monitor_module.Monitor) Task {
         var value: std.atomic.Value(u64) = .init(0);
     };
     return .{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = workspace,
         .monitor = monitor,
         .uploaded_bytes = &uploaded.value,
@@ -1125,7 +1126,7 @@ test "tracker announcer: UDP failures back off per tracker and the round wakes a
     workspace.catalog.entries[0] = .{ .tier = 0, .url = "udp://a.example:1" };
     workspace.catalog.entries[1] = .{ .tier = 0, .url = "http://b.example/announce" };
     workspace.catalog.entries[2] = .{ .tier = 1, .url = "udp://c.example:1" };
-    const now = now_ms(std.testing.io);
+    const now = now_ms(testing_io);
     const a = try task.record("udp://a.example:1");
     const b = try task.record("http://b.example/announce");
     const c = try task.record("udp://c.example:1");
@@ -1153,7 +1154,7 @@ test "tracker announcer: a one second tracker interval is floored for the whole 
     var monitor: monitor_module.Monitor = .{};
     var task = test_task(&workspace, &monitor);
     var schedule: schedule_module.Schedule = .{};
-    const before_ms = now_ms(std.testing.io);
+    const before_ms = now_ms(testing_io);
     try task.succeeded(&schedule, 1);
     const floor_ms: i64 = schedule_module.announce_interval_s_min_default * 1000;
     try std.testing.expect(schedule.next_ms >= before_ms + floor_ms);
@@ -1171,7 +1172,7 @@ test "tracker announcer: BEP 34 cached policy denies orders and substitutes trac
     var resolver: dns_policy.Resolver = .{ .server = .{ .ip4 = .loopback(9) } };
     var task = test_task(&workspace, &monitor);
     task.dns_policy = &resolver;
-    const now = now_ms(std.testing.io);
+    const now = now_ms(testing_io);
     const dns = @import("../net/dns.zig");
     const listed = [_]dns_preferences.Preference{
         .{ .protocol = .udp, .port = 6969 },
@@ -1219,11 +1220,11 @@ test "tracker announcer: BEP 24 votes reach the shared external address ballot" 
     var shared: external_address.ExternalAddress = .{};
     var task = test_task(&workspace, &monitor);
     try task.vote_external("a.example", .{ .ipv4 = .{ 192, 0, 2, 9 } });
-    try std.testing.expect((try shared.leader(std.testing.io, .ipv4)) == null);
+    try std.testing.expect((try shared.leader(testing_io, .ipv4)) == null);
     task.external_address = &shared;
     try task.vote_external("a.example", .{ .ipv4 = .{ 192, 0, 2, 9 } });
     try task.vote_external("b.example", .{ .ipv4 = @splat(0) });
-    const leader = (try shared.leader(std.testing.io, .ipv4)).?;
+    const leader = (try shared.leader(testing_io, .ipv4)).?;
     try std.testing.expectEqual(@as(u32, 1), leader.voters);
     try std.testing.expectEqualSlices(u8, &.{ 192, 0, 2, 9 }, &leader.address.ipv4);
 }
@@ -1271,13 +1272,13 @@ const FakeUdpTracker = struct {
 
 fn release_sessions(workspace: *Workspace) void {
     for (workspace.live_records()) |*value| {
-        if (value.session) |*session| session.deinit(std.testing.io);
+        if (value.session) |*session| session.deinit(testing_io);
         value.session = null;
     }
 }
 
 fn fanout_round(fanout: tiers.Fanout) ![2]u32 {
-    const io = std.testing.io;
+    const io = testing_io;
     var trackers = [_]FakeUdpTracker{ try .init(io), try .init(io) };
     defer for (&trackers) |*tracker| tracker.socket.close(io);
     var urls: [2][64]u8 = undefined;
@@ -1311,7 +1312,7 @@ test "tracker announcer: BEP 12 tier walk stops at first success unless all tier
 }
 
 test "tracker announcer: periodic UDP scrape publishes swarm counts and reschedules" {
-    const io = std.testing.io;
+    const io = testing_io;
     var tracker: FakeUdpTracker = try .init(io);
     defer tracker.socket.close(io);
     var url_bytes: [64]u8 = undefined;
@@ -1346,7 +1347,7 @@ test "tracker announcer: periodic UDP scrape publishes swarm counts and reschedu
 }
 
 test "tracker announcer: seed announces echo tracker id and post warning alerts" {
-    const io = std.testing.io;
+    const io = testing_io;
     const Script = @import("download_lifecycle_test.zig").ScriptHttpTracker;
     var remote = try Script.init(io, &.{
         "d8:intervali60e5:peers0:10:tracker id2:t915:warning message2:hie",
@@ -1392,7 +1393,7 @@ test "tracker announcer: seed announces echo tracker id and post warning alerts"
 }
 
 test "tracker announcer: IP filtered seed tracker is skipped until the filter allows it" {
-    const io = std.testing.io;
+    const io = testing_io;
     const Script = @import("download_lifecycle_test.zig").ScriptHttpTracker;
     const controller_module = @import("../net/ip_filter_controller.zig");
     const ip_filter = @import("../net/ip_filter.zig");

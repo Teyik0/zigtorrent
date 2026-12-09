@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const discovery = @import("discovery.zig");
@@ -313,7 +314,7 @@ test "v2 discovery work: cached catalogue with unqueried trackers starts no task
     var monitor: monitor_module.Monitor = .{};
     var progress: progress_module.Progress = .{};
     var service: lifecycle.Service = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = workspace,
         .monitor = &monitor,
         .progress = &progress,
@@ -338,7 +339,7 @@ test "v2 discovery work: cached catalogue with unqueried trackers starts no task
 }
 
 test "v2 discovery work: cached data candidates are consumed once without requiring metadata" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(discovery.Workspace);
     defer std.testing.allocator.destroy(workspace);
     workspace.peers[0] = .{ .ip4 = .loopback(1234) };
@@ -374,7 +375,7 @@ const FailedPreparation = struct {
 };
 
 test "v2 discovery work: cached preparation joins and preserves fatal error precedence" {
-    const io = std.testing.io;
+    const io = testing_io;
     for ([_]?anyerror{ null, error.Canceled, error.HashMismatch }, 0..) |primary, index| {
         var failure: FailedPreparation = .{};
         var work: Work = .{

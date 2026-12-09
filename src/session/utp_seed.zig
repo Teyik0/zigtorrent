@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const lazy_memory = @import("../io/lazy_memory.zig");
 const utp_address = @import("../net/utp/address.zig");
@@ -375,7 +376,7 @@ test "uTP seed: total connection capacity is refused before source open or bind"
     );
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
-    try std.testing.expectError(error.InvalidConnectionLimit, serve(std.testing.io, torrent, .{
+    try std.testing.expectError(error.InvalidConnectionLimit, serve(testing_io, torrent, .{
         .address = .{ .ip4 = .loopback(0) },
         .source_path = "missing-source",
         .connections_limit = seed.connections_max + 1,
@@ -384,7 +385,7 @@ test "uTP seed: total connection capacity is refused before source open or bind"
 
 test "uTP seed: persistent deadline succeeds even before an accept job can start" {
     var session: Session = undefined;
-    session.io = std.testing.io;
+    session.io = testing_io;
     session.options = .{
         .address = .{ .ip4 = .loopback(0) },
         .source_path = "source",
@@ -401,7 +402,7 @@ test "uTP seed: persistent deadline succeeds even before an accept job can start
 
 test "uTP seed: single source retains the absolute deadline before binding" {
     var session: Session = undefined;
-    session.io = std.testing.io;
+    session.io = testing_io;
     session.options = .{
         .address = .{ .ip4 = .loopback(0) },
         .source_path = "source",
@@ -426,7 +427,7 @@ const ListenGate = struct {
         for (data[0 .. data.len - 1]) |part| length += self.append(part);
         for (0..splat) |_| length += self.append(data[data.len - 1]);
         if (std.mem.indexOfScalar(u8, self.text[0..self.text_len], '\n') != null) {
-            self.ready.set(std.testing.io);
+            self.ready.set(testing_io);
         }
         return length;
     }
@@ -439,7 +440,7 @@ const ListenGate = struct {
     }
 
     fn address(self: *ListenGate) !Io.net.IpAddress {
-        try self.ready.wait(std.testing.io);
+        try self.ready.wait(testing_io);
         const line = self.text[0..self.text_len];
         const prefix = "listening: ";
         if (!std.mem.startsWith(u8, line, prefix)) return error.TestUnexpectedResult;
@@ -473,7 +474,7 @@ fn test_fetch(
     path: []const u8,
     workspace: *@import("utp_download.zig").Workspace,
 ) anyerror!void {
-    try @import("utp_download.zig").fetch(std.testing.io, torrent, .{
+    try @import("utp_download.zig").fetch(testing_io, torrent, .{
         .address = address,
         .output_path = path,
         .timeout_ms = 30000,
@@ -481,7 +482,7 @@ fn test_fetch(
 }
 
 test "uTP seed: a startup arena serves eight concurrent downloaders" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
@@ -529,7 +530,7 @@ fn test_run_downloaders(
     address: Io.net.IpAddress,
     root: []const u8,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     const Download = @import("utp_download.zig").Workspace;
     const workspaces = try allocator.alloc(Download, test_downloaders_count);
@@ -558,7 +559,7 @@ fn test_run_downloaders(
 }
 
 fn test_check_outputs(dir: Io.Dir, payload: []const u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var name: [16]u8 = undefined;
     const received = try std.testing.allocator.alloc(u8, payload.len + 1);
     defer std.testing.allocator.free(received);

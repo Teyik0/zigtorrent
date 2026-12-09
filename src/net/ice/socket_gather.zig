@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../../io/testing.zig").io();
 const gather = @import("gather.zig");
 const types = @import("types.zig");
 const Io = std.Io;
@@ -77,7 +78,7 @@ fn deadline(finish_ms: u64) Io.Timeout {
 }
 
 test "socket gathering: invalid configuration rejects before sending and preserves caller socket" {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const socket = try address.bind(io, .{
         .mode = .dgram,

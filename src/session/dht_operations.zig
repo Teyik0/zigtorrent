@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const Ed25519 = std.crypto.sign.Ed25519;
@@ -523,7 +524,7 @@ test "dht operations: validation rejects hostile bounds before any job starts" {
 }
 
 test "dht operations: jobs require a listening node and release stale identifiers" {
-    const io = std.testing.io;
+    const io = testing_io;
     const job = try std.testing.allocator.create(Job);
     defer std.testing.allocator.destroy(job);
     in_place.assign_defaults(@TypeOf(job.*), job);
@@ -551,7 +552,7 @@ test "dht operations: jobs require a listening node and release stale identifier
 }
 
 test "dht operations: put requests own value and salt bytes after start" {
-    const io = std.testing.io;
+    const io = testing_io;
     const job = try std.testing.allocator.create(Job);
     defer std.testing.allocator.destroy(job);
     in_place.assign_defaults(@TypeOf(job.*), job);
@@ -647,7 +648,7 @@ fn test_resolve(
 }
 
 test "dht operations: loopback BEP46 mutable torrent resolves and polls by sequence" {
-    const io = std.testing.io;
+    const io = testing_io;
     var swarm = try TestSwarm.init(io);
     defer swarm.deinit(io);
     const job = try std.testing.allocator.create(Job);
@@ -701,7 +702,7 @@ fn test_publish(
 }
 
 test "dht operations: loopback BEP46 publish signs, increments, republishes and resolves" {
-    const io = std.testing.io;
+    const io = testing_io;
     var swarm = try TestSwarm.init(io);
     defer swarm.deinit(io);
     const job = try std.testing.allocator.create(Job);

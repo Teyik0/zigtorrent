@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const mutual = @import("../tls/mutual.zig");
 const mutual_wire = @import("../tls/mutual_wire.zig");
@@ -255,7 +256,7 @@ const ServerTask = struct {
     }
 
     fn serve(self: *ServerTask) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const stream = try tcp.accept(io, self.server, test_timeout());
         var connection = try accept(io, stream, .{
             .router = self.router,
@@ -302,19 +303,19 @@ const Harness = struct {
         errdefer allocator.destroy(self.client_workspace);
         self.server_workspace = try allocator.create(mutual.Workspace);
         errdefer allocator.destroy(self.server_workspace);
-        self.server = try tcp_listener.listen(std.testing.io, .{
+        self.server = try tcp_listener.listen(testing_io, .{
             .address = .{ .ip4 = .loopback(0) },
         });
     }
 
     fn deinit(self: *Harness) void {
-        self.server.deinit(std.testing.io);
+        self.server.deinit(testing_io);
         std.testing.allocator.destroy(self.client_workspace);
         std.testing.allocator.destroy(self.server_workspace);
     }
 
     fn run(self: *Harness, client_torrent: Torrent) !struct { ?anyerror, ?anyerror } {
-        const io = std.testing.io;
+        const io = testing_io;
         var task: ServerTask = .{
             .server = &self.server,
             .router = &self.router,
@@ -330,7 +331,7 @@ const Harness = struct {
     }
 
     fn client_session(self: *Harness, client_torrent: Torrent) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const stream = try tcp.connect(io, self.server.socket.address, test_timeout());
         var connection = try connect(io, stream, .{
             .torrent = &client_torrent,
@@ -407,7 +408,7 @@ test "SSL peer: v2 and hybrid torrents route by the truncated v2 alias" {
     try std.testing.expectEqualSlices(u8, &alias, &try parse_server_name(&full));
     var other = client;
     other.alias = null;
-    const io = std.testing.io;
+    const io = testing_io;
     const stream = try tcp.connect(io, harness.server.socket.address, test_timeout());
     defer stream.close(io);
     const mismatch = connect(io, stream, .{
@@ -432,7 +433,7 @@ test "SSL peer: server requires a client certificate" {
     var harness: Harness = .{};
     try harness.init();
     defer harness.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     var task: ServerTask = .{
         .server = &harness.server,
         .router = &harness.router,

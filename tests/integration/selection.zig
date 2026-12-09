@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const metadata = @import("metadata_peer.zig");
@@ -68,13 +69,13 @@ const Options = struct {
 };
 
 fn serve(state: *State, listener: *Io.net.Server, mask: u8, record: *tcp.Observations) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     try metadata.serve(io, listener, .valid, state.info[0..state.info_len], null);
     if (mask != 0) try tcp.serve_observed(io, listener, .valid, &state.context.data, record);
 }
 
 fn transfer(state: *State, options: Options) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var listener = try address.listen(io, .{ .kernel_backlog = 2 });
     defer listener.deinit(io);
@@ -102,7 +103,7 @@ fn transfer(state: *State, options: Options) !void {
 fn absent(state: *State, path: []const u8) !void {
     try std.testing.expectError(
         error.FileNotFound,
-        state.context.directory.dir.access(std.testing.io, path, .{}),
+        state.context.directory.dir.access(testing_io, path, .{}),
     );
 }
 
@@ -113,7 +114,7 @@ fn verify_crossing(state: *State) !void {
     try absent(state, "download/nested/c");
     var bytes: [fixture.data_len + 128]u8 = undefined;
     const sidecar = try state.context.directory.dir.readFile(
-        std.testing.io,
+        testing_io,
         "download/.zigtorrent.parts",
         &bytes,
     );
@@ -133,7 +134,7 @@ fn verify_crossing(state: *State) !void {
 }
 
 fn corrupt_byte(state: *State, path: []const u8, offset: u64) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const file = try state.context.directory.dir.openFile(io, path, .{ .mode = .read_write });
     defer file.close(io);
     var byte: [1]u8 = undefined;
@@ -203,7 +204,7 @@ test "integration selection: excluded existing files remain unchanged during res
     var state: State = undefined;
     try state.init(.crossing);
     defer state.deinit();
-    try state.context.directory.dir.createDirPath(std.testing.io, "download");
+    try state.context.directory.dir.createDirPath(testing_io, "download");
     try state.context.write("download/a", "excluded existing data must survive");
     try transfer(&state, .{ .selection = "1", .mask = 1, .resume_existing = true });
     try state.context.expect_file("download/a", "excluded existing data must survive");
@@ -270,7 +271,7 @@ const Tracker = struct {
     stopped: bool = false,
 
     fn serve(self: *Tracker) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         var bytes: [256]u8 = undefined;
         for (0..8) |_| {
             const packet = try self.socket.receiveTimeout(io, &bytes, network.deadline(io, 6000));
@@ -327,7 +328,7 @@ const Tracker = struct {
     }
 
     fn send(self: *Tracker, bytes: []const u8) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const source = self.source orelse return error.MissingTrackerSource;
         try self.socket.sendTimeout(io, &source, bytes, network.deadline(io, 1000));
     }
@@ -338,7 +339,7 @@ fn get(comptime T: type, bytes: []const u8, offset: usize) T {
 }
 
 test "integration selection: partial completion keeps tracker left without announcing completed" {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: State = undefined;
     try state.init(.aligned);
     defer state.deinit();
@@ -377,13 +378,13 @@ test "integration selection: partial completion keeps tracker left without annou
 }
 
 fn serve_interrupted(state: *State, listener: *Io.net.Server, record: *tcp.Observations) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     try metadata.serve(io, listener, .valid, state.info[0..state.info_len], null);
     try tcp.serve_observed(io, listener, .crash, &state.context.data, record);
 }
 
 test "integration selection: killed crossing transfer resumes only the missing selected piece" {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: State = undefined;
     try state.init(.crossing);
     defer state.deinit();

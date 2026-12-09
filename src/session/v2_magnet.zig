@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const incoming_seed = @import("incoming_seed.zig");
@@ -642,7 +643,7 @@ test "v2 magnet: one hostile metadata peer cannot end the resolution" {
 }
 
 test "v2 magnet: a stalling metadata peer leaves the transfer awaiting peers" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     const info_hash: [32]u8 = @splat(0x5a);
@@ -773,7 +774,7 @@ test "v2 magnet: cached hybrid hashes are authenticated before tracker replay or
     var progress: progress_module.Progress = .{};
     var live: stream.Live = .{};
     var monitor: monitor_module.Monitor = .{};
-    try std.testing.expectError(error.HashMismatch, get(std.testing.io, magnet, .{
+    try std.testing.expectError(error.HashMismatch, get(testing_io, magnet, .{
         .info_hash = catalogue.info_hash,
         .info_hash_v1 = wrong_hash,
         .catalogue = &catalogue,
@@ -800,7 +801,7 @@ test "v2 magnet: download trackers shuffle within tiers reproducibly from seeded
     var configured: tracker_tiers.Catalog = .{};
     const urls = [_][]const u8{ "udp://a:1", "udp://b:1", "udp://c:1", "udp://d:1", "udp://e:1" };
     for (urls, 0..) |url, index| try configured.append(url, if (index < 3) 0 else 1);
-    const io = std.testing.io;
+    const io = testing_io;
     const first = try download_catalog(io, magnet, configured, @splat(5));
     const second = try download_catalog(io, magnet, configured, @splat(5));
     for (first.entries[0..first.len], second.entries[0..second.len]) |left, right| {

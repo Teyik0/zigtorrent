@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const bencode = @import("../bencode.zig");
 const metadata = @import("../torrent/webseed.zig");
@@ -260,7 +261,7 @@ fn contains(snapshot: *const Snapshot, bytes: []const u8, kind: Kind) bool {
 }
 
 test "webseed table: runtime add remove dedupe and validation" {
-    const io = std.testing.io;
+    const io = testing_io;
     const table = try std.testing.allocator.create(Table);
     defer std.testing.allocator.destroy(table);
     @import("../io/in_place.zig").assign_defaults(Table, table);
@@ -293,7 +294,7 @@ test "webseed table: runtime add remove dedupe and validation" {
 }
 
 test "webseed table: metainfo url-list httpseeds and magnet ws seed the table" {
-    const io = std.testing.io;
+    const io = testing_io;
     const table = try std.testing.allocator.create(Table);
     defer std.testing.allocator.destroy(table);
     @import("../io/in_place.zig").assign_defaults(Table, table);
@@ -321,7 +322,7 @@ test "webseed table: metainfo url-list httpseeds and magnet ws seed the table" {
 }
 
 test "webseed table: sync keeps catalog indices and removes absent sources" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     const table = try allocator.create(Table);
     defer allocator.destroy(table);
@@ -359,7 +360,7 @@ test "webseed table: sync keeps catalog indices and removes absent sources" {
 }
 
 test "webseed table: concurrent add remove and snapshot stay consistent" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     const table = try allocator.create(Table);
     defer allocator.destroy(table);

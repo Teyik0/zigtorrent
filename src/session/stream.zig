@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const lazy_memory = @import("../io/lazy_memory.zig");
 const file_selection = @import("../torrent/selection.zig");
@@ -385,7 +386,7 @@ fn test_torrent() torrent_module.Torrent {
 }
 
 test "storage admission: metadata permission and absolute deadline are required" {
-    const io = std.testing.io;
+    const io = testing_io;
     var live: Live = .{ .admission_required = true };
     const expired_ms = Io.Clock.awake.now(io).toMilliseconds() - 1;
     try std.testing.expectError(error.MetadataNotReady, live.wait_for_admission(io, expired_ms));
@@ -401,7 +402,7 @@ test "storage admission: metadata permission and absolute deadline are required"
 }
 
 test "storage admission: pending permission expires at the absolute deadline" {
-    const io = std.testing.io;
+    const io = testing_io;
     var live: Live = .{ .admission_required = true };
     live.publish_metadata(test_torrent());
     const deadline_ms = Io.Clock.awake.now(io).toMilliseconds() + 20;
@@ -425,7 +426,7 @@ test "stream: file-local ranges gain sixteen MiB lookahead without crossing thei
 }
 
 test "stream: piece controls survive resume resets and keep attached memory on reset" {
-    const io = std.testing.io;
+    const io = testing_io;
     var live: Live = undefined;
     in_place.assign_defaults(Live, &live);
     var priorities: [4]u8 = undefined;
@@ -572,7 +573,7 @@ test "stream: format and catalogue publish once before ready and remain immutabl
 }
 
 test "live stream: resume preserves admitted peers and storage permission without metadata" {
-    const io = std.testing.io;
+    const io = testing_io;
     var live: Live = .{ .admission_required = true };
     var live_inboxes: InboxRecords = .{};
     live.bind_inboxes(&live_inboxes);
@@ -622,7 +623,7 @@ test "live stream: complete proof requires global verified data and bounds every
 }
 
 test "stream: downloaded pieces post piece and file completion once at the source" {
-    const io = std.testing.io;
+    const io = testing_io;
     const queue = try std.testing.allocator.create(alerts.Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();

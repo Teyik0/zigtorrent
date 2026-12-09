@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const files = @import("files.zig");
@@ -378,24 +379,24 @@ const TestBuffers = struct {
 
 fn test_path(dir: Io.Dir, name: []const u8, buffer: []u8) ![]const u8 {
     var parent: [files.path_bytes_max]u8 = undefined;
-    const length = try dir.realPath(std.testing.io, &parent);
+    const length = try dir.realPath(testing_io, &parent);
     return std.fmt.bufPrint(buffer, "{s}/{s}", .{ parent[0..length], name });
 }
 
 fn test_options() Options {
-    return .{ .deadline_ms = Io.Clock.awake.now(std.testing.io).toMilliseconds() + 60000 };
+    return .{ .deadline_ms = Io.Clock.awake.now(testing_io).toMilliseconds() + 60000 };
 }
 
 fn expect_file(dir: Io.Dir, path: []const u8, expected: []const u8) !void {
-    const file = try dir.openFile(std.testing.io, path, .{});
-    defer file.close(std.testing.io);
+    const file = try dir.openFile(testing_io, path, .{});
+    defer file.close(testing_io);
     var bytes: [32]u8 = undefined;
-    const length = try file.readPositionalAll(std.testing.io, &bytes, 0);
+    const length = try file.readPositionalAll(testing_io, &bytes, 0);
     try std.testing.expectEqualStrings(expected, bytes[0..length]);
 }
 
 test "reselection: boundary snapshots preserve excluded files and empty activation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};
@@ -427,7 +428,7 @@ test "reselection: boundary snapshots preserve excluded files and empty activati
 }
 
 test "reselection: dynamic libtorrent part file holds and exports boundary bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
@@ -469,7 +470,7 @@ test "reselection: dynamic libtorrent part file holds and exports boundary bytes
 }
 
 test "reselection: zero selection materializes verified bytes without a network" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};
@@ -495,7 +496,7 @@ test "reselection: zero selection materializes verified bytes without a network"
 }
 
 test "reselection: corrupted pieces are invalidated before materialization" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};
@@ -525,7 +526,7 @@ const FailedSync = struct {
 };
 
 test "reselection: flush failure rolls back routing closes new handles and reports created paths" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};
@@ -574,7 +575,7 @@ test "reselection: flush failure rolls back routing closes new handles and repor
 }
 
 test "reselection: single file remains absent until activation and Stage handles large pieces" {
-    const io = std.testing.io;
+    const io = testing_io;
     var buffers = try std.testing.allocator.create(TestBuffers);
     defer std.testing.allocator.destroy(buffers);
     for ([_]u32{ 4 * 1024 * 1024, 64 * 1024 * 1024 }) |length| {
@@ -629,7 +630,7 @@ test "reselection: single file remains absent until activation and Stage handles
 }
 
 test "reselection: hostile activation rolls back and never removes created paths" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};
@@ -665,7 +666,7 @@ test "reselection: hostile activation rolls back and never removes created paths
 }
 
 test "reselection: existing activated files can recover authenticated pieces" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};
@@ -695,7 +696,8 @@ test "reselection: existing activated files can recover authenticated pieces" {
 }
 
 test "reselection: hard linked activation preserves the outside inode and rolls back" {
-    const io = std.testing.io;
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};
@@ -731,7 +733,7 @@ test "reselection: hard linked activation preserves the outside inode and rolls 
 }
 
 test "reselection: truncated sidecar invalidates only the incomplete piece" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};

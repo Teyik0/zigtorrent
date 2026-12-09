@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -58,7 +59,7 @@ fn topic(digest: [20]u8, base32: bool, buffer: []u8) []const u8 {
 }
 
 pub fn transfer(options: Options) ![2]u8 {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -117,7 +118,7 @@ fn invoke(test_context: *context.Context, options: Options, uri: []const u8) !vo
     } else {
         try std.testing.expectError(
             error.FileNotFound,
-            test_context.directory.dir.openFile(std.testing.io, "download", .{}),
+            test_context.directory.dir.openFile(testing_io, "download", .{}),
         );
     }
 }
@@ -217,7 +218,7 @@ test "integration magnet: test_unsupported_requirements_fail_before_network_or_o
         try context.expect_result(result, variant[1]);
         try std.testing.expectError(
             error.FileNotFound,
-            test_context.directory.dir.openFile(std.testing.io, "download", .{}),
+            test_context.directory.dir.openFile(testing_io, "download", .{}),
         );
     }
 }

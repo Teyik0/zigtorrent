@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const process = @import("process.zig");
@@ -23,7 +24,7 @@ const Relay = struct {
     fin_len: usize = 0,
 
     fn serve(self: *Relay) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const timeout = network.deadline(io, 8000);
         const finish_ms = Io.Clock.awake.now(io).toMilliseconds() + 8000;
         var bytes: [2048]u8 = undefined;
@@ -77,7 +78,7 @@ const Relay = struct {
         self.client_fin_seen = true;
         if (self.pending_fin) {
             try self.socket.sendTimeout(
-                std.testing.io,
+                testing_io,
                 &packet.from,
                 self.fin_bytes[0..self.fin_len],
                 timeout,
@@ -88,7 +89,7 @@ const Relay = struct {
     }
 
     fn receive(self: *Relay, bytes: []u8, timeout: Io.Timeout) !?Io.net.IncomingMessage {
-        const io = std.testing.io;
+        const io = testing_io;
         if (self.mode != .repeat_fin) return try self.socket.receiveTimeout(io, bytes, timeout);
         return self.socket.receiveTimeout(io, bytes, network.deadline(io, 20)) catch |err| {
             if (err != error.Timeout) return err;
@@ -109,7 +110,7 @@ fn report(proxy: *const Relay) void {
 }
 
 fn run(mode: Mode) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();

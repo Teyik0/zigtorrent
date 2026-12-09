@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const fixture = @import("fixture.zig");
@@ -94,7 +95,7 @@ fn expect_announcement(connection: network.Connection, peer: Peer) !void {
 }
 
 fn exchange(peer: Peer) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const stream = try peer.listener.accept(io);
     defer stream.close(io);
     const connection: network.Connection = .{
@@ -172,7 +173,7 @@ fn tracker(
     peers: [2]Io.net.IpAddress,
     data: *const fixture.Fixture,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const timeout = network.deadline(io, 5000);
     var packet: [128]u8 = undefined;
     const connect = try socket.receiveTimeout(io, &packet, timeout);
@@ -215,7 +216,7 @@ fn loopback(ipv6: bool) Io.net.IpAddress {
 }
 
 fn run(options: Options) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

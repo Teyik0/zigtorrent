@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const natpmp = @import("../natpmp/service.zig");
@@ -970,7 +971,7 @@ test "port mapping: public address classification excludes private and special r
 }
 
 test "port mapping: invalid options are rejected before any provider starts" {
-    const io = std.testing.io;
+    const io = testing_io;
     const service = try std.testing.allocator.create(Service);
     defer std.testing.allocator.destroy(service);
     in_place.assign_defaults(@TypeOf(service.*), service);

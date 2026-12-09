@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -27,7 +28,7 @@ const Node = struct {
             .{ .ip4 = .loopback(0) };
         return .{
             .hash = hash,
-            .socket = address.bind(std.testing.io, .{
+            .socket = address.bind(testing_io, .{
                 .mode = .dgram,
                 .protocol = .udp,
             }) catch |err| {
@@ -38,7 +39,7 @@ const Node = struct {
     }
 
     fn lookup(self: *Node) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         var bytes: [1024]u8 = undefined;
         const packet = try self.socket.receiveTimeout(io, &bytes, network.deadline(io, 5000));
         try std.testing.expect(!packet.flags.trunc);
@@ -81,7 +82,7 @@ const Node = struct {
     }
 
     fn announce(self: *Node) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         var bytes: [1024]u8 = undefined;
         const packet = try self.socket.receiveTimeout(io, &bytes, network.deadline(io, 5000));
         try std.testing.expect(!packet.flags.trunc);
@@ -117,13 +118,13 @@ const Node = struct {
             .{ .ip6 = .loopback(0) }
         else
             .{ .ip4 = .loopback(0) };
-        const attacker = try local.bind(std.testing.io, .{ .mode = .dgram, .protocol = .udp });
-        defer attacker.close(std.testing.io);
-        try attacker.sendTimeout(std.testing.io, &self.source.?, try self.ack_packet(
+        const attacker = try local.bind(testing_io, .{ .mode = .dgram, .protocol = .udp });
+        defer attacker.close(testing_io);
+        try attacker.sendTimeout(testing_io, &self.source.?, try self.ack_packet(
             self.announce_transaction,
             self.id,
             &bytes,
-        ), network.deadline(std.testing.io, 1000));
+        ), network.deadline(testing_io, 1000));
         var changed = self.announce_transaction;
         changed[0] ^= 0xff;
         try self.send(try self.ack_packet(changed, self.id, &bytes));
@@ -141,7 +142,7 @@ const Node = struct {
     }
 
     fn send(self: *Node, bytes: []const u8) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const address = self.source orelse return error.MissingSource;
         try self.socket.sendTimeout(io, &address, bytes, network.deadline(io, 1000));
     }
@@ -149,9 +150,9 @@ const Node = struct {
     fn expect_quiet(self: *Node) !void {
         var bytes: [1024]u8 = undefined;
         try std.testing.expectError(error.Timeout, self.socket.receiveTimeout(
-            std.testing.io,
+            testing_io,
             &bytes,
-            network.deadline(std.testing.io, 50),
+            network.deadline(testing_io, 50),
         ));
     }
 };
@@ -170,7 +171,7 @@ const Session = struct {
     address: Io.net.IpAddress,
 
     fn start(self: *Session, ipv6: bool) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         try self.test_context.init();
         errdefer self.test_context.deinit();
         try self.test_context.write("source", &self.test_context.data.data);
@@ -204,14 +205,14 @@ const Session = struct {
     }
 
     fn deinit(self: *Session) void {
-        self.child.kill(std.testing.io);
-        self.node.socket.close(std.testing.io);
+        self.child.kill(testing_io);
+        self.node.socket.close(testing_io);
         self.test_context.deinit();
     }
 
     fn finish(self: *Session, mode: Ack) !void {
         const result = try process.finish(
-            std.testing.io,
+            testing_io,
             &self.child,
             4000,
             &self.test_context.stdout,
@@ -246,7 +247,7 @@ fn data_block(connection: network.Connection, data: *const fixture.Fixture, inde
 }
 
 fn extended_client(session: *Session) !network.Connection {
-    const io = std.testing.io;
+    const io = testing_io;
     const stream = try network.connect(io, session.address, 3000);
     errdefer stream.close(io);
     const connection = network.Connection{
@@ -290,9 +291,9 @@ fn lifecycle(ipv6: bool, mode: Ack) !void {
     try session.node.announce();
     {
         const first = try extended_client(&session);
-        defer first.stream.close(std.testing.io);
+        defer first.stream.close(testing_io);
         const second = try seed.connect(session.address, &session.test_context.data);
-        defer second.stream.close(std.testing.io);
+        defer second.stream.close(testing_io);
         try data_block(first, &session.test_context.data, 0);
         try data_block(second, &session.test_context.data, 1);
         try session.node.acknowledge(mode);
@@ -302,7 +303,7 @@ fn lifecycle(ipv6: bool, mode: Ack) !void {
 }
 
 fn rejected_source(private_source: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

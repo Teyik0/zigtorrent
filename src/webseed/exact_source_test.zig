@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const exact_source = @import("exact_source.zig");
 const metainfo = @import("../torrent/metainfo.zig");
@@ -83,7 +84,7 @@ const Fixture = struct {
     }
 
     fn adopt(self: *Fixture, url: []const u8, hash: [20]u8, proxy: ?proxy_route.Config) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const torrent = try exact_source.adopt(io, .{
             .url = url,
             .proxy = proxy,
@@ -96,16 +97,16 @@ const Fixture = struct {
 };
 
 fn serve(body: []const u8) !struct { listener: Io.net.Server, server: TorrentServer } {
-    const listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(std.testing.io, .{});
+    const listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(testing_io, .{});
     return .{ .listener = listener, .server = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .listener = undefined,
         .body = body,
     } };
 }
 
 test "exact source: direct fetch verifies the info hash and bounds the payload" {
-    const io = std.testing.io;
+    const io = testing_io;
     var source: [256]u8 = undefined;
     const body = try torrent_bytes(&source, null);
     var served = try serve(body);
@@ -143,7 +144,7 @@ test "exact source: direct fetch verifies the info hash and bounds the payload" 
 }
 
 test "exact source: proxies resolve hostnames remotely and deny without dialing" {
-    const io = std.testing.io;
+    const io = testing_io;
     var source: [256]u8 = undefined;
     const body = try torrent_bytes(&source, null);
     var served = try serve(body);
@@ -218,7 +219,7 @@ const FixtureV2 = struct {
     output: [512]u8 = undefined,
 
     fn adopt(self: *FixtureV2, url: []const u8, hashes: Hashes) !metainfo_v2.Torrent {
-        const io = std.testing.io;
+        const io = testing_io;
         return exact_source.adopt_v2(io, .{
             .url = url,
             .deadline = @import("dial.zig").deadline_after(io, 3000),
@@ -248,7 +249,7 @@ fn hashes_of(info: []const u8, hybrid: bool) Hashes {
 }
 
 fn expect_v2_adoption(hybrid: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var source: [512]u8 = undefined;
     const body = try torrent_bytes_v2(&source, hybrid);
     var served = try serve(body.bytes);
@@ -281,7 +282,7 @@ test "exact source: v2 and hybrid torrents verify against the v2 and the v1 info
 }
 
 test "exact source: v1-only payloads cannot satisfy a v2 expectation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var source: [256]u8 = undefined;
     const body = try torrent_bytes(&source, null);
     var served = try serve(body);

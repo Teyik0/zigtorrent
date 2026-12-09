@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 
 pub const peers_max = 128;
@@ -139,7 +140,7 @@ const SignalCounter = struct {
 };
 
 test "peer inbox: pending updates coalesce and new consumers replay retained contacts" {
-    const io = std.testing.io;
+    const io = testing_io;
     var inbox_records: Records = undefined;
     var inbox: Inbox = .{ .records = &inbox_records };
     var counter: SignalCounter = .{};
@@ -174,7 +175,7 @@ test "peer inbox: pending updates coalesce and new consumers replay retained con
 }
 
 test "peer inbox: exhaustion invalid cursors and undersized copies leave state unchanged" {
-    const io = std.testing.io;
+    const io = testing_io;
     var inbox_records: Records = undefined;
     var inbox: Inbox = .{ .records = &inbox_records };
     try std.testing.expectError(error.InvalidPort, inbox.push(io, .{ .ip4 = .loopback(0) }));
@@ -226,7 +227,7 @@ fn push_one(inbox: *Inbox, io: Io) !void {
 }
 
 test "peer inbox: detach waits for borrowed signal completion" {
-    const io = std.testing.io;
+    const io = testing_io;
     var inbox_records: Records = undefined;
     var inbox: Inbox = .{ .records = &inbox_records };
     var probe: SignalProbe = .{ .blocked = true };
@@ -260,7 +261,7 @@ test "peer inbox: detach waits for borrowed signal completion" {
 }
 
 test "peer inbox: unseen updates renew one consumed notice without duplicate wakes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var inbox_records: Records = undefined;
     var inbox: Inbox = .{ .records = &inbox_records };
     var counter: SignalCounter = .{};
@@ -283,7 +284,7 @@ test "peer inbox: unseen updates renew one consumed notice without duplicate wak
 }
 
 test "peer inbox: individual delivery retains revisions and coalesced replacements" {
-    const io = std.testing.io;
+    const io = testing_io;
     var inbox_records: Records = undefined;
     var inbox: Inbox = .{ .records = &inbox_records };
     var counter: SignalCounter = .{};
