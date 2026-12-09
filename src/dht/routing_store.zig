@@ -268,8 +268,13 @@ const Disk = struct {
 
     fn directory_sync(io: Io, directory: Io.Dir) !void {
         if (builtin.os.tag == .windows) return;
+        const readable = try directory.openDir(io, ".", .{
+            .iterate = true,
+            .follow_symlinks = false,
+        });
+        defer readable.close(io);
         const file: Io.File = .{
-            .handle = directory.handle,
+            .handle = readable.handle,
             .flags = .{ .nonblocking = false },
         };
         try file.sync(io);
@@ -428,6 +433,22 @@ test "DHT cache store: atomic faults retain old or complete new snapshot" {
         }
         try std.testing.expectEqual(@as(usize, 1), count);
     }
+}
+
+test "DHT cache store: a path-only directory handle still commits durably" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    try temporary.dir.createDir(io, "cache", .fromMode(0o700));
+    const directory = try temporary.dir.openDir(io, "cache", .{});
+    defer directory.close(io);
+    var bytes: [cache.header_bytes]u8 = undefined;
+    var encoder = try cache.Encoder.init(&bytes, .{ .node_id = @splat(3), .ipv6 = false });
+    _ = try encoder.finish();
+    try commit(io, directory, &bytes, Disk);
+    var actual: [cache.bytes_max + 1]u8 = undefined;
+    const length = try load(io, directory, &actual);
+    try std.testing.expectEqualSlices(u8, &bytes, actual[0..length]);
 }
 
 test "DHT cache store: asynchronous checkpoint uses warmed bounded task pool" {
