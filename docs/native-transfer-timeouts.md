@@ -41,6 +41,12 @@ are still required before completion; flush and bounded stop cleanup can extend 
 It does not create an infinite discovery loop or promise new peer availability. Automatic
 seeding after a completed download remains persistent until pause/remove/close.
 
+The overall deadline is armed once when a transfer starts and again on each user resume,
+force recheck or queue restart. Automatic retries while a transfer awaits peers (backoff,
+`connect_peer`, `reannounce`, late web seeds) share that one deadline and are never scheduled
+after it. Its expiry is terminal: the failure is `Timeout`, or the last rejected v2 proof
+verdict when one was recorded.
+
 ## Arithmetic, cancellation and remaining limits
 
 `session/transfer_deadline.zig` checks deadline addition and reports `TimerOverflow` instead

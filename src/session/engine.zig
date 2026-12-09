@@ -749,6 +749,8 @@ const Slot = struct {
     awaiting_peers: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
     peer_retry_due_ms: i64 align(slot_head_alignment) = 0,
     peer_retries: u8 align(slot_head_alignment) = 0,
+    transfer_deadline_ms: i64 align(slot_head_alignment) = 0,
+    transfer_deadline_held: bool align(slot_head_alignment) = false,
     check_full: bool align(slot_head_alignment) = false,
     check_then_pause: bool align(slot_head_alignment) = false,
     seed_partial: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
@@ -1161,9 +1163,23 @@ const Slot = struct {
 
     fn peer_retry_due(self: *const Slot, now_ms: i64) i64 {
         const due_ms = now_ms + peer_wait.retry_delay_ms(self.peer_retries);
-        const source = if (self.v2_magnet) |*value| value else return due_ms;
-        if (source.cache.proof_verdict == null) return due_ms;
-        return @min(due_ms, source.cache.proof_deadline_ms);
+        return @min(due_ms, self.transfer_deadline_ms);
+    }
+
+    fn arm_transfer_deadline(self: *Slot, now_ms: i64) !void {
+        if (self.mode != .download or self.transfer_deadline_held) return;
+        const timeout_ms = if (self.v2) self.v2_options.timeout_ms else self.options.timeout_ms;
+        self.transfer_deadline_ms = try transfer_deadline.finish_ms(.{
+            .now_ms = now_ms,
+            .timeout_ms = timeout_ms,
+        });
+    }
+
+    fn transfer_remaining_ms(self: *const Slot, io: Io) !u32 {
+        return transfer_deadline.remaining_ms(.{
+            .now_ms = Io.Clock.awake.now(io).toMilliseconds(),
+            .finish_ms = self.transfer_deadline_ms,
+        });
     }
 
     fn post_failure(self: *Slot, io: Io, failure: anyerror) void {
@@ -1193,7 +1209,10 @@ const Slot = struct {
         if (self.v2) return self.run_v2(io);
         const magnet = self.cached_magnet orelse return error.InvalidMetadata;
         const workspace = if (self.auto_seed_done()) self.work() else self.scratch_work();
-        try download.get(io, magnet, self.options, workspace.download_workspace());
+        var options = self.options;
+        options.policy_timeout_ms = options.policy_timeout_ms orelse options.timeout_ms;
+        options.timeout_ms = try self.transfer_remaining_ms(io);
+        try download.get(io, magnet, options, workspace.download_workspace());
     }
 
     fn run_v2(self: *Slot, io: Io) !void {
@@ -1233,7 +1252,7 @@ const Slot = struct {
                     magnet.info_hash_v1.?,
                 .output_path = self.v2_options.output_path,
                 .file_paths = self.file_mapping(),
-                .timeout_ms = self.v2_options.timeout_ms,
+                .timeout_ms = try self.transfer_remaining_ms(io),
                 .source_timeout_ms = source.source_timeout_ms,
                 .peer_timeout_ms = self.v2_options.peer_timeout_ms orelse 3000,
                 .resume_existing = self.v2_options.resume_existing,
@@ -1310,10 +1329,18 @@ const Slot = struct {
         };
     }
 
+    fn v2_attempt_options(self: *const Slot, io: Io) !v2_download.Options {
+        var options = self.v2_options;
+        options.policy_timeout_ms = options.policy_timeout_ms orelse options.timeout_ms;
+        options.timeout_ms = try self.transfer_remaining_ms(io);
+        return options;
+    }
+
     fn run_direct_v2(self: *Slot, io: Io) !void {
         if (self.dynamic_selection) if (self.options.seed_after_download) |config| {
             const workspace = self.scratch_work().v2_workspace();
-            return @import("direct_v2_discovery.zig").run(io, self.v2_torrent, self.v2_options, .{
+            const attempt = try self.v2_attempt_options(io);
+            return @import("direct_v2_discovery.zig").run(io, self.v2_torrent, attempt, .{
                 .incoming = &self.incoming,
                 .global_progress = &self.global_progress,
                 .monitor = &self.seed_monitor,
@@ -1352,7 +1379,7 @@ const Slot = struct {
             );
         };
         self.live.publish_metadata_v2(self.v2_torrent);
-        var options = self.v2_options;
+        var options = try self.v2_attempt_options(io);
         if (options.priority_address == null)
             options.priority_address = try @import("download.zig").priority_address(io, .{
                 .external = self.tracker_policy.external_address,
@@ -5877,6 +5904,7 @@ pub const Engine = struct {
         slot.tracker_board.requeue(self.runtime.io());
         slot.mirror_board.requeue(self.runtime.io());
         slot.started_ms = Io.Clock.awake.now(self.runtime.io()).toMilliseconds();
+        try slot.arm_transfer_deadline(slot.started_ms);
         if (slot.read_trust_epoch.nanoseconds == 0)
             slot.read_trust_epoch = trust_epoch_now(self.runtime.io());
         slot.future = try self.runtime.io().concurrent(Slot.run, .{ slot, self.runtime.io() });
@@ -6236,11 +6264,18 @@ pub const Engine = struct {
         }
         if (now_ms < slot.peer_retry_due_ms) return;
         slot.peer_retry_due_ms = 0;
+        if (now_ms >= slot.transfer_deadline_ms) return self.expire_waiting(slot);
         slot.peer_retries +|= 1;
         self.relaunch_waiting(slot) catch |err| {
             slot.awaiting_peers.store(false, .release);
             self.fail_slot(slot, err);
         };
+    }
+
+    fn expire_waiting(self: *Engine, slot: *Slot) void {
+        if (slot.state != .failed or !slot.awaiting_peers.load(.acquire)) return;
+        slot.awaiting_peers.store(false, .release);
+        slot.conclude(self.runtime.io(), error.Timeout);
     }
 
     fn park_waiting(self: *Engine, slot: *Slot) void {
@@ -6264,6 +6299,8 @@ pub const Engine = struct {
         slot.live.keep_discovering = true;
         self.lifecycle_quiet = true;
         defer self.lifecycle_quiet = false;
+        slot.transfer_deadline_held = true;
+        defer slot.transfer_deadline_held = false;
         _ = try self.resume_transfer(slot.handle);
     }
 
@@ -9381,7 +9418,7 @@ test "engine settings: the local web seed opt-in reaches v2 magnet exact sources
     try std.testing.expect(magnet_options.allow_local_web_seeds);
 }
 
-test "engine: a v2 proof verdict keeps the magnet awaiting peers until its deadline" {
+test "engine: a v2 proof verdict keeps the magnet awaiting peers until the transfer deadline" {
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -9397,7 +9434,8 @@ test "engine: a v2 proof verdict keeps the magnet awaiting peers until its deadl
     const cache = &slot.v2_magnet.?.cache;
     const now_ms = Io.Clock.awake.now(io).toMilliseconds();
     const deadline_ms = now_ms + 60_000;
-    cache.record_proof_verdict(error.MerkleRootMismatch, deadline_ms);
+    slot.transfer_deadline_ms = deadline_ms;
+    cache.record_proof_verdict(error.MerkleRootMismatch);
     slot.conclude(io, error.MerkleRootMismatch);
     try std.testing.expect(slot.awaiting_peers.load(.acquire));
     try std.testing.expect(!slot.failure_alerted.load(.acquire));
@@ -11906,6 +11944,98 @@ test "torrent envelope: imported v2 rejects wrong identities before any worker o
     try std.testing.expectEqual(@as(u32, 0), fixture.engine.runtime.pool.snapshot().used);
     const access = Io.Dir.cwd().access(std.testing.io, options.output_path, .{});
     try std.testing.expectError(error.FileNotFound, access);
+}
+
+const deadline_test_timeout_ms: u32 = 2500;
+
+fn expect_deadline_timeout(engine: *Engine, handle: u32, started_ms: i64) !void {
+    const io = std.testing.io;
+    const guard_ms = started_ms + deadline_test_timeout_ms + 3000;
+    var snapshot = try engine.snapshot(handle);
+    while (snapshot.state != .failed) : (snapshot = try engine.snapshot(handle)) {
+        if (Io.Clock.awake.now(io).toMilliseconds() >= guard_ms) return error.TestUnexpectedResult;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    const elapsed_ms = Io.Clock.awake.now(io).toMilliseconds() - started_ms;
+    try std.testing.expectEqualStrings("Timeout", snapshot.error_name);
+    try std.testing.expectError(error.Timeout, engine.completion(handle));
+    try std.testing.expect(elapsed_ms >= deadline_test_timeout_ms);
+    try std.testing.expect(elapsed_ms < deadline_test_timeout_ms + peer_wait.retry_ms_min);
+}
+
+test "engine deadline: a v1 transfer without peers fails with Timeout at its first deadline" {
+    const io = std.testing.io;
+    const engine = try std.testing.allocator.create(Engine);
+    defer std.testing.allocator.destroy(engine);
+    engine.prepare();
+    try engine.init();
+    defer engine.deinit();
+    var fixture: CachedTorrentTest = .{};
+    const value = try fixture.prepare(.{});
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var parent: [4096]u8 = undefined;
+    const length = try temporary.dir.realPath(io, &parent);
+    var path: [4096]u8 = undefined;
+    const started_ms = Io.Clock.awake.now(io).toMilliseconds();
+    const handle = try engine.start(.{
+        .magnet = value.magnet,
+        .torrent = value.source,
+        .output_path = try std.fmt.bufPrint(&path, "{s}/data", .{parent[0..length]}),
+        .timeout_ms = deadline_test_timeout_ms,
+    });
+    try expect_waiting_for_peers(engine, handle);
+    try expect_deadline_timeout(engine, handle, started_ms);
+    try std.testing.expect((try engine.find(handle)).peer_retries >= 1);
+    try engine.remove(handle);
+}
+
+test "engine deadline: a v2 transfer without peers fails with Timeout at its first deadline" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var uri: [256]u8 = undefined;
+    var path: [path_bytes_max]u8 = undefined;
+    const source = fixture.source[0..fixture.source_length];
+    const started_ms = Io.Clock.awake.now(std.testing.io).toMilliseconds();
+    const handle = try fixture.engine.start(.{
+        .magnet = try persisted_v2_uri(source, .btmh, &uri),
+        .torrent = source,
+        .output_path = try fixture.path("deadline-v2", &path),
+        .timeout_ms = deadline_test_timeout_ms,
+    });
+    try expect_waiting_for_peers(fixture.engine, handle);
+    try expect_deadline_timeout(fixture.engine, handle, started_ms);
+    try std.testing.expect((try fixture.engine.find(handle)).peer_retries >= 1);
+    try fixture.engine.remove(handle);
+}
+
+test "engine deadline: resuming a paused waiting transfer arms a new deadline" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var uri: [256]u8 = undefined;
+    var path: [path_bytes_max]u8 = undefined;
+    const source = fixture.source[0..fixture.source_length];
+    const handle = try fixture.engine.start(.{
+        .magnet = try persisted_v2_uri(source, .btmh, &uri),
+        .torrent = source,
+        .output_path = try fixture.path("deadline-resume", &path),
+        .timeout_ms = deadline_test_timeout_ms,
+    });
+    defer fixture.engine.remove(handle) catch {};
+    try expect_waiting_for_peers(fixture.engine, handle);
+    const slot = try fixture.engine.find(handle);
+    const first_deadline_ms = slot.transfer_deadline_ms;
+    _ = try fixture.engine.pause(handle);
+    try std.testing.expectEqual(State.paused, slot.state);
+    try std.testing.expect(!slot.awaiting_peers.load(.acquire));
+    try std.testing.io.sleep(.fromMilliseconds(20), .awake);
+    const resumed_ms = Io.Clock.awake.now(std.testing.io).toMilliseconds();
+    _ = try fixture.engine.resume_transfer(handle);
+    try std.testing.expect(slot.transfer_deadline_ms > first_deadline_ms);
+    try std.testing.expect(slot.transfer_deadline_ms >= resumed_ms + deadline_test_timeout_ms);
+    try expect_deadline_timeout(fixture.engine, handle, resumed_ms);
 }
 
 test "torrent envelope: incomplete imported v2 without discovery waits after scan" {
