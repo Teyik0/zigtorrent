@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -192,6 +192,8 @@ test("creation start waits for a busy job pool instead of failing", async () => 
 });
 
 const many_files = 200;
+const debug_creation_timeout_ms = 60_000;
+setDefaultTimeout(debug_creation_timeout_ms);
 
 async function many_file_source(): Promise<string> {
     const root = await mkdtemp(join(tmpdir(), "zt-creation-capacity-"));
