@@ -1,0 +1,25 @@
+sdk/tests/large_piece_network.ts
+  s_5c0b282ceb219f::t_305fe627cbef11 196-198
+sdk/tests/v2_engine_network.ts
+  s_5c0b282ceb219f::t_305fe627cbef11 243-245
+docs/libtorrent-parity.md
+  s_5c0b282ceb219f::t_3df90edd549d1f 94
+sdk/tests/large_v2_network.ts
+  s_5c0b282ceb219f::t_305fe627cbef11 163-165
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d73aac738cd0d2aa71143d69b90ca93b4aef1c6c",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
