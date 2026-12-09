@@ -6,6 +6,7 @@ const metainfo = @import("../torrent/metainfo.zig");
 const piece = @import("../torrent/piece.zig");
 const stage_module = @import("piece_stage.zig");
 const resume_module = @import("resume.zig");
+const part_file = @import("part_file.zig");
 
 pub const pieces_max = 65536;
 pub const Buffers = struct {
@@ -225,6 +226,8 @@ pub fn reselect_set(
         if (options.report) |report| report.* = transaction.report;
     }
     if (!differs(workspace.active_entries(), selected)) return transaction.report;
+    if (excludes_data(workspace.active_entries(), selected))
+        try files.ensure_unselected_store(io, torrent, workspace);
     try files.begin_transaction(io, workspace, &transaction.target);
     errdefer files.abort_transaction(io, workspace, &transaction.target);
     const length = (torrent.piece_count() + 7) / 8;
@@ -237,7 +240,21 @@ pub fn reselect_set(
     files.commit_transaction(workspace, &transaction.target);
     @memcpy(buffers.verified[0..length], transaction.verified[0..length]);
     transaction.report.selected_files = legacy_mask(workspace.active_entries());
+    release_store(io, torrent, workspace);
     return transaction.report;
+}
+
+fn release_store(io: Io, torrent: metainfo.Torrent, workspace: *files.Workspace) void {
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    files.release_unselected_store(io, torrent, workspace) catch {};
+}
+
+fn excludes_data(entries: []const files.Entry, selected: []const u64) bool {
+    for (entries, 0..) |entry, index| {
+        if (entry.length_bytes != 0 and !entry.virtual and !has_word(selected, index)) return true;
+    }
+    return false;
 }
 
 fn differs(entries: []const files.Entry, selected: []const u64) bool {
@@ -281,8 +298,8 @@ fn validate(
     selected: []const u64,
     buffers: Buffers,
 ) !void {
-    const unselected_store = workspace.sidecar != null or workspace.part != null;
-    if (!workspace.dynamic_selection or !unselected_store or workspace.root == null)
+    if (!workspace.dynamic_selection or !files.holds_unselected_store(workspace) or
+        workspace.root == null)
         return error.DynamicSelectionUnsupported;
     if (workspace.pooled() and !workspace.large) return error.InvalidStorage;
     try files.validate_scaled(torrent, workspace.order);
@@ -466,6 +483,261 @@ test "reselection: dynamic libtorrent part file holds and exports boundary bytes
     try std.testing.expectEqual(@as(usize, 5), try storage.read(io, &bytes, 0));
     try std.testing.expectEqualStrings("abcde", &bytes);
     try std.testing.expectEqual(@as(u8, 0xc0), buffers.verified[0]);
+}
+
+const StoreOptions = struct { memory: ?files.Memory = null, selected_files: u64 };
+
+fn open_store(
+    dir: Io.Dir,
+    torrent: metainfo.Torrent,
+    options: StoreOptions,
+    workspace: *files.Workspace,
+) !files.Storage {
+    var path: [files.path_bytes_max]u8 = undefined;
+    const tuning: files.Tuning = .{
+        .memory = options.memory,
+        .use_part_file = options.memory != null,
+    };
+    return files.open(std.testing.io, torrent, tuning.apply(true, .{
+        .path = try test_path(dir, "output", &path),
+        .selected_files = options.selected_files,
+        .dynamic_selection = true,
+        .resume_existing = true,
+    }), workspace);
+}
+
+fn store_found(dir: Io.Dir, torrent: metainfo.Torrent, part: bool) !bool {
+    var bytes: [96]u8 = undefined;
+    const name = part_file.name(torrent.info_hash);
+    const relative = if (part)
+        try std.fmt.bufPrint(&bytes, "output/{s}", .{&name})
+    else
+        "output/" ++ files.sidecar_name;
+    _ = dir.statFile(std.testing.io, relative, .{}) catch |err| {
+        if (err == error.FileNotFound) return false;
+        return err;
+    };
+    return true;
+}
+
+fn expect_read(storage: files.Storage, expected: []const u8) !void {
+    var bytes: [8]u8 = undefined;
+    const length = try storage.read(std.testing.io, bytes[0..expected.len], 0);
+    try std.testing.expectEqualStrings(expected, bytes[0..length]);
+}
+
+fn expect_slot(dir: Io.Dir, torrent: metainfo.Torrent, piece_index: u32, slot: u32) !void {
+    var bytes: [96]u8 = undefined;
+    const name = part_file.name(torrent.info_hash);
+    const file = try dir.openFile(std.testing.io, try std.fmt.bufPrint(&bytes, "output/{s}", .{
+        &name,
+    }), .{});
+    defer file.close(std.testing.io);
+    var entry: [4]u8 = undefined;
+    _ = try file.readPositionalAll(std.testing.io, &entry, 8 + @as(u64, piece_index) * 4);
+    try std.testing.expectEqual(slot, std.mem.readInt(u32, &entry, .big));
+}
+
+const FailingStore = struct {
+    fn sync(_: ?*anyopaque, _: Io.File) Io.File.SyncError!void {
+        return error.NoSpaceLeft;
+    }
+
+    fn delete(_: ?*anyopaque, _: Io.Dir, _: []const u8) Io.Dir.DeleteFileError!void {
+        return error.AccessDenied;
+    }
+};
+
+const StoreCase = struct {
+    temporary: std.testing.TmpDir,
+    fixture: Fixture = .{},
+    memory: files.Memory,
+    buffers: *TestBuffers,
+
+    fn init(self: *StoreCase) !void {
+        self.fixture = .{};
+        self.temporary = std.testing.tmpDir(.{});
+        errdefer self.temporary.cleanup();
+        self.memory = try files.Memory.init(std.testing.allocator, .{
+            .files_capacity = 64,
+            .pieces_capacity = 16,
+        });
+        errdefer self.memory.deinit(std.testing.allocator);
+        self.buffers = try std.testing.allocator.create(TestBuffers);
+        in_place.assign_defaults(TestBuffers, self.buffers);
+    }
+
+    fn deinit(self: *StoreCase) void {
+        std.testing.allocator.destroy(self.buffers);
+        self.memory.deinit(std.testing.allocator);
+        self.temporary.cleanup();
+    }
+
+    fn open(self: *StoreCase, selected: u64, workspace: *files.Workspace) !files.Storage {
+        return open_store(self.temporary.dir, self.fixture.torrent(), .{
+            .memory = self.memory,
+            .selected_files = selected,
+        }, workspace);
+    }
+
+    fn reselect_to(self: *StoreCase, storage: files.Storage, selected: u64) !void {
+        const torrent = self.fixture.torrent();
+        _ = try reselect(std.testing.io, storage, torrent, selected, self.buffers.buffers(), .{
+            .deadline_ms = test_options().deadline_ms,
+        });
+    }
+};
+
+test "reselection: part file frees imported slots and is removed once every file is selected" {
+    const io = std.testing.io;
+    var case: StoreCase = undefined;
+    try case.init();
+    defer case.deinit();
+    const torrent = case.fixture.torrent();
+    var workspace: files.Workspace = .{};
+    const storage = try case.open(0, &workspace);
+    defer storage.close(io);
+    try storage.write(io, "abcde", 0);
+    try std.testing.expect(workspace.part.?.contains(0) and workspace.part.?.contains(1));
+    try case.reselect_to(storage, 4);
+    try std.testing.expect(workspace.part.?.contains(0) and !workspace.part.?.contains(1));
+    try std.testing.expectEqual(@as(u32, 1), workspace.part.?.allocated_count);
+    try expect_slot(case.temporary.dir, torrent, 1, part_file.slot_unallocated);
+    try case.reselect_to(storage, 7);
+    try std.testing.expect(workspace.part == null);
+    try std.testing.expect(!try store_found(case.temporary.dir, torrent, true));
+    try expect_read(storage, "abcde");
+    try expect_file(case.temporary.dir, "output/a", "ab");
+    try expect_file(case.temporary.dir, "output/c", "cde");
+    try case.reselect_to(storage, 4);
+    try std.testing.expect(try store_found(case.temporary.dir, torrent, true));
+    try std.testing.expect(workspace.part.?.contains(0) and !workspace.part.?.contains(1));
+    try expect_read(storage, "abcde");
+    try case.reselect_to(storage, 7);
+    try std.testing.expect(!try store_found(case.temporary.dir, torrent, true));
+}
+
+test "reselection: a whole selection resumes without a part file and recreates it to narrow" {
+    const io = std.testing.io;
+    var case: StoreCase = undefined;
+    try case.init();
+    defer case.deinit();
+    const torrent = case.fixture.torrent();
+    {
+        var workspace: files.Workspace = .{};
+        const storage = try case.open(0, &workspace);
+        defer storage.close(io);
+        try storage.write(io, "abcde", 0);
+        try case.reselect_to(storage, 7);
+    }
+    var workspace: files.Workspace = .{};
+    const storage = try case.open(7, &workspace);
+    defer storage.close(io);
+    try std.testing.expect(workspace.part == null);
+    try std.testing.expect(!try store_found(case.temporary.dir, torrent, true));
+    try expect_read(storage, "abcde");
+    try case.reselect_to(storage, 1);
+    try std.testing.expect(try store_found(case.temporary.dir, torrent, true));
+    try std.testing.expect(workspace.part.?.contains(0) and workspace.part.?.contains(1));
+    try expect_read(storage, "abcde");
+}
+
+test "reselection: a sync failure before commit keeps every part file slot" {
+    const io = std.testing.io;
+    var case: StoreCase = undefined;
+    try case.init();
+    defer case.deinit();
+    const torrent = case.fixture.torrent();
+    var workspace: files.Workspace = .{};
+    const storage = try case.open(0, &workspace);
+    defer storage.close(io);
+    try storage.write(io, "abcde", 0);
+    var vtable = io.vtable.*;
+    vtable.fileSync = FailingStore.sync;
+    const failing_io: Io = .{ .userdata = io.userdata, .vtable = &vtable };
+    try std.testing.expectError(error.NoSpaceLeft, reselect(
+        failing_io,
+        storage,
+        torrent,
+        7,
+        case.buffers.buffers(),
+        test_options(),
+    ));
+    try std.testing.expect(workspace.part.?.contains(0) and workspace.part.?.contains(1));
+    try std.testing.expect(try store_found(case.temporary.dir, torrent, true));
+    try std.testing.expect(!workspace.entries[0].selected and !workspace.entries[2].selected);
+    try expect_read(storage, "abcde");
+    try case.reselect_to(storage, 7);
+    try std.testing.expect(!try store_found(case.temporary.dir, torrent, true));
+    try expect_read(storage, "abcde");
+}
+
+test "reselection: an interrupted part file removal leaves data readable under either selection" {
+    const io = std.testing.io;
+    var case: StoreCase = undefined;
+    try case.init();
+    defer case.deinit();
+    const torrent = case.fixture.torrent();
+    {
+        var workspace: files.Workspace = .{};
+        const storage = try case.open(0, &workspace);
+        defer storage.close(io);
+        try storage.write(io, "abcde", 0);
+        var vtable = io.vtable.*;
+        vtable.dirDeleteFile = FailingStore.delete;
+        const failing_io: Io = .{ .userdata = io.userdata, .vtable = &vtable };
+        _ = try reselect(failing_io, storage, torrent, 7, case.buffers.buffers(), test_options());
+        try std.testing.expect(workspace.part == null);
+        try expect_read(storage, "abcde");
+    }
+    try std.testing.expect(try store_found(case.temporary.dir, torrent, true));
+    {
+        var workspace: files.Workspace = .{};
+        const storage = try case.open(0, &workspace);
+        defer storage.close(io);
+        try std.testing.expect(workspace.part.?.contains(0) and workspace.part.?.contains(1));
+        try expect_read(storage, "abcde");
+    }
+    var workspace: files.Workspace = .{};
+    const storage = try case.open(7, &workspace);
+    defer storage.close(io);
+    try expect_read(storage, "abcde");
+    try case.reselect_to(storage, 4);
+    try case.reselect_to(storage, 7);
+    try std.testing.expect(!try store_found(case.temporary.dir, torrent, true));
+    try expect_read(storage, "abcde");
+}
+
+test "reselection: sidecar is removed once every file is selected and recreated to narrow" {
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var fixture: Fixture = .{};
+    const torrent = fixture.torrent();
+    const buffers = try std.testing.allocator.create(TestBuffers);
+    defer std.testing.allocator.destroy(buffers);
+    in_place.assign_defaults(TestBuffers, buffers);
+    {
+        var workspace: files.Workspace = .{};
+        const options: StoreOptions = .{ .selected_files = 0 };
+        const storage = try open_store(temporary.dir, torrent, options, &workspace);
+        defer storage.close(io);
+        try storage.write(io, "abcde", 0);
+        _ = try reselect(io, storage, torrent, 7, buffers.buffers(), test_options());
+        try std.testing.expect(workspace.sidecar == null);
+        try std.testing.expect(!try store_found(temporary.dir, torrent, false));
+        try expect_read(storage, "abcde");
+    }
+    var workspace: files.Workspace = .{};
+    const storage = try open_store(temporary.dir, torrent, .{ .selected_files = 7 }, &workspace);
+    defer storage.close(io);
+    try std.testing.expect(workspace.sidecar == null);
+    try std.testing.expect(!try store_found(temporary.dir, torrent, false));
+    _ = try reselect(io, storage, torrent, 1, buffers.buffers(), test_options());
+    try std.testing.expect(workspace.sidecar != null);
+    try std.testing.expect(try store_found(temporary.dir, torrent, false));
+    try expect_read(storage, "abcde");
+    try expect_file(temporary.dir, "output/c", "cde");
 }
 
 test "reselection: zero selection materializes verified bytes without a network" {

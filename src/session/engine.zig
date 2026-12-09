@@ -8122,7 +8122,7 @@ fn visible_failure(failure: ?anyerror) ?anyerror {
 fn holds_unselected_data(storage: files_module.Storage) bool {
     return switch (storage) {
         .single => false,
-        .multi => |workspace| workspace.part != null or workspace.sidecar != null,
+        .multi => |workspace| files_module.holds_unselected_store(workspace),
     };
 }
 
