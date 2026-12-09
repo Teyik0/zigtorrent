@@ -855,7 +855,10 @@ test "seed handoff v2: a leecher stays connected across auto-seed and keeps rece
         source_address,
     });
     defer _ = downloader_task.cancel(io) catch {};
-    try leecher_task.await(io);
+    leecher_task.await(io) catch |err| {
+        std.debug.print("leecher failed: {s}\n", .{@errorName(err)});
+        return err;
+    };
     try leecher.expect_no_reconnect(io);
     try std.testing.expectEqual(@as(u32, 1), leecher.accepts);
     try leecher.expect_same_lease();

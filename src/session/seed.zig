@@ -1277,10 +1277,20 @@ test "seed MSE: enabled uTP policies accept MSE and plaintext downloaders" {
     try utp_fetch(&fixture, torrent, .{}, "plaintext");
 }
 
+const persistent_peer_timeout_ms = 600;
+const persistent_request_gap_ms = 150;
+const persistent_requests = 6;
+
+comptime {
+    std.debug.assert(persistent_request_gap_ms * 4 <= persistent_peer_timeout_ms);
+    std.debug.assert(persistent_request_gap_ms * persistent_requests > persistent_peer_timeout_ms);
+}
+
 fn test_persistent_peer(transport: tcp.Transport, ipv6: bool) !void {
     const io = std.testing.io;
     var fixture: PersistentFixture = .{
         .listen_address = if (ipv6) .{ .ip6 = .loopback(0) } else .{ .ip4 = .loopback(0) },
+        .peer_timeout_ms = persistent_peer_timeout_ms,
     };
     const torrent = try fixture.start(transport);
     defer fixture.deinit();
@@ -1289,16 +1299,14 @@ fn test_persistent_peer(transport: tcp.Transport, ipv6: bool) !void {
     try peer.connect(transport, address);
     defer peer.deinit();
     try peer.hello(torrent);
-    for (0..4) |_| {
-        try io.sleep(.fromMilliseconds(150), .awake);
+    for (0..persistent_requests) |_| {
+        try io.sleep(.fromMilliseconds(persistent_request_gap_ms), .awake);
         try peer.request();
     }
     try std.testing.expectEqual(@as(u32, 1), fixture.monitor.snapshot().active_connections);
-    for (0..1000) |_| {
-        if (fixture.monitor.snapshot().uploaded_bytes == 12) break;
-        try io.sleep(.fromMilliseconds(1), .awake);
-    }
-    try std.testing.expectEqual(@as(u64, 12), fixture.monitor.snapshot().uploaded_bytes);
+    const uploaded_bytes: u64 = 3 * persistent_requests;
+    try await_uploaded(&fixture.monitor, uploaded_bytes);
+    try std.testing.expectEqual(uploaded_bytes, fixture.monitor.snapshot().uploaded_bytes);
     try std.testing.expectError(error.Canceled, fixture.task.?.cancel(io));
     fixture.task = null;
     try std.testing.expect(!fixture.monitor.snapshot().listening);

@@ -10,6 +10,7 @@ const piece_bytes = 16384;
 const pieces_count = 5;
 const content_bytes = piece_bytes * pieces_count - 777;
 const peers_max = 4;
+const late_proxy_wait_ms = 20000;
 
 const RecordingTracker = struct {
     socket: Io.net.Socket,
@@ -247,11 +248,28 @@ fn wait_recorded(tracker: *const RecordingTracker, external: Io.net.IpAddress) !
 fn wait_verified(engine: *Engine, handle: u32, polls: usize) !bool {
     for (0..polls) |_| {
         const snapshot = try engine.snapshot(handle);
-        if (snapshot.state == .failed) return error.UnexpectedTransferFailure;
+        if (snapshot.state == .failed) return transfer_failure(engine, handle);
         if (snapshot.progress.verified_bytes == content_bytes) return true;
         try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
     }
     return false;
+}
+
+fn expect_unverified_for(engine: *Engine, handle: u32, duration_ms: i64) !void {
+    const io = engine.runtime.io();
+    const finish_ms = Io.Clock.awake.now(io).toMilliseconds() + duration_ms;
+    while (Io.Clock.awake.now(io).toMilliseconds() < finish_ms) {
+        if (try wait_verified(engine, handle, 1)) return error.TestUnexpectedResult;
+    }
+}
+
+fn transfer_failure(engine: *Engine, handle: u32) anyerror {
+    for (engine.slots) |*slot| if (slot.handle == handle) {
+        const failure = slot.failure orelse break;
+        std.debug.print("transfer {d} failed: {s}\n", .{ handle, @errorName(failure) });
+        return failure;
+    };
+    return error.UnexpectedTransferFailure;
 }
 
 fn wait_stopped(engine: *Engine, handle: u32) !void {
@@ -807,7 +825,7 @@ fn late_proxy_peers(kind: LatePeers) !void {
         .timeout_ms = 60000,
     });
     if (kind == .manual) _ = try downloader.connect_peer(handle, seed_address);
-    try std.testing.expect(!try wait_verified(downloader, handle, 4000));
+    try expect_unverified_for(downloader, handle, late_proxy_wait_ms);
     var late = try udp_fixture.Server.init(io, .{ .port = port });
     defer late.deinit(io);
     try late.start(io);
