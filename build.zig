@@ -160,6 +160,7 @@ pub fn build(b: *std.Build) void {
             .target = target,
             .optimize = optimize,
         }),
+        .filters = &.{"rtc transfer:"},
     });
     const rtc_transfer_run = b.addRunArtifact(rtc_transfer_tests);
     b.step("test-rtc-transfer", "Test native WebRTC signaling and byte-exact v1 transfer")
