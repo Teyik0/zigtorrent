@@ -1,0 +1,24 @@
+src/session/engine_rtc_test.zig
+  s_5c0b282ceb219f::t_79420f3f6ba60a 22,48,157-225
+  s_5c0b282ceb219f::t_c1455a2fdac528 226
+src/session/seed.zig
+  s_5c0b282ceb219f::t_5a4c61c84a8c3a 326-330
+src/session/seed_core.zig
+  s_5c0b282ceb219f::t_5a4c61c84a8c3a 809,987,999-1001,1012-1016,1025
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "51f150f060ccf5ca396f055f71fc3a7641662c24",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
