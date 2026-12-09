@@ -323,6 +323,11 @@ pub fn listen_address(options: Options) Io.net.IpAddress {
     };
 }
 
+pub fn relay_candidate(options: Options, stream: Io.net.Stream) bool {
+    if (options.relay_origins == null) return false;
+    return relay_origins.is_loopback(stream.socket.address);
+}
+
 pub fn listener_origin(
     io: Io,
     options: Options,

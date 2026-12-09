@@ -806,8 +806,7 @@ pub fn Seeder(comptime Format: type) type {
                 .tcp => |connection_value| serve_tcp(session, .{
                     .stream = connection_value.stream,
                     .filter_lease = connection_value.filter_lease,
-                    .origin = seed.listener_origin(
-                        session.io,
+                    .origin_after_prefix = seed.relay_candidate(
                         session.options,
                         connection_value.stream,
                     ),
@@ -985,6 +984,7 @@ pub fn Seeder(comptime Format: type) type {
             filter_lease: ?ip_filter.TcpLease = null,
             slot: ?*mse.duplex.Slot = null,
             origin: ?relay_origins.Origin = null,
+            origin_after_prefix: bool = false,
         };
 
         fn serve_tcp(session: Session, input: TcpInput, index: u8, timeout: Io.Timeout) !void {
@@ -996,7 +996,9 @@ pub fn Seeder(comptime Format: type) type {
             defer if (input.slot == null) duplex.clear();
             var prefix = input.prefix;
             var encryption: ?*mse.duplex.Duplex = if (input.slot) |slot| &slot.duplex else null;
-            if (prefix == null and session.options.encryption.in_policy != .disabled) {
+            const detect = input.origin_after_prefix or
+                session.options.encryption.in_policy != .disabled;
+            if (prefix == null and detect) {
                 const hashes = session_hashes(session.torrent);
                 const incoming = try tcp_peer.accept_incoming(session.io, input.stream, .{
                     .settings = session.options.encryption,
@@ -1007,6 +1009,11 @@ pub fn Seeder(comptime Format: type) type {
                 prefix = incoming.prefix;
                 encryption = incoming.encryption;
             }
+            var origin = input.origin;
+            if (input.origin_after_prefix) {
+                origin = seed.listener_origin(session.io, session.options, input.stream);
+                try seed.refuse_banned(session.options, input.stream.socket.address, origin);
+            }
             const source = try peer_source(session, index, timeout);
             try serve_connection(.{
                 .ip_filter_lease = input.filter_lease,
@@ -1015,7 +1022,7 @@ pub fn Seeder(comptime Format: type) type {
                 .frame = &session.workspace.peer(index).frame,
                 .layout = session.layout,
                 .encryption = encryption,
-            }, with_origin(source, input.origin), session.service);
+            }, with_origin(source, origin), session.service);
         }
 
         fn serve_utp(session: Session, handle: mux.Handle, index: u8, timeout: Io.Timeout) !void {
