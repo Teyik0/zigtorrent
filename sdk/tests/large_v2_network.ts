@@ -160,8 +160,9 @@ async function run(engine: Engine, options: Options): Promise<void> {
             assert.equal(result.verified_bytes, 0n);
             assert.equal(result.written_bytes, 0n);
             await untouched(peer);
-            assert.equal(unwrap(await engine.ip_filter_snapshot()).ranges_count, 1);
-            assert.equal(unwrap(await engine.set_ip_filter([])).ranges_count, 0);
+            const filter = unwrap(await engine.ip_filter_snapshot());
+            assert.equal(filter.ranges_count, 0);
+            assert.equal(filter.revision, 0n);
         } else {
             await completed(peer, result, options);
             await metadata(engine, handle, peer);
