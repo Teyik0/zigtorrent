@@ -204,7 +204,7 @@ test "v2 pex: rejected pool admission cannot consume its minute or partially add
         error.PexSourceCapacityExceeded,
         pool.apply(source.index, excessive),
     );
-    try std.testing.expectEqualDeep(before, pool);
+    try candidates.expect_pool_equal(&before, &pool);
     try std.testing.expect(state.last_pex_ms == null);
     incoming.payload = try contacts_payload(quota, &bytes);
     const accepted = (try state.receive(incoming, &nodes, public_options(0))).?;
@@ -235,7 +235,7 @@ test "v2 pex: source ownership local address guard and flags remain enforced by 
     const rejected = (try state.receive(incoming, &nodes, public_options(0))).?;
     const before = pool;
     try std.testing.expectError(error.PexForbiddenAddress, pool.apply(first.index, rejected));
-    try std.testing.expectEqualDeep(before, pool);
+    try candidates.expect_pool_equal(&before, &pool);
     try std.testing.expect(state.last_pex_ms == null);
     const peer = pex.Peer{ .address = .{ .ip4 = .{
         .bytes = .{ 11, 1, 2, 3 },
@@ -294,7 +294,7 @@ test "v2 pex: full candidate capacity is atomic and retained source identity nev
     const message = (try state.receive(incoming, &nodes, public_options(0))).?;
     const before = pool;
     try std.testing.expect(!try pool.apply(source.index, message));
-    try std.testing.expectEqualDeep(before, pool);
+    try candidates.expect_pool_equal(&before, &pool);
     try std.testing.expect(state.last_pex_ms == null);
 }
 
@@ -424,7 +424,7 @@ fn fuzz_receive(_: void, smith: *std.testing.Smith) !void {
     const owner = pool.next().?;
     const pool_before = pool;
     _ = pool.apply(owner.index, message) catch {
-        try std.testing.expectEqualDeep(pool_before, pool);
+        try candidates.expect_pool_equal(&pool_before, &pool);
         try std.testing.expectEqual(before.last_pex_ms, state.last_pex_ms);
         return;
     };
