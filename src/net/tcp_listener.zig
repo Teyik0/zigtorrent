@@ -34,6 +34,7 @@ fn listen_native(io: Io, options: Options) !Io.net.Server {
         try set_option(fd, posix.SOL.SOCKET, posix.SO.NOSIGPIPE, 1);
     }
     try set_option(fd, posix.SOL.SOCKET, posix.SO.REUSEADDR, 1);
+    try set_option(fd, posix.IPPROTO.TCP, posix.TCP.NODELAY, 1);
     if (options.address == .ip6)
         try set_option(fd, posix.IPPROTO.IPV6, posix.IPV6.V6ONLY, 1);
     var native: Threaded.PosixAddress = undefined;
@@ -79,11 +80,15 @@ fn require_success(status: posix.E) !void {
 }
 
 fn option(fd: posix.fd_t, name: u32) !c_int {
+    return option_at(fd, posix.SOL.SOCKET, name);
+}
+
+fn option_at(fd: posix.fd_t, level: i32, name: u32) !c_int {
     var value: c_int = 0;
     var length: posix.socklen_t = @sizeOf(c_int);
     try require_success(posix.errno(posix.system.getsockopt(
         fd,
-        posix.SOL.SOCKET,
+        level,
         name,
         @ptrCast(&value),
         &length,
@@ -94,6 +99,21 @@ fn option(fd: posix.fd_t, name: u32) !c_int {
 
 fn supported() bool {
     return builtin.os.tag == .macos or builtin.os.tag == .linux;
+}
+
+test "TCP listener: accepted and dialed peer sockets send small messages without coalescing" {
+    if (!supported()) return error.SkipZigTest;
+    const io = std.testing.io;
+    var server = try listen(io, .{ .address = .{ .ip4 = .loopback(0) } });
+    defer server.deinit(io);
+    const timeout: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(2) } };
+    const dialed = try @import("tcp_deadline.zig").connect(io, server.socket.address, timeout);
+    defer dialed.close(io);
+    const accepted = try server.accept(io);
+    defer accepted.close(io);
+    for ([_]posix.fd_t{ dialed.socket.handle, accepted.socket.handle }) |handle| {
+        try std.testing.expect(try option_at(handle, posix.IPPROTO.TCP, posix.TCP.NODELAY) != 0);
+    }
 }
 
 test "TCP listener: address reuse keeps exclusive ownership without reuseport" {

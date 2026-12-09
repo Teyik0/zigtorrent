@@ -49,6 +49,14 @@ fn configure(io: Io, fd: posix.fd_t, deadline: Io.Clock.Timestamp) !void {
             @sizeOf(c_int),
         )));
     }
+    const no_delay: c_int = 1;
+    try require_success(posix.errno(posix.system.setsockopt(
+        fd,
+        posix.IPPROTO.TCP,
+        posix.TCP.NODELAY,
+        @ptrCast(&no_delay),
+        @sizeOf(c_int),
+    )));
     try set_flags(io, fd, .{ .NONBLOCK = true }, deadline);
 }
 
