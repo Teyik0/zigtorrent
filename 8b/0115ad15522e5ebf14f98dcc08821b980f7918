@@ -1,0 +1,23 @@
+src/session/engine_parity_test.zig
+  s_5c0b282ceb219f::t_fc3a30af779031 99-107,178-179
+src/session/engine.zig
+  s_5c0b282ceb219f::t_bfa9b510b01017 12319-12325,12336,12341
+  s_5c0b282ceb219f::t_e8548f65d6989d 3677-3679
+  s_5c0b282ceb219f::t_6fc9536d41e218 9257-9258,9260-9262,9267
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8b0115ad15522e5ebf14f98dcc08821b980f7918",
+  "prompts": {},
+  "sessions": {
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
