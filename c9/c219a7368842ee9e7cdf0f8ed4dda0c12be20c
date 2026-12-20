@@ -1,0 +1,16 @@
+.github/workflows/probe.yaml
+  h_a2cbd1b0e3ae6e 1,4-6,8,12,17-22,24,29,32,35-36,38-42
+build.zig
+  h_a2cbd1b0e3ae6e 60,73,404,424
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c9c219a7368842ee9e7cdf0f8ed4dda0c12be20c",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
