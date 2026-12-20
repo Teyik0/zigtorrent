@@ -4,14 +4,20 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const posix = std.posix;
 const Threaded = Io.Threaded;
+const windows_listener = @import("tcp_listener_windows.zig");
 
 pub const Options = struct { address: Io.net.IpAddress, kernel_backlog: u31 = 16 };
 
 pub fn listen(io: Io, options: Options) !Io.net.Server {
     try @import("utp/address.zig").validate_listen(options.address);
-    if ((builtin.os.tag == .macos or builtin.os.tag == .linux) and
-        io.vtable.netListenIp == Threaded.global_single_threaded.io().vtable.netListenIp)
+    const native = io.vtable.netListenIp == Threaded.global_single_threaded.io().vtable.netListenIp;
+    if (native and (builtin.os.tag == .macos or builtin.os.tag == .linux))
         return listen_native(io, options);
+    if (native and builtin.os.tag == .windows) return windows_listener.listen(
+        io,
+        options.address,
+        options.kernel_backlog,
+    );
     return options.address.listen(io, .{ .kernel_backlog = options.kernel_backlog });
 }
 
@@ -176,4 +182,17 @@ test "TCP listener: server initiated FIN permits immediate exclusive restart on 
     defer second.deinit(io);
     try std.testing.expect(second.socket.address.eql(&address));
     try std.testing.expectError(error.AddressInUse, listen(io, .{ .address = address }));
+}
+
+test "TCP listener: a second listener on a bound address is refused on every platform" {
+    const io = testing_io;
+    var first = try listen(io, .{ .address = .{ .ip4 = .loopback(0) } });
+    defer first.deinit(io);
+    try std.testing.expectError(error.AddressInUse, listen(io, .{
+        .address = first.socket.address,
+    }));
+    const client = try first.socket.address.connect(io, .{ .mode = .stream });
+    defer client.close(io);
+    const accepted = try first.accept(io);
+    accepted.close(io);
 }
