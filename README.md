@@ -33,8 +33,8 @@ C++ reference tests do not run against Zig.
 
 | Platform | SDK binary | Support |
 |----------|------------|---------|
-| macOS arm64 | Yes | Full Zig test suite run before the release |
-| Linux x64 | Yes | Tested in CI |
+| macOS arm64 | Yes | Full Zig and SDK test suites pass in CI |
+| Linux x64 | Yes | Runs in CI; a few time-bound tests on large v2 pieces still fail on slow Debug runners |
 | macOS x64, Linux arm64 | Yes | Cross-compiled, not tested |
 | Windows x64 | Yes | Experimental: part of the test suite still fails |
 

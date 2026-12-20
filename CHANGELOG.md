@@ -13,6 +13,7 @@ TypeScript SDK for Bun, Node and the browser.
 ### Known limitations
 
 - Windows is experimental: the SDK binary is provided, but part of the test suite fails there
+- On Linux, a few time-bound tests on large v2 pieces still fail on slow Debug CI runners
 - macOS x64 and Linux arm64 binaries are cross-compiled and not tested
 - The SDK is distributed as a tarball on the GitHub release, not on npm
 - The API can change before 1.0
