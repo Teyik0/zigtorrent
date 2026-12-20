@@ -206,8 +206,12 @@ async function check_settings_order(): Promise<void> {
         const started = await engine.lsd_start({
             interfaces: [{ listen_address: "127.0.0.1", prefix_bits: 8 }],
         });
-        assert(started.error === null || started.error.code === "LsdAlreadyRunning");
-        assert.equal(unwrap(await engine.lsd_snapshot()).phase, "running");
+        if (process.platform === "win32") {
+            assert.equal(started.error?.code, "LsdMulticastUnsupported");
+        } else {
+            assert(started.error === null || started.error.code === "LsdAlreadyRunning");
+            assert.equal(unwrap(await engine.lsd_snapshot()).phase, "running");
+        }
         unwrap(
             await engine.apply_settings({
                 enable_dht: false,
