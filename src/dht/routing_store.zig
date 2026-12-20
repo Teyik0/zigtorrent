@@ -134,7 +134,7 @@ fn acquire_lock(io: Io, directory: Io.Dir) !Io.File {
         .exclusive = true,
         .permissions = private_file_permissions,
     }) catch |err| switch (err) {
-        error.PathAlreadyExists => return open_lock(io, directory),
+        error.PathAlreadyExists, error.IsDir => return open_lock(io, directory),
         else => return err,
     };
     errdefer created.close(io);
