@@ -56,8 +56,10 @@ pub fn build(b: *std.Build) void {
 
     run_cmd.addPassthruArgs();
 
+    const unit_filters = b.option([]const []const u8, "unit-filter", "Filter module unit tests");
     const mod_tests = b.addTest(.{
         .root_module = mod,
+        .filters = unit_filters orelse &.{},
     });
 
     const run_mod_tests = b.addRunArtifact(mod_tests);
