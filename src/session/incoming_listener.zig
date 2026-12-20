@@ -12,6 +12,7 @@ const relay_origins = @import("relay_origins.zig");
 const ssl_torrents = @import("ssl_torrents.zig");
 const ip_filter_controller = @import("../net/ip_filter_controller.zig");
 const socket_options = @import("../net/socket_options.zig");
+const stream_abort = @import("../net/stream_abort.zig");
 const alerts = @import("alerts.zig");
 
 pub const readers_max = 32;
@@ -329,7 +330,7 @@ const State = struct {
         const index = oldest orelse return;
         const victim = &self.pending[index].?;
         victim.evicted = true;
-        victim.admission.connection.stream.shutdown(self.io, .both) catch {};
+        stream_abort.abort(self.io, victim.admission.connection.stream) catch {};
     }
 
     fn finish_prefix(self: *State, result: PrefixResult) !void {

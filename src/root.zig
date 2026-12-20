@@ -185,6 +185,7 @@ pub const dns = @import("net/dns.zig");
 pub const dns_client = @import("net/dns_client.zig");
 pub const ip_filter = @import("net/ip_filter.zig");
 pub const ip_filter_controller = @import("net/ip_filter_controller.zig");
+pub const stream_abort = @import("net/stream_abort.zig");
 pub const magnet_download = @import("session/magnet.zig");
 pub const metadata_download = @import("session/metadata.zig");
 pub const download = @import("session/download.zig");
@@ -409,6 +410,7 @@ test {
     _ = dns_client;
     _ = ip_filter;
     _ = ip_filter_controller;
+    _ = stream_abort;
     _ = @import("net/fake_socket.zig");
     _ = metadata_abi;
     _ = metadata_v2_abi;

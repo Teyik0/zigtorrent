@@ -5,6 +5,7 @@ const Io = std.Io;
 const mutual = @import("../tls/mutual.zig");
 const tcp = @import("../net/tcp_deadline.zig");
 const tcp_listener = @import("../net/tcp_listener.zig");
+const stream_abort = @import("../net/stream_abort.zig");
 const ip_filter_controller = @import("../net/ip_filter_controller.zig");
 
 pub const buffer_bytes = 16 * 1024;
@@ -63,8 +64,7 @@ pub const Endpoint = union(enum) {
     }
 
     fn abort(self: Endpoint, io: Io) void {
-        const stream = self.socket();
-        stream.shutdown(io, .both) catch {};
+        stream_abort.abort(io, self.socket()) catch {};
     }
 
     fn close(self: Endpoint, io: Io) void {

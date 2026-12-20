@@ -4,6 +4,7 @@ const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const filter = @import("ip_filter.zig");
 const rules = @import("ip_filter_rules.zig");
+const stream_abort = @import("stream_abort.zig");
 
 pub const tcp_connections_max = 512;
 pub const TcpRegistration = struct {
@@ -265,7 +266,7 @@ pub const Controller = struct {
             if (table.contains(connection.peer_address)) connection.blocked.store(true, .release);
             if (!connection.blocked.load(.monotonic) or connection.shutdown_complete) continue;
             self.tcp_shutdown_attempts +|= 1;
-            stream.shutdown(io, .both) catch |err| {
+            stream_abort.abort(io, stream) catch |err| {
                 self.tcp_shutdown_failures +|= 1;
                 self.last_tcp_shutdown_failure = err;
                 continue;
