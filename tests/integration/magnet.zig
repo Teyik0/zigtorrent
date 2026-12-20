@@ -10,6 +10,7 @@ const fixture = @import("fixture.zig");
 pub const Modes = struct {
     metadata_mode: ?metadata.Mode = .valid,
     data_mode: ?tcp.Mode = .valid,
+    after_previous_peer: bool = false,
 };
 
 pub const Options = struct {
@@ -31,11 +32,14 @@ pub fn serve(
     data: *const fixture.Fixture,
     identity: *metadata.Identity,
     record: *tcp.Observations,
+    previous: ?*tcp.Observations,
 ) anyerror!void {
+    defer record.finished.set(io);
     if (modes.metadata_mode) |mode| try metadata.serve(io, listener, mode, info, identity);
     if (modes.data_mode) |mode| {
         try identity.ready.waitTimeout(io, network.deadline(io, 5000));
         record.identity = identity.bytes;
+        if (previous) |peer| try peer.finished.waitTimeout(io, network.deadline(io, 5000));
         try tcp.serve_observed(io, listener, mode, data, record);
     }
 }
@@ -93,7 +97,14 @@ pub fn transfer(options: Options) ![2]u8 {
         try writer.print("&x.pe=127.0.0.1{s}{d}", .{ separator, port });
         if (options.duplicate) try writer.print("&x.pe=127.0.0.1:{d}", .{port});
         workers[index] = try io.concurrent(serve, .{
-            io, &listeners[index], modes, info, &test_context.data, &identity, &records[index],
+            io,
+            &listeners[index],
+            modes,
+            info,
+            &test_context.data,
+            &identity,
+            &records[index],
+            if (modes.after_previous_peer) &records[index - 1] else null,
         });
         workers_len += 1;
     }
@@ -142,7 +153,8 @@ test "integration magnet: test_metadata_failover_then_data_from_donor" {
 }
 test "integration magnet: test_data_failover_preserves_verified_pieces" {
     const masks = try transfer(.{ .modes = &.{
-        .{ .data_mode = .partial }, .{ .metadata_mode = null },
+        .{ .data_mode = .partial },
+        .{ .metadata_mode = null, .after_previous_peer = true },
     } });
     try std.testing.expect(masks[0] != 0);
     try std.testing.expectEqual(@as(u8, 3), masks[0] | masks[1]);

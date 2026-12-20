@@ -216,6 +216,7 @@ const Environment = struct {
                 &self.state.data,
                 &self.shared.identity,
                 &self.records[index],
+                null,
             });
             self.workers_len += 1;
         }
@@ -329,7 +330,7 @@ fn hostname_peer(hostname: []const u8, named: bool) !void {
     env.workers[0] = try io.concurrent(magnet.serve, .{
         io,                                              &env.listeners[0], magnet.Modes{},
         env.state.data.info[0..env.state.data.info_len], &env.state.data,   &env.shared.identity,
-        &env.records[0],
+        &env.records[0],                                 null,
     });
     env.workers_len = 1;
     var uri: [256]u8 = undefined;

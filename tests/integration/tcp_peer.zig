@@ -15,6 +15,7 @@ pub const Observations = struct {
     withdraw_verified: bool = false,
     ready: Io.Event = .unset,
     release: Io.Event = .unset,
+    finished: Io.Event = .unset,
 };
 
 pub fn serve(io: Io, server: *Io.net.Server, mode: Mode, data: *const fixture.Fixture) !void {
