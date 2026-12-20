@@ -22,6 +22,13 @@ async function missing(path: string): Promise<void> {
     await assert.rejects(stat(path), { code: "ENOENT" });
 }
 
+function drained(api: Engine, handle: number): Promise<TransferSnapshot> {
+    return until(
+        async () => unwrap(await api.snapshot(handle)),
+        (value) => value.active_connections === 0
+    );
+}
+
 async function restart(api: Engine, handle: number, previous: TransferSnapshot) {
     const paused = unwrap(await api.pause(handle));
     assert.equal(paused.state, "paused");
@@ -143,7 +150,7 @@ async function v1_case(api: Engine, directory: string, transport: Transport, emp
         await source.close();
         source_closed = true;
         await v1_upload(api, handle, directory, transport, empty);
-        const before = unwrap(await api.snapshot(handle));
+        const before = await drained(api, handle);
         assert.equal(before.uploaded_bytes > 0n, !empty);
         const resumed = await restart(api, handle, before);
         await tracker.announced(endpoint(resumed), empty ? 40001n : 7233n);
@@ -265,8 +272,9 @@ async function v2_case(
         await missing(join(output, "nested/c"));
         await source.offline();
         await v2_upload(api, handle, source, route, empty, "client");
-        assert.equal(unwrap(await api.snapshot(handle)).uploaded_bytes > 0n, !empty);
-        const resumed = await restart(api, handle, unwrap(await api.snapshot(handle)));
+        const before = await drained(api, handle);
+        assert.equal(before.uploaded_bytes > 0n, !empty);
+        const resumed = await restart(api, handle, before);
         await tracker.announced(endpoint(resumed), empty ? 524290n : 262145n);
         await v2_upload(api, handle, source, route, empty, "resumed");
         await missing(join(output, "nested/c"));
