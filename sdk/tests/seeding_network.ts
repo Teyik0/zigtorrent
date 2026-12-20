@@ -6,6 +6,7 @@ import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine, Inspector, TransferSnapshot } from "../src/types.ts";
 import { check_dht_seed } from "./dht_seed.ts";
 import { plaintext } from "./plaintext_engine.ts";
@@ -38,7 +39,7 @@ const torrent = Buffer.concat([Buffer.from("d4:info"), info, Buffer.from("e")]);
 const sockets = new Set<Socket>();
 const addon = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 
 function frame(payload: Uint8Array): Buffer {
@@ -520,7 +521,7 @@ async function shutdown(engine: Engine, source_path: string): Promise<void> {
 async function example_seed(source_path: string, directory: string): Promise<void> {
     const torrent_path = join(directory, "example.torrent");
     await writeFile(torrent_path, torrent);
-    const example = new URL("../examples/seed.ts", import.meta.url).pathname;
+    const example = fileURLToPath(new URL("../examples/seed.ts", import.meta.url));
     const child = spawn("bun", [example, torrent_path, source_path], {
         stdio: ["ignore", "pipe", "pipe"],
     });

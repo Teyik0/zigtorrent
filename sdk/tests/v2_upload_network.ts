@@ -4,13 +4,14 @@ import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded, type Peer, stop } from "./v2_peer_fixture.ts";
 
 const ready_pattern = /^listening: (?<address>127\.0\.0\.1:\d+)\n/u;
-const script = new URL("./v2_upload_peer.ts", import.meta.url).pathname;
+const script = fileURLToPath(new URL("./v2_upload_peer.ts", import.meta.url));
 
 async function remote(mode: string, hybrid: boolean): Promise<Peer> {
     const directory = await mkdtemp(join(tmpdir(), "zt-upload-v2-"));
@@ -159,7 +160,7 @@ async function main(): Promise<void> {
     assert(runtime === "bun" || runtime === "node");
     const addon = resolve(
         process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
-            new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+            fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
     );
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;

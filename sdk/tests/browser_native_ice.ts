@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Browser } from "./browser_cdp";
 import { GatherProxy } from "./native_gather_proxy";
 import { SdpReference } from "./native_sdp_reference";
@@ -162,7 +163,7 @@ class Probe {
 }
 
 const built = await Bun.build({
-    entrypoints: [new URL("./browser_native_ice_page.ts", import.meta.url).pathname],
+    entrypoints: [fileURLToPath(new URL("./browser_native_ice_page.ts", import.meta.url))],
     target: "browser",
 });
 assert(built.success, String(built.logs));

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { cleanup_clients, data, info_hash, Origin, torrent, until } from "./auto_seed_fixture.ts";
 import { endpoint, listening, probe } from "./partial_seed_fixture.ts";
@@ -13,7 +14,7 @@ import { type Route, Source } from "./v2_file_policy_fixture.ts";
 type Transport = "tcp" | "utp";
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const chosen = process.argv.find((arg) => arg.startsWith("--case="))?.slice(7) ?? "all";
 const seed = { listen_address: "127.0.0.1:0", peer_timeout_ms: 3000 };

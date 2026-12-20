@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { TcpListenerSnapshot } from "../src/types.ts";
 import { until } from "./auto_seed_fixture.ts";
 import { fill, tree } from "./large_v2_fixture.ts";
@@ -27,7 +28,7 @@ assert(reference_arg, "MissingSharedTcpCppReference");
 const reference = resolve(reference_arg);
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const api: typeof import("../src/index.ts") = await import(
     runtime === "bun" ? "../src/index.ts" : "../dist/index.js"

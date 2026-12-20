@@ -6,6 +6,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
 
@@ -13,7 +14,7 @@ const call_ms_max = 10_000;
 const child_ms_max = 90_000;
 const payload_bytes = 2 * 1024 * 1024;
 const torrents = [0, 1] as const;
-const script = new URL(import.meta.url).pathname;
+const script = fileURLToPath(import.meta.url);
 const line_break = /\r?\n/u;
 const router_cleanup_failures: ReadonlySet<string> = new Set(["DeletionRefused"]);
 
@@ -299,7 +300,8 @@ const runtime = process.argv[2] ?? "";
 assert(runtime === "bun" || runtime === "node");
 const context: Context = {
     addon: resolve(
-        argument("addon") ?? new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        argument("addon") ??
+            fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
     ),
     runtime,
     shared: argument("shared") ?? (await mkdtemp(join(tmpdir(), "zt-restart-"))),

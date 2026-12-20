@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { bounded, type Peer } from "./v2_peer_fixture.ts";
 
 const ready_pattern = /^listening: (?<address>127\.0\.0\.1:\d+)\n/u;
@@ -14,7 +15,7 @@ export async function tracker(
     output = "."
 ): Promise<Tracker> {
     const directory = await mkdtemp(join(tmpdir(), "zt-tls-profile-"));
-    const script = new URL("./tls_profile_server.ts", import.meta.url).pathname;
+    const script = fileURLToPath(new URL("./tls_profile_server.ts", import.meta.url));
     const child = spawn("node", [script, profile, mode, `${peer_port}`, output], {
         cwd: directory,
         stdio: ["pipe", "pipe", "pipe"],

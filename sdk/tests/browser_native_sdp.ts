@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Browser } from "./browser_cdp";
 import { sdp_command } from "./native_sdp_reference";
 import { bounded } from "./v2_peer_fixture";
@@ -28,7 +29,7 @@ let completion = Promise.withResolvers<Result>();
 let run = "";
 let offer = "";
 const bundle = await Bun.build({
-    entrypoints: [new URL("./browser_native_sdp_page.ts", import.meta.url).pathname],
+    entrypoints: [fileURLToPath(new URL("./browser_native_sdp_page.ts", import.meta.url))],
     target: "browser",
 });
 assert(bundle.success && bundle.outputs.length === 1);

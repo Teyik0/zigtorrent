@@ -7,7 +7,7 @@ import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { block_bytes, digest, type Fixture, fill, type Tree, tree } from "./large_v2_fixture.ts";
 import { finish, materialize, type Remote, remote } from "./large_v2_remote.ts";
@@ -820,13 +820,16 @@ async function digest_file(path: string): Promise<string> {
 }
 async function artifacts(directory: string) {
     const original_addon = resolve(
-        argument("addon", new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname)
+        argument(
+            "addon",
+            fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
+        )
     );
     const original_reference = resolve(argument("reference", "/tmp/zt-large-v2-libtorrent"));
     const addon = join(directory, "zigtorrent.node");
     const binary = join(directory, "libtorrent-reference");
     const bundle = join(directory, "sdk-node.mjs");
-    const original_bundle = new URL("../dist/node.js", import.meta.url).pathname;
+    const original_bundle = fileURLToPath(new URL("../dist/node.js", import.meta.url));
     await Promise.all([
         copyFile(original_addon, addon),
         copyFile(original_reference, binary),
@@ -838,7 +841,7 @@ async function artifacts(directory: string) {
             addon,
             binary,
             bundle,
-            new URL("../../tests/reference/v2_libtorrent.cc", import.meta.url).pathname,
+            fileURLToPath(new URL("../../tests/reference/v2_libtorrent.cc", import.meta.url)),
         ].map(digest_file)
     );
     return {

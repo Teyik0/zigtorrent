@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { bounded, type Peer, stop } from "./v2_peer_fixture.ts";
 
 export type Route = "direct" | "btmh" | "dual" | "btih";
@@ -16,7 +17,7 @@ export type Stats = {
     upload_rejects: number;
 };
 const ready_pattern = /^listening: (?<address>127\.0\.0\.1:\d+)\n/u;
-const script = new URL("./v2_selection_peer.ts", import.meta.url).pathname;
+const script = fileURLToPath(new URL("./v2_selection_peer.ts", import.meta.url));
 
 export async function peer(
     mode: string,

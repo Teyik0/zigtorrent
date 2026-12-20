@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createSocket } from "node:dgram";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
 
@@ -8,7 +9,7 @@ const [, , runtime] = process.argv;
 assert(runtime === "bun" || runtime === "node");
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
 const api: Engine = unwrap(

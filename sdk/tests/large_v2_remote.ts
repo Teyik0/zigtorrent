@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { block_bytes, type Fixture, fill, fixture } from "./large_v2_fixture.ts";
 import { bounded, type Peer } from "./v2_peer_fixture.ts";
 
@@ -11,7 +12,7 @@ export type Remote = Peer & { data: Fixture; hybrid: boolean };
 export async function remote(size: number, hybrid: boolean, mode = "exact"): Promise<Remote> {
     const directory = await mkdtemp(join(tmpdir(), "zt-large-v2-"));
     const data = fixture(size, hybrid, mode === "bad_sha1");
-    const script = new URL("./large_v2_peer.ts", import.meta.url).pathname;
+    const script = fileURLToPath(new URL("./large_v2_peer.ts", import.meta.url));
     const child = spawn("node", [script, `${size}`, hybrid ? "hybrid" : "pure", mode], {
         cwd: directory,
         stdio: ["pipe", "pipe", "pipe"],

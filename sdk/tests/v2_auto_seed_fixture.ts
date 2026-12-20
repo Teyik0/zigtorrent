@@ -3,6 +3,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { hybrid_peer } from "./hybrid_process.ts";
 import { bounded, type Peer, peer, stop } from "./v2_peer_fixture.ts";
 
@@ -15,7 +16,7 @@ export type Client = {
     stderr: () => string;
 };
 const children = new Set<Client>();
-const v2_script = new URL("./v2_seed_client.ts", import.meta.url).pathname;
+const v2_script = fileURLToPath(new URL("./v2_seed_client.ts", import.meta.url));
 
 export async function source(hybrid: boolean, route: Route, partial = false): Promise<Source> {
     let mode = route === "direct" ? "valid" : "magnet_valid";

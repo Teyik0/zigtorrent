@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { block_bytes, type Fixture, fill, fixture } from "./large_v2_fixture.ts";
 import { unwrap } from "./unwrap.ts";
@@ -167,7 +168,7 @@ async function main(): Promise<void> {
     assert(runtime === "bun" || runtime === "node");
     const addon = resolve(
         process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-            new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+            fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
     );
     const size = process.argv.find((arg) => arg.startsWith("--size="))?.slice(7);
     assert(size === undefined || size === "4" || size === "64");

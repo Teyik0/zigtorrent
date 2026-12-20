@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { DownloadOptions, Engine, TransferSnapshot } from "../src/types.ts";
 import { plaintext } from "./plaintext_engine.ts";
 import { report_socket_errors } from "./udp_errors.ts";
@@ -14,11 +15,11 @@ import { bounded } from "./v2_peer_fixture.ts";
 
 const cli = resolve(
     process.argv.find((arg) => arg.startsWith("--cli="))?.slice(6) ??
-        new URL("../../zig-out/bin/zigtorrent", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/bin/zigtorrent", import.meta.url))
 );
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const ready_pattern = /^listening: 127\.0\.0\.1:(?<port>\d+)\n/u;
 const piece_bytes = 32_768;

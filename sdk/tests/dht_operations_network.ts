@@ -3,6 +3,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
 
@@ -118,11 +119,11 @@ async function exercise(engine: Engine, bootstrap: string): Promise<void> {
 async function main(): Promise<void> {
     const addon = resolve(
         process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-            new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+            fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
     );
     const binary = resolve(
         process.argv.find((arg) => arg.startsWith("--cli="))?.slice(6) ??
-            new URL("../../zig-out/bin/zigtorrent", import.meta.url).pathname
+            fileURLToPath(new URL("../../zig-out/bin/zigtorrent", import.meta.url))
     );
     const binding = await import("../src/bun/index.ts");
     const [root, root_address] = await node(binary);

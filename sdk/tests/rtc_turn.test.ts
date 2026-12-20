@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { create_bun_engine } from "../src/bun/index.ts";
 import { decode_rtc_snapshot, encode_rtc_command } from "../src/rtc_codec.ts";
 import { unwrap } from "./unwrap.ts";
@@ -7,7 +8,7 @@ import { unwrap } from "./unwrap.ts";
 const native_path = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
         process.env.ZIGTORRENT_ADDON ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const encoder = new TextEncoder();
 const tracker = "ws://127.0.0.1:9/announce";

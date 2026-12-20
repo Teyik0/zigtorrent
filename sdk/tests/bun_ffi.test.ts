@@ -1,6 +1,7 @@
 import { CString, dlopen, toArrayBuffer } from "bun:ffi";
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { open_bun_command } from "../src/bun/actor.ts";
 import { create_bun_engine, create_bun_inspector } from "../src/bun/index.ts";
 import { decode_snapshot, encode_command } from "../src/engine_codec.ts";
@@ -11,7 +12,7 @@ import { unwrap } from "./unwrap.ts";
 const native_path = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
         process.env.ZIGTORRENT_ADDON ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const source = new TextEncoder().encode(
     "d4:infod6:lengthi3e4:name1:a12:piece lengthi3e6:pieces20:01234567890123456789ee"
@@ -259,7 +260,11 @@ test("Bun actor results stay readable after the native slot is released and trim
 
 test("Bun process exit closes the engine before the process ends", async () => {
     const child = Bun.spawn(
-        [process.execPath, new URL("bun_exit_child.ts", import.meta.url).pathname, native_path],
+        [
+            process.execPath,
+            fileURLToPath(new URL("bun_exit_child.ts", import.meta.url)),
+            native_path,
+        ],
         { stderr: "pipe", stdout: "pipe" }
     );
     const [exit_code, output] = await Promise.all([

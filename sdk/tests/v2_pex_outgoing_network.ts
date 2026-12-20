@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { until } from "./auto_seed_fixture.ts";
 import type { Runtime } from "./metadata_persistence_fixture.ts";
 import { fixture } from "./v2_file_policy_fixture.ts";
@@ -13,7 +14,7 @@ import { Process } from "./v2_utp_fixture.ts";
 
 const addon = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const chosen = process.argv.find((value) => value.startsWith("--case="))?.slice(7) ?? "all";
 const output = process.argv.find((value) => value.startsWith("--output="))?.slice(9);
@@ -38,7 +39,7 @@ async function worker(config: Config): Promise<Process> {
     const path = join(config.path, `${config.role}-config.json`);
     await writeFile(path, JSON.stringify(config));
     return new Process(process.execPath, [
-        new URL("./v2_pex_outgoing_worker.ts", import.meta.url).pathname,
+        fileURLToPath(new URL("./v2_pex_outgoing_worker.ts", import.meta.url)),
         path,
     ]);
 }

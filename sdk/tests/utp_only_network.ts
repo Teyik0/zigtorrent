@@ -14,7 +14,7 @@ const runtime = process.argv[2] ?? "bun";
 const role = process.argv[3] ?? "parent";
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const entry = runtime === "node" ? "../dist/index.js" : "../src/index.ts";
 const module: typeof import("../src/index.ts") = await import(entry);

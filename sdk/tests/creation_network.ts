@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { CreateTorrentOptions, Engine, TransferSnapshot } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
@@ -11,7 +12,7 @@ import { observe, Process } from "./v2_utp_fixture.ts";
 const runtime = process.argv[2] ?? "bun";
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const entry = runtime === "node" ? "../dist/index.js" : "../src/index.ts";
 const module: typeof import("../src/index.ts") = await import(entry);

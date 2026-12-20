@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { access, cp, mkdir, mkdtemp, open, readFile, rm, truncate } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { until } from "./auto_seed_fixture.ts";
 import { hash, info, Pair } from "./file_policy_fixture.ts";
 import {
@@ -18,11 +19,11 @@ import { unwrap } from "./unwrap.ts";
 
 const addon = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
-        new URL("../native/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../native/zigtorrent.node", import.meta.url))
 );
 const cli = resolve(
     process.argv.find((value) => value.startsWith("--cli="))?.slice(6) ??
-        new URL("../../zig-out/bin/zigtorrent", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/bin/zigtorrent", import.meta.url))
 );
 const chosen = process.argv.find((value) => value.startsWith("--case="))?.slice(7) ?? "all";
 

@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { data, info_hash, torrent, until } from "./auto_seed_fixture.ts";
 import { endpoint, listening } from "./partial_seed_fixture.ts";
@@ -23,7 +24,7 @@ type Dataset = {
 };
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const reference = process.argv.find((arg) => arg.startsWith("--reference="))?.slice(12);
 const chosen = process.argv.find((arg) => arg.startsWith("--case="))?.slice(7) ?? "all";

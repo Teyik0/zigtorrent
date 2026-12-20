@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { create_bun_inspector } from "../src/bun/index.ts";
 import { create_wasm_inspector } from "../src/index.ts";
 import { create_native_inspector } from "../src/node/index.ts";
@@ -13,7 +14,7 @@ import { unwrap } from "./unwrap.ts";
 const addon_path = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
         process.env.ZIGTORRENT_ADDON ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const wasm_path =
     process.argv.find((value) => value.startsWith("--wasm="))?.slice(7) ??
@@ -344,7 +345,7 @@ test("Bun package exports resolve directly to TypeScript sources", () => {
         ["@zigtorrent/sdk/wasm", "../src/wasm/index.ts"],
     ] as const) {
         expect(Bun.resolveSync(entry, import.meta.dir)).toBe(
-            new URL(source_path, import.meta.url).pathname
+            fileURLToPath(new URL(source_path, import.meta.url))
         );
     }
 });

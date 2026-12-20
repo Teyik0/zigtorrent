@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
-
 import {
     exact,
     type Fixture,
@@ -16,7 +16,7 @@ import {
 
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 async function transfer(
     engine: Engine,

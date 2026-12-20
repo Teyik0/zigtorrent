@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { open, readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot, V2TorrentMetadata } from "../src/types.ts";
 import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
@@ -10,7 +11,7 @@ import { bounded, type Peer, peer, stop } from "./v2_peer_fixture.ts";
 
 const addon = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 async function until(engine: Engine, handle: number, failed = false): Promise<TransferSnapshot> {
     for (const finish = Date.now() + 6000; Date.now() < finish; ) {
@@ -399,7 +400,7 @@ async function close_running(engine: Engine): Promise<void> {
 
 async function example(): Promise<void> {
     const remote = await peer("valid");
-    const script = new URL("../examples/download_v2.ts", import.meta.url).pathname;
+    const script = fileURLToPath(new URL("../examples/download_v2.ts", import.meta.url));
     const child = spawn(
         "bun",
         [

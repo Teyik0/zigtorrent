@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { getServers } from "node:dns";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { engine } from "./metadata_persistence_fixture.ts";
 import { unwrap } from "./unwrap.ts";
 
@@ -11,7 +12,7 @@ assert(runtime === "bun" || runtime === "node");
 const flag = (name: string) =>
     process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 const addon = resolve(
-    flag("addon") ?? new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+    flag("addon") ?? fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const routing_nodes_min = 4;
 const bootstrap_ms_max = 90_000;

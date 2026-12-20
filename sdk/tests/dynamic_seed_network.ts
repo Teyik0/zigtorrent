@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { cleanup_clients, until } from "./auto_seed_fixture.ts";
 import {
@@ -20,11 +21,11 @@ import { unwrap } from "./unwrap.ts";
 
 const addon = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const cli = resolve(
     process.argv.find((value) => value.startsWith("--cli="))?.slice(6) ??
-        new URL("../../zig-out/bin/zigtorrent", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/bin/zigtorrent", import.meta.url))
 );
 const chosen = process.argv.find((value) => value.startsWith("--case="))?.slice(7) ?? "all";
 type Case = {

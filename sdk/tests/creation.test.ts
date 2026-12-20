@@ -2,6 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { create_bun_engine } from "../src/bun/index.ts";
 import { create_torrent } from "../src/creation";
 import { encode_creation_start } from "../src/creation_codec";
@@ -148,7 +149,7 @@ test("unexpected creation job identity releases the requested job", async () => 
 const native_path = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
         process.env.ZIGTORRENT_ADDON ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 
 test("creation start encodes torrent versions in the private flag word", () => {

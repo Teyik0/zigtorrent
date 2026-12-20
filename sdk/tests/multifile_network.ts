@@ -5,6 +5,7 @@ import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { is_data_handshake } from "./data_handshake.ts";
 import { plaintext } from "./plaintext_engine.ts";
@@ -26,7 +27,7 @@ const info = Buffer.concat([
 const info_hash = createHash("sha1").update(info).digest();
 const addon = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 
 function frame(payload: Uint8Array): Buffer {

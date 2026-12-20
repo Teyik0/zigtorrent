@@ -3,9 +3,10 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const ready_pattern = /^listening: (?<address>127\.0\.0\.1:\d+)\n/u;
-const script = new URL("./v2_peer.ts", import.meta.url).pathname;
+const script = fileURLToPath(new URL("./v2_peer.ts", import.meta.url));
 export type Peer = {
     directory: string;
     child: ChildProcess;

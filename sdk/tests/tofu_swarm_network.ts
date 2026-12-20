@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Alert, Engine, TorrentStatus } from "../src/index.ts";
 import { MisbehavingPeer, type Misbehavior, type PeerLayout } from "./tofu_swarm_peer.ts";
 import { unwrap } from "./unwrap.ts";
@@ -13,7 +14,7 @@ import { unwrap } from "./unwrap.ts";
 const runtime = process.argv[2] ?? "bun";
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const total_mib = Number(process.argv.find((arg) => arg.startsWith("--mib="))?.slice(6) ?? "256");
 const entry = runtime === "node" ? "../dist/index.js" : "../src/index.ts";
@@ -78,7 +79,7 @@ function spawn_seeds(
     const child = spawn(
         runtime,
         [
-            new URL("./tofu_swarm_seed.ts", import.meta.url).pathname,
+            fileURLToPath(new URL("./tofu_swarm_seed.ts", import.meta.url)),
             runtime,
             `--addon=${addon}`,
             `--torrent=${torrent}`,

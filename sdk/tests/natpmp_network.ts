@@ -3,6 +3,7 @@ import { createSocket, type RemoteInfo } from "node:dgram";
 import { once } from "node:events";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { create_engine } from "@zigtorrent/sdk";
 import type { Engine, NatPmpOptions, NatPmpSnapshot } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
@@ -271,7 +272,7 @@ const [, , runtime] = process.argv;
 assert(runtime === "bun" || runtime === "node");
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 await lifecycle(addon);
 console.log(JSON.stringify({ case: "mapping-stop-restart-close", result: "passed", runtime }));

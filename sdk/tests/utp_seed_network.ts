@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { until } from "./auto_seed_fixture.ts";
 import { check_utp_dht_seed } from "./dht_seed.ts";
@@ -16,9 +17,9 @@ import { bounded } from "./v2_peer_fixture.ts";
 
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
-const script = new URL(import.meta.url).pathname;
+const script = fileURLToPath(import.meta.url);
 const data = Buffer.from(Array.from({ length: 262_267 }, (_, index) => (index * 17 + 3) % 251));
 const piece_bytes = 32_768;
 const pieces: Buffer[] = [];

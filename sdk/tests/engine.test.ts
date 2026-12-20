@@ -1,6 +1,7 @@
 import { CString, dlopen, toArrayBuffer } from "bun:ffi";
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { create_bun_engine } from "../src/bun/index.ts";
 import { decode_snapshot, encode_command } from "../src/engine_codec.ts";
 import { create_engine } from "../src/index.ts";
@@ -10,7 +11,7 @@ import { unwrap } from "./unwrap.ts";
 const native_path = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
         process.env.ZIGTORRENT_ADDON ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 
 for (const [name, create] of [

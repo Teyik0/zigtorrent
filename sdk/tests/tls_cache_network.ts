@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { data, Origin } from "./auto_seed_fixture.ts";
 import { fixture } from "./tls_profile_fixture.ts";
@@ -83,7 +84,7 @@ async function main(): Promise<void> {
     assert(runtime === "bun" || runtime === "node");
     const addon = resolve(
         process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-            new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+            fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
     );
     const bundle = process.argv.find((arg) => arg.startsWith("--bundle="))?.slice(9);
     assert(bundle);

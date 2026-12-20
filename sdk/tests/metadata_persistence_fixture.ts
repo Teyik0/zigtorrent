@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { until } from "./auto_seed_fixture.ts";
 import { hash, info } from "./file_policy_fixture.ts";
@@ -70,7 +71,7 @@ export function validate_export(bytes: Uint8Array, tracker?: string): void {
 
 export async function child(config: Config, config_path: string): Promise<Report> {
     await writeFile(config_path, JSON.stringify(config));
-    const script = new URL("./metadata_persistence_worker.ts", import.meta.url).pathname;
+    const script = fileURLToPath(new URL("./metadata_persistence_worker.ts", import.meta.url));
     const process_child = new Process(process.execPath, [script, config_path]);
     try {
         assert.equal(await bounded(process_child.closed, 25_000), 0, process_child.errors);

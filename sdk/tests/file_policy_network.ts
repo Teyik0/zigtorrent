@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Engine, FilePolicySnapshot } from "../src/types.ts";
 import { data, files, hash, Pair, until } from "./file_policy_fixture.ts";
 import { plaintext } from "./plaintext_engine.ts";
@@ -9,11 +10,11 @@ import { unwrap } from "./unwrap.ts";
 
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const cli = resolve(
     process.argv.find((arg) => arg.startsWith("--cli="))?.slice(6) ??
-        new URL("../../zig-out/bin/zigtorrent", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/bin/zigtorrent", import.meta.url))
 );
 
 type Case = { api: Engine; pair: Pair; handle: number; output: string };

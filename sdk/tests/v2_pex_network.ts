@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Runtime } from "./metadata_persistence_fixture.ts";
 import { fixture } from "./v2_file_policy_fixture.ts";
 import { type Config, child, Provider, prepare, private_hash } from "./v2_pex_fixture.ts";
@@ -10,7 +11,7 @@ import { Process } from "./v2_utp_fixture.ts";
 
 const addon = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
-        new URL("../native/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../native/zigtorrent.node", import.meta.url))
 );
 const bridge_path = process.argv.find((value) => value.startsWith("--bridge="))?.slice(9);
 const chosen = process.argv.find((value) => value.startsWith("--case="))?.slice(7) ?? "all";

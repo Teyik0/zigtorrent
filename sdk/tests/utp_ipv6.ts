@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createSocket } from "node:dgram";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Result } from "../src/result.ts";
 import type { DownloadOptions, Engine, TransferSnapshot } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
@@ -31,9 +32,9 @@ import {
 
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
-const script = new URL(import.meta.url).pathname;
+const script = fileURLToPath(import.meta.url);
 const ready_pattern = /^ready\n/u;
 const reference_ready = /^listening: (?<address>\[::1\]:\d+)\n/u;
 

@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { bounded } from "./v2_peer_fixture.ts";
 
 export class SilentPeer {
@@ -73,7 +74,7 @@ export class SilentPeer {
 }
 export async function metadata_fixture(): Promise<string> {
     const directory = await mkdtemp(join(tmpdir(), "zt-long-timeout-v2-"));
-    const script = new URL("./v2_peer.ts", import.meta.url).pathname;
+    const script = fileURLToPath(new URL("./v2_peer.ts", import.meta.url));
     const child = spawn("node", [script, "fixture"], {
         cwd: directory,
         stdio: ["ignore", "ignore", "pipe"],

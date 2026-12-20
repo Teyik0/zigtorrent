@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { until } from "./auto_seed_fixture.ts";
 import { bytes_field, field } from "./dht_listener_fixture.ts";
 import { engine, type Runtime } from "./metadata_persistence_fixture.ts";
@@ -13,7 +14,7 @@ import { private_fixture } from "./v2_pex_peer.ts";
 
 const addon = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const [, , runtime] = process.argv;
 assert(runtime === "bun" || runtime === "node");

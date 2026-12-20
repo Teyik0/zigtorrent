@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { until } from "./auto_seed_fixture.ts";
 import { engine, type Runtime } from "./metadata_persistence_fixture.ts";
 import { unwrap } from "./unwrap.ts";
@@ -64,7 +65,7 @@ export function private_hash(torrent: Buffer, info: Buffer): Buffer {
 export async function child(config: Config, path: string): Promise<Report> {
     await writeFile(path, JSON.stringify(config));
     const worker = new Process(process.execPath, [
-        new URL("./v2_pex_worker.ts", import.meta.url).pathname,
+        fileURLToPath(new URL("./v2_pex_worker.ts", import.meta.url)),
         path,
     ]);
     try {

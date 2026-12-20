@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, open, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { chunk_bytes_max, fill_chunk, fixture } from "./large_piece_fixture.ts";
 import { bounded, type Peer } from "./v2_peer_fixture.ts";
 
@@ -11,7 +12,7 @@ export type Remote = Peer & { data: ReturnType<typeof fixture>; uri: string };
 export async function remote(size: number, mode: string, multi: boolean): Promise<Remote> {
     const directory = await mkdtemp(join(tmpdir(), "zt-large-piece-"));
     const data = fixture(size, multi);
-    const script = new URL("./large_piece_peer.ts", import.meta.url).pathname;
+    const script = fileURLToPath(new URL("./large_piece_peer.ts", import.meta.url));
     const child = spawn("node", [script, `${size}`, mode, multi ? "multi" : "single"], {
         cwd: directory,
         stdio: ["pipe", "pipe", "pipe"],

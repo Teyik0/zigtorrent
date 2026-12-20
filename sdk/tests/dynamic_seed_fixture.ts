@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { until } from "./auto_seed_fixture.ts";
 import { PieceGate } from "./dynamic_seed_v1_gate.ts";
@@ -182,7 +183,7 @@ export async function native_upload(
 ): Promise<void> {
     const torrent_path = `${output}.torrent`;
     await writeFile(torrent_path, source.torrent());
-    const script = new URL("./dynamic_seed_client.ts", import.meta.url).pathname;
+    const script = fileURLToPath(new URL("./dynamic_seed_client.ts", import.meta.url));
     const [, , runtime] = process.argv;
     assert(runtime === "bun" || runtime === "node");
     const child = spawn(

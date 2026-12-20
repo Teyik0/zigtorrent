@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { tls_root_der } from "./https_tracker.ts";
 import { plaintext } from "./plaintext_engine.ts";
@@ -288,7 +289,7 @@ async function main(): Promise<void> {
     assert(runtime === "bun" || runtime === "node");
     const addon = resolve(
         process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-            new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+            fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
     );
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;

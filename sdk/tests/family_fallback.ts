@@ -6,6 +6,7 @@ import { type Server, type Socket, createServer as tcp_server } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { data, piece_bytes } from "./auto_seed_fixture.ts";
 import { type StalledCounts, StalledPeer } from "./family_stalled_peer.ts";
@@ -16,7 +17,7 @@ import { exact, fixture, observe } from "./v2_utp_fixture.ts";
 
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 type Format = "v1" | "v2" | "hybrid";
 type Fixture = {

@@ -3,13 +3,14 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Alert, Engine } from "../src/index.ts";
 import { unwrap } from "./unwrap.ts";
 
 const runtime = process.argv[2] ?? "bun";
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const entry = runtime === "node" ? "../dist/index.js" : "../src/index.ts";
 const module: typeof import("../src/index.ts") = await import(entry);

@@ -1,11 +1,12 @@
 import { expect, jest, mock, spyOn, test } from "bun:test";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { unwrap } from "./unwrap.ts";
 
 const native_path = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
         process.env.ZIGTORRENT_ADDON ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const completions: { held: boolean } = { held: false };
 const slow_report = /^zigtorrent: native operation \d+ still running after 10000 ms$/u;

@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { until } from "./auto_seed_fixture.ts";
 import { DynamicSource, type Format, type Transport } from "./dynamic_seed_fixture.ts";
@@ -15,11 +16,11 @@ const runtime = process.argv[2] as Runtime;
 assert(runtime === "bun" || runtime === "node");
 const addon = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const cli = resolve(
     process.argv.find((value) => value.startsWith("--cli="))?.slice(6) ??
-        new URL("../../zig-out/bin/zigtorrent", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/bin/zigtorrent", import.meta.url))
 );
 
 async function metadata_only(api: Engine, handle: number, source: DynamicSource, output: string) {

@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { unwrap } from "./unwrap.ts";
 
 const runtime = process.argv[2] ?? "bun";
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const torrent_path = process.argv.find((arg) => arg.startsWith("--torrent="))?.slice(10);
 const source_path = process.argv.find((arg) => arg.startsWith("--source="))?.slice(9);

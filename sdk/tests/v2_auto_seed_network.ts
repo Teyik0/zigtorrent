@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Result } from "../src/result.ts";
 import type { DownloadOptions, Engine, StartV2Options, TransferSnapshot } from "../src/types.ts";
 import { exact_files } from "./hybrid_checks.ts";
@@ -196,7 +197,7 @@ async function proofs(
     previous: TransferSnapshot
 ): Promise<TransferSnapshot> {
     const endpoint = address(previous);
-    const script = new URL("./lower_hash_client.ts", import.meta.url).pathname;
+    const script = fileURLToPath(new URL("./lower_hash_client.ts", import.meta.url));
     await finished(client(endpoint, remote, "proofs", "", script));
     assert.equal(unwrap(await engine.snapshot(handle)).uploaded_bytes, previous.uploaded_bytes);
     await finished(client(endpoint, remote, "after_piece", "", script));
@@ -281,7 +282,7 @@ async function main(): Promise<void> {
     assert(runtime === "bun" || runtime === "node");
     const addon = resolve(
         process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
-            new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+            fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
     );
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;

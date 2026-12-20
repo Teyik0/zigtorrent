@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { until } from "./auto_seed_fixture.ts";
 import { type Format, payload } from "./live_peer_fixture.ts";
@@ -166,7 +167,7 @@ const [, , runtime] = process.argv;
 assert(runtime === "bun" || runtime === "node");
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const api = await engine(runtime, addon);
 const directory = await mkdtemp(join(tmpdir(), "zt-pending-discovery-"));

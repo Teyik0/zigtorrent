@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
 
@@ -143,7 +144,7 @@ const [, , runtime] = process.argv;
 assert(runtime === "bun" || runtime === "node");
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
 const api: Engine = unwrap(

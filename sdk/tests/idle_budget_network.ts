@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createConnection, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Engine, EngineCapacity } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
 
@@ -13,12 +14,12 @@ const footprint_pattern = /Footprint: (?<amount>[\d.]+) (?<unit>KB|MB|GB)/u;
 
 const argument = (name: string) =>
     process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
-const pkg = resolve(argument("package") ?? new URL("..", import.meta.url).pathname);
+const pkg = resolve(argument("package") ?? fileURLToPath(new URL("..", import.meta.url)));
 const addon = argument("package")
     ? join(pkg, "native/zigtorrent.node")
     : resolve(
           argument("addon") ??
-              new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+              fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
       );
 const enforce = !process.argv.includes("--report");
 const api: typeof import("../src/index.ts") = await import(join(pkg, "src/index.ts"));

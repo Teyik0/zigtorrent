@@ -3,13 +3,14 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { bounded, type Peer, stop } from "./v2_peer_fixture.ts";
 
 const ready_pattern = /^listening: (?<address>127\.0\.0\.1:\d+)\n/u;
-const script = new URL("./hybrid_peer.ts", import.meta.url).pathname;
-const v1_script = new URL("./hybrid_v1_client.ts", import.meta.url).pathname;
-const padding_script = new URL("./hybrid_padding_client.ts", import.meta.url).pathname;
-const seed_script = new URL("./v2_seed_client.ts", import.meta.url).pathname;
+const script = fileURLToPath(new URL("./hybrid_peer.ts", import.meta.url));
+const v1_script = fileURLToPath(new URL("./hybrid_v1_client.ts", import.meta.url));
+const padding_script = fileURLToPath(new URL("./hybrid_padding_client.ts", import.meta.url));
+const seed_script = fileURLToPath(new URL("./v2_seed_client.ts", import.meta.url));
 
 export async function hybrid_peer(mode: string): Promise<Peer> {
     const directory = await mkdtemp(join(tmpdir(), "zt-hybrid-sdk-"));

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { DownloadOptions, Engine, TransferSnapshot } from "../src/types.ts";
 import { Client, cleanup_clients, data, info_hash, Origin, until } from "./auto_seed_fixture.ts";
 import { plaintext } from "./plaintext_engine.ts";
@@ -9,7 +10,7 @@ import { unwrap } from "./unwrap.ts";
 
 const addon = resolve(
     process.argv.find((value) => value.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 
 function snapshot(engine: Engine, handle: number): Promise<TransferSnapshot> {

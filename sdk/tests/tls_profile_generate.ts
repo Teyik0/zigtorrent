@@ -4,6 +4,7 @@ import { createHash, createPrivateKey } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 type Kind = "ed25519" | "p256" | "p384" | "rsa2048" | "rsa3072" | "rsa4096";
 type Profile = { name: string; kinds: readonly [Kind, Kind, Kind]; digest?: string };
@@ -23,7 +24,7 @@ const profiles: readonly Profile[] = [
 ];
 const destination =
     process.env.ZT_TEST_TLS_OUTPUT ??
-    new URL("../../src/crypto/testing/tls_profiles/", import.meta.url).pathname;
+    fileURLToPath(new URL("../../src/crypto/testing/tls_profiles/", import.meta.url));
 const openssl = process.env.ZT_TEST_OPENSSL ?? "/opt/homebrew/opt/openssl@3/bin/openssl";
 const temporary = mkdtempSync(join(tmpdir(), "zt-tls-profiles-"));
 const not_before = "20261001000000Z";

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Browser } from "./browser_cdp.ts";
 import { fixture } from "./browser_fixture.ts";
 import { Reference } from "./browser_webtorrent_reference.ts";
@@ -19,7 +20,7 @@ const browser_path = option("browser", "/Applications/Helium.app/Contents/MacOS/
 const sdk = await readFile(option("sdk", "sdk/dist/browser.js"));
 const wasm = await readFile(option("wasm", "zig-out/lib/zigtorrent.wasm"));
 const built = await Bun.build({
-    entrypoints: [new URL("./browser_webtorrent_page.ts", import.meta.url).pathname],
+    entrypoints: [fileURLToPath(new URL("./browser_webtorrent_page.ts", import.meta.url))],
     minify: false,
     target: "browser",
 });

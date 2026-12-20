@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine, LsdSnapshot } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
@@ -13,7 +14,7 @@ import { observe, Process } from "./v2_utp_fixture.ts";
 const runtime = process.argv[2] ?? "bun";
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const reference = process.argv.find((arg) => arg.startsWith("--reference="))?.slice(12);
 const entry = runtime === "node" ? "../dist/index.js" : "../src/index.ts";
@@ -101,7 +102,7 @@ async function native_pair(): Promise<void> {
         );
         await metadata_ready(receiver, handle);
         source = new Process(process.execPath, [
-            new URL(import.meta.url).pathname,
+            fileURLToPath(import.meta.url),
             runtime,
             `--addon=${addon}`,
             "--source",

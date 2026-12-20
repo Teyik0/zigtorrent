@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 import { fixture, magnet, names, observe, Process } from "./v2_utp_fixture.ts";
@@ -11,7 +12,7 @@ const ready_pattern = /^listening: (?<address>(?:127\.0\.0\.1|\[::1\]):\d+)\n/u;
 const runtime = process.argv[2] ?? "bun";
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const reference = process.argv.find((arg) => arg.startsWith("--reference="))?.slice(12);
 if (!reference) {

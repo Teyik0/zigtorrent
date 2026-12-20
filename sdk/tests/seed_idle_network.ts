@@ -30,7 +30,7 @@ const addon = resolve(
     pkg
         ? join(pkg, "native/zigtorrent.node")
         : (option("addon") ??
-              new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname)
+              fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url)))
 );
 const entry_file = runtime === "node" ? "dist/index.js" : "src/index.ts";
 const entry = pkg ? join(resolve(pkg), entry_file) : `../${entry_file}`;

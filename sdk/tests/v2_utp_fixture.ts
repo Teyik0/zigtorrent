@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
@@ -69,7 +70,9 @@ export class Process {
 
 export async function fixture(hybrid: boolean): Promise<Fixture> {
     const directory = await mkdtemp(join(tmpdir(), "zt-v2-utp-"));
-    const script = new URL(hybrid ? "./hybrid_peer.ts" : "./v2_peer.ts", import.meta.url).pathname;
+    const script = fileURLToPath(
+        new URL(hybrid ? "./hybrid_peer.ts" : "./v2_peer.ts", import.meta.url)
+    );
     const child = new Process("node", [script, "fixture"], directory);
     try {
         assert.equal(await bounded(child.closed), 0, child.errors);

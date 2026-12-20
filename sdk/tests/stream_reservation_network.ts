@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { until } from "./auto_seed_fixture.ts";
 import { plaintext } from "./plaintext_engine.ts";
@@ -9,7 +10,7 @@ import { Source } from "./v2_file_policy_fixture.ts";
 
 const addon = resolve(
     process.argv.find((argument) => argument.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 
 async function skipped_v2(

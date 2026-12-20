@@ -1,4 +1,5 @@
 import { rm } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { generate_error_codes } from "./generate_errors.ts";
 
 await generate_error_codes(true);
@@ -14,7 +15,7 @@ await Promise.all(
                 : `src/${name === "browser" ? "wasm" : name}/index.ts`;
         const target = name === "browser" || name === "bun" ? name : "node";
         const result = await Bun.build({
-            entrypoints: [new URL(source, package_root).pathname],
+            entrypoints: [fileURLToPath(new URL(source, package_root))],
             minify: false,
             plugins: [
                 {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import type { Runtime } from "./metadata_persistence_fixture.ts";
 import { type Fixture, fixture, type Route } from "./v2_file_policy_fixture.ts";
 import { bounded } from "./v2_peer_fixture.ts";
@@ -63,7 +64,7 @@ export function validate_export(bytes: Uint8Array, config: Config): void {
 
 export async function child(config: Config, path: string): Promise<Report> {
     await writeFile(path, JSON.stringify(config));
-    const script = new URL("./v2_metadata_persistence_worker.ts", import.meta.url).pathname;
+    const script = fileURLToPath(new URL("./v2_metadata_persistence_worker.ts", import.meta.url));
     const worker = new Process(process.execPath, [script, path]);
     try {
         const label = `${config.phase}/${config.hybrid ? "hybrid" : "v2"}/${config.route}`;

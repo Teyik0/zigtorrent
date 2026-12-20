@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { data, piece_bytes } from "./auto_seed_fixture.ts";
 import { unwrap } from "./unwrap.ts";
@@ -10,7 +11,7 @@ import { exact, fixture, magnet, observe } from "./v2_utp_fixture.ts";
 
 const addon = resolve(
     process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-        new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+        fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
 );
 const selected_case = process.argv.find((arg) => arg.startsWith("--case="))?.slice(7);
 const repetitions = Number(process.argv.find((arg) => arg.startsWith("--repeat="))?.slice(9) ?? 1);

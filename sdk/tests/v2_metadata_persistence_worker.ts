@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { until } from "./auto_seed_fixture.ts";
 import { completed, engine } from "./metadata_persistence_fixture.ts";
@@ -37,7 +38,7 @@ async function incoming(api: Engine, handle: number, config: Config): Promise<vo
         }
         return;
     }
-    const script = new URL("./dynamic_seed_client.ts", import.meta.url).pathname;
+    const script = fileURLToPath(new URL("./dynamic_seed_client.ts", import.meta.url));
     const reader = new Process(process.execPath, [
         script,
         config.runtime,

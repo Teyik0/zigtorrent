@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Browser } from "./browser_cdp.ts";
 import { fixture } from "./browser_fixture.ts";
 import { browser_resume_cases } from "./browser_resume_page";
@@ -19,7 +20,7 @@ const probe_only = process.argv.includes("--probe-only");
 const sdk = probe_only ? new Uint8Array(0) : await readFile(sdk_path);
 const wasm = await readFile(wasm_path);
 const result = await Bun.build({
-    entrypoints: [new URL("./browser_page.ts", import.meta.url).pathname],
+    entrypoints: [fileURLToPath(new URL("./browser_page.ts", import.meta.url))],
     minify: false,
     target: "browser",
 });

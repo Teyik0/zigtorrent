@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
@@ -18,8 +19,8 @@ type Remote = {
 };
 const capacity_pattern = /Capacity/u;
 const remotes = new Set<Remote>();
-const peer_script = new URL("./v2_peer.ts", import.meta.url).pathname;
-const client_script = new URL("./v2_seed_client.ts", import.meta.url).pathname;
+const peer_script = fileURLToPath(new URL("./v2_peer.ts", import.meta.url));
+const client_script = fileURLToPath(new URL("./v2_seed_client.ts", import.meta.url));
 
 function remote(script: string, args: string[], directory: string, hold = false): Remote {
     const child = spawn("node", [script, ...args], {
@@ -299,7 +300,7 @@ async function main(): Promise<void> {
     assert(runtime === "bun" || runtime === "node");
     const addon = resolve(
         process.argv.find((arg) => arg.startsWith("--addon="))?.slice(8) ??
-            new URL("../../zig-out/lib/zigtorrent.node", import.meta.url).pathname
+            fileURLToPath(new URL("../../zig-out/lib/zigtorrent.node", import.meta.url))
     );
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
