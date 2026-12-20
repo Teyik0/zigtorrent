@@ -5,6 +5,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-20
+
+First public release: a BitTorrent engine in Zig with a command line client and a
+TypeScript SDK for Bun, Node and the browser.
+
+### Known limitations
+
+- Windows is experimental: the SDK binary is provided, but part of the test suite fails there
+- macOS x64 and Linux arm64 binaries are cross-compiled and not tested
+- The SDK is distributed as a tarball on the GitHub release, not on npm
+- The API can change before 1.0
+
 ### Added
 - 26 more `settings_pack` keys with real effect (124 of 228 covered): per-phase peer
   timeouts, peer list and PEX source limits, peer socket buffers and DSCP, tracker client timing and backoff,
@@ -49,3 +61,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   active and simultaneous closes retain their existing grace interval
 - Batched ACK fuzz fixtures include the configured reader workload in their
   bounded iteration budget, with regressions for both minimum-reader failures
+- Pieces finished while file priorities change are requested again instead of stalling the transfer
+- A peer sending corrupt data is banned for that torrent only and never added to the user's IP filter
+- One deadline covers every retry while a download waits for peers
+- Peer sockets disable Nagle coalescing, so small protocol messages are sent immediately
+- The DHT routing cache is synced to disk on Linux through a readable directory handle
+
+[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Teyik0/zigtorrent/releases/tag/v0.1.0

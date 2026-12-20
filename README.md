@@ -28,8 +28,15 @@ C++ reference tests do not run against Zig.
 
 ## Status
 
-> **In development** — native v1 transfers, direct pure-v2 downloads, bounded discovery and Bun/Node SDK
-> downloads work. Full BitTorrent/WebTorrent coverage and Tofu migration are incomplete.
+> **0.1.0 is the first release.** Native v1, v2 and hybrid transfers and the Bun/Node SDK work.
+> Full BitTorrent/WebTorrent coverage is incomplete and the API can change before 1.0.
+
+| Platform | SDK binary | Support |
+|----------|------------|---------|
+| macOS arm64 | Yes | Full Zig test suite run before the release |
+| Linux x64 | Yes | Tested in CI |
+| macOS x64, Linux arm64 | Yes | Cross-compiled, not tested |
+| Windows x64 | Yes | Experimental: part of the test suite still fails |
 
 | Layer | Status |
 |-------|--------|

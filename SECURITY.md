@@ -2,7 +2,8 @@
 
 ## Supported Versions
 
-Security reports are investigated for the current `main` branch. This project is in early development; there are no published releases yet.
+Security reports are investigated for the latest release (0.1.x) and the current `main` branch.
+This project is in early development.
 
 ## Reporting a Vulnerability
 
