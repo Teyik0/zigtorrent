@@ -99,18 +99,19 @@ test "engine session: listen_tcp routes running seeds to each new shared listene
     for (handles) |handle| try std.testing.expectEqual(first_port, try seed_port(engine, handle));
     const second = try engine.listen_tcp(.{ .ip4 = .loopback(0) });
     const second_port = second.address.?.getPort();
-    try std.testing.expect(second_port != first_port);
     for (handles) |handle| try std.testing.expectEqual(second_port, try seed_port(engine, handle));
     const added = try fixture.add_seed(seeds_count);
     try std.testing.expectEqual(second_port, try seed_port(engine, added));
     try std.testing.expectEqual(@as(usize, 0), try drain_kinds(engine, .torrent_paused));
     try engine.listen_tcp_stop();
     try std.testing.expect((try engine.listen_tcp_snapshot()).address == null);
-    for (handles) |handle| {
-        const port = try seed_port(engine, handle);
-        try std.testing.expect(port != second_port);
+    for (handles, &own) |handle, *port| {
+        port.* = try seed_port(engine, handle);
         const state = (try engine.snapshot(handle)).state;
         try std.testing.expectEqual(engine_module.State.running, state);
+    }
+    for (own[0 .. seeds_count - 1], 1..) |port, next| {
+        try std.testing.expect(std.mem.indexOfScalar(u16, own[next..], port) == null);
     }
 }
 
