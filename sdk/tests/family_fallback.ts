@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer as http_server } from "node:http";
-import { type Socket, createServer as tcp_server } from "node:net";
+import { type Server, type Socket, createServer as tcp_server } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -69,6 +69,45 @@ async function scenario_fixture(format: Format): Promise<Fixture> {
     };
 }
 
+async function share_port(
+    attempt: () => Promise<void>,
+    discard: () => Promise<void>
+): Promise<void> {
+    for (let attempts = 1; ; attempts += 1) {
+        try {
+            await attempt();
+            return;
+        } catch (error) {
+            if (attempts === 8 || (error as NodeJS.ErrnoException).code !== "EADDRINUSE") {
+                throw error;
+            }
+            await discard();
+        }
+    }
+}
+
+async function listen(server: Server, host: string, port: number): Promise<void> {
+    await bounded(
+        new Promise<void>((ready, reject) => {
+            server.once("error", reject);
+            server.listen({ host, ipv6Only: true, port }, () => {
+                server.off("error", reject);
+                ready();
+            });
+        })
+    );
+}
+
+async function shut(server: Server): Promise<void> {
+    if (server.listening) {
+        await bounded(
+            new Promise<void>((done, reject) =>
+                server.close((error) => (error ? reject(error) : done()))
+            )
+        );
+    }
+}
+
 class Trackers {
     readonly silent = tcp_server((socket) => {
         if (process.argv.includes("--data-stall")) {
@@ -133,39 +172,25 @@ class Trackers {
         }
         this.peer.writeUInt16BE(port, this.peer.length - 2);
         const good_host = reverse ? "127.0.0.1" : "::1";
-        await bounded(
-            new Promise<void>((ready, reject) => {
-                this.good.once("error", reject);
-                this.good.listen({ host: good_host, ipv6Only: true, port: 0 }, ready);
-            })
-        );
-        const address = this.good.address();
-        assert(address && typeof address === "object");
-        await bounded(
-            new Promise<void>((ready, reject) => {
-                this.silent.once("error", reject);
-                this.silent.listen(
-                    { host: reverse ? "::1" : "127.0.0.1", ipv6Only: true, port: address.port },
-                    ready
-                );
-            })
+        let shared = 0;
+        await share_port(
+            async () => {
+                await listen(this.good, good_host, 0);
+                const address = this.good.address();
+                assert(address && typeof address === "object");
+                shared = address.port;
+                await listen(this.silent, reverse ? "::1" : "127.0.0.1", shared);
+            },
+            () => shut(this.good)
         );
         this.urls = reverse
-            ? [`http://[::1]:${address.port}/announce`, `http://127.0.0.1:${address.port}/announce`]
-            : [`http://localhost:${address.port}/announce`];
+            ? [`http://[::1]:${shared}/announce`, `http://127.0.0.1:${shared}/announce`]
+            : [`http://localhost:${shared}/announce`];
     }
 
     async start_peer(peer_address: string, reverse: boolean): Promise<void> {
         const port = Number(peer_address.slice(peer_address.lastIndexOf(":") + 1));
-        await bounded(
-            new Promise<void>((ready, reject) => {
-                this.silent.once("error", reject);
-                this.silent.listen(
-                    { host: reverse ? "::1" : "127.0.0.1", ipv6Only: true, port },
-                    ready
-                );
-            })
-        );
+        await listen(this.silent, reverse ? "::1" : "127.0.0.1", port);
         this.urls = reverse ? [`[::1]:${port}`, `127.0.0.1:${port}`] : [`localhost:${port}`];
     }
 
@@ -174,13 +199,7 @@ class Trackers {
             socket.destroy();
         }
         for (const server of [this.silent, this.good]) {
-            if (server.listening) {
-                await bounded(
-                    new Promise<void>((done, reject) =>
-                        server.close((error) => (error ? reject(error) : done()))
-                    )
-                );
-            }
+            await shut(server);
         }
     }
 }
@@ -381,13 +400,25 @@ async function transfer(
     let handle: number | undefined;
     let completed = false;
     try {
-        source = await start_source(engine, value, { progressing, reverse });
-        const state = await observe(engine, source, (snapshot) => snapshot.listening);
-        assert(state.bound_address);
-        if (process.argv.includes("--prefix")) {
-            trackers.pieces = await source_pieces(engine, source, state.piece_count);
-        }
-        await prepare_trackers(trackers, state.bound_address, { peers, progressing, reverse });
+        let address = "";
+        await share_port(
+            async () => {
+                source = await start_source(engine, value, { progressing, reverse });
+                const state = await observe(engine, source, (snapshot) => snapshot.listening);
+                assert(state.bound_address);
+                address = state.bound_address;
+                if (process.argv.includes("--prefix")) {
+                    trackers.pieces = await source_pieces(engine, source, state.piece_count);
+                }
+                await prepare_trackers(trackers, address, { peers, progressing, reverse });
+            },
+            async () => {
+                assert(source !== undefined);
+                unwrap(await engine.remove(source));
+                source = undefined;
+            }
+        );
+        assert(source !== undefined);
         const started_ms = Date.now();
         const output = join(value.directory, "output");
         handle = await start_download(engine, value, trackers, {
@@ -397,7 +428,7 @@ async function transfer(
             peers,
             progressing,
         });
-        await inject_dynamic(engine, handle, state.bound_address, trackers);
+        await inject_dynamic(engine, handle, address, trackers);
         await check_transfer(engine, value, trackers, {
             handle,
             output,
