@@ -90,9 +90,10 @@ const Relay = struct {
 
     fn receive(self: *Relay, bytes: []u8, timeout: Io.Timeout) !?Io.net.IncomingMessage {
         const io = testing_io;
-        if (self.mode != .repeat_fin) return try self.socket.receiveTimeout(io, bytes, timeout);
-        return self.socket.receiveTimeout(io, bytes, network.deadline(io, 20)) catch |err| {
-            if (err != error.Timeout) return err;
+        const bounded = if (self.mode == .repeat_fin) network.deadline(io, 20) else timeout;
+        return self.socket.receiveTimeout(io, bytes, bounded) catch |err| {
+            if (err == error.PortUnreachable or err == error.ConnectionRefused) return null;
+            if (err != error.Timeout or self.mode != .repeat_fin) return err;
             if (self.client_fin_seen and self.fin_len != 0) {
                 const client = self.client orelse return error.MissingClient;
                 try self.socket.sendTimeout(io, &client, self.fin_bytes[0..self.fin_len], timeout);

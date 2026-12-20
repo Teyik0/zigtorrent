@@ -182,7 +182,7 @@ test "integration seed: test_no_client_expires" {
     var seeder = try Seeder.start(&test_context, "100");
     defer seeder.child.kill(testing_io);
     try seeder.finish(&test_context, "Timeout");
-    if (network.connect(testing_io, seeder.address, 1000)) |stream| {
+    if (network.connect(testing_io, seeder.address, 5000)) |stream| {
         stream.close(testing_io);
         return error.ListenerStillOpen;
     } else |err| switch (err) {

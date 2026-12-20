@@ -75,7 +75,10 @@ pub fn expect_result(result: process.Result, expected: ?[]const u8) !void {
         else => return error.UnexpectedTermination,
     }
     if (expected) |text| {
-        try std.testing.expect(std.mem.indexOf(u8, result.stderr, text) != null);
+        if (std.mem.indexOf(u8, result.stderr, text) == null) {
+            std.debug.print("expected {s} in stderr: {s}\n", .{ text, result.stderr });
+            return error.TestUnexpectedResult;
+        }
     }
 }
 
