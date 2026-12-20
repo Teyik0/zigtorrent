@@ -1,0 +1,21 @@
+.github/workflows/probe.yaml
+  s_43130040e6a219::t_7643114a81f08e 27
+src/windows_probe_test.zig
+  s_43130040e6a219::t_a754b66ce01a7f 78,109,124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e3032a317999e2714cb00b6a9d799210e8eb5e94",
+  "prompts": {},
+  "sessions": {
+    "s_43130040e6a219": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fc89a93e-1964-4a62-8627-d9b052715a9b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
