@@ -108,8 +108,16 @@ const DownloadOptions = struct { resume_existing: bool = false, multiple_roots: 
 
 fn multiple_roots(test_context: *context.Context) !void {
     var bytes: [16384]u8 = undefined;
-    const unrelated = try Io.Dir.cwd().readFile(testing_io, "src/crypto/testing/public_roots/godaddy-g2.der", &bytes);
-    const matching = try Io.Dir.cwd().readFile(testing_io, "sdk/tests/fixtures/root.der", bytes[unrelated.len..]);
+    const unrelated = try Io.Dir.cwd().readFile(
+        testing_io,
+        "src/crypto/testing/public_roots/godaddy-g2.der",
+        &bytes,
+    );
+    const matching = try Io.Dir.cwd().readFile(
+        testing_io,
+        "sdk/tests/fixtures/root.der",
+        bytes[unrelated.len..],
+    );
     try test_context.write("root.der", bytes[0 .. unrelated.len + matching.len]);
 }
 
