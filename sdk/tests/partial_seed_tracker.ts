@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createSocket, type RemoteInfo } from "node:dgram";
 import { until } from "./auto_seed_fixture.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
 type Entry = { event: number; port: number; left: bigint; primary: boolean };
@@ -22,7 +23,7 @@ export class PartialTracker {
     }
 
     async listen(): Promise<void> {
-        this.socket.on("error", (error) => {
+        report_socket_errors(this.socket, (error) => {
             this.failure ??= error;
         });
         this.socket.on("message", (bytes, remote) => {

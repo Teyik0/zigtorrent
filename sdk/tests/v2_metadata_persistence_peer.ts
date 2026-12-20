@@ -3,6 +3,7 @@ import { createSocket, type RemoteInfo } from "node:dgram";
 import { createServer, type Socket } from "node:net";
 import { bind, bytes_field, field } from "./dht_listener_fixture.ts";
 import { proof } from "./large_v2_fixture.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { type Fixture, frame, piece_bytes, type Request } from "./v2_file_policy_fixture.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
@@ -168,7 +169,7 @@ export class Discovery {
     }
 
     async listen(): Promise<void> {
-        this.socket.on("error", (error) => {
+        report_socket_errors(this.socket, (error) => {
             this.failure ??= error;
         });
         this.socket.on("message", (bytes, remote) => {

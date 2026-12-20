@@ -5,6 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { is_data_handshake } from "./data_handshake.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { Process } from "./v2_utp_fixture.ts";
 
 export { until } from "./auto_seed_fixture.ts";
@@ -445,7 +446,7 @@ class UtpProxy {
 
     async listen(upstream: number): Promise<void> {
         this.port = await bind(this.socket);
-        this.socket.on("error", (error) => {
+        report_socket_errors(this.socket, (error) => {
             this.model.failure ??= error;
         });
         for (const flow of this.flows) {

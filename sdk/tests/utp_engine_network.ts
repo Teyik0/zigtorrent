@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { DownloadOptions, Engine, TransferSnapshot } from "../src/types.ts";
 import { plaintext } from "./plaintext_engine.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
@@ -72,7 +73,7 @@ class Relay {
 
     async start(upstream_port: number): Promise<void> {
         this.port = await bind(this.socket);
-        this.socket.on("error", (error) => this.failures.push(error));
+        report_socket_errors(this.socket, (error) => this.failures.push(error));
         for (let index = 0; index < 8; index += 1) {
             const flow = { bytes: 0, client_port: 0, socket: createSocket("udp4") };
             this.flows.push(flow);

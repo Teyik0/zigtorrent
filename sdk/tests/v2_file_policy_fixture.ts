@@ -9,6 +9,7 @@ import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { until } from "./auto_seed_fixture.ts";
 import { is_data_handshake } from "./data_handshake.ts";
 import { fill, proof, tree } from "./large_v2_fixture.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 import { dispose } from "./v2_selection_announce_fixture.ts";
@@ -582,7 +583,7 @@ class UtpSource {
     }
 
     private async bind(socket: Datagram): Promise<number> {
-        socket.on("error", (error) => {
+        report_socket_errors(socket, (error) => {
             this.watch.failure ??= error;
         });
         await bounded(
@@ -791,7 +792,7 @@ export class PolicyTracker {
                 this.failure ??= error;
             }
         });
-        this.socket.on("error", (error) => {
+        report_socket_errors(this.socket, (error) => {
             this.failure ??= error;
         });
         await bounded(

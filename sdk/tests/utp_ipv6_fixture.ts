@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { until } from "./auto_seed_fixture.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 import { fixture } from "./v2_utp_fixture.ts";
 
@@ -175,7 +176,7 @@ export class Relay {
 
     async start(upstream: number): Promise<void> {
         this.port = await bind(this.socket);
-        this.socket.on("error", (error) => this.fail(error));
+        report_socket_errors(this.socket, (error) => this.fail(error));
         for (let index = 0; index < 4; index += 1) {
             const flow = {
                 bytes: 0,

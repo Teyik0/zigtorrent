@@ -10,6 +10,7 @@ import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { until } from "./auto_seed_fixture.ts";
 import { check_utp_dht_seed } from "./dht_seed.ts";
 import { create_tracker, torrent_with_tracker } from "./seed_tracker.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
@@ -62,7 +63,7 @@ class Relay {
 
     async start(upstream_port: number): Promise<void> {
         this.port = await bind(this.socket);
-        this.socket.on("error", (error) => this.failures.push(error));
+        report_socket_errors(this.socket, (error) => this.failures.push(error));
         for (let index = 0; index < 4; index += 1) {
             const flow = { bytes: 0, client_port: 0, socket: createSocket("udp4") };
             this.flows.push(flow);

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { data, info_hash } from "./auto_seed_fixture.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
 export type Entry = {
@@ -92,7 +93,7 @@ export class AutoTracker {
                 this.failure ??= error;
             });
         });
-        this.udp.on("error", (error) => {
+        report_socket_errors(this.udp, (error) => {
             this.failure ??= error;
         });
         await bounded(

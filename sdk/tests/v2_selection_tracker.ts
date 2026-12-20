@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createSocket, type RemoteInfo } from "node:dgram";
+import { report_socket_errors } from "./udp_errors.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
 export type Entry = { event: number; left: bigint; downloaded: bigint };
@@ -30,7 +31,7 @@ export class Tracker {
                 this.failure ??= error;
             }
         });
-        this.socket.on("error", (error) => {
+        report_socket_errors(this.socket, (error) => {
             this.failure ??= error;
         });
         await bounded(

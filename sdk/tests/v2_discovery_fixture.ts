@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { create_https_tracker } from "./https_tracker.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
 export type Announce = { event: number; downloaded: bigint; left: bigint };
@@ -89,7 +90,7 @@ export class Discovery {
                 this.failure ??= error;
             }
         });
-        this.udp.on("error", (error) => {
+        report_socket_errors(this.udp, (error) => {
             this.failure ??= error;
         });
         await bounded(

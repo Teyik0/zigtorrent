@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { create_https_tracker, tls_root_der } from "./https_tracker.ts";
 import { create_tracker } from "./seed_tracker.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
@@ -289,7 +290,7 @@ class Dht {
                 this.failure ??= error;
             }
         });
-        this.socket.on("error", (error) => {
+        report_socket_errors(this.socket, (error) => {
             this.failure ??= error;
         });
         await bounded(

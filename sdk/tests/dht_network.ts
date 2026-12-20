@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { is_data_handshake } from "./data_handshake.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 
 const data = Buffer.from("dht-resolved-native-payload");
@@ -105,7 +106,7 @@ class Network {
                     this.failure ??= error;
                 }
             });
-            socket.on("error", (error) => {
+            report_socket_errors(socket, (error) => {
                 this.failure ??= error;
             });
             await new Promise<void>((resolve, reject) => {
