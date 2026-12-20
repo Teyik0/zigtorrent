@@ -1,0 +1,29 @@
+sdk/tests/utp_seed_network.ts
+  s_83c8e8eccad2bb::t_86b4ecadbe735c 300
+build.zig
+  s_83c8e8eccad2bb::t_86b4ecadbe735c 60,73,404,424
+tests/integration/tcp.zig
+  s_83c8e8eccad2bb::t_a18df4fd5ebb9d 40-44
+src/session/engine_session_test.zig
+  s_83c8e8eccad2bb::t_a18df4fd5ebb9d 85-91,109,114-116,121
+.github/workflows/probe.yaml
+  s_83c8e8eccad2bb::t_5a79849f808eb2 1,4-6,8,12,17-22,24,29,32,35-36,38-42
+src/session/seed_core.zig
+  s_83c8e8eccad2bb::t_0d9b8e092d6a53 827
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8904d38df889470f2e974db46ee59e07c7a4ff6a",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
