@@ -83,10 +83,10 @@ jobs:
           version: ${{ env.ZIG_VERSION }}
 
       - name: Build
-        run: zig build --summary all
+        run: zig build --summary all ${{ matrix.os == 'ubuntu-latest' && '-Doptimize=ReleaseSafe' || '' }}
 
       - name: Test all Zig suites
-        run: zig build test --summary all --test-timeout 300s
+        run: zig build test --summary all --test-timeout 300s ${{ matrix.os == 'ubuntu-latest' && '-Doptimize=ReleaseSafe' || '' }}
 
   sdk:
     name: SDK network suite (${{ matrix.os }})
@@ -127,4 +127,4 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Test SDK
-        run: zig build test-sdk --summary all
+        run: zig build test-sdk --summary all ${{ matrix.os == 'ubuntu-latest' && '-Doptimize=ReleaseSafe' || '' }}
