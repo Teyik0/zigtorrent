@@ -32,7 +32,7 @@ fn batch_await_concurrent(
 }
 
 fn operate(userdata: ?*anyopaque, operation: Io.Operation) Io.Cancelable!Io.Operation.Result {
-    return socket_failure.contain(try base.vtable.operate(userdata, operation));
+    return socket_failure.contain(operation, try base.vtable.operate(userdata, operation));
 }
 
 fn net_connect_ip(

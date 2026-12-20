@@ -388,7 +388,7 @@ fn task_batch_await_concurrent(
 fn task_operate(userdata: ?*anyopaque, operation: Io.Operation) Io.Cancelable!Io.Operation.Result {
     const runtime = runtime_of(userdata);
     const result = try runtime.threaded.io().vtable.operate(userdata, operation);
-    return socket_failure.contain(result);
+    return socket_failure.contain(operation, result);
 }
 
 fn task_net_connect_ip(

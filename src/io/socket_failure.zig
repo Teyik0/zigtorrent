@@ -1,7 +1,9 @@
 const std = @import("std");
 const Io = std.Io;
 
-pub fn contain(result: Io.Operation.Result) Io.Operation.Result {
+pub const oversized_source: Io.net.IpAddress = .{ .ip4 = .unspecified(0) };
+
+pub fn contain(operation: Io.Operation, result: Io.Operation.Result) Io.Operation.Result {
     return switch (result) {
         .net_read => |read| .{
             .net_read = if (read) |value| value else |err| reset(err),
@@ -9,8 +11,26 @@ pub fn contain(result: Io.Operation.Result) Io.Operation.Result {
         .net_write => |written| .{
             .net_write = if (written) |value| value else |err| reset(err),
         },
+        .net_receive => |received| .{ .net_receive = truncated(operation, received) },
         else => result,
     };
+}
+
+fn truncated(
+    operation: Io.Operation,
+    received: @FieldType(Io.Operation.Result, "net_receive"),
+) @FieldType(Io.Operation.Result, "net_receive") {
+    const failure = received[0] orelse return received;
+    if (failure != error.MessageOversize or operation != .net_receive) return received;
+    const receive = operation.net_receive;
+    if (receive.message_buffer.len == 0) return received;
+    receive.message_buffer[0] = .{
+        .from = oversized_source,
+        .data = receive.data_buffer,
+        .control = &.{},
+        .flags = .{ .eor = false, .trunc = true, .ctrunc = false, .oob = false, .errqueue = false },
+    };
+    return .{ null, 1 };
 }
 
 pub fn reset(err: anytype) @TypeOf(err) {
@@ -21,20 +41,59 @@ pub fn replace_unexpected(err: anytype, replacement: @TypeOf(err)) @TypeOf(err) 
     return if (err == error.Unexpected) replacement else err;
 }
 
+fn receive_operation(message: []Io.net.IncomingMessage, data: []u8) Io.Operation {
+    return .{ .net_receive = .{
+        .socket_handle = undefined,
+        .message_buffer = message,
+        .data_buffer = data,
+        .flags = .{},
+    } };
+}
+
 test "socket failure: an unexpected stream status only resets that connection" {
+    var message: [1]Io.net.IncomingMessage = .{.init};
+    var data: [4]u8 = undefined;
+    const operation = receive_operation(&message, &data);
     const read_failed: Io.Operation.Result = .{ .net_read = error.Unexpected };
-    try std.testing.expectError(error.ConnectionResetByPeer, contain(read_failed).net_read);
+    try std.testing.expectError(
+        error.ConnectionResetByPeer,
+        contain(operation, read_failed).net_read,
+    );
     const write_failed: Io.Operation.Result = .{ .net_write = error.Unexpected };
-    try std.testing.expectError(error.ConnectionResetByPeer, contain(write_failed).net_write);
+    try std.testing.expectError(
+        error.ConnectionResetByPeer,
+        contain(operation, write_failed).net_write,
+    );
     const timed_out: Io.Operation.Result = .{ .net_write = error.ConnectionTimedOut };
-    try std.testing.expectError(error.ConnectionTimedOut, contain(timed_out).net_write);
+    try std.testing.expectError(error.ConnectionTimedOut, contain(operation, timed_out).net_write);
     const written: Io.Operation.Result = .{ .net_write = 7 };
-    try std.testing.expectEqual(@as(usize, 7), try contain(written).net_write);
+    try std.testing.expectEqual(@as(usize, 7), try contain(operation, written).net_write);
+}
+
+test "socket failure: an oversized Windows datagram becomes a truncated message" {
+    var message: [1]Io.net.IncomingMessage = .{.init};
+    var data: [4]u8 = "abcd".*;
+    const operation = receive_operation(&message, &data);
+    const oversized: Io.Operation.Result = .{ .net_receive = .{ error.MessageOversize, 0 } };
+    const received = contain(operation, oversized).net_receive;
+    try std.testing.expectEqual(@as(?Io.net.Socket.ReceiveError, null), received[0]);
+    try std.testing.expectEqual(@as(usize, 1), received[1]);
+    try std.testing.expect(message[0].flags.trunc);
+    try std.testing.expect(message[0].from.eql(&oversized_source));
+    try std.testing.expectEqual(data.len, message[0].data.len);
 }
 
 test "socket failure: datagram results and other operations are unchanged" {
+    var message: [1]Io.net.IncomingMessage = .{.init};
+    var data: [4]u8 = undefined;
+    const operation = receive_operation(&message, &data);
     const received: Io.Operation.Result = .{ .net_receive = .{ error.Unexpected, 0 } };
-    try std.testing.expectEqual(error.Unexpected, contain(received).net_receive[0].?);
+    try std.testing.expectEqual(error.Unexpected, contain(operation, received).net_receive[0].?);
+    const unreachable_port: Io.Operation.Result = .{ .net_receive = .{ error.PortUnreachable, 0 } };
+    try std.testing.expectEqual(
+        error.PortUnreachable,
+        contain(operation, unreachable_port).net_receive[0].?,
+    );
     const connect_error: Io.net.IpAddress.ConnectError = error.Unexpected;
     try std.testing.expectEqual(error.ConnectionResetByPeer, reset(connect_error));
     const accept_error: Io.net.Server.AcceptError = error.Unexpected;
