@@ -21,6 +21,7 @@ export class Relay {
     local_id = 0;
     listen_port: number | null = null;
     outgoing = 0;
+    unknown_contacts = 0;
     data_requests = 0;
     advertised_flags = -1;
     failure: unknown;
@@ -119,9 +120,14 @@ export class Relay {
         return frame(Buffer.from(`\x14\x00d1:md6:ut_pexi${id}eee`));
     }
 
-    private update(): Buffer {
+    private provider_contact(): Buffer {
         const peer = Buffer.from([127, 0, 0, 1, 0, 0]);
         peer.writeUInt16BE(Number(this.provider.split(":").at(-1)), 4);
+        return Buffer.concat([Buffer.from("5:added6:"), peer]);
+    }
+
+    private update(): Buffer {
+        const peer = this.provider_contact().subarray(-6);
         const flag = this.transport === "utp" && this.mode !== "direct" ? 4 : 0;
         this.advertised_flags = flag;
         return frame(
@@ -148,12 +154,20 @@ export class Relay {
         this.extensions.push(id);
         if (id !== 0) {
             this.outgoing += 1;
+            if (!bytes.includes(this.provider_contact())) {
+                this.unknown_contacts += 1;
+            }
             return;
         }
         const match = local_pex_pattern.exec(bytes.subarray(2).toString("latin1"));
         this.local_id = Number(match?.groups?.id ?? 0);
         const port = listen_port_pattern.exec(bytes.subarray(2).toString("latin1"));
         this.listen_port = port?.groups?.port === undefined ? null : Number(port.groups.port);
+    }
+
+    published_only_provider(): void {
+        assert(this.outgoing <= (this.mode === "direct" ? 1 : 0), "UnexpectedOutgoingPex");
+        assert.equal(this.unknown_contacts, 0, "UnexpectedPexContact");
     }
 
     healthy(): void {

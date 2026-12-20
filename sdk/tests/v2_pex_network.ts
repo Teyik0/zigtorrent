@@ -79,7 +79,7 @@ async function scenario(runtime: Runtime, value: Case, directory: string): Promi
         relay.healthy();
         assert(relay.retired);
         assert.equal(relay.connections, 1);
-        assert.equal(relay.outgoing, 0, "UnexpectedOutgoingPex");
+        relay.published_only_provider();
         assert.equal(relay.local_id, value.mode === "private" ? 0 : 2);
         if (value.mode !== "private" && value.transport === "tcp") {
             assert(relay.listen_port !== null);
