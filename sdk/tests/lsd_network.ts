@@ -84,6 +84,17 @@ async function verified(engine: Engine, handle: number, path: string): Promise<v
     }
 }
 
+async function multicast_unsupported(): Promise<void> {
+    const engine = await create();
+    try {
+        const started = await engine.lsd_start(configuration);
+        assert.equal(started.error?.code, "LsdMulticastUnsupported");
+        results.push("multicast-explicitly-unsupported");
+    } finally {
+        unwrap(await engine.close());
+    }
+}
+
 async function native_pair(): Promise<void> {
     const receiver = await create();
     let source: Process | undefined;
@@ -264,7 +275,9 @@ async function cpp_transfer(mode: "seed" | "download"): Promise<void> {
 }
 
 try {
-    if (process.argv.includes("--source")) {
+    if (process.platform === "win32") {
+        await multicast_unsupported();
+    } else if (process.argv.includes("--source")) {
         await native_source();
     } else {
         await native_pair();

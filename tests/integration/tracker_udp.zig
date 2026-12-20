@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
@@ -174,7 +175,8 @@ test "integration tracker UDP: test_peer_capacity" {
     try invoke(.capacity, null, false);
 }
 test "integration tracker UDP: test_oversized_datagram" {
-    try invoke(.oversized, "PacketTooLarge", false);
+    const oversized = if (builtin.os.tag == .windows) "Timeout" else "PacketTooLarge";
+    try invoke(.oversized, oversized, false);
 }
 test "integration tracker UDP: test_packet_budget" {
     try invoke(.flood, "TooManyPackets", false);

@@ -157,9 +157,9 @@ const Gateway = struct {
             }, packet.data);
             if (self.drop_first and index == 0) continue;
             if (self.flood) {
-                for (0..packets_max + 1) |_| {
+                for (0..packets_max + 1) |sent| {
                     try self.socket.sendTimeout(io, &packet.from, &.{ 0, 130, 0 }, timeout);
-                    try io.sleep(.fromMicroseconds(100), .awake);
+                    if (sent % 32 == 31) try io.sleep(.fromMilliseconds(1), .awake);
                 }
                 continue;
             }

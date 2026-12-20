@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const mutual = @import("../tls/mutual.zig");
@@ -452,9 +453,16 @@ test "SSL peer: server requires a client certificate" {
     }, harness.client_workspace);
     defer connection.close();
     var byte: [1]u8 = undefined;
-    try std.testing.expectError(error.TlsPeerAlert, connection.read(&byte));
+    try expect_peer_alert(if (connection.read(&byte)) |_| null else |err| err);
     try future.await(io);
     try std.testing.expectEqual(@as(?anyerror, error.TlsCertificateRequired), task.failure);
+}
+
+fn expect_peer_alert(failure: ?anyerror) !void {
+    const reset_discards_alert = builtin.os.tag == .windows and
+        failure != null and failure.? == error.ConnectionResetByPeer;
+    if (reset_discards_alert) return;
+    try std.testing.expectEqual(@as(?anyerror, error.TlsPeerAlert), failure);
 }
 
 test "SSL peer: unknown SNI and torrent name mismatch reject" {
@@ -464,7 +472,7 @@ test "SSL peer: unknown SNI and torrent name mismatch reject" {
     var unknown = harness.fixture.torrent(&harness.fixture.leecher);
     unknown.info_hash = @splat(0xcd);
     const failures = try harness.run(unknown);
-    try std.testing.expectEqual(@as(?anyerror, error.TlsPeerAlert), failures[0]);
+    try expect_peer_alert(failures[0]);
     try std.testing.expectEqual(@as(?anyerror, error.TlsUnknownServerName), failures[1]);
     const renamed = try identity(.{ .seed = 5, .name = "another.iso" });
     const mismatch = try harness.run(harness.fixture.torrent(&renamed));

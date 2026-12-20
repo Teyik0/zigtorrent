@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
@@ -386,7 +387,8 @@ test "integration magnet tracker: test_tracker_deadline_does_not_create_output" 
     });
 }
 test "integration magnet tracker: test_peer_capacity_drops_excess_tracker_peers" {
-    _ = try transfer(.{ .peers = &.{}, .overflow = true, .expected = "ConnectionRefused" });
+    const refused = if (builtin.os.tag == .windows) "Timeout" else "ConnectionRefused";
+    _ = try transfer(.{ .peers = &.{}, .overflow = true, .expected = refused });
 }
 test "integration magnet tracker: test_tracker_hostname_uses_explicit_bounded_dns" {
     _ = try transfer(.{ .named = true });

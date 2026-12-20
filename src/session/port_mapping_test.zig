@@ -30,7 +30,7 @@ const NatPmpGateway = struct {
     }
 
     fn run(self: *NatPmpGateway, io: Io) !void {
-        var bytes: [32]u8 = undefined;
+        var bytes: [1100]u8 = undefined;
         while (true) {
             const packet = try self.socket.receive(io, &bytes);
             if (packet.data.len >= 2 and packet.data[0] == 2) {

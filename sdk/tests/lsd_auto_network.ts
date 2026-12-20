@@ -34,6 +34,11 @@ async function polled(engine: Engine, cycles: bigint): Promise<LsdSnapshot> {
 async function automatic(): Promise<void> {
     assert.equal(unwrap(await engine.lsd_start({ enabled: false })).phase, "disabled");
     const started = await engine.lsd_start();
+    if (process.platform === "win32") {
+        assert.equal(started.error?.code, "LsdMulticastUnsupported");
+        stages.push("automatic-multicast-explicitly-unsupported");
+        return;
+    }
     if (!["darwin", "linux"].includes(process.platform)) {
         assert.equal(started.error?.code, "LsdInterfaceEnumerationUnsupported");
         stages.push("automatic-enumeration-explicitly-unsupported");
