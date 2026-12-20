@@ -12686,7 +12686,12 @@ fn shared_seed_rejected(engine: *Engine, hash: [20]u8) !void {
     defer peer.stream.close(io);
     peer.channel(io).exchange_handshake(.{ .info_hash = hash, .peer_id = @splat(8) }) catch |err|
         return switch (err) {
-            error.EndOfStream, error.ConnectionResetByPeer, error.ConnectionReset, error.BrokenPipe => {},
+            error.EndOfStream,
+            error.ConnectionResetByPeer,
+            error.ConnectionReset,
+            error.BrokenPipe,
+            error.SocketUnconnected,
+            => {},
             else => err,
         };
     return error.TestUnexpectedAcceptedPeer;

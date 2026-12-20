@@ -131,9 +131,11 @@ fn serve_requests(
             return;
         }
         write_fragmented(connection, response[0 .. 13 + length]) catch |err| {
-            if (mode == .corrupt and (err == error.ConnectionResetByPeer or
-                err == error.BrokenPipe)) return;
-            return err;
+            if (mode != .corrupt) return err;
+            switch (err) {
+                error.ConnectionResetByPeer, error.SocketUnconnected => return,
+                else => return err,
+            }
         };
         if (offset % 16384 == 0 and length == @min(16384, end_max - offset)) {
             sent_blocks |= @as(u8, 1) << @as(u3, @intCast(offset / 16384));

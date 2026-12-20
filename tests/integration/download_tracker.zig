@@ -265,9 +265,11 @@ const Peer = struct {
         @memcpy(bytes[13..][0..length], self.test_context.data.data[@intCast(start)..][0..length]);
         if (self.options.mode == .corrupt) bytes[13] ^= 1;
         connection.write_all(bytes[0 .. 13 + length]) catch |err| {
-            if (self.options.mode == .corrupt and
-                (err == error.BrokenPipe or err == error.ConnectionResetByPeer)) return;
-            return err;
+            if (self.options.mode != .corrupt) return err;
+            switch (err) {
+                error.ConnectionResetByPeer, error.SocketUnconnected => return,
+                else => return err,
+            }
         };
     }
 };
