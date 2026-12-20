@@ -1,0 +1,24 @@
+src/session/v2_download.zig
+  s_83c8e8eccad2bb::t_13ada09b85bf95 5200-5203
+src/holepunch_test.zig
+  s_83c8e8eccad2bb::t_13ada09b85bf95 206-212
+  s_83c8e8eccad2bb::t_8fc0243dc147df 213
+.github/workflows/probe.yaml
+  s_83c8e8eccad2bb::t_1a6aaee5350f10 20-23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "69aca16a684662aa3af20ca8fa3340c8517abdbb",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
