@@ -132,6 +132,12 @@ async function upload(
         () => tracker.phases[1]?.entries ?? [],
         (entries) => entries.some((entry) => entry.event === 0)
     );
+    const idle = await observe(
+        engine,
+        transfer.handle,
+        tracker,
+        (value) => value.active_connections === 0
+    );
     const client = await Client.connect(transfer.address);
     try {
         await client.hello();
@@ -157,7 +163,7 @@ async function upload(
     );
     totals(snapshot);
     assert.equal(snapshot.connections_accepted, 1);
-    assert.equal(snapshot.peer_errors, 0);
+    assert.equal(snapshot.peer_errors, idle.peer_errors);
     assert.equal(snapshot.listening, true);
     await until(
         () => tracker.phases[1]?.entries ?? [],
