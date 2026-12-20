@@ -39,6 +39,7 @@ const Gate = struct {
     both_requested: Io.Event = .unset,
     silent_ready: Io.Event = .unset,
     silent_closed: std.atomic.Value(bool) = .init(false),
+    corrupt_requested: Io.Event = .unset,
     replacement_ready: Io.Event = .unset,
     partial_requested: Io.Event = .unset,
     stalled_requested: Io.Event = .unset,
@@ -192,6 +193,7 @@ fn requests(peer: Peer, connection: network.Connection) !void {
             peer.gate.stalled_closed.store(true, .release);
             return;
         }
+        if (peer.options.mode == .corrupt) peer.gate.corrupt_requested.set(peer.io);
         try before_response(peer, connection, block.begin);
         try send_block(peer, connection, block);
         if (peer.options.mode == .partial and block.index == 1) {
@@ -199,6 +201,7 @@ fn requests(peer: Peer, connection: network.Connection) !void {
             return;
         }
         if (peer.options.mode == .replacement and block.index == 1 and !replacement_sent) {
+            try peer.gate.corrupt_requested.waitTimeout(peer.io, connection.timeout);
             try connection.write_all("\x00\x00\x00\x05\x04\x00\x00\x00\x00");
             replacement_sent = true;
             peer.gate.replacement_ready.set(peer.io);
