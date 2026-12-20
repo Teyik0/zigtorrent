@@ -2,6 +2,7 @@ const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const engine_module = @import("engine.zig");
+const relay_origins = @import("relay_origins.zig");
 const fixture = @import("../rtc_tracker_fixture.zig");
 const Io = std.Io;
 const Engine = engine_module.Engine;
@@ -179,12 +180,13 @@ test "engine RTC: a relay origin published after the bridge connects still label
     defer bridge.close(io);
     try seeder.runtime.io().sleep(.fromMilliseconds(100), .awake);
     const remote: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 192, 0, 2, 7 }, .port = 6881 } };
-    const ticket = try seeder.origins.publish(io, bridge.socket.address, .{
+    const publisher: relay_origins.Publisher = .{ .table = &seeder.origins };
+    const ticket = try publisher.publish(io, bridge, .{
         .address = remote,
         .transport = .rtc,
         .flags = .{ .encrypted = true },
     });
-    defer seeder.origins.retract(io, ticket);
+    defer relay_origins.retract(io, ticket);
     try send_handshake(bridge, setup.info_hash);
     for (0..2000) |_| {
         if (try observe_rtc(seeder, seed_handle, false)) break;
