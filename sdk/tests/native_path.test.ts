@@ -52,7 +52,10 @@ test("native loader rejects a legacy artifact built for another OS", async () =>
 
 test("native loader keeps explicit paths and URLs untouched", () => {
     expect(resolve_native_library("/explicit/zigtorrent.node")).toBe("/explicit/zigtorrent.node");
-    expect(resolve_native_library(new URL("file:///explicit/zigtorrent.node"))).toBe(
-        "/explicit/zigtorrent.node"
-    );
+    const windows = process.platform === "win32";
+    const url = windows
+        ? "file:///C:/explicit/zigtorrent.node"
+        : "file:///explicit/zigtorrent.node";
+    const path = windows ? "C:\\explicit\\zigtorrent.node" : "/explicit/zigtorrent.node";
+    expect(resolve_native_library(new URL(url))).toBe(path);
 });

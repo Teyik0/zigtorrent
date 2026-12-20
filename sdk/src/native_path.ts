@@ -19,10 +19,22 @@ type NativeFiles = Readonly<{
 
 const header_bytes = 4;
 
+function read_header(path: string): Uint8Array {
+    const fs = process.getBuiltinModule("node:fs");
+    const header = new Uint8Array(header_bytes);
+    const descriptor = fs.openSync(path, "r");
+    try {
+        const length = fs.readSync(descriptor, header, 0, header.length, 0);
+        return header.subarray(0, length);
+    } finally {
+        fs.closeSync(descriptor);
+    }
+}
+
 function bun_files(): NativeFiles {
     return {
         exists: (path) => Bun.file(path).size > 0,
-        header: (path) => Bun.mmap(path).slice(0, header_bytes),
+        header: read_header,
         path: (url) => Bun.fileURLToPath(url),
     };
 }
@@ -32,16 +44,7 @@ function node_files(): NativeFiles {
     const url_module = process.getBuiltinModule("node:url");
     return {
         exists: (path) => fs.existsSync(path),
-        header(path) {
-            const header = new Uint8Array(header_bytes);
-            const descriptor = fs.openSync(path, "r");
-            try {
-                const length = fs.readSync(descriptor, header, 0, header.length, 0);
-                return header.subarray(0, length);
-            } finally {
-                fs.closeSync(descriptor);
-            }
-        },
+        header: read_header,
         path: (url) => url_module.fileURLToPath(url),
     };
 }
