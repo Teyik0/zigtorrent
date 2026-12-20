@@ -50,10 +50,16 @@ pub const Relay = struct {
         while (true) {
             const client = try self.server.accept(io);
             defer client.close(io);
-            const target = self.negotiate(io, client) catch continue;
+            const target = self.negotiate(io, client) catch |err| switch (err) {
+                error.Canceled => return error.Canceled,
+                else => continue,
+            };
             self.target = target;
-            const upstream = target.connect(io, .{ .mode = .stream, .protocol = .tcp }) catch
-                continue;
+            const upstream = target.connect(io, .{ .mode = .stream, .protocol = .tcp }) catch |err|
+                switch (err) {
+                    error.Canceled => return error.Canceled,
+                    else => continue,
+                };
             defer upstream.close(io);
             _ = self.tunnels.fetchAdd(1, .acq_rel);
             try self.reply_success(io, client);
@@ -151,10 +157,11 @@ fn read_connect(io: Io, client: Io.net.Stream) !Authority {
 fn splice(io: Io, client: Io.net.Stream, upstream: Io.net.Stream) !void {
     var done: std.atomic.Value(bool) = .init(false);
     var forward = try io.concurrent(pump, .{ io, client, upstream, &done });
-    const result = pump(io, upstream, client, &done);
+    const returned = pump(io, upstream, client, &done);
     done.store(true, .release);
-    forward.await(io) catch {};
-    result catch |err| if (err == error.Canceled) return err;
+    const forwarded = forward.await(io);
+    returned catch |err| if (err == error.Canceled) return error.Canceled;
+    forwarded catch |err| if (err == error.Canceled) return error.Canceled;
 }
 
 fn pump(
@@ -204,5 +211,30 @@ fn write_all(io: Io, stream: Io.net.Stream, bytes: []const u8) !void {
         const count = try result.net_write;
         if (count == 0) return error.EndOfStream;
         offset += count;
+    }
+}
+
+test "test relay: cancelation ends a relay blocked on a silent client or an open tunnel" {
+    const io = @import("../../io/testing.zig").io();
+    for ([_]bool{ false, true }) |tunneled| {
+        const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+        var upstream = try local.listen(io, .{});
+        defer upstream.deinit(io);
+        var relay = try Relay.init(io, .http_connect);
+        defer relay.deinit(io);
+        var task = try io.concurrent(Relay.run, .{ &relay, io });
+        defer task.cancel(io) catch {};
+        const client = try relay.address().connect(io, .{ .mode = .stream, .protocol = .tcp });
+        defer client.close(io);
+        if (tunneled) {
+            var request: [64]u8 = undefined;
+            try write_all(io, client, try std.fmt.bufPrint(&request, "CONNECT {f} \r\n\r\n", .{
+                upstream.socket.address,
+            }));
+            var response: [connect_established.len]u8 = undefined;
+            try read_exact(io, client, &response);
+        }
+        try io.sleep(.fromMilliseconds(50), .awake);
+        try std.testing.expectError(error.Canceled, task.cancel(io));
     }
 }

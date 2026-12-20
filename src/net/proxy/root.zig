@@ -13,6 +13,7 @@ pub const Exposure = route.Exposure;
 pub const exposure = route.exposure;
 
 test {
+    _ = @import("test_relay.zig");
     _ = policy;
     _ = http_connect;
     _ = socks4;
