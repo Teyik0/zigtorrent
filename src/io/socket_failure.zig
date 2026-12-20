@@ -2,6 +2,26 @@ const std = @import("std");
 const Io = std.Io;
 
 pub const oversized_source: Io.net.IpAddress = .{ .ip4 = .unspecified(0) };
+pub const stale_icmp_receives_max: u32 = 64;
+
+pub fn operate_contained(
+    operate: *const fn (?*anyopaque, Io.Operation) Io.Cancelable!Io.Operation.Result,
+    userdata: ?*anyopaque,
+    operation: Io.Operation,
+) Io.Cancelable!Io.Operation.Result {
+    var result = try operate(userdata, operation);
+    var receives: u32 = 1;
+    while (stale_icmp(operation, result) and receives < stale_icmp_receives_max) : (receives += 1) {
+        result = try operate(userdata, operation);
+    }
+    return contain(operation, result);
+}
+
+pub fn stale_icmp(operation: Io.Operation, result: Io.Operation.Result) bool {
+    if (operation != .net_receive or result != .net_receive) return false;
+    const failure = result.net_receive[0] orelse return false;
+    return failure == error.PortUnreachable and result.net_receive[1] == 0;
+}
 
 pub fn contain(operation: Io.Operation, result: Io.Operation.Result) Io.Operation.Result {
     return switch (result) {
@@ -81,6 +101,47 @@ test "socket failure: an oversized Windows datagram becomes a truncated message"
     try std.testing.expect(message[0].flags.trunc);
     try std.testing.expect(message[0].from.eql(&oversized_source));
     try std.testing.expectEqual(data.len, message[0].data.len);
+}
+
+const StaleIcmpSocket = struct {
+    failures_left: u32,
+    receives: u32 = 0,
+
+    fn operate(userdata: ?*anyopaque, operation: Io.Operation) Io.Cancelable!Io.Operation.Result {
+        const self: *StaleIcmpSocket = @ptrCast(@alignCast(userdata.?));
+        self.receives += 1;
+        if (self.failures_left > 0) {
+            self.failures_left -= 1;
+            return .{ .net_receive = .{ error.PortUnreachable, 0 } };
+        }
+        operation.net_receive.message_buffer[0] = .{
+            .from = oversized_source,
+            .data = operation.net_receive.data_buffer[0..1],
+            .control = &.{},
+            .flags = .{
+                .eor = false,
+                .trunc = false,
+                .ctrunc = false,
+                .oob = false,
+                .errqueue = false,
+            },
+        };
+        return .{ .net_receive = .{ null, 1 } };
+    }
+};
+
+test "socket failure: stale ICMP errors do not end a datagram receive" {
+    var message: [1]Io.net.IncomingMessage = .{.init};
+    var data: [4]u8 = undefined;
+    const operation = receive_operation(&message, &data);
+    var socket: StaleIcmpSocket = .{ .failures_left = 3 };
+    const received = try operate_contained(StaleIcmpSocket.operate, &socket, operation);
+    try std.testing.expectEqual(@as(?Io.net.Socket.ReceiveError, null), received.net_receive[0]);
+    try std.testing.expectEqual(@as(u32, 4), socket.receives);
+    var flooded: StaleIcmpSocket = .{ .failures_left = stale_icmp_receives_max };
+    const exhausted = try operate_contained(StaleIcmpSocket.operate, &flooded, operation);
+    try std.testing.expectEqual(error.PortUnreachable, exhausted.net_receive[0].?);
+    try std.testing.expectEqual(stale_icmp_receives_max, flooded.receives);
 }
 
 test "socket failure: datagram results and other operations are unchanged" {
