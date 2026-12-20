@@ -1,0 +1,487 @@
+.github/workflows/ci.yaml
+  s_83c8e8eccad2bb::t_8303599a16fde6 89
+src/bindings/ffi_async.zig
+  s_83c8e8eccad2bb::t_8303599a16fde6 2,276,289,317
+build.zig
+  s_83c8e8eccad2bb::t_8303599a16fde6 414-418,1714
+src/bindings/engine.zig
+  s_83c8e8eccad2bb::t_8303599a16fde6 2,2814,2934,3686,3777,3779,3955-3958
+src/cli/create.zig
+  s_83c8e8eccad2bb::t_8303599a16fde6 2,59,113
+src/bindings/storage_ops.zig
+  s_83c8e8eccad2bb::t_8303599a16fde6 2,266,270
+src/bindings/file_policy.zig
+  s_83c8e8eccad2bb::t_8303599a16fde6 2,160,214
+.gitattributes
+  s_83c8e8eccad2bb::t_8303599a16fde6 1
+src/dht/announcer.zig
+  s_83c8e8eccad2bb::t_550a11df5d53b5 2,377,425,476,585
+src/dht/bootstrap.zig
+  s_83c8e8eccad2bb::t_b39eb1ef6107a2 2,194,200,250,252,255
+src/dht/item_lookup.zig
+  s_83c8e8eccad2bb::t_20a87a7afb5936 2,486
+src/dht/listener.zig
+  s_83c8e8eccad2bb::t_c0952daa3deca4 2,456,461,860
+src/dht/lookup.zig
+  s_83c8e8eccad2bb::t_f3551393000607 2,259,295,332
+src/dht/monitor.zig
+  s_83c8e8eccad2bb::t_97c4808051cb20 2,249,281,303,348
+src/dht/node.zig
+  s_83c8e8eccad2bb::t_a25e946a8b1d08 2,224
+src/dht/peer_refresh.zig
+  s_83c8e8eccad2bb::t_88e9f32454879c 2,168,219,249,285
+src/dht/routing_store.zig
+  s_83c8e8eccad2bb::t_8a9d74bf37c9dd 2,327,359,362,382,385,394-395,407,440,486,519,555,558,601,604,631-632,645
+src/dht/sample_crawl.zig
+  s_83c8e8eccad2bb::t_4579a09e1e6586 2,250,261
+src/dht/server.zig
+  s_83c8e8eccad2bb::t_738d0205dd3086 2,942,966,978,1026,1074,1115,1125
+src/dht/server_state.zig
+  s_83c8e8eccad2bb::t_e2c94656ec5e26 2,158
+src/dht/torrent_search.zig
+  s_83c8e8eccad2bb::t_4d118c4bd4891d 2,593,608,637,646
+src/dht/torrents.zig
+  s_83c8e8eccad2bb::t_33f81176e30185 2,258,285,323
+src/io/job_pool.zig
+  s_83c8e8eccad2bb::t_2a7d8fc662a702 2,186,209
+src/io/operation_deadline.zig
+  s_83c8e8eccad2bb::t_5bf7c873b41873 2,188,214,261,286,304
+src/io/testing.zig
+  s_83c8e8eccad2bb::t_92919ef87747ea 1-72
+src/lsd/interfaces.zig
+  s_83c8e8eccad2bb::t_3a521af8535dae 2,476,628
+src/lsd/service.zig
+  s_83c8e8eccad2bb::t_f64a0e448d97d3 551,584,630,656,674,710
+src/lsd/socket.zig
+  s_83c8e8eccad2bb::t_130721da480f2d 2,7,21,170-171,196,206-211,227-228,249-250,277-278
+src/natpmp/client.zig
+  s_83c8e8eccad2bb::t_edf25535b4b3ff 2,197,202,241,260,275,291,311,327
+src/natpmp/service_test.zig
+  s_83c8e8eccad2bb::t_d248e3dc06f00c 2,98,128,161,178,202,223,254-257,272,287
+src/net/dns_client.zig
+  s_83c8e8eccad2bb::t_2de9ac3b4e2250 2,445,550,599,626,648,692,721
+src/net/fake_socket.zig
+  s_83c8e8eccad2bb::t_0164be9804a7e6 1-22
+src/net/i2p/session.zig
+  s_83c8e8eccad2bb::t_6cfac8d0a1e291 2,258,286,304,362,390
+src/net/ice/socket_gather.zig
+  s_83c8e8eccad2bb::t_3c10020731e850 2,81
+src/net/interfaces_gateway.zig
+  s_83c8e8eccad2bb::t_a8970ec42e2716 2,600,793
+src/net/ip_filter_controller.zig
+  s_83c8e8eccad2bb::t_e061d7d8532284 2,301,324,352,380,415-416,422,424,450,452,485,506,508,536,571,600
+src/net/mse/socket.zig
+  s_83c8e8eccad2bb::t_e3a7921a2f1478 2,364,379,387,417,436,458,476
+src/net/proxy/host.zig
+  s_83c8e8eccad2bb::t_018a81f449cfcf 2,79
+src/net/proxy/route.zig
+  s_83c8e8eccad2bb::t_d0cc815a87dce0 2,147,166,203
+src/net/proxy/udp_relay.zig
+  s_83c8e8eccad2bb::t_740f71f5af10d3 2,319
+src/net/socket_options.zig
+  s_83c8e8eccad2bb::t_33aaa99942e7e4 2,77
+src/net/ssl_peer.zig
+  s_83c8e8eccad2bb::t_14583281dd4f26 2,259,306,312,318,334,411,436
+src/net/tcp.zig
+  s_83c8e8eccad2bb::t_315b07837f8c90 2,764,786,838,1158,1253,1292,1328,1381,1406,1452
+src/net/tcp_deadline.zig
+  s_83c8e8eccad2bb::t_c3bb31d5f0cdd6 2,102,121,133,157,187,232,236,240,262,307
+src/net/tcp_listener.zig
+  s_83c8e8eccad2bb::t_90d941c09f4942 2,107,121-122,166-167
+src/net/tcp_peer.zig
+  s_83c8e8eccad2bb::t_5a9f0bbbb08c5b 2,437,452,540,586,609
+src/net/udp_share.zig
+  s_83c8e8eccad2bb::t_07660bb0681bc2 2,193,224
+src/net/utp/multiplexer.zig
+  s_83c8e8eccad2bb::t_6ce0b229ed8355 2,3427,3474,3530,3582,3635
+src/net/utp/socket_mtu.zig
+  s_83c8e8eccad2bb::t_655b8cf9506595 2,108,177,194,221
+src/net/utp/stream.zig
+  s_83c8e8eccad2bb::t_32ac03a9d7ea7c 2,645,649,653,704,721,771,826,874,897,967,1018,1044,1075,1100,1126,1165,1198,1218,1240,1258,1445,1562,1599,1604,1680,1786,1849
+src/net/webrtc/connection.zig
+  s_83c8e8eccad2bb::t_331e7bf7a6d2ac 2,407,429,435,440,477,527,531
+src/net/webrtc/native_signaling.zig
+  s_83c8e8eccad2bb::t_2da29887e9b77d 2,323,351
+src/net/websocket/client.zig
+  s_83c8e8eccad2bb::t_907a9a7894c52c 2,375,380,385,390
+src/net/websocket/write_deadline.zig
+  s_83c8e8eccad2bb::t_d51addcc6b80c5 2,116-117,120,126,160
+src/pcp/client.zig
+  s_83c8e8eccad2bb::t_7bcc9e1478f85e 2,133
+src/pcp/service.zig
+  s_83c8e8eccad2bb::t_2a71bcf8c5b5d2 2,263
+src/peer/hash_service.zig
+  s_83c8e8eccad2bb::t_0bc1a9893a155d 2,1073,1089,1158,1218
+src/peer/request_window.zig
+  s_83c8e8eccad2bb::t_380d889bfdf0dd 2,582,623
+src/proxy_test.zig
+  s_83c8e8eccad2bb::t_125a12e80dfea8 7,113,159,181,197
+src/root.zig
+  s_83c8e8eccad2bb::t_eebddf6aa00b3e 176,412,418
+src/rtc_transfer_test.zig
+  s_83c8e8eccad2bb::t_0d07436ea3fbb4 2,162,220,302,323,373,385,435,463
+src/session/alerts.zig
+  s_83c8e8eccad2bb::t_73b7e5928527de 2,503,529,563,584,1082,1088,1135,1196,1231,1262,1286,1321,1364,1382,1418,1438,1464
+src/session/choker.zig
+  s_83c8e8eccad2bb::t_3a40c884a86dc0 2,806
+src/session/creation.zig
+  s_83c8e8eccad2bb::t_192c73f57ef99e 2,280,282,415,428
+src/session/dht_operations.zig
+  s_83c8e8eccad2bb::t_7be4b87c2e543f 2,527,555,651,705
+src/session/dht_relay.zig
+  s_83c8e8eccad2bb::t_06f94dc1e02e53 2,199,223,255,285
+src/session/dial_control.zig
+  s_83c8e8eccad2bb::t_8ba5646bfc86a8 2,77,93
+src/session/direct_v2_discovery.zig
+  s_83c8e8eccad2bb::t_26fb7658964735 2,248-249,382,520
+src/session/discovery.zig
+  s_83c8e8eccad2bb::t_486113d8a7dbca 2,1406,1495,1560,1642,1679,1782,1830,1870,1929,1947,1980,2202,2299,2341,2370,2411,2564
+src/session/download.zig
+  s_83c8e8eccad2bb::t_51a30d86d8825f 2,413,440,467,481
+src/session/download_scale_test.zig
+  s_83c8e8eccad2bb::t_5d7647a1096e10 2,150,237,295
+src/session/dynamic_handover_test.zig
+  s_83c8e8eccad2bb::t_4d96e2df509258 2,76,136,145,175,181,223,245,297,308,316,329
+src/session/engine.zig
+  s_83c8e8eccad2bb::t_5728c326e14f9c 2,8857,8886,9131,9175,9321,9376,9439,9554,9632,9663,9684,9785,9872,10050,10116,10122,10169,10199,10336,10349,10386,10389,10397,10407-10408,10494-10495,10575-10576,10615,10651,10720,11014,11025,11083,11113,11136,11150,11180,11218,11236,11316,11365,11493,11643,11695,11801-11804,11848,11902,11963,11970,11985,12018,12051-12052,12064,12088,12177,12222,12266,12548,12551,12644,12659,12684,12700,12801,12819-12820,12858,12893,12963,13018,13079,13368,13428,13520,13567,13691,13771,13815,13871,13991,14036,14091
+src/session/engine_capacity_test.zig
+  s_83c8e8eccad2bb::t_da4ce0d9dd23d3 2,37,82,150,321,375,477,496,539,698,794,829
+src/session/engine_deadline_scale_test.zig
+  s_83c8e8eccad2bb::t_bc7ae9d011ce20 2,43,61
+src/session/engine_dht_test.zig
+  s_83c8e8eccad2bb::t_a760e536698aed 2,117
+src/session/engine_network_test.zig
+  s_83c8e8eccad2bb::t_24141dbf7057c3 2,114,132,166,320,443,716
+src/session/engine_parity_test.zig
+  s_83c8e8eccad2bb::t_c12d45cb8f06cf 2,23,163,199
+src/session/engine_pieces_test.zig
+  s_83c8e8eccad2bb::t_c9dc48f7493770 2,37,52,395,504
+src/session/engine_relay_seed_test.zig
+  s_83c8e8eccad2bb::t_72b925073ee7f4 2,136,159,244,286,330,376,396,449,519,612,618,665,724,732,750,754,773,779,789,798,851,882,898,949
+src/session/engine_rtc_test.zig
+  s_83c8e8eccad2bb::t_4df1bdfb232cdf 2,159,208,223,233,250,374,452
+src/session/engine_scale_test.zig
+  s_83c8e8eccad2bb::t_45c384c4d89a58 2,25,250,585
+src/session/engine_session_test.zig
+  s_83c8e8eccad2bb::t_99cad28eeb69ad 2,17
+src/session/engine_settings_test.zig
+  s_83c8e8eccad2bb::t_17470d851b5102 2,173,176,187,314
+src/session/engine_storage_test.zig
+  s_83c8e8eccad2bb::t_6601632c4b1f61 2,25,57,159,343,587,717,759,773,808-809
+src/session/engine_super_seed_test.zig
+  s_83c8e8eccad2bb::t_de97d47e3a3f4d 2,80
+src/session/engine_tracker_test.zig
+  s_83c8e8eccad2bb::t_9fdce5026a8cad 2,94,152,169,196,256,321,387
+src/session/engine_udp_dial_test.zig
+  s_83c8e8eccad2bb::t_0311a754f1e45e 2,71,125,195,201
+src/session/engine_utp_close_test.zig
+  s_83c8e8eccad2bb::t_7656393e5cda2a 2,53,76,88,94,117
+src/session/file_capacity_test.zig
+  s_83c8e8eccad2bb::t_a1d50ca655b931 2,92,99-100,137,191,211,241,340
+src/session/file_policy.zig
+  s_83c8e8eccad2bb::t_fc09d52bae9811 2,1040,1054,1076,1109,1172,1198,1255,1299,1349,1408,1467,1529,1562,1579
+src/session/holepunch_hub.zig
+  s_83c8e8eccad2bb::t_31d89956bd928e 2,169
+src/session/hybrid_magnet.zig
+  s_83c8e8eccad2bb::t_7f080f4b08594f 2,458,467,476,518,529,580
+src/session/i2p_peers.zig
+  s_83c8e8eccad2bb::t_e71953d4deb3e6 2,383,397,430
+src/session/incoming_listener.zig
+  s_83c8e8eccad2bb::t_9b8c17375587b6 2,557,593,623,655,682,714,789,826,864,891,952-953,956,970,999
+src/session/incoming_seed.zig
+  s_83c8e8eccad2bb::t_70640e9388e397 2,597,635,667,699,769,823,838,854-856,877,898,921,990,1007,1016,1058,1066,1078,1093,1130,1136,1168
+src/session/incoming_swarm_test.zig
+  s_83c8e8eccad2bb::t_4219794c335b2c 2,158,178,224,245,252,266,287,340,370,414,505,599,628
+src/session/incoming_tcp.zig
+  s_83c8e8eccad2bb::t_a5809a1520726c 2,212,256,326,354
+src/session/magnet.zig
+  s_83c8e8eccad2bb::t_a98be78865d846 2,1243,1262,1277,1283,1291,1312,1323,1335,1377,1426,1470,1516
+src/session/metadata.zig
+  s_83c8e8eccad2bb::t_a0230b8089aeae 2,336,786,846,1086,1108,1117,1154,1157,1276,1278,1283,1285,1295,1346
+src/session/peer_candidates.zig
+  s_83c8e8eccad2bb::t_533aec1a9372b4 2,1204
+src/session/peer_classes.zig
+  s_83c8e8eccad2bb::t_f2a60bc02dd1d3 2,154,171
+src/session/peer_hooks.zig
+  s_83c8e8eccad2bb::t_b13d575e8cb1d3 2,211,265-266,270
+src/session/peer_hooks_test.zig
+  s_83c8e8eccad2bb::t_f0a18a0ca99047 2,168,206,241
+src/session/peer_inbox.zig
+  s_83c8e8eccad2bb::t_2d5c1bcf9e1afd 2,143,178,230,264,287
+src/session/peer_relay.zig
+  s_83c8e8eccad2bb::t_c0351a38366e17 2,521,559
+src/session/peer_security_test.zig
+  s_83c8e8eccad2bb::t_b87839f8cd82ee 2,45,94,104-105,122,146,164,200,237
+src/session/peer_stats.zig
+  s_83c8e8eccad2bb::t_1a5c7d445d2361 2,531,604,644,678,702,743
+src/session/piece_controls.zig
+  s_83c8e8eccad2bb::t_d530caaeecc71a 2,478,508,539,565,598
+src/session/port_mapping.zig
+  s_83c8e8eccad2bb::t_ff46fa286f9e1e 2,974
+src/session/port_mapping_test.zig
+  s_83c8e8eccad2bb::t_bb568491637f1d 2,345,395,424,463,492,518,574,598,665,750,794,860,904,936,976
+src/session/relay_origins.zig
+  s_83c8e8eccad2bb::t_288d8ef1170327 2,183,217,240
+src/session/resume_controls.zig
+  s_83c8e8eccad2bb::t_fa82156876f851 2,213-214,226,252,283,287
+src/session/resume_session.zig
+  s_83c8e8eccad2bb::t_20b5a5a1746f5d 2,520
+src/session/rtc_swarm.zig
+  s_83c8e8eccad2bb::t_d8816a00553666 2,494,532
+src/session/seed.zig
+  s_83c8e8eccad2bb::t_2a11eced09b725 2,884,1024,1066,1119,1130-1131,1144,1162,1219,1243,1296,1338,1376,1418,1530,1553,1575,1608,1644,1711,1766,1816,1883,1899,1926,1988,2023,2099,2153,2201,2232,2277,2315,2337,2347,2362,2375,2393,2402,2415-2416,2431-2432,2440,2493,2542,2601,2702,2743,2766,2802,2840,2886,2912,2943,3000,3026,3053,3077,3086
+src/session/seed_handoff.zig
+  s_83c8e8eccad2bb::t_d699fa33ccb1f2 2,244
+src/session/seed_handoff_test.zig
+  s_83c8e8eccad2bb::t_0ad78250214af8 2,470,586,609,616,786,823
+src/session/seed_mode.zig
+  s_83c8e8eccad2bb::t_c6613113f17531 2,162
+src/session/seed_monitor.zig
+  s_83c8e8eccad2bb::t_eae27b396f5803 2,250-251,274-275,283,305,337-338,342
+src/session/seed_receive.zig
+  s_83c8e8eccad2bb::t_ae1d0963e574fd 2,263,279,289-291,296,320,355,426,530
+src/session/seed_relay.zig
+  s_83c8e8eccad2bb::t_422754ce8b6264 2,276
+src/session/seed_server.zig
+  s_83c8e8eccad2bb::t_6c10723832d7a8 2,729,755,778,819,865,887,936,989,1017
+src/session/ssl_torrents.zig
+  s_83c8e8eccad2bb::t_818de6a5dc3202 2,832,837,851,882,941,963,990,1019,1038
+src/session/staged_download.zig
+  s_83c8e8eccad2bb::t_40c6b9e91653f1 2,195
+src/session/stream.zig
+  s_83c8e8eccad2bb::t_2eeb6a27ec6bcf 2,389,405,429,576,626
+src/session/super_seed.zig
+  s_83c8e8eccad2bb::t_50785d004754c7 2,327,350,367,391,405,425,437,458,475,494,530,558,577,601,613,629,641,657,661,663,667,669,676,679
+src/session/swarm.zig
+  s_83c8e8eccad2bb::t_682164014ecdd0 2,4543,4550,4562,4610,4668,4713,4736,4802,4845,4873,4923,4972,5036,5058,5130,5189,5202,5277,5347,5441,5459,5519,5526,5598,5605,5628,5636,5915,5958,5967,5974,6121-6122,6199,6292,6349,6373,6385-6386,6524,6573,6829,6952,7009,7083,7162,7216,7248,7272,7299,7354,7371,7396,7425,7475,7490,7544
+src/session/swarm_policy.zig
+  s_83c8e8eccad2bb::t_7b6c535cc0a41b 2,347,363,398,424,464,492,528,568,599,629,660,709,767,806,834
+src/session/swarm_settings.zig
+  s_83c8e8eccad2bb::t_36ed63418b006b 2,298
+src/session/transfer_rates.zig
+  s_83c8e8eccad2bb::t_93842b095f3cdc 2,268,372
+src/session/upload.zig
+  s_83c8e8eccad2bb::t_db3c1d208423b5 2,139,198,251,299,329,382
+src/session/upload_rates.zig
+  s_83c8e8eccad2bb::t_56c28f3e8e4a19 2,100,125,145,162
+src/session/utp_download.zig
+  s_83c8e8eccad2bb::t_fa59f46cea8c66 2,138
+src/session/utp_ingress.zig
+  s_83c8e8eccad2bb::t_f3f2e82448074e 2,344,390,426,453,504
+src/session/utp_seed.zig
+  s_83c8e8eccad2bb::t_d6adcb095aeb6c 2,379,388,405,430,443,477,485,533,562
+src/session/v2_discovery_work.zig
+  s_83c8e8eccad2bb::t_f39479ea748c00 2,317,342,378
+src/session/v2_download.zig
+  s_83c8e8eccad2bb::t_64eb08de18d03a 2,3547,3554,3559,3594,3601,3606,3612,3924,4036,4090,4106,4152,4173,4188,4219,4244,4319,4334,4347,4383,4471,4477,4527,4558-4559,4573,4599,4639,4724,4771,5241,5267,5280,5346,5416,5566,5623,5685,5697,5740,5744,5765,5777,5782,5787,5879,5910,5916,5923,5970,6013,6132,6153,6156,6177,6209,6211,6291,6349,6372,6607,6658,6701,6744
+src/session/v2_layers.zig
+  s_83c8e8eccad2bb::t_046719da7ee062 2,678,870,878,885,891,897,902
+src/session/v2_magnet.zig
+  s_83c8e8eccad2bb::t_9b364880ab8da9 2,635,763,790
+src/session/v2_pex_publish.zig
+  s_83c8e8eccad2bb::t_14d84f92e968ac 2,196,217,239,253,272,291,330,347,371
+src/session/v2_policy.zig
+  s_83c8e8eccad2bb::t_9bfce238982a94 2,563,607,618,632,735,775,805,843
+src/session/v2_policy_tests.zig
+  s_83c8e8eccad2bb::t_cd7e5bab1e3650 2,81,122,164,207,262,289,296,320,348,376
+src/session/v2_resolve.zig
+  s_83c8e8eccad2bb::t_b48f272a468913 2,282,291,303,383,415,421,427,432,445,451,457,472,509,518,539,569,644,708,710,719,728,737,742
+src/session/v2_seed.zig
+  s_83c8e8eccad2bb::t_7842a290ac73a4 2,760,772,777,782,826,879,905,1017,1043,1093,1142,1190,1231,1286,1312,1350,1365,1389,1447,1460,1521,1558,1567,1637,1773,1843,1918,1950,2031,2047,2101,2142,2154,2179,2188,2212,2299,2306,2366,2436,2484-2485,2505,2523,2535,2538,2612,2701,2783,2824,2861,2905,2953,2967,3009,3021,3122,3161,3244,3304,3312,3314-3315,3325,3365,3376,3385,3413,3478,3550,3614,3674,3734,3775,3833
+src/session/v2_stream.zig
+  s_83c8e8eccad2bb::t_6956acb4ce22a7 2,376
+src/session/v2_swarm.zig
+  s_83c8e8eccad2bb::t_a83a19713eedc9 2,1478,1513
+src/session/v2_swarm_test.zig
+  s_83c8e8eccad2bb::t_d8497758fd3d9f 2,378,385,403,422,444,472,506,557,564,774,931,1000,1048,1134,1235,1255,1283,1344
+src/session/webseed_sources.zig
+  s_83c8e8eccad2bb::t_b17ef295407a95 2,156,174,179,252
+src/storage/file_lock.zig
+  s_83c8e8eccad2bb::t_2ba0b308559357 2,87,109
+src/storage/files.zig
+  s_83c8e8eccad2bb::t_0cc3fed1508d40 2,2048,2077,2108,2145,2171,2222,2241,2282,2363,2403,2434,2465,2488,2531,2573,2599,2641,2680,2688,2725,2745,2785,2816,2844,2873,2906,2927,2985,3028,3045,3062,3102,3141,3284,3383,3430,3465,3472,3477,3497,3553,3587
+src/storage/full_check.zig
+  s_83c8e8eccad2bb::t_eed80ff833ee08 2,396,401-403,407,446,471,554,562
+src/storage/move.zig
+  s_83c8e8eccad2bb::t_50c3a87745c66b 2,365,370,382,386,414,488,497,522,549,569
+src/storage/part_file.zig
+  s_83c8e8eccad2bb::t_fc70427d94f9ba 2,207,242,276
+src/storage/piece_stage.zig
+  s_83c8e8eccad2bb::t_e96ed52ee98ed5 2,354,361-362,366,396,398-399,423,741,769
+src/storage/reselection.zig
+  s_83c8e8eccad2bb::t_b2da8718c25ba1 2,399,404,408-409,411,416,448,502,517,526,533,536,538,586,593,622,647,677,713,745,771,801,850,905,941,971-972,1008
+src/storage/resume.zig
+  s_83c8e8eccad2bb::t_c4e53784d6de53 2,155,261
+src/storage/v2.zig
+  s_83c8e8eccad2bb::t_bb64b2d8cb4480 2,192,197,221,249,269,291-292,312,351,393,429,446,517,534,549
+src/storage/v2_piece.zig
+  s_83c8e8eccad2bb::t_e1a8b4f29502e4 2,316,380,396,425,522,593,693,705,719
+src/storage/v2_reselection.zig
+  s_83c8e8eccad2bb::t_aedf5baf868915 2,390,397,402,407,456,505,554,623,631,670,745,785,826,888,1015,1037,1067,1115,1151,1220,1230
+src/storage/v2_verified.zig
+  s_83c8e8eccad2bb::t_ea2a2ec0e0d2cd 2,389,394,410,452,510,553,607,611,620,630,638,647,670,731,767
+src/storage/verified_piece.zig
+  s_83c8e8eccad2bb::t_31041d71d65bc4 2,199,207,217,243,307,342,362,446,497
+src/tls/client.zig
+  s_83c8e8eccad2bb::t_c68bae93c34432 2,439,448,494,534-538,560,575
+src/tls/key_exchange.zig
+  s_83c8e8eccad2bb::t_b3140dbbe9e249 2,65
+src/tls/mutual.zig
+  s_83c8e8eccad2bb::t_9b522e1de6afc4 2,737,755
+src/tls/peer_identity.zig
+  s_83c8e8eccad2bb::t_d5fd3cf5c5b7ee 2,249
+src/torrent/create_files.zig
+  s_83c8e8eccad2bb::t_3af082797748c3 2,629,645,665,692,731,758,789,813,844,872,876-877,903
+src/torrent/mutable_torrent.zig
+  s_83c8e8eccad2bb::t_354fd9884b6589 2,450
+src/tracker/announcer.zig
+  s_83c8e8eccad2bb::t_b3c63b39b47c08 2,911,924,958,1002,1031,1077,1091,1095,1108,1129,1157,1175,1223,1227,1275,1281,1315,1350,1396
+src/tracker/dns_policy.zig
+  s_83c8e8eccad2bb::t_bc74a3feedb0d0 2,275,299
+src/tracker/download_lifecycle.zig
+  s_83c8e8eccad2bb::t_4ad3c9d09725b8 2,1034,1131,1174,1181,1216,1223,1262,1346,1419,1469,1476,1500,1507,1527,1537,1601,1649,1804,1819-1822,1995,2038,2085,2122,2157,2228,2276,2323,2359,2408,2414,2455,2474,2478
+src/tracker/download_lifecycle_test.zig
+  s_83c8e8eccad2bb::t_e2ddfb704d617d 2,154,228,294,373,415,437
+src/tracker/external_address.zig
+  s_83c8e8eccad2bb::t_c81da31979faa3 2,194
+src/tracker/http_client.zig
+  s_83c8e8eccad2bb::t_eed57e4108acae 2,644,648,671,696,715,722,726,810,881,888,898,985,1031,1056
+src/tracker/local_tracker.zig
+  s_83c8e8eccad2bb::t_64ac2693b3291e 2,363,387,422
+src/tracker/monitor.zig
+  s_83c8e8eccad2bb::t_fd7680d8336b5f 2,211,223,240,278
+src/tracker/runtime_admission.zig
+  s_83c8e8eccad2bb::t_dc7ed71541a9b8 2,117,121,124
+src/tracker/tracker_status.zig
+  s_83c8e8eccad2bb::t_e2b2d5ca6e01eb 2,433,481,556
+src/tracker/udp_client.zig
+  s_83c8e8eccad2bb::t_87292847ffe6a1 2,516,518,521,524,526,542-543,545,630,635-636,675,709,713,718,721,724,780,817,825
+src/turn_fixture.zig
+  s_83c8e8eccad2bb::t_8094bd54092b5c 2,344,362
+src/upnp/ssdp.zig
+  s_83c8e8eccad2bb::t_aa437e4febc0b0 2,178
+src/webseed/adapter.zig
+  s_83c8e8eccad2bb::t_7304dc52f441be 2,182,186
+src/webseed/client.zig
+  s_83c8e8eccad2bb::t_aa649a35d38bc9 2,199
+src/webseed/dial.zig
+  s_83c8e8eccad2bb::t_8b023bad3fe580 2,107,128,152
+src/webseed/exact_source_test.zig
+  s_83c8e8eccad2bb::t_d1dd1a4ea687e2 2,87,100,102,109,147,222,252,285
+src/webseed/hoffman_client.zig
+  s_83c8e8eccad2bb::t_56804cd19d9ef2 2,312,360,386
+src/webseed/root.zig
+  s_83c8e8eccad2bb::t_76522595a73ca7 2,434
+src/webseed/table.zig
+  s_83c8e8eccad2bb::t_0cff5fbe87c5af 2,264,297,325,363
+src/webseed_engine_test.zig
+  s_83c8e8eccad2bb::t_1fd87bee84c54a 2,52,104,219,229,284,353,387,435,487,551,611,640,670
+src/webseed_scheduler_test.zig
+  s_83c8e8eccad2bb::t_f7c1e633392e5b 2,81,181,236
+src/webseed_test.zig
+  s_83c8e8eccad2bb::t_03fac00ff0a8a0 2,18,27,76,152,240,244,248,251,255,264,266,270,304,470
+tests/integration.zig
+  s_83c8e8eccad2bb::t_49d1961ad31e2e 2,9,22,30
+tests/integration/dht.zig
+  s_83c8e8eccad2bb::t_5d412031bb3c08 2,19,43,57,145,191,232,260,311,351,405,428,445,453,483
+tests/integration/dht_cache.zig
+  s_83c8e8eccad2bb::t_07a4c6b67d3715 2,8-9,21,25-26,54,64,100,107,153,170,189,218,238,263,286,318,326,342
+tests/integration/dht_routing.zig
+  s_83c8e8eccad2bb::t_cce8331d1d10e9 2,72,113,131,134,139,169,202,217,268,278,281,286,316,319,327,333
+tests/integration/dht_seed.zig
+  s_83c8e8eccad2bb::t_ae33ae898dad9e 2,31,42,85,121-123,127,145,153,155,174,208-209,215,250,294,296,306
+tests/integration/dht_server.zig
+  s_83c8e8eccad2bb::t_a56cc8f51d9f8c 2,169,205-206,217,340,344,368,399,429,439
+tests/integration/donthave.zig
+  s_83c8e8eccad2bb::t_668dce9bd6c4c4 2,201,234,265,278
+tests/integration/download.zig
+  s_83c8e8eccad2bb::t_f176baa40bec35 2,18
+tests/integration/download_tracker.zig
+  s_83c8e8eccad2bb::t_ae7a132a9fbf76 2,44,83,116,129,165,181,197,215,245,301
+tests/integration/download_upload.zig
+  s_83c8e8eccad2bb::t_7b121c4178160b 2,189,197,230
+tests/integration/endgame.zig
+  s_83c8e8eccad2bb::t_f5c07e0c2e5b11 2,51,73,135,145,152,165
+tests/integration/http_tracker.zig
+  s_83c8e8eccad2bb::t_c55c4bb1f08d6b 2,30,34,94,222-223,239,249,368
+tests/integration/https_cli.zig
+  s_83c8e8eccad2bb::t_45b8a12c1bc83a 2,47,54,63,69,79,87,100,111-112,118,170,189
+tests/integration/hybrid.zig
+  s_83c8e8eccad2bb::t_7d718adf3b8390 2,10,19,31,50,62,72,86,141,163,170,253,258,266,282
+tests/integration/magnet.zig
+  s_83c8e8eccad2bb::t_653550b7fa1e40 2,62,121,221
+tests/integration/magnet_tracker.zig
+  s_83c8e8eccad2bb::t_d614202a8874b3 2,30-31,74,131,196,236,275,284,316,325
+tests/integration/metadata.zig
+  s_83c8e8eccad2bb::t_13514e874e8a8e 2,7
+tests/integration/metadata_peer.zig
+  s_83c8e8eccad2bb::t_b474c14cd90ab3 2,31-32,38
+tests/integration/metadata_seed.zig
+  s_83c8e8eccad2bb::t_1dcf22e4539057 2,41,51,57,74,145,258,264,305
+tests/integration/multifile.zig
+  s_83c8e8eccad2bb::t_2c64614fa4b542 2,65,74,124,157,184,188,192,202,231,244,273,276,301,312
+tests/integration/pex.zig
+  s_83c8e8eccad2bb::t_af24ee596fa0c9 2,105,148,219,281-282,287
+tests/integration/pex_outgoing.zig
+  s_83c8e8eccad2bb::t_5e2621311b67f3 2,98,176,219
+tests/integration/pipeline.zig
+  s_83c8e8eccad2bb::t_fde153aef814b8 2,240,260
+tests/integration/rarest.zig
+  s_83c8e8eccad2bb::t_957017e47e52a3 2,152,181,212
+tests/integration/resume.zig
+  s_83c8e8eccad2bb::t_6e3aca2a40ecc1 2,11-13,17,101,111,116,124
+tests/integration/seed.zig
+  s_83c8e8eccad2bb::t_ea1ce44e2e593b 2,17,24,35,79,82,108,123,130,136,165-167,169,171,183,185-186
+tests/integration/seed_concurrency.zig
+  s_83c8e8eccad2bb::t_bd20cb51841029 2,25,31,37,54,109,185,207,224
+tests/integration/seed_tracker.zig
+  s_83c8e8eccad2bb::t_0cfd0922241a0e 2,30,42,69,126,170,210,257,303
+tests/integration/selection.zig
+  s_83c8e8eccad2bb::t_dec5eceb9e0915 2,72,78,106,117,137,207,274,331,342,381,387
+tests/integration/swarm.zig
+  s_83c8e8eccad2bb::t_a13b3052c5d12a 2,314
+tests/integration/tcp.zig
+  s_83c8e8eccad2bb::t_da86c05a388ff7 2,9,88
+tests/integration/tls.zig
+  s_83c8e8eccad2bb::t_4011d7983d686e 2,102,107,117
+tests/integration/tracker_udp.zig
+  s_83c8e8eccad2bb::t_45ee6259ee4834 2,23,115
+tests/integration/utp.zig
+  s_83c8e8eccad2bb::t_5cb9d9bd24c63a 2,9,20,23,27-28,31,111,156,197,208,235-237,243,253
+tests/integration/utp_cli.zig
+  s_83c8e8eccad2bb::t_b5c8bba6275a3d 2,20,44,70
+tests/integration/utp_close.zig
+  s_83c8e8eccad2bb::t_d29ab6bb3a14d7 2,27,81,92,113
+tests/integration/utp_concurrent.zig
+  s_83c8e8eccad2bb::t_26ac0e7ca2667b 2,26,93,102,105,136,167,178,182,189,205,285,288,297,314,362,385,403
+tests/integration/utp_ipv6.zig
+  s_83c8e8eccad2bb::t_4e4e0461bb8bdf 2,10,14,23-24,46,89,95,172,174,181,200,237,240,245,248,261,319,323,354,379,389,410,423
+tests/integration/utp_relay.zig
+  s_83c8e8eccad2bb::t_271b9851614141 2,26,33,87
+tests/integration/utp_swarm.zig
+  s_83c8e8eccad2bb::t_5d1648915a2dd8 7,48,77,90,107,145,150,155,191,225,228,253,300,307,320-321,328,336,348,373,378,384,388,393,447,497,507,543,548,554,596,649-650,652-653,668
+tests/integration/utp_v2_cli.zig
+  s_83c8e8eccad2bb::t_f1777cb32ccb2c 2,12,18,22,42,51,56,103,126,186,372,390,399,405,427,451,461,485,493
+tests/integration/v2_selection.zig
+  s_83c8e8eccad2bb::t_e55ccc3889bed9 2,21,25,49-50,68,98,101,105
+tests/integration/v2_transfer.zig
+  s_83c8e8eccad2bb::t_4e94238294c54b 2,10,19,32,49,54,62,68,80,98,118,141,236,290,294,307,315,353,357,379,482,494,532,626,688,728,768,814
+tests/integration/v2_upload.zig
+  s_83c8e8eccad2bb::t_60a1e8305faa65 2,11,15,25,42,65,68,72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9b1c27f1cbe7bed62c90702670a04789f63bc59c",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
