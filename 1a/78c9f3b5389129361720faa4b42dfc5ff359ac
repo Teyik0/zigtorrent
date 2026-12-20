@@ -1,0 +1,27 @@
+CHANGELOG.md
+  s_83c8e8eccad2bb::t_1cf7c49da7b9bc 8-19,64-71
+README.md
+  s_83c8e8eccad2bb::t_0f7fef7ddea0b7 31-39
+SECURITY.md
+  s_83c8e8eccad2bb::t_32bad6f531d555 5-6
+build.zig.zon
+  s_83c8e8eccad2bb::t_ced6ee1b6c433f 3
+sdk/package.json
+  s_83c8e8eccad2bb::t_3de38e82510d0b 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1a78c9f3b5389129361720faa4b42dfc5ff359ac",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
