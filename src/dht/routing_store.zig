@@ -440,7 +440,7 @@ test "DHT cache store: a path-only directory handle still commits durably" {
     const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
-    try temporary.dir.createDir(io, "cache", .fromMode(0o700));
+    try temporary.dir.createDir(io, "cache", private_dir_permissions);
     const directory = try temporary.dir.openDir(io, "cache", .{});
     defer directory.close(io);
     var bytes: [cache.header_bytes]u8 = undefined;

@@ -103,7 +103,7 @@ fn supported() bool {
 }
 
 test "TCP listener: accepted and dialed peer sockets send small messages without coalescing" {
-    if (!supported()) return error.SkipZigTest;
+    if (comptime !supported()) return error.SkipZigTest;
     const io = testing_io;
     var server = try listen(io, .{ .address = .{ .ip4 = .loopback(0) } });
     defer server.deinit(io);
