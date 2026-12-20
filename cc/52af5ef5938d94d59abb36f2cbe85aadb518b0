@@ -1,0 +1,23 @@
+tests/integration/magnet.zig
+  s_83c8e8eccad2bb::t_3606bb929c8521 13,35,37,42,100-107,156-157
+tests/integration/tcp_peer.zig
+  s_83c8e8eccad2bb::t_3606bb929c8521 18
+tests/integration/magnet_tracker.zig
+  s_83c8e8eccad2bb::t_ba49c45d34ab56 219,333
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cc52af5ef5938d94d59abb36f2cbe85aadb518b0",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
