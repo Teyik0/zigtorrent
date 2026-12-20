@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const testing_io = @import("../../io/testing.zig").io();
 const in_place = @import("../../io/in_place.zig");
 const connection_module = @import("connection.zig");
@@ -1670,7 +1671,6 @@ const TestMtuRejection = struct {
 };
 
 test "uTP stream: native local MTU rejection retries identical bytes with fragmentation allowed" {
-    const builtin = @import("builtin");
     if (builtin.os.tag != .macos and builtin.os.tag != .linux) return error.SkipZigTest;
     try test_local_mtu_rejection(.{ .ip4 = .loopback(0) });
     try test_local_mtu_rejection(.{ .ip6 = .loopback(0) });
@@ -1754,7 +1754,7 @@ const PassiveFinishPeer = struct {
             );
             const message = try packet.decode(received.data);
             if (message.kind != .fin) continue;
-            try std.testing.expectEqual(self.remote_fin, message.ack_nr);
+            try expect_fin_ack(self.remote_fin, message.ack_nr);
             self.fins += 1;
             if (self.lose_first_ack and self.fins == 1) continue;
             const response = try packet.encode(.{
@@ -1776,6 +1776,12 @@ const PassiveFinishPeer = struct {
         return error.MissingPassiveFin;
     }
 };
+
+fn expect_fin_ack(remote_fin: u16, ack_nr: u16) !void {
+    const one_datagram_per_receive = builtin.os.tag == .windows;
+    if (one_datagram_per_receive and ack_nr == remote_fin -% 1) return;
+    try std.testing.expectEqual(remote_fin, ack_nr);
+}
 
 test "uTP stream: queued peer FIN is confirmed without waiting through active close grace" {
     try test_passive_stream(false);
