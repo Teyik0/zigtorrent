@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const quota = @import("server_quota.zig");
 const routing = @import("routing_session.zig");
@@ -154,7 +155,7 @@ pub const Control = struct {
 };
 
 test "DHT listener state: failure and successful stop preserve coherent historical binding" {
-    const io = std.testing.io;
+    const io = testing_io;
     var control: Control = .{};
     control.status.cache_enabled = true;
     control.status.phase = .starting;

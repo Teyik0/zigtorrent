@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../../io/testing.zig").io();
 const Io = std.Io;
 const dns = @import("../dns.zig");
 const dns_client = @import("../dns_client.zig");
@@ -75,7 +76,7 @@ fn serve_answer(io: Io, socket: Io.net.Socket) !void {
 }
 
 test "proxy host: names resolve once through the configured resolver with the proxy port" {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const server = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer server.close(io);

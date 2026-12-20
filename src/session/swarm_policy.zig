@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const metainfo = @import("../torrent/metainfo.zig");
@@ -343,7 +344,7 @@ const TestFixture = struct {
     }
 
     fn open(self: *TestFixture, dir: Io.Dir, selected: u64) !files.Storage {
-        const io = std.testing.io;
+        const io = testing_io;
         var parent: [4096]u8 = undefined;
         const length = try dir.realPath(io, &parent);
         var path: [4096]u8 = undefined;
@@ -359,7 +360,7 @@ const TestFixture = struct {
 };
 
 test "swarm policy: completed empty and reopened targets retain verified boundary data" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(TestFixture);
@@ -394,7 +395,7 @@ test "swarm policy: completed empty and reopened targets retain verified boundar
 }
 
 test "swarm policy: live piece priorities merge with file priorities and keep leases" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(TestFixture);
@@ -420,7 +421,7 @@ test "swarm policy: live piece priorities merge with file priorities and keep le
 }
 
 test "swarm policy: a priority update that keeps the file set retargets with leases kept" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(TestFixture);
@@ -460,7 +461,7 @@ const TestSyncFailure = struct {
 };
 
 test "swarm policy: materialization failure reports created files and retains applied routing" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(TestFixture);
@@ -488,7 +489,7 @@ test "swarm policy: materialization failure reports created files and retains ap
 }
 
 test "swarm policy: failed final sync cannot publish durable completion" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(TestFixture);
@@ -524,7 +525,7 @@ const TestRequestDuringSync = struct {
 };
 
 test "swarm policy: a request during final sync prevents completion of the previous intent" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(TestFixture);
@@ -564,7 +565,7 @@ const TestPhaseDuringSync = struct {
 };
 
 test "swarm policy: finishing checked data syncs without leaving the checking phase" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(TestFixture);
@@ -595,7 +596,7 @@ test "swarm policy: finishing checked data syncs without leaving the checking ph
 }
 
 test "swarm policy: an expired work deadline prevents flush completion" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(TestFixture);
@@ -625,7 +626,7 @@ const TestSyncDeadline = struct {
 };
 
 test "swarm policy: a flush crossing the work deadline never publishes completion" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(TestFixture);
@@ -656,7 +657,7 @@ fn test_stream_initialize(
     storage: files.Storage,
     plan: *stream_plan.Plan,
 ) !Context {
-    const io = std.testing.io;
+    const io = testing_io;
     fixture.verified[0] = 0;
     fixture.live.selected_files.store(0, .release);
     plan.* = try stream_plan.Plan.init(.{
@@ -705,7 +706,7 @@ fn test_stream_admit(context: Context) !u64 {
 }
 
 test "swarm streams: ignored bytes use sidecar and fence completes before unrelated anticipation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(TestFixture);
@@ -763,7 +764,7 @@ const StreamSyncProbe = struct {
 };
 
 test "swarm streams: sync acknowledges captured tickets and leaves a newer ticket pending" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(TestFixture);
@@ -802,7 +803,7 @@ test "swarm streams: sync acknowledges captured tickets and leaves a newer ticke
 }
 
 test "swarm streams: failed sync fails captured fences and preserves persistent completion" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(TestFixture);
@@ -830,7 +831,7 @@ test "swarm streams: failed sync fails captured fences and preserves persistent 
 }
 
 test "swarm streams: invalidated storage cancels old fence and new proof needs a fresh flush" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(TestFixture);

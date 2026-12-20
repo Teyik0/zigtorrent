@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const filter = @import("ip_filter.zig");
@@ -297,7 +298,7 @@ pub const Controller = struct {
 };
 
 test "IP filter controller: replacement failure preserves the active policy and revision" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(Controller);
     defer std.testing.allocator.destroy(controller);
     in_place.assign_defaults(@TypeOf(controller.*), controller);
@@ -320,7 +321,7 @@ test "IP filter controller: replacement failure preserves the active policy and 
 }
 
 test "IP filter controller: family-specific bans and IPv6 spelling aliases remain idempotent" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(Controller);
     defer std.testing.allocator.destroy(controller);
     in_place.assign_defaults(@TypeOf(controller.*), controller);
@@ -348,7 +349,7 @@ test "IP filter controller: family-specific bans and IPv6 spelling aliases remai
 }
 
 test "IP filter controller: saturated bans reject without losing an existing decision" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(Controller);
     defer std.testing.allocator.destroy(controller);
     in_place.assign_defaults(@TypeOf(controller.*), controller);
@@ -376,7 +377,7 @@ const ReplacementReader = struct {
 };
 
 test "IP filter controller: concurrent readers retain complete policies during replacement" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(Controller);
     defer std.testing.allocator.destroy(controller);
     in_place.assign_defaults(@TypeOf(controller.*), controller);
@@ -411,15 +412,16 @@ const TestShutdown = struct {
         if (fail) return error.SystemResources;
     }
 
-    fn stream(handle: Io.net.Socket.Handle) Io.net.Stream {
+    fn stream(handle_value: u32) Io.net.Stream {
+        const handle = @import("fake_socket.zig").handle(handle_value);
         return .{ .socket = .{ .handle = handle, .address = .{ .ip4 = .loopback(1234) } } };
     }
 };
 
 test "IP filter controller: mapped peers cannot bypass IPv4 admission or active TCP denial" {
-    var vtable = std.testing.io.vtable.*;
+    var vtable = testing_io.vtable.*;
     vtable.netShutdown = TestShutdown.shutdown;
-    const io: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+    const io: Io = .{ .userdata = testing_io.userdata, .vtable = &vtable };
     TestShutdown.calls = 0;
     TestShutdown.fail = false;
     const controller = try std.testing.allocator.create(Controller);
@@ -445,9 +447,9 @@ test "IP filter controller: mapped peers cannot bypass IPv4 admission or active 
 }
 
 test "IP filter controller: TCP leases use remote identity and never revive after clear" {
-    var vtable = std.testing.io.vtable.*;
+    var vtable = testing_io.vtable.*;
     vtable.netShutdown = TestShutdown.shutdown;
-    const io: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+    const io: Io = .{ .userdata = testing_io.userdata, .vtable = &vtable };
     TestShutdown.calls = 0;
     TestShutdown.fail = false;
     const controller = try std.testing.allocator.create(Controller);
@@ -480,7 +482,7 @@ test "IP filter controller: TCP leases use remote identity and never revive afte
 }
 
 test "IP filter controller: allowed TCP lease checks never take the controller mutex" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(Controller);
     defer std.testing.allocator.destroy(controller);
     in_place.assign_defaults(@TypeOf(controller.*), controller);
@@ -501,9 +503,9 @@ test "IP filter controller: allowed TCP lease checks never take the controller m
 }
 
 test "IP filter controller: failed TCP shutdown remains denied and a repeated ban retries" {
-    var vtable = std.testing.io.vtable.*;
+    var vtable = testing_io.vtable.*;
     vtable.netShutdown = TestShutdown.shutdown;
-    const io: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+    const io: Io = .{ .userdata = testing_io.userdata, .vtable = &vtable };
     TestShutdown.calls = 0;
     TestShutdown.fail = true;
     defer TestShutdown.fail = false;
@@ -531,7 +533,7 @@ test "IP filter controller: failed TCP shutdown remains denied and a repeated ba
 }
 
 test "IP filter controller: TCP capacity duplicate and stale tokens preserve other owners" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(Controller);
     defer std.testing.allocator.destroy(controller);
     in_place.assign_defaults(@TypeOf(controller.*), controller);
@@ -566,7 +568,7 @@ test "IP filter controller: TCP capacity duplicate and stale tokens preserve oth
 }
 
 test "IP filter controller: TCP slots grow on demand and released slots are reused" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(Controller);
     defer std.testing.allocator.destroy(controller);
     in_place.assign_defaults(@TypeOf(controller.*), controller);
@@ -595,7 +597,7 @@ test "IP filter controller: TCP slots grow on demand and released slots are reus
 }
 
 test "IP filter controller: flagged rules and outgoing port filter publish atomically" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(Controller);
     defer std.testing.allocator.destroy(controller);
     in_place.assign_defaults(@TypeOf(controller.*), controller);

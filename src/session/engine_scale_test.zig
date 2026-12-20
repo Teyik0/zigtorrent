@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 
@@ -21,7 +22,7 @@ const Fixture = struct {
     }
 
     fn init_with(self: *Fixture, active_max: u16) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         self.active_max = active_max;
         self.temporary = std.testing.tmpDir(.{});
         errdefer self.temporary.cleanup();
@@ -246,7 +247,7 @@ fn add_download_with(fixture: *Fixture, index: usize, case: DownloadCase) !u32 {
     var magnet: [magnet_bytes_max]u8 = undefined;
     var name: [16]u8 = undefined;
     const file_name = try std.fmt.bufPrint(&name, "d{d:0>4}", .{index});
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = file_name, .data = "abc" });
     var path: [engine_module.path_bytes_max]u8 = undefined;
     const parent = fixture.source_path();
@@ -581,7 +582,7 @@ test "engine scale: idle auto-managed seeds rotate their workspaces to queued se
 }
 
 test "engine scale: SDK consumer capacities open and claim a slot on lazily charged memory" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const wire = @import("hash.zig");
 const metainfo = @import("../torrent/metainfo_v2.zig");
 const merkle = @import("../torrent/merkle.zig");
@@ -1069,7 +1070,7 @@ fn native_pages(fixture: *NativeFixture, workspace: *NativeWorkspace) !void {
 }
 
 test "native hash service: four and sixty four MiB files yield independent paginated proofs" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "large", .{ .read = true });
@@ -1085,7 +1086,7 @@ test "native hash service: four and sixty four MiB files yield independent pagin
 }
 
 test "native hash service: missing corrupt readers saturation and legacy admission stay explicit" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "large", .{ .read = true });
@@ -1154,7 +1155,7 @@ test "native hash service: missing corrupt readers saturation and legacy admissi
 }
 
 test "native hash service: duplicate roots preserve selection and reject geometry conflicts" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "duplicate", .{ .read = true });
@@ -1214,7 +1215,7 @@ const NativeStackCheck = struct {
 };
 
 test "native hash service: caller owned large tree fits an actual 256 KiB worker stack" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "stack", .{ .read = true });

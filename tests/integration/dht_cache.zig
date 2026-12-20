@@ -1,9 +1,12 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const process = @import("process.zig");
 const network = @import("network.zig");
 const wire = @import("dht_server.zig");
+const cache_dir_permissions: Io.File.Permissions =
+    if (@import("builtin").os.tag == .windows) .default_dir else .fromMode(0o700);
 
 const Cached = struct {
     session: wire.Session,
@@ -15,12 +18,12 @@ const Cached = struct {
         try self.session.state.init();
         errdefer self.session.state.deinit();
         const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
-        self.session.socket = try local.bind(std.testing.io, .{ .mode = .dgram, .protocol = .udp });
+        self.session.socket = try local.bind(testing_io, .{ .mode = .dgram, .protocol = .udp });
     }
 
     fn deinit(self: *Cached) void {
-        if (self.running) self.session.child.kill(std.testing.io);
-        self.session.socket.close(std.testing.io);
+        if (self.running) self.session.child.kill(testing_io);
+        self.session.socket.close(testing_io);
         self.session.state.deinit();
     }
 
@@ -48,7 +51,7 @@ const Cached = struct {
             4]);
         self.running = true;
         errdefer {
-            self.session.child.kill(std.testing.io);
+            self.session.child.kill(testing_io);
             self.running = false;
         }
         var ready: [128]u8 = undefined;
@@ -58,7 +61,7 @@ const Cached = struct {
     fn finish(self: *Cached) !void {
         const state = &self.session.state;
         const result = try process.finish(
-            std.testing.io,
+            testing_io,
             &self.session.child,
             5000,
             &state.stdout,
@@ -94,14 +97,14 @@ const Cached = struct {
                 try std.testing.expectEqualSlices(u8, endpoint, contacts[offset + 20 ..][0..6]);
                 return;
             }
-            try std.testing.io.sleep(.fromMilliseconds(250), .awake);
+            try testing_io.sleep(.fromMilliseconds(250), .awake);
         }
         return error.CachedRouteDidNotConverge;
     }
 };
 
 fn cache_bytes(state: *context.Context, output: []u8) ![]const u8 {
-    return state.directory.dir.readFile(std.testing.io, "cache/routing.bin", output);
+    return state.directory.dir.readFile(testing_io, "cache/routing.bin", output);
 }
 
 fn expect_snapshot(source: []const u8, own_id: [20]u8, peer_id: [20]u8) !void {
@@ -147,7 +150,7 @@ test "integration DHT cache: clean restart revalidates saved contacts without bo
 }
 
 fn stale_cache(state: *context.Context, endpoint: Io.net.IpAddress) !void {
-    try state.directory.dir.createDir(std.testing.io, "cache", .fromMode(0o700));
+    try state.directory.dir.createDir(testing_io, "cache", cache_dir_permissions);
     var bytes: [90]u8 = @splat(0);
     @memcpy(bytes[0..4], "ZDR1");
     bytes[4] = 4;
@@ -164,7 +167,7 @@ fn stale_cache(state: *context.Context, endpoint: Io.net.IpAddress) !void {
 }
 
 test "integration DHT cache: stale loaded contact is never announced without a response" {
-    const io = std.testing.io;
+    const io = testing_io;
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const stale = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer stale.close(io);
@@ -183,7 +186,7 @@ test "integration DHT cache: corrupted input is refused before bind and left unt
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();
-    try state.directory.dir.createDir(std.testing.io, "cache", .fromMode(0o700));
+    try state.directory.dir.createDir(testing_io, "cache", cache_dir_permissions);
     const invalid = "ZDR1truncated-unrelated-cache";
     try state.write("cache/routing.bin", invalid);
     const result = try state.invoke(&.{ "dht-serve-cache", "127.0.0.1:0", "cache", "300" });
@@ -212,7 +215,7 @@ fn answer_probe(
     method: []const u8,
     id: [20]u8,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var incoming: [512]u8 = undefined;
     const packet = try socket.receiveTimeout(io, &incoming, network.deadline(io, 1500));
     try std.testing.expect(packet.from.eql(&server));
@@ -232,7 +235,7 @@ fn answer_probe(
 }
 
 test "integration DHT cache: saved identity is only a hint until a fresh endpoint response" {
-    const io = std.testing.io;
+    const io = testing_io;
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const peer = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer peer.close(io);
@@ -257,7 +260,7 @@ fn await_checkpoint(cached: *Cached, own_id: [20]u8, peer_id: [20]u8) !void {
     for (0..28) |_| {
         const source = cache_bytes(&cached.session.state, &bytes) catch |err| {
             if (err != error.FileNotFound) return err;
-            try std.testing.io.sleep(.fromMilliseconds(250), .awake);
+            try testing_io.sleep(.fromMilliseconds(250), .awake);
             continue;
         };
         try expect_snapshot(source, own_id, peer_id);
@@ -280,7 +283,7 @@ test "integration DHT cache: periodic checkpoint survives process kill and relea
     const bound = cached.session.address;
     try cached.await_contact(peer_id, bootstrap.address);
     try await_checkpoint(&cached, own_id, peer_id);
-    cached.session.child.kill(std.testing.io);
+    cached.session.child.kill(testing_io);
     cached.running = false;
     try cached.start(bound, 2500, null);
     try std.testing.expectEqualSlices(u8, &own_id, &(try cached.identity()));
@@ -312,7 +315,7 @@ fn many_cached_contacts(
     hash.update(bytes[0..32]);
     hash.update(bytes[64..]);
     hash.final(bytes[32..64]);
-    try state.directory.dir.createDir(std.testing.io, "cache", .fromMode(0o700));
+    try state.directory.dir.createDir(testing_io, "cache", cache_dir_permissions);
     try state.write("cache/routing.bin", bytes);
     return bytes;
 }
@@ -320,7 +323,7 @@ fn many_cached_contacts(
 fn finish_pending_replay(cached: *Cached) !void {
     const state = &cached.session.state;
     const result = try process.finish(
-        std.testing.io,
+        testing_io,
         &cached.session.child,
         5000,
         &state.stdout,
@@ -336,7 +339,7 @@ fn finish_pending_replay(cached: *Cached) !void {
 }
 
 test "integration DHT cache: short shutdown preserves unprobed tail beyond the candidate pool" {
-    const io = std.testing.io;
+    const io = testing_io;
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var sockets: [70]Io.net.Socket = undefined;
     var count: usize = 0;

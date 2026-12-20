@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const tcp_deadline = @import("../net/tcp_deadline.zig");
 const url_module = @import("http_url.zig");
@@ -640,11 +641,11 @@ test "HTTP client: SSRF mitigation refuses local non-announce targets before any
         .left_bytes = 1,
         .key = 0,
     };
-    try std.testing.expectError(error.SsrfRejected, announce(std.testing.io, options, workspace));
+    try std.testing.expectError(error.SsrfRejected, announce(testing_io, options, workspace));
     try std.testing.expect(!workspace.announce_attempted);
     const hashes = [_][20]u8{@splat(1)};
     var files: [1]scrape_module.File = undefined;
-    try std.testing.expectError(error.SsrfRejected, scrape(std.testing.io, .{
+    try std.testing.expectError(error.SsrfRejected, scrape(testing_io, .{
         .address = options.address,
         .url = try url_module.parse("http://192.168.1.1:9091/announce.php"),
         .info_hashes = &hashes,
@@ -667,7 +668,7 @@ test "HTTP client: unspecified tracker addresses are never dialed directly" {
             .key = 0,
         };
         workspace.announce_attempted = false;
-        const result = announce(std.testing.io, options, workspace);
+        const result = announce(testing_io, options, workspace);
         try std.testing.expectError(error.UnresolvedAddress, result);
         try std.testing.expect(!workspace.announce_attempted);
     }
@@ -692,7 +693,7 @@ test "HTTP client: invalid output forged URL and failed attempts never expose a 
     defer std.testing.allocator.destroy(workspace);
     workspace.announce_attempted = true;
     options.timeout_ms = 0;
-    try std.testing.expectError(error.InvalidTimeout, announce(std.testing.io, options, workspace));
+    try std.testing.expectError(error.InvalidTimeout, announce(testing_io, options, workspace));
     try std.testing.expect(!workspace.announce_attempted);
 }
 
@@ -711,18 +712,18 @@ test "HTTP client: HTTPS requires bounded valid explicit trust before opening a 
     workspace.announce_attempted = true;
     try std.testing.expectError(
         error.TlsTrustRequired,
-        announce(std.testing.io, options, workspace),
+        announce(testing_io, options, workspace),
     );
     try std.testing.expect(!workspace.announce_attempted);
     const oversized: [trust_bundle.bytes_max + 1]u8 = @splat(0);
     options.tls_root_der = &oversized;
     try std.testing.expectError(
         error.CertificateInputTooLarge,
-        announce(std.testing.io, options, workspace),
+        announce(testing_io, options, workspace),
     );
     try std.testing.expect(!workspace.announce_attempted);
     options.tls_root_der = "invalid";
-    try std.testing.expectError(error.InvalidDer, announce(std.testing.io, options, workspace));
+    try std.testing.expectError(error.InvalidDer, announce(testing_io, options, workspace));
     try std.testing.expect(!workspace.announce_attempted);
 }
 
@@ -806,7 +807,7 @@ fn test_read_request(io: Io, stream: Io.net.Stream, output: []u8) !usize {
 }
 
 test "HTTP client: gzip announce scrape and retry hints traverse a loopback tracker" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{
         .kernel_backlog = 1,
     });
@@ -877,14 +878,14 @@ test "HTTP client: scrape request rejects unsupported targets and hash bounds be
     };
     try std.testing.expectError(
         error.ScrapeUnsupported,
-        scrape(std.testing.io, options, workspace, &.{}),
+        scrape(testing_io, options, workspace, &.{}),
     );
     try std.testing.expect(!workspace.announce_attempted);
     options.url = try url_module.parse("http://localhost/announce");
     options.info_hashes = &.{};
     try std.testing.expectError(
         error.InvalidScrapeCount,
-        scrape(std.testing.io, options, workspace, &.{}),
+        scrape(testing_io, options, workspace, &.{}),
     );
     var many: [scrape_module.hashes_max][20]u8 = @splat(@splat(0xab));
     options.info_hashes = &many;
@@ -894,7 +895,7 @@ test "HTTP client: scrape request rejects unsupported targets and hash bounds be
 }
 
 test "HTTP client: scrape traverses an HTTP CONNECT proxy and denied routes stay offline" {
-    const io = std.testing.io;
+    const io = testing_io;
     const test_relay = @import("../net/proxy/test_relay.zig");
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{
         .kernel_backlog = 1,
@@ -981,7 +982,7 @@ test "HTTP client: BEP 8 request hides info hash and port while ssl and I2P exte
 }
 
 test "HTTP client: BEP 8 announce unmasks peers from a loopback tracker" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{
         .kernel_backlog = 1,
     });
@@ -1027,7 +1028,7 @@ test "HTTP client: BEP 8 announce unmasks peers from a loopback tracker" {
 }
 
 test "HTTP client: max_concurrent_http_announces gates entries and IDNA hosts are refused" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gate: Gate = .{};
     gate.configure(io, 1);
     try std.testing.expect(gate.try_enter(io));
@@ -1052,7 +1053,7 @@ fn gate_waiter(gate: *Gate, io: Io) !void {
 }
 
 test "HTTP client: a queued announce wakes when another announce leaves the gate" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gate: Gate = .{};
     gate.configure(io, 1);
     try std.testing.expect(gate.try_enter(io));

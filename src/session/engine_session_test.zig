@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 
@@ -13,7 +14,7 @@ const Fixture = struct {
     file_path_len: usize = 0,
 
     fn init(self: *Fixture) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         self.temporary = std.testing.tmpDir(.{});
         errdefer self.temporary.cleanup();
         try self.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });

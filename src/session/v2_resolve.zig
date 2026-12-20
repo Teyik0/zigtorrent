@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const utp_address = @import("../net/utp/address.zig");
 const auto_seed_v2 = @import("auto_seed_v2.zig");
@@ -278,7 +279,7 @@ test "v2 resolve: outer wrapper node and nesting budget fails before layer netwo
 }
 
 test "v2 resolve: invalid timeout starts no network or workspace access" {
-    try std.testing.expectError(error.InvalidTimeout, fetch(std.testing.io, .{
+    try std.testing.expectError(error.InvalidTimeout, fetch(testing_io, .{
         .address = .{ .ip4 = .loopback(1) },
         .info_hash = @splat(0),
         .timeout_ms = 0,
@@ -287,7 +288,7 @@ test "v2 resolve: invalid timeout starts no network or workspace access" {
 
 test "v2 resolve: one peer's expired budget is a peer timeout, not the transfer deadline" {
     const expired: Io.Clock.Timestamp = .{ .clock = .awake, .raw = .zero };
-    try std.testing.expectError(error.PeerTimeout, fetch(std.testing.io, .{
+    try std.testing.expectError(error.PeerTimeout, fetch(testing_io, .{
         .address = .{ .ip4 = .loopback(1) },
         .info_hash = @splat(0),
         .deadline = expired,
@@ -299,7 +300,7 @@ test "v2 resolve: one peer's expired budget is a peer timeout, not the transfer 
     options.deadline = expired;
     try std.testing.expectError(
         error.PeerTimeout,
-        hydrate(std.testing.io, info, options, scratch.buffers()),
+        hydrate(testing_io, info, options, scratch.buffers()),
     );
 }
 
@@ -379,7 +380,7 @@ test "v2 resolve: hydrate authenticated raw info without refetching metadata or 
     for ([_]bool{ false, true }) |hybrid| {
         const info = try test_info(&input, hybrid, false);
         const options = test_options(info, hybrid);
-        const torrent = try hydrate(std.testing.io, info, options, scratch.buffers());
+        const torrent = try hydrate(testing_io, info, options, scratch.buffers());
         try std.testing.expectEqual(@as(u32, 0), torrent.piece_count);
         try std.testing.expectEqual(@as(u64, 0), torrent.length_bytes);
         try std.testing.expectEqual(hybrid, torrent.hybrid != null);
@@ -411,24 +412,24 @@ test "v2 resolve: hydrate wrong identities and private DHT policy fail before la
     options.info_hash[31] ^= 1;
     try std.testing.expectError(
         error.HashMismatch,
-        hydrate(std.testing.io, info, options, scratch.buffers()),
+        hydrate(testing_io, info, options, scratch.buffers()),
     );
     options = test_options(info, true);
     options.info_hash_v1.?[19] ^= 1;
     try std.testing.expectError(
         error.HashMismatch,
-        hydrate(std.testing.io, info, options, scratch.buffers()),
+        hydrate(testing_io, info, options, scratch.buffers()),
     );
     options = test_options(info, true);
     options.forbid_private = true;
     try std.testing.expectError(
         error.PrivateTorrentDhtForbidden,
-        hydrate(std.testing.io, info, options, scratch.buffers()),
+        hydrate(testing_io, info, options, scratch.buffers()),
     );
     options.timeout_ms = 0;
     try std.testing.expectError(
         error.InvalidTimeout,
-        hydrate(std.testing.io, info, options, undefined),
+        hydrate(testing_io, info, options, undefined),
     );
 }
 
@@ -441,19 +442,19 @@ test "v2 resolve: hydrate source nodes and file capacities reject before layer I
     buffers.source = scratch.source[0..8];
     try std.testing.expectError(
         error.MetainfoTooLarge,
-        hydrate(std.testing.io, info, options, buffers),
+        hydrate(testing_io, info, options, buffers),
     );
     buffers = scratch.buffers();
     buffers.nodes = scratch.nodes[0..2];
     try std.testing.expectError(
         error.BufferTooSmall,
-        hydrate(std.testing.io, info, options, buffers),
+        hydrate(testing_io, info, options, buffers),
     );
     buffers = scratch.buffers();
     buffers.files = &.{};
     try std.testing.expectError(
         error.BufferTooSmall,
-        hydrate(std.testing.io, info, options, buffers),
+        hydrate(testing_io, info, options, buffers),
     );
 }
 
@@ -468,7 +469,7 @@ fn fuzz_hydrate(_: void, smith: *std.testing.Smith) !void {
     const info = try test_info(&input, hybrid, smith.value(bool));
     if (smith.value(bool)) input[smith.index(info.len)] = smith.value(u8);
     const options = test_options(info, hybrid);
-    const torrent = hydrate(std.testing.io, info, options, scratch.buffers()) catch return;
+    const torrent = hydrate(testing_io, info, options, scratch.buffers()) catch return;
     try std.testing.expectEqualSlices(u8, &options.info_hash, &torrent.info_hash);
     try std.testing.expectEqualSlices(
         u8,
@@ -505,7 +506,7 @@ test "v2 resolve: selected indices validate after info authentication before mis
     options.selected_files = .{ .explicit = true, .bits = 2 };
     options.progress = &progress;
     try std.testing.expectError(error.InvalidFileIndex, hydrate(
-        std.testing.io,
+        testing_io,
         info,
         options,
         scratch.buffers(),
@@ -514,7 +515,7 @@ test "v2 resolve: selected indices validate after info authentication before mis
     try std.testing.expectEqual(progress_module.Phase.discovering, progress.snapshot().phase);
     options.info_hash[0] ^= 1;
     try std.testing.expectError(error.HashMismatch, hydrate(
-        std.testing.io,
+        testing_io,
         info,
         options,
         scratch.buffers(),
@@ -535,7 +536,7 @@ test "v2 resolve: automatic seeding rejects partial files before layer buffers o
     var files: [64]metainfo.File = undefined;
     var paths: [64]bencode.Span = undefined;
     try std.testing.expectError(error.AutoSeedingSelectedFilesUnsupported, hydrate(
-        std.testing.io,
+        testing_io,
         info,
         .{
             .address = .{ .ip4 = .loopback(1) },
@@ -565,7 +566,7 @@ const UtpResolvePeer = struct {
     exchanges: u8 = 0,
 
     fn serve(self: *UtpResolvePeer) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const finish_us = try utp.execution_finish(io, 2000);
         for (0..2) |phase| {
             const handle = try self.mux.accept(io, finish_us);
@@ -640,7 +641,7 @@ fn test_layer_info(output: []u8, root: [32]u8) ![]const u8 {
 }
 
 fn test_utp_resolution(ipv6: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const transport = try std.testing.allocator.create(utp.Workspace);
     defer std.testing.allocator.destroy(transport);
     const server = try std.testing.allocator.create(utp.Workspace);
@@ -704,9 +705,9 @@ test "v2 resolve uTP: missing workspace and aliases fail before metadata or laye
         .info_hash = @splat(0),
         .transport = .utp,
     };
-    try std.testing.expectError(error.InvalidBuffers, fetch(std.testing.io, options, scratch));
+    try std.testing.expectError(error.InvalidBuffers, fetch(testing_io, options, scratch));
     options.utp_workspace = @ptrCast(@alignCast(scratch));
-    try std.testing.expectError(error.BufferOverlap, fetch(std.testing.io, options, scratch));
+    try std.testing.expectError(error.BufferOverlap, fetch(testing_io, options, scratch));
     var input: [256]u8 = undefined;
     const info = try test_info(&input, false, false);
     options = test_options(info, false);
@@ -715,7 +716,7 @@ test "v2 resolve uTP: missing workspace and aliases fail before metadata or laye
     var buffers: TestBuffers = .{};
     try std.testing.expectError(
         error.InvalidBuffers,
-        hydrate(std.testing.io, info, options, buffers.buffers()),
+        hydrate(testing_io, info, options, buffers.buffers()),
     );
     options.utp_workspace = transport;
     const bytes = std.mem.asBytes(transport);
@@ -724,7 +725,7 @@ test "v2 resolve uTP: missing workspace and aliases fail before metadata or laye
         @field(aliased, field) = bytes;
         try std.testing.expectError(
             error.BufferOverlap,
-            hydrate(std.testing.io, info, options, aliased),
+            hydrate(testing_io, info, options, aliased),
         );
     }
     inline for (.{ "nodes", "files", "path_components", "layers" }) |field| {
@@ -733,11 +734,11 @@ test "v2 resolve uTP: missing workspace and aliases fail before metadata or laye
         @field(aliased, field) = @as([*]Element, @ptrCast(@alignCast(transport)))[0..1];
         try std.testing.expectError(
             error.BufferOverlap,
-            hydrate(std.testing.io, info, options, aliased),
+            hydrate(testing_io, info, options, aliased),
         );
     }
     try std.testing.expectError(
         error.BufferOverlap,
-        hydrate(std.testing.io, bytes[0..2], options, buffers.buffers()),
+        hydrate(testing_io, bytes[0..2], options, buffers.buffers()),
     );
 }

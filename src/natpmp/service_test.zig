@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const module = @import("service.zig");
 
@@ -94,7 +95,7 @@ pub const Gateway = struct {
 };
 
 test "NAT-PMP service: stop withdraws both mappings before gateway cleanup" {
-    const io = std.testing.io;
+    const io = testing_io;
     var service: module.Service = .{};
     var gateway = try Gateway.init(io);
     defer gateway.socket.close(io);
@@ -124,7 +125,7 @@ fn wait_mapped(service: *module.Service, io: Io, restarts: u64) !module.Snapshot
 }
 
 test "NAT-PMP service: two protocols renew assigned ports and stop deletes only owned requests" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try Gateway.init(io);
     defer gateway.socket.close(io);
     var remote = try io.concurrent(Gateway.run, .{ &gateway, io });
@@ -157,7 +158,7 @@ test "NAT-PMP service: two protocols renew assigned ports and stop deletes only 
 }
 
 test "NAT-PMP service: gateway restart invalidates leases and reacquires preferred ports" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try Gateway.init(io);
     defer gateway.socket.close(io);
     var remote = try io.concurrent(Gateway.run, .{ &gateway, io });
@@ -174,7 +175,7 @@ test "NAT-PMP service: gateway restart invalidates leases and reacquires preferr
 }
 
 test "NAT-PMP service: refusal preserves its code and removes a preceding successful mapping" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try Gateway.init(io);
     defer gateway.socket.close(io);
     gateway.refuse_tcp = true;
@@ -198,7 +199,7 @@ test "NAT-PMP service: refusal preserves its code and removes a preceding succes
 }
 
 test "NAT-PMP service: worker admission failure closes startup state and leaves restart possible" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try Gateway.init(io);
     defer gateway.socket.close(io);
     var service: module.Service = .{};
@@ -219,7 +220,7 @@ test "NAT-PMP service: worker admission failure closes startup state and leaves 
 }
 
 test "NAT-PMP service: expired mappings disappear while an unresponsive gateway is pending" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try Gateway.init(io);
     defer gateway.socket.close(io);
     var remote = try io.concurrent(Gateway.run, .{ &gateway, io });
@@ -250,10 +251,10 @@ test "NAT-PMP service: a warmed native pool joins mapping and cleanup without al
     try runtime.init();
     defer runtime.deinit();
     const io = runtime.io();
-    var gateway = try Gateway.init(std.testing.io);
-    defer gateway.socket.close(std.testing.io);
-    var remote = try std.testing.io.concurrent(Gateway.run, .{ &gateway, std.testing.io });
-    defer remote.cancel(std.testing.io) catch {};
+    var gateway = try Gateway.init(testing_io);
+    defer gateway.socket.close(testing_io);
+    var remote = try testing_io.concurrent(Gateway.run, .{ &gateway, testing_io });
+    defer remote.cancel(testing_io) catch {};
     const before = runtime.pool.snapshot();
     var service: module.Service = .{};
     defer _ = service.stop(io) catch {};
@@ -268,7 +269,7 @@ test "NAT-PMP service: a warmed native pool joins mapping and cleanup without al
 }
 
 test "NAT-PMP service: invalid ports lifetimes and families fail before worker admission" {
-    const io = std.testing.io;
+    const io = testing_io;
     var service: module.Service = .{};
     defer _ = service.stop(io) catch {};
     var config: module.Config = .{ .gateway = .{ .ip4 = .loopback(5351) } };
@@ -283,7 +284,7 @@ test "NAT-PMP service: invalid ports lifetimes and families fail before worker a
 }
 
 test "NAT-PMP service: cleanup refusal cannot replace the original gateway failure code" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gateway = try Gateway.init(io);
     defer gateway.socket.close(io);
     gateway.refuse_tcp = true;

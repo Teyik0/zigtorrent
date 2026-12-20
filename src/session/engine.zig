@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const builtin = @import("builtin");
 const in_place = @import("../io/in_place.zig");
 const certificate_chain = @import("../crypto/chain.zig");
@@ -8853,7 +8854,7 @@ test "engine NAT-PMP: lifecycle owns explicit service and rejects closed access"
 }
 
 test "engine NAT-PMP: close removes owned gateway mappings before runtime teardown" {
-    const io = std.testing.io;
+    const io = testing_io;
     const Gateway = @import("../natpmp/service_test.zig").Gateway;
     var gateway = try Gateway.init(io);
     defer gateway.socket.close(io);
@@ -8882,7 +8883,7 @@ test "engine NAT-PMP: close removes owned gateway mappings before runtime teardo
 }
 
 test "engine: startup teardown saturation pause resume and stale handles are bounded" {
-    const io = std.testing.io;
+    const io = testing_io;
     const engine = try std.testing.allocator.create(Engine);
     defer std.testing.allocator.destroy(engine);
     engine.prepare();
@@ -9127,7 +9128,7 @@ const V2Test = struct {
     parent_length: usize = 0,
 
     fn init(self: *V2Test) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         self.temporary = std.testing.tmpDir(.{});
         errdefer self.temporary.cleanup();
         self.engine = try std.testing.allocator.create(Engine);
@@ -9171,7 +9172,7 @@ fn wait_v2_opened(engine: *Engine, handle: u32) !void {
 }
 
 test "engine: v2 slots own metadata and paths and pause resume without v1 state access" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -9317,7 +9318,7 @@ test "engine: v2 offline resume retains verified readable storage until removal"
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "resume", .default_dir);
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "resume/a", .data = "abc" });
     var path: [path_bytes_max]u8 = undefined;
@@ -9372,7 +9373,7 @@ test "engine: v2 magnets own direct sources and publish no catalogue before reso
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     var listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{
         .kernel_backlog = 4,
     });
@@ -9435,7 +9436,7 @@ test "engine: a v2 proof verdict keeps the magnet awaiting peers until the trans
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     var path: [path_bytes_max]u8 = undefined;
     const handle = try fixture.engine.start(.{
         .magnet = v2_test_topic ++ "&x.pe=127.0.0.1:1",
@@ -9550,7 +9551,7 @@ test "engine: v2 seeding owns catalogue and preserves capacity read and pause re
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "seed", .default_dir);
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "seed/a", .data = "abc" });
     var path: [path_bytes_max]u8 = undefined;
@@ -9628,7 +9629,7 @@ test "engine: seed format dispatch preserves v1 serving and borrowed metadata ow
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
     var bytes: [256]u8 = undefined;
     var writer: Io.Writer = .fixed(&bytes);
@@ -9659,7 +9660,7 @@ test "engine: seed format dispatch preserves v1 serving and borrowed metadata ow
 }
 
 fn start_trusted_read_seed(fixture: *V2Test) !u32 {
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
     var bytes: [256]u8 = undefined;
     var writer: Io.Writer = .fixed(&bytes);
@@ -9680,7 +9681,7 @@ fn start_trusted_read_seed(fixture: *V2Test) !u32 {
 }
 
 fn overwrite_trusted_read_source(fixture: *V2Test, data: []const u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const file = try fixture.temporary.dir.openFile(io, "a", .{ .mode = .read_write });
     defer file.close(io);
     try file.writePositionalAll(io, data, 0);
@@ -9781,7 +9782,7 @@ test "engine: hybrid seed serves dual magnets and rejects wrong btih" {
     try fixture.init();
     defer fixture.deinit();
     try hybrid_fixture(&fixture);
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "hybrid", .default_dir);
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "hybrid/a", .data = "abc" });
     var path: [path_bytes_max]u8 = undefined;
@@ -9868,7 +9869,7 @@ test "engine: btih hybrid publishes v2 catalogue without changing driver or borr
     try fixture.init();
     defer fixture.deinit();
     try hybrid_fixture(&fixture);
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "btih-seed", .default_dir);
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "btih-seed/a", .data = "abc" });
     var path: [path_bytes_max]u8 = undefined;
@@ -10046,7 +10047,7 @@ test "engine: btih hybrid pause resume keeps catalogue and bypasses metadata wit
         .files = &files,
         .path_components = &paths,
     });
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     var gate: BtihGate = .{ .io = io, .server = &server, .torrent = catalogue };
@@ -10112,13 +10113,13 @@ test "engine: selection validates before admission and zero mask flushes with fu
     }, &output));
     try std.testing.expectError(
         error.FileNotFound,
-        fixture.temporary.dir.openFile(std.testing.io, "selected-none/a", .{}),
+        fixture.temporary.dir.openFile(testing_io, "selected-none/a", .{}),
     );
     try fixture.engine.remove(handle);
 }
 
 fn automatic_seed_source(fixture: *V2Test) ![]const u8 {
-    try fixture.temporary.dir.writeFile(std.testing.io, .{ .sub_path = "a", .data = "abc" });
+    try fixture.temporary.dir.writeFile(testing_io, .{ .sub_path = "a", .data = "abc" });
     var writer: Io.Writer = .fixed(&fixture.source);
     try writer.writeAll("d4:infod6:lengthi3e4:name1:a12:piece lengthi16384e6:pieces20:");
     var hash: [20]u8 = undefined;
@@ -10165,7 +10166,7 @@ test "engine: automatic seed keeps handle catalogue storage and counters across 
     try fixture.engine.remove(source);
     const paused = try fixture.engine.pause(handle);
     try std.testing.expectEqual(State.paused, paused.state);
-    try fixture.temporary.dir.rename("auto", fixture.temporary.dir, "moved", std.testing.io);
+    try fixture.temporary.dir.rename("auto", fixture.temporary.dir, "moved", testing_io);
     _ = try fixture.engine.resume_transfer(handle);
     const resumed = try wait_seed_ready(fixture.engine, handle);
     try std.testing.expectEqual(@as(u64, 3), resumed.progress.written_bytes);
@@ -10195,7 +10196,7 @@ test "engine: automatic seed keeps handle catalogue storage and counters across 
 }
 
 fn multi_file_seed_source(fixture: *V2Test) ![]const u8 {
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDirPath(io, "m");
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "m/a", .data = "abc" });
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "m/b", .data = "def" });
@@ -10332,7 +10333,7 @@ test "engine: automatic seed offline resume revalidates source before listening"
     _ = try wait_seed_ready(fixture.engine, handle);
     try fixture.engine.remove(source);
     _ = try fixture.engine.pause(handle);
-    try fixture.temporary.dir.writeFile(std.testing.io, .{
+    try fixture.temporary.dir.writeFile(testing_io, .{
         .sub_path = "corrupt",
         .data = "abd",
     });
@@ -10345,7 +10346,7 @@ test "engine: automatic seed offline resume revalidates source before listening"
 }
 
 fn automatic_multifile_source(fixture: *V2Test) ![]const u8 {
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "multi-source", .default_dir);
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "multi-source/a", .data = "abc" });
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "multi-source/b", .data = "" });
@@ -10382,10 +10383,10 @@ test "engine: automatic seed preserves excluded files and accepts full selection
     const partial_snapshot = try wait_seed_ready(fixture.engine, partial);
     try std.testing.expectEqual(State.complete, partial_snapshot.state);
     try std.testing.expect(partial_snapshot.progress.output_opened);
-    try fixture.temporary.dir.access(std.testing.io, "selected-partial/a", .{});
+    try fixture.temporary.dir.access(testing_io, "selected-partial/a", .{});
     try std.testing.expectError(
         error.FileNotFound,
-        fixture.temporary.dir.access(std.testing.io, "selected-partial/b", .{}),
+        fixture.temporary.dir.access(testing_io, "selected-partial/b", .{}),
     );
     try fixture.engine.remove(partial);
     options.magnet = try std.fmt.bufPrint(&uri, "{s}&so=0-1", .{magnet});
@@ -10393,7 +10394,7 @@ test "engine: automatic seed preserves excluded files and accepts full selection
     const accepted = try fixture.engine.start(options);
     const snapshot = try wait_seed_ready(fixture.engine, accepted);
     try std.testing.expectEqual(State.complete, snapshot.state);
-    try fixture.temporary.dir.access(std.testing.io, "selected-full/b", .{});
+    try fixture.temporary.dir.access(testing_io, "selected-full/b", .{});
     try fixture.engine.remove(accepted);
     try fixture.engine.remove(source);
 }
@@ -10403,8 +10404,8 @@ test "engine: automatic seed BTIH hybrid preserves dynamic format through offlin
     try fixture.init();
     defer fixture.deinit();
     try hybrid_fixture(&fixture);
-    try fixture.temporary.dir.createDir(std.testing.io, "hybrid-auto", .default_dir);
-    try fixture.temporary.dir.writeFile(std.testing.io, .{
+    try fixture.temporary.dir.createDir(testing_io, "hybrid-auto", .default_dir);
+    try fixture.temporary.dir.writeFile(testing_io, .{
         .sub_path = "hybrid-auto/a",
         .data = "abc",
     });
@@ -10490,8 +10491,8 @@ fn auto_v2_roundtrip(route: AutoV2Route) !void {
     try fixture.init();
     defer fixture.deinit();
     if (route == .dual or route == .direct_hybrid) try hybrid_fixture(&fixture);
-    try fixture.temporary.dir.createDir(std.testing.io, "source-v2", .default_dir);
-    try fixture.temporary.dir.writeFile(std.testing.io, .{
+    try fixture.temporary.dir.createDir(testing_io, "source-v2", .default_dir);
+    try fixture.temporary.dir.writeFile(testing_io, .{
         .sub_path = "source-v2/a",
         .data = "abc",
     });
@@ -10571,8 +10572,8 @@ test "engine: direct automatic v2 rejects invalid selection and network options 
 
 fn automatic_layered_source(fixture: *V2Test, data: []const u8) !void {
     const merkle = @import("../torrent/merkle.zig");
-    try fixture.temporary.dir.createDir(std.testing.io, "layered-source", .default_dir);
-    try fixture.temporary.dir.writeFile(std.testing.io, .{
+    try fixture.temporary.dir.createDir(testing_io, "layered-source", .default_dir);
+    try fixture.temporary.dir.writeFile(testing_io, .{
         .sub_path = "layered-source/a",
         .data = data,
     });
@@ -10611,7 +10612,7 @@ fn wait_check_paused(engine: *Engine, handle: u32) !TorrentStatus {
 }
 
 test "engine v2 check: full seed check maps corrupt merkle pieces read-only and rechecks" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -10647,7 +10648,7 @@ test "engine v2 check: full seed check maps corrupt merkle pieces read-only and 
 }
 
 test "engine v2 check: hybrid full check verifies merkle and v1 hashes then seeds" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -10716,7 +10717,7 @@ test "engine: automatic btmh keeps authenticated layers through seeding and offl
 }
 
 test "engine: maximum global deadline retains a bounded direct v2 handshake" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -11010,7 +11011,7 @@ const CachedTorrentTest = struct {
 };
 
 fn wait_storage_admission(engine: *Engine, handle: u32) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     for (0..1000) |_| {
         const slot = try engine.find(handle);
         if (@atomicLoad(Io.Event, &slot.live.admission, .acquire) == .waiting) return;
@@ -11021,7 +11022,7 @@ fn wait_storage_admission(engine: *Engine, handle: u32) !void {
 }
 
 fn deferred_cached_storage(dynamic: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -11079,7 +11080,7 @@ test "storage admission: cached v1 static and dynamic rehash require explicit pe
 }
 
 test "storage admission: v2 static and dynamic removal cancels before creating storage" {
-    const io = std.testing.io;
+    const io = testing_io;
     for ([_]bool{ false, true }) |dynamic| {
         var fixture: V2Test = undefined;
         try fixture.init();
@@ -11109,7 +11110,7 @@ test "storage admission: v2 static and dynamic removal cancels before creating s
 }
 
 test "storage admission: v2 deadline expires without opening output" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -11132,7 +11133,7 @@ test "storage admission: v2 deadline expires without opening output" {
 }
 
 fn expect_waiting_for_peers(engine: *Engine, handle: u32) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const slot = try engine.find(handle);
     for (0..3000) |_| {
         if (slot.awaiting_peers.load(.acquire) or slot.peer_retries != 0) break;
@@ -11146,7 +11147,7 @@ fn expect_waiting_for_peers(engine: *Engine, handle: u32) !void {
 }
 
 fn wait_cached_completion(engine: *Engine, handle: u32) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const deadline_ms = Io.Clock.awake.now(io).toMilliseconds() + 3000;
     while (true) {
         engine.completion(handle) catch |err| {
@@ -11176,6 +11177,7 @@ fn wait_lsd_metadata(engine: *Engine, handle: u32) !void {
 }
 
 test "engine LSD: automatic interfaces do not advertise a loopback-only listener on LAN" {
+    if (!@import("../lsd/socket.zig").multicast_supported) return error.SkipZigTest;
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -11213,6 +11215,7 @@ test "engine LSD: automatic interfaces do not advertise a loopback-only listener
 }
 
 test "engine LSD: explicit interfaces override enumeration errors and disabled needs none" {
+    if (!@import("../lsd/socket.zig").multicast_supported) return error.SkipZigTest;
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -11230,6 +11233,7 @@ test "engine LSD: explicit interfaces override enumeration errors and disabled n
 }
 
 test "engine LSD: known public torrent downloads solely through multicast discovery" {
+    if (!@import("../lsd/socket.zig").multicast_supported) return error.SkipZigTest;
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -11309,6 +11313,7 @@ test "engine LSD: pause removes callback ownership before resume and slot reuse"
 }
 
 test "engine LSD: known private seed neither announces nor accepts multicast contacts" {
+    if (!@import("../lsd/socket.zig").multicast_supported) return error.SkipZigTest;
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -11357,7 +11362,7 @@ test "engine LSD: known private seed neither announces nor accepts multicast con
 }
 
 fn cached_local_resume(dynamic: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const engine = try std.testing.allocator.create(Engine);
     defer std.testing.allocator.destroy(engine);
     engine.prepare();
@@ -11485,7 +11490,7 @@ const HeldCachedTracker = struct {
 };
 
 test "torrent envelope: pending tracker cannot delay local flush incoming listener or pause" {
-    const io = std.testing.io;
+    const io = testing_io;
     const engine = try std.testing.allocator.create(Engine);
     defer std.testing.allocator.destroy(engine);
     engine.prepare();
@@ -11635,7 +11640,7 @@ const CachedDataPeer = struct {
 };
 
 test "torrent envelope: corrupted cached resume discovers explicit data only peer after scanning" {
-    const io = std.testing.io;
+    const io = testing_io;
     const engine = try std.testing.allocator.create(Engine);
     defer std.testing.allocator.destroy(engine);
     engine.prepare();
@@ -11687,7 +11692,7 @@ test "torrent envelope: corrupted cached resume discovers explicit data only pee
 }
 
 test "torrent envelope: incomplete cached resume without sources keeps waiting for peers" {
-    const io = std.testing.io;
+    const io = testing_io;
     const engine = try std.testing.allocator.create(Engine);
     defer std.testing.allocator.destroy(engine);
     engine.prepare();
@@ -11793,10 +11798,10 @@ test "torrent envelope: imported v2 completes locally without discovery" {
         .files = &entries,
         .path_components = &paths,
     });
-    const file = try fixture.temporary.dir.createFile(std.testing.io, "a", .{});
-    try file.writeStreamingAll(std.testing.io, "abc");
-    try file.sync(std.testing.io);
-    file.close(std.testing.io);
+    const file = try fixture.temporary.dir.createFile(testing_io, "a", .{});
+    try file.writeStreamingAll(testing_io, "abc");
+    try file.sync(testing_io);
+    file.close(testing_io);
     var uri: [160]u8 = undefined;
     const handle = try fixture.engine.start(.{
         .magnet = try std.fmt.bufPrint(&uri, "magnet:?xt=urn:btmh:1220{s}", .{
@@ -11840,7 +11845,7 @@ fn persisted_v2_local(hybrid: bool, dynamic: bool, topic: PersistedTopic) !void 
     try fixture.init();
     defer fixture.deinit();
     if (hybrid) try hybrid_fixture(&fixture);
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
     var uri: [256]u8 = undefined;
     const source = fixture.source[0..fixture.source_length];
@@ -11894,7 +11899,7 @@ test "torrent envelope: imported v2 repairs from explicit data only peer after l
     try fixture.init();
     defer fixture.deinit();
     fixture.engine.network.encryption.out_policy = .disabled;
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "zzz" });
     var uri: [256]u8 = undefined;
     const source = fixture.source[0..fixture.source_length];
@@ -11955,14 +11960,14 @@ test "torrent envelope: imported v2 rejects wrong identities before any worker o
     try std.testing.expectError(error.InfoHashMismatch, fixture.engine.start(options));
     try std.testing.expectEqual(@as(u32, 0), fixture.engine.generation);
     try std.testing.expectEqual(@as(u32, 0), fixture.engine.runtime.pool.snapshot().used);
-    const access = Io.Dir.cwd().access(std.testing.io, options.output_path, .{});
+    const access = Io.Dir.cwd().access(testing_io, options.output_path, .{});
     try std.testing.expectError(error.FileNotFound, access);
 }
 
 const deadline_test_timeout_ms: u32 = 2500;
 
 fn expect_deadline_timeout(engine: *Engine, handle: u32, started_ms: i64) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const guard_ms = started_ms + deadline_test_timeout_ms + 3000;
     var snapshot = try engine.snapshot(handle);
     while (snapshot.state != .failed) : (snapshot = try engine.snapshot(handle)) {
@@ -11977,7 +11982,7 @@ fn expect_deadline_timeout(engine: *Engine, handle: u32, started_ms: i64) !void 
 }
 
 test "engine deadline: a v1 transfer without peers fails with Timeout at its first deadline" {
-    const io = std.testing.io;
+    const io = testing_io;
     const engine = try std.testing.allocator.create(Engine);
     defer std.testing.allocator.destroy(engine);
     engine.prepare();
@@ -12010,7 +12015,7 @@ test "engine deadline: a v2 transfer without peers fails with Timeout at its fir
     var uri: [256]u8 = undefined;
     var path: [path_bytes_max]u8 = undefined;
     const source = fixture.source[0..fixture.source_length];
-    const started_ms = Io.Clock.awake.now(std.testing.io).toMilliseconds();
+    const started_ms = Io.Clock.awake.now(testing_io).toMilliseconds();
     const handle = try fixture.engine.start(.{
         .magnet = try persisted_v2_uri(source, .btmh, &uri),
         .torrent = source,
@@ -12043,8 +12048,8 @@ test "engine deadline: resuming a paused waiting transfer arms a new deadline" {
     _ = try fixture.engine.pause(handle);
     try std.testing.expectEqual(State.paused, slot.state);
     try std.testing.expect(!slot.awaiting_peers.load(.acquire));
-    try std.testing.io.sleep(.fromMilliseconds(20), .awake);
-    const resumed_ms = Io.Clock.awake.now(std.testing.io).toMilliseconds();
+    try testing_io.sleep(.fromMilliseconds(20), .awake);
+    const resumed_ms = Io.Clock.awake.now(testing_io).toMilliseconds();
     _ = try fixture.engine.resume_transfer(handle);
     try std.testing.expect(slot.transfer_deadline_ms > first_deadline_ms);
     try std.testing.expect(slot.transfer_deadline_ms >= resumed_ms + deadline_test_timeout_ms);
@@ -12056,7 +12061,7 @@ test "torrent envelope: incomplete imported v2 without discovery waits after sca
         var fixture: V2Test = undefined;
         try fixture.init();
         defer fixture.deinit();
-        try fixture.temporary.dir.writeFile(std.testing.io, .{ .sub_path = "a", .data = "zzz" });
+        try fixture.temporary.dir.writeFile(testing_io, .{ .sub_path = "a", .data = "zzz" });
         var uri: [256]u8 = undefined;
         const source = fixture.source[0..fixture.source_length];
         const handle = try fixture.engine.start(.{
@@ -12080,7 +12085,7 @@ test "torrent envelope: imported v2 flush and listener precede a retained tracke
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     var remote: HeldCachedTracker = .{
         .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
             .mode = .dgram,
@@ -12169,7 +12174,7 @@ fn standalone_v2_export_preserves_seed(hybrid: bool, transport: tcp.Transport) !
     try fixture.init();
     defer fixture.deinit();
     if (hybrid) try hybrid_fixture(&fixture);
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "seed-export", .default_dir);
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "seed-export/a", .data = "abc" });
     var path: [path_bytes_max]u8 = undefined;
@@ -12214,7 +12219,7 @@ test "torrent envelope: complete cached v2 without incoming listener remains tra
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
     const tracker = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
         .mode = .dgram,
@@ -12258,7 +12263,7 @@ test "engine: managed source-less v2 discovery survives pause and resumes withou
         .keep_discovering = true,
         .timeout_ms = 5000,
     });
-    const io = std.testing.io;
+    const io = testing_io;
     try io.sleep(.fromMilliseconds(30), .awake);
     try std.testing.expectEqual(State.running, (try fixture.engine.snapshot(handle)).state);
     try std.testing.expectEqual(State.paused, (try fixture.engine.pause(handle)).state);
@@ -12540,10 +12545,10 @@ test "engine capacity: five admissions preserve limits generations and reuse" {
     try engine.init_with_options(.{ .transfers_limit = 5 });
     defer engine.deinit();
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
-    var server = try address.listen(std.testing.io, .{
+    var server = try address.listen(testing_io, .{
         .kernel_backlog = 16,
     });
-    defer server.deinit(std.testing.io);
+    defer server.deinit(testing_io);
     var uri: [160]u8 = undefined;
     const magnet = try std.fmt.bufPrint(
         &uri,
@@ -12636,7 +12641,7 @@ fn shared_seed_start(fixture: *V2Test, name: []const u8, payload: []const u8) !u
     });
     try writer.writeAll(&hash);
     try writer.writeAll("ee");
-    try fixture.temporary.dir.writeFile(std.testing.io, .{ .sub_path = name, .data = payload });
+    try fixture.temporary.dir.writeFile(testing_io, .{ .sub_path = name, .data = payload });
     var path: [path_bytes_max]u8 = undefined;
     return fixture.engine.start_seed(.{
         .torrent = writer.buffered(),
@@ -12651,7 +12656,7 @@ fn shared_seed_read_hash(
     hash: [20]u8,
     expected: []const u8,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const address = (try engine.listen_tcp_snapshot()).address.?;
     var peer = try ConfiguredCapacityPeer.open(io, address);
     defer peer.stream.close(io);
@@ -12676,7 +12681,7 @@ fn shared_seed_read(engine: *Engine, handle: u32, expected: []const u8) !void {
 }
 
 fn shared_seed_rejected(engine: *Engine, hash: [20]u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var peer = try ConfiguredCapacityPeer.open(io, (try engine.listen_tcp_snapshot()).address.?);
     defer peer.stream.close(io);
     peer.channel(io).exchange_handshake(.{ .info_hash = hash, .peer_id = @splat(8) }) catch |err|
@@ -12692,7 +12697,7 @@ fn shared_download_lifetime(dynamic: bool, hybrid: bool) !void {
     try fixture.init();
     defer fixture.deinit();
     if (hybrid) try hybrid_fixture(&fixture);
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "cached", .default_dir);
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "cached/a", .data = "abc" });
     const engine = fixture.engine;
@@ -12793,7 +12798,7 @@ test "engine shared TCP: corrupt seed storage never registers an incoming identi
     const first = try shared_seed_start(&fixture, "first", "abc");
     try shared_seed_read(engine, first, "abc");
     _ = try engine.pause(first);
-    try fixture.temporary.dir.writeFile(std.testing.io, .{ .sub_path = "first", .data = "BAD" });
+    try fixture.temporary.dir.writeFile(testing_io, .{ .sub_path = "first", .data = "BAD" });
     _ = try engine.resume_transfer(first);
     _ = try wait_automatic_failure(engine, first, error.HashMismatch);
     try shared_seed_rejected(engine, (try engine.metadata(first)).info_hash);
@@ -12811,8 +12816,8 @@ test "engine shared TCP: pure v2 and both hybrid identities coexist with a v1 ow
     const engine = fixture.engine;
     _ = try engine.listen_tcp(.{ .ip4 = .loopback(0) });
     const first = try shared_seed_start(&fixture, "first", "def");
-    try fixture.temporary.dir.createDir(std.testing.io, "seed", .default_dir);
-    try fixture.temporary.dir.writeFile(std.testing.io, .{ .sub_path = "seed/a", .data = "abc" });
+    try fixture.temporary.dir.createDir(testing_io, "seed", .default_dir);
+    try fixture.temporary.dir.writeFile(testing_io, .{ .sub_path = "seed/a", .data = "abc" });
     var path: [path_bytes_max]u8 = undefined;
     const options: StartSeed = .{
         .torrent = fixture.source[0..fixture.source_length],
@@ -12850,7 +12855,7 @@ test "engine shared TCP: five owners sustain ten peers within the warmed runtime
             index,
         }), "abc");
     }
-    const io = std.testing.io;
+    const io = testing_io;
     var peers: [10]?ConfiguredCapacityPeer = @splat(null);
     defer for (&peers) |*peer| if (peer.*) |*active| active.stream.close(io);
     for (handles, 0..) |handle, index| {
@@ -12885,7 +12890,7 @@ test "engine shared TCP: a parked seed admits later peers after every wake" {
     try fixture.init();
     defer fixture.deinit();
     const engine = fixture.engine;
-    const io = std.testing.io;
+    const io = testing_io;
     const listener = try engine.listen_tcp(.{ .ip4 = .loopback(0) });
     const handle = try shared_seed_start(&fixture, "parked", "abc");
     _ = try wait_seed_ready(engine, handle);
@@ -12955,7 +12960,7 @@ test "engine capacity: five configured seeds sustain ten exact TCP peers" {
     defer fixture.deinit();
     try fixture.engine.close();
     try fixture.engine.init_with_options(.{ .transfers_limit = 5 });
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "seed", .default_dir);
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "seed/a", .data = "abc" });
     var path_buffer: [path_bytes_max]u8 = undefined;
@@ -13010,7 +13015,7 @@ test "engine file mapping: owned seed paths survive caller reuse and pause resum
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "seed", .default_dir);
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "seed/renamed", .data = "abc" });
     var path: [path_bytes_max]u8 = undefined;
@@ -13071,7 +13076,7 @@ test "engine super seed mode: complete admission live changes and offline resume
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "seed", .default_dir);
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "seed/a", .data = "abc" });
     var path: [path_bytes_max]u8 = undefined;
@@ -13360,7 +13365,7 @@ test "engine controls: seed resume data round trips and skips rehash when stamps
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
     var torrent: [256]u8 = undefined;
     const source = try v1_seed_source(&torrent);
@@ -13420,7 +13425,7 @@ test "engine controls: seed resume data round trips and skips rehash when stamps
 const partial_piece_bytes = 16384;
 
 fn two_piece_seed_source(fixture: *V2Test, output: []u8) ![]const u8 {
-    const io = std.testing.io;
+    const io = testing_io;
     var data: [partial_piece_bytes + 1]u8 = @splat('x');
     data[partial_piece_bytes] = 'y';
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "two", .data = &data });
@@ -13512,7 +13517,7 @@ test "engine controls: queued rechecks run in priority order and finish after ve
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
     var torrent: [256]u8 = undefined;
     const source = try v1_seed_source(&torrent);
@@ -13559,7 +13564,7 @@ test "engine controls: resume directory writes libtorrent files on close" {
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
     try fixture.temporary.dir.createDir(io, "state", .default_dir);
     var torrent: [256]u8 = undefined;
@@ -13683,7 +13688,7 @@ fn enable_all_alerts(engine: *Engine) !void {
 
 fn two_piece_seed(fixture: *V2Test, data: []u8) ![]const u8 {
     for (data, 0..) |*byte, index| byte.* = @truncate(index *% 7 +% 3);
-    try fixture.temporary.dir.writeFile(std.testing.io, .{ .sub_path = "pieces", .data = data });
+    try fixture.temporary.dir.writeFile(testing_io, .{ .sub_path = "pieces", .data = data });
     var writer: Io.Writer = .fixed(&fixture.source);
     try writer.print("d4:infod6:lengthi{d}e4:name6:pieces12:piece lengthi16384e6:pieces40:", .{
         data.len,
@@ -13763,7 +13768,7 @@ test "engine alerts: posted torrent updates session stats and dht stats reach th
     try fixture.init();
     defer fixture.deinit();
     const engine = fixture.engine;
-    try fixture.temporary.dir.writeFile(std.testing.io, .{ .sub_path = "a", .data = "abc" });
+    try fixture.temporary.dir.writeFile(testing_io, .{ .sub_path = "a", .data = "abc" });
     var path: [path_bytes_max]u8 = undefined;
     const handle = try engine.start_seed(.{
         .torrent = try automatic_seed_source(&fixture),
@@ -13807,7 +13812,7 @@ test "engine peer stats: swarm writes reach peer info status counters and connec
     defer fixture.deinit();
     const engine = fixture.engine;
     try enable_all_alerts(engine);
-    try fixture.temporary.dir.writeFile(std.testing.io, .{ .sub_path = "a", .data = "abc" });
+    try fixture.temporary.dir.writeFile(testing_io, .{ .sub_path = "a", .data = "abc" });
     var path: [path_bytes_max]u8 = undefined;
     const handle = try engine.start_seed(.{
         .torrent = try automatic_seed_source(&fixture),
@@ -13863,7 +13868,7 @@ fn queue_test_engine(engine: *Engine, settings: torrent_queue.Settings) !void {
 }
 
 test "engine queue: auto-managed downloads honor active_downloads and queue moves" {
-    const io = std.testing.io;
+    const io = testing_io;
     const engine = try std.testing.allocator.create(Engine);
     defer std.testing.allocator.destroy(engine);
     try queue_test_engine(engine, .{ .active_downloads = 1, .dont_count_slow_torrents = false });
@@ -13983,7 +13988,7 @@ fn dial_until_verified(engine: *Engine, handle: u32, seeder: *Engine, seed_handl
 }
 
 fn inbound_seed(fixture: *V2Test, seeder: *Engine, format: stream_module.Format) !u32 {
-    const io = std.testing.io;
+    const io = testing_io;
     var path: [path_bytes_max]u8 = undefined;
     if (format == .v1) {
         return seeder.start_seed(.{
@@ -14028,7 +14033,7 @@ fn inbound_download(fixture: *V2Test, case: InboundCase, stall: Io.net.IpAddress
 }
 
 fn inbound_transfer(case: InboundCase) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -14083,7 +14088,7 @@ test "engine inbound peers: dynamic downloads without auto seeding route inbound
 }
 
 fn v2_seed_for_download(fixture: *V2Test) !Snapshot {
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "seed", .default_dir);
     try fixture.temporary.dir.writeFile(io, .{ .sub_path = "seed/a", .data = "abc" });
     var path: [path_bytes_max]u8 = undefined;

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const server = @import("server.zig");
@@ -452,12 +453,12 @@ test "DHT listener: aliased cache path is refused without changing lifecycle sta
     in_place.assign_defaults(@TypeOf(listener.*), listener);
     const path = listener.cache.input[0..5];
     @memcpy(path, "cache");
-    try std.testing.expectError(error.BufferOverlap, listener.start(std.testing.io, .{
+    try std.testing.expectError(error.BufferOverlap, listener.start(testing_io, .{
         .address = .{ .ip4 = .loopback(0) },
         .cache_directory = path,
     }));
     try std.testing.expectEqualStrings("cache", path);
-    try std.testing.expectEqual(Phase.stopped, (try listener.snapshot(std.testing.io)).phase);
+    try std.testing.expectEqual(Phase.stopped, (try listener.snapshot(testing_io)).phase);
 }
 
 const HeldWorkers = struct {
@@ -856,7 +857,7 @@ test "DHT listener client: stopped listener refuses client operations explicitly
     const workspace = try create_zeroed(item_lookup.Workspace);
     defer std.testing.allocator.destroy(workspace);
     try std.testing.expectError(error.DhtListenerNotListening, listener.get_item(
-        std.testing.io,
+        testing_io,
         .{
             .client = .{ .timing = .{ .deadline_ms = 0, .timeout_ms = 1 } },
             .target = @splat(0),

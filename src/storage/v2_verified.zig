@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const files = @import("files.zig");
 const metainfo = @import("../torrent/metainfo_v2.zig");
@@ -385,12 +386,12 @@ const Fixture = struct {
 };
 
 fn test_deadline() i64 {
-    return Io.Clock.awake.now(std.testing.io).toMilliseconds() + 60000;
+    return Io.Clock.awake.now(testing_io).toMilliseconds() + 60000;
 }
 
 fn test_path(dir: Io.Dir, output: []u8) ![]const u8 {
     var parent: [4096]u8 = undefined;
-    const length = try dir.realPath(std.testing.io, &parent);
+    const length = try dir.realPath(testing_io, &parent);
     return std.fmt.bufPrint(output, "{s}/output", .{parent[0..length]});
 }
 
@@ -406,7 +407,7 @@ test "v2 verified: block capture and leaf scans match every file and piece bound
 }
 
 fn test_scan_case(data: []const u8, piece_length: u64) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture = Fixture{ .data = data, .piece_length = piece_length };
@@ -448,7 +449,7 @@ test "v2 verified: file gaps remain packed and hybrid SHA1 authenticates virtual
 }
 
 fn test_file_gaps(hybrid: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const data: [32769]u8 = @splat(7);
@@ -506,7 +507,7 @@ fn test_file_gaps(hybrid: bool) !void {
 }
 
 test "v2 verified: trusted reads copy stored bytes and virtual padding without hashing" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const data: [32769]u8 = @splat(7);
@@ -549,7 +550,7 @@ test "v2 verified: trusted reads copy stored bytes and virtual padding without h
 }
 
 test "v2 verified: resume capture survives mutation and failures invalidate outputs" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture = Fixture{ .data = "abc", .piece_length = 32768 };
@@ -603,11 +604,11 @@ test "v2 verified: hostile metadata indices ranges and capacities reject before 
     };
     for (requests) |request| try std.testing.expectError(
         error.InvalidBlockRange,
-        read_block(std.testing.io, undefined, torrent, 0, request, &output, test_deadline()),
+        read_block(testing_io, undefined, torrent, 0, request, &output, test_deadline()),
     );
     const request: Request = .{ .begin_bytes = 0, .length_bytes = 2 };
     try std.testing.expectError(error.BufferTooSmall, read_block(
-        std.testing.io,
+        testing_io,
         undefined,
         torrent,
         0,
@@ -616,7 +617,7 @@ test "v2 verified: hostile metadata indices ranges and capacities reject before 
         test_deadline(),
     ));
     try std.testing.expectError(error.InvalidPieceIndex, read_block(
-        std.testing.io,
+        testing_io,
         undefined,
         torrent,
         1,
@@ -626,7 +627,7 @@ test "v2 verified: hostile metadata indices ranges and capacities reject before 
     ));
     var leaves: [65]merkle.Hash = undefined;
     try std.testing.expectError(error.BufferTooSmall, read_hashes(
-        std.testing.io,
+        testing_io,
         undefined,
         torrent,
         0,
@@ -634,7 +635,7 @@ test "v2 verified: hostile metadata indices ranges and capacities reject before 
         test_deadline(),
     ));
     try std.testing.expectError(error.BufferTooSmall, read_hashes(
-        std.testing.io,
+        testing_io,
         undefined,
         torrent,
         0,
@@ -643,7 +644,7 @@ test "v2 verified: hostile metadata indices ranges and capacities reject before 
     ));
     torrent.aligned_length_bytes += 1;
     try std.testing.expectError(error.InvalidMetadata, read_block(
-        std.testing.io,
+        testing_io,
         undefined,
         torrent,
         0,
@@ -666,7 +667,7 @@ test "v2 verified: copied capture remains stable when the bounded read scratch i
 }
 
 fn check_native_padding(piece_length: u32, leaves: []merkle.Hash) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "packed", .{ .read = true });
@@ -727,7 +728,7 @@ fn check_native_sha1_failure(
     padding: Request,
     leaves: []merkle.Hash,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var scratch: [block_bytes_max]u8 = undefined;
     var output: [8]u8 = undefined;
     @memset(&output, 0xa5);
@@ -763,7 +764,7 @@ test "native v2 verified: hybrid padding and short roots stay authenticated" {
 }
 
 test "native v2 verified: oversized leaves and aliased output reject with bounded invalidation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = .{ .data = "abc", .piece_length = 64 * 1024 * 1024 };
     const torrent = try fixture.torrent(false, false);
     var scratch: [block_bytes_max]u8 = undefined;

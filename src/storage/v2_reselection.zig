@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const files = @import("files.zig");
@@ -386,24 +387,24 @@ const TestBuffers = struct {
 };
 
 fn test_path(dir: Io.Dir, buffer: []u8) ![]const u8 {
-    const io = std.testing.io;
+    const io = testing_io;
     var parent: [files.path_bytes_max]u8 = undefined;
     const length = try dir.realPath(io, &parent);
     return std.fmt.bufPrint(buffer, "{s}/output", .{parent[0..length]});
 }
 
 fn test_options() Options {
-    return .{ .deadline_ms = Io.Clock.awake.now(std.testing.io).toMilliseconds() + 60000 };
+    return .{ .deadline_ms = Io.Clock.awake.now(testing_io).toMilliseconds() + 60000 };
 }
 
 fn expect_bytes(storage: files.Storage, expected: []const u8) !void {
     var bytes: [8]u8 = undefined;
-    const received = try storage.read(std.testing.io, bytes[0..expected.len], 0);
+    const received = try storage.read(testing_io, bytes[0..expected.len], 0);
     try std.testing.expectEqualStrings(expected, bytes[0..received]);
 }
 
 fn test_retained_files(hybrid: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestFixture = .{};
@@ -452,7 +453,7 @@ test "v2 reselection: pure and hybrid retain deselected descriptors and verified
 }
 
 test "v2 reselection: resume reopens retained omitted paths without creating missing paths" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestFixture = .{};
@@ -501,7 +502,7 @@ const FailedSync = struct {
 };
 
 fn test_sync_failure(failure: Io.File.SyncError) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestFixture = .{};
@@ -550,7 +551,7 @@ test "v2 reselection: failed sync and cancellation retain routing and invalidati
 }
 
 test "v2 reselection: hostile activation preserves created paths and cannot follow a symlink" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestFixture = .{};
@@ -619,7 +620,7 @@ fn write_pattern(file: Io.File, length_bytes: u64) !void {
     var offset_bytes: u64 = 0;
     while (offset_bytes < length_bytes) {
         const count: usize = @intCast(@min(block.len, length_bytes - offset_bytes));
-        try file.writePositionalAll(std.testing.io, block[0..count], offset_bytes);
+        try file.writePositionalAll(testing_io, block[0..count], offset_bytes);
         offset_bytes += count;
     }
 }
@@ -627,7 +628,7 @@ fn write_pattern(file: Io.File, length_bytes: u64) !void {
 fn test_large(piece_bytes: u64) !void {
     const builtin = @import("builtin");
     if (builtin.os.tag != .macos and builtin.os.tag != .linux) return error.SkipZigTest;
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestFixture = .{};
@@ -666,7 +667,7 @@ test "v2 reselection: 4 and 64 MiB pieces stream verification with hybrid paddin
 }
 
 test "v2 reselection: bitmap geometry masks overlaps and deadline fail before materialization" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestFixture = .{};
@@ -741,7 +742,7 @@ const SyncClock = struct {
 };
 
 test "v2 reselection: sync crossing its deadline cannot publish the new file route" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestFixture = .{};
@@ -781,7 +782,7 @@ test "v2 reselection: sync crossing its deadline cannot publish the new file rou
 }
 
 test "v2 reselection: all mask transitions preserve descriptors and verified real-file pieces" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestFixture = .{};
@@ -822,7 +823,7 @@ test "v2 reselection: all mask transitions preserve descriptors and verified rea
 }
 
 test "v2 reselection: all sixty four materialized files fit the fixed descriptor pool" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var source: [128]u8 = undefined;
@@ -884,7 +885,7 @@ test "v2 reselection: all sixty four materialized files fit the fixed descriptor
 }
 
 test "v2 reselection: hostile omitted paths at resume close every admitted descriptor" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestFixture = .{};
@@ -1011,7 +1012,7 @@ const ActivationFixture = struct {
     }
 
     fn write_existing(dir: Io.Dir) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const file = try dir.createFile(io, "output/b", .{ .read = true });
         defer file.close(io);
         const first: [block_bytes]u8 = @splat(0x31);
@@ -1033,7 +1034,7 @@ const ActivationReadSpy = struct {
     var unexpected_read: bool = false;
 
     fn reset(file: Io.File, range_begin_bytes: u64, range_end_bytes: u64) void {
-        base_io = std.testing.io;
+        base_io = testing_io;
         retained_file = file;
         retained_reads = 0;
         added_reads = 0;
@@ -1063,7 +1064,7 @@ const ActivationReadSpy = struct {
 };
 
 test "v2 activation: retained FD is unread and only the wanted preexisting piece is authenticated" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: ActivationFixture = undefined;
@@ -1111,7 +1112,7 @@ test "v2 activation: retained FD is unread and only the wanted preexisting piece
 }
 
 test "v2 activation: newly created files retain zero proofs without any data read" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestFixture = .{};
@@ -1147,7 +1148,7 @@ test "v2 activation: newly created files retain zero proofs without any data rea
 }
 
 fn test_activation_sync_failure(failure: Io.File.SyncError) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestFixture = .{};
@@ -1216,7 +1217,7 @@ fn expect_activation_rejected(
 ) !void {
     const sentinel: Report = .{ .selected_files = 19, .created_mask = 12, .recovered_pieces = 7 };
     var report = sentinel;
-    const result = reselect(std.testing.io, storage, torrent, rejected.selected, buffers, .{
+    const result = reselect(testing_io, storage, torrent, rejected.selected, buffers, .{
         .deadline_ms = test_options().deadline_ms,
         .report = &report,
         .activation_wanted = rejected.wanted,
@@ -1226,7 +1227,7 @@ fn expect_activation_rejected(
 }
 
 test "v2 activation: malformed wanted geometry namespaces and aliases fail before mutation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestFixture = .{};

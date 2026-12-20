@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const builtin = @import("builtin");
 const lazy_memory = @import("../io/lazy_memory.zig");
 const in_place = @import("../io/in_place.zig");
@@ -2044,7 +2045,7 @@ fn test_torrent() torrent_module.Torrent {
 
 fn temporary_path(dir: Io.Dir, name: []const u8, output: []u8) ![]const u8 {
     var parent: [path_bytes_max]u8 = undefined;
-    const length = try dir.realPath(std.testing.io, &parent);
+    const length = try dir.realPath(testing_io, &parent);
     return std.fmt.bufPrint(output, "{s}/{s}", .{ parent[0..length], name });
 }
 
@@ -2073,7 +2074,7 @@ const RootCancellation = struct {
 };
 
 test "storage files: cancellation after root creation preserves resumable ownership" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2104,7 +2105,7 @@ test "storage files: cancellation after root creation preserves resumable owners
 }
 
 test "storage files: crossing ranges preserve empty files and exact nested paths" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2141,7 +2142,7 @@ test "storage files: crossing ranges preserve empty files and exact nested paths
 }
 
 test "storage files: resume creates missing files and stops a read at truncation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.createDirPath(io, "output/dir");
@@ -2167,7 +2168,7 @@ test "storage files: resume creates missing files and stops a read at truncation
 }
 
 test "storage files: resume of a missing multi-file root creates it like a fresh download" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2218,7 +2219,7 @@ test "storage files: metadata conflicts and capacity fail before filesystem crea
 }
 
 test "storage files: directory and final symlinks cannot escape the output root" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.createDirPath(io, "outside");
@@ -2237,7 +2238,7 @@ test "storage files: directory and final symlinks cannot escape the output root"
         error.FileNotFound,
         temporary.dir.openFile(io, "outside/left", .{}),
     );
-    try temporary.dir.deleteFile(io, "output/dir");
+    try @import("../io/testing.zig").delete_directory_link(io, temporary.dir, "output/dir");
     try temporary.dir.createDir(io, "output/dir", .default_dir);
     const sentinel = try temporary.dir.createFile(io, "outside/sentinel", .{ .read = true });
     defer sentinel.close(io);
@@ -2278,7 +2279,7 @@ test "storage files: ASCII case aliases depth and invalid spans fail determinist
 }
 
 test "storage files: failed admission leaves output unopened" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2359,7 +2360,7 @@ fn fuzz_layout(_: void, smith: *std.testing.Smith) !void {
 }
 
 test "storage files: selected crossing pieces retain excluded bytes only in the sidecar" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2399,7 +2400,7 @@ test "storage files: selected crossing pieces retain excluded bytes only in the 
 }
 
 test "storage files: selected resume leaves an existing excluded file unchanged" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.createDirPath(io, "output/dir");
@@ -2430,7 +2431,7 @@ test "storage files: selected resume leaves an existing excluded file unchanged"
 }
 
 test "storage files: empty selected files and no selection create no excluded paths" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2461,7 +2462,7 @@ test "storage files: empty selected files and no selection create no excluded pa
 }
 
 test "storage files: complete selection uses the existing layout without a sidecar" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2484,7 +2485,7 @@ test "storage files: complete selection uses the existing layout without a sidec
 }
 
 test "storage files: selection admission rejects invalid masks and reserved paths first" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2527,7 +2528,7 @@ test "storage files: selection admission rejects invalid masks and reserved path
 }
 
 test "storage files: sidecar identity truncation and length reject resume before child creation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.createDir(io, "output", .default_dir);
@@ -2569,7 +2570,7 @@ test "storage files: sidecar identity truncation and length reject resume before
 }
 
 test "storage files: creation marks the output opened and an empty sidecar resumes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.createDir(io, "output", .default_dir);
@@ -2595,7 +2596,7 @@ test "storage files: creation marks the output opened and an empty sidecar resum
 }
 
 test "storage files: a sidecar symlink cannot escape the output root" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const outside = try temporary.dir.createFile(io, "outside", .{ .read = true });
@@ -2637,7 +2638,7 @@ const SelectedSync = struct {
 };
 
 test "storage files: selected flush syncs the shared sidecar once and propagates failures" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2676,7 +2677,7 @@ test "storage files: dynamic sidecar overflow rejects before creating a path" {
     torrent.length_bytes = entry.length_bytes;
     torrent.multi_file = false;
     var workspace: Workspace = .{};
-    try std.testing.expectError(error.Overflow, open(std.testing.io, torrent, .{
+    try std.testing.expectError(error.Overflow, open(testing_io, torrent, .{
         .path = "must-not-be-created",
         .dynamic_selection = true,
     }, &workspace));
@@ -2684,7 +2685,7 @@ test "storage files: dynamic sidecar overflow rejects before creating a path" {
 }
 
 test "file mapping storage: mapped paths keep byte layout and shared readonly data" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2721,7 +2722,7 @@ test "file mapping storage: mapped paths keep byte layout and shared readonly da
 }
 
 test "file mapping storage: mixed collisions and sidecar aliases reject before creating root" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2741,7 +2742,7 @@ test "file mapping storage: mixed collisions and sidecar aliases reject before c
 }
 
 test "file mapping storage: ignored materialization uses immutable mapping after raw path reuse" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2781,7 +2782,7 @@ fn mapped_single_torrent() torrent_module.Torrent {
 }
 
 test "file mapping storage: single file uses mapped relative path without changing bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2812,7 +2813,7 @@ test "file mapping storage: single file uses mapped relative path without changi
 }
 
 test "file mapping storage: ignored single file materializes the original mapped name" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2840,7 +2841,7 @@ test "file mapping storage: ignored single file materializes the original mapped
 }
 
 test "file mapping storage: symlink directory cannot redirect a mapped file" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.createDir(io, "output", .default_dir);
@@ -2869,7 +2870,7 @@ test "file mapping storage: symlink directory cannot redirect a mapped file" {
 }
 
 test "file mapping storage: reopen materialized files retains the original mapping" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2902,7 +2903,7 @@ test "file mapping storage: reopen materialized files retains the original mappi
 }
 
 test "file mapping storage: single dynamic sidecar alias rejects before creation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -2923,7 +2924,7 @@ test "file mapping storage: single dynamic sidecar alias rejects before creation
 }
 
 test "file mapping storage: shared parent keeps distinct sidecars across mapping changes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.createDir(io, "shared", .default_dir);
@@ -2981,7 +2982,7 @@ test "file mapping storage: shared parent keeps distinct sidecars across mapping
 }
 
 test "file mapping storage: mapped torrent sidecar name rejects before creating a root" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var output_bytes: [path_bytes_max]u8 = undefined;
@@ -3024,7 +3025,7 @@ const attribute_source = "d4:infod5:filesl" ++
     "0123456789012345678901234567890123456789ee";
 
 test "storage files: completion applies executable bits and safe relative symlinks" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -3041,6 +3042,7 @@ test "storage files: completion applies executable bits and safe relative symlin
     storage.close(io);
     var link: [64]u8 = undefined;
     const length = try temporary.dir.readLink(io, "output/doc/link", &link);
+    std.mem.replaceScalar(u8, link[0..length], '\\', '/');
     try std.testing.expectEqualStrings("../bin/a", link[0..length]);
     const executable = try temporary.dir.statFile(io, "output/bin/a", .{});
     if (comptime @hasDecl(Io.File.Permissions, "has_executable_bit") and
@@ -3057,7 +3059,7 @@ test "storage files: completion applies executable bits and safe relative symlin
 }
 
 test "storage files: symlink targets through foreign links and changed links are rejected" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.createDirPath(io, "outside");
@@ -3097,7 +3099,7 @@ test "storage files: symlink targets through foreign links and changed links are
 }
 
 test "storage files: virtual padding reads zeros discards writes and allows repeated paths" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -3136,7 +3138,7 @@ test "storage files: virtual padding reads zeros discards writes and allows repe
 }
 
 test "storage files: sparse offsets beyond four GiB cross file boundaries without truncation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const large_bytes: u64 = (5 << 30) + 3;
@@ -3279,7 +3281,7 @@ fn expect_storage(io: Io, storage: Storage, length_bytes: u64) !void {
 }
 
 test "storage files: thousands of files round trip through a bounded LRU file pool" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
@@ -3378,7 +3380,7 @@ fn part_torrent() torrent_module.Torrent {
 }
 
 test "storage files: libtorrent part file holds unwanted bytes without creating unwanted files" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
@@ -3425,7 +3427,7 @@ test "storage files: libtorrent part file holds unwanted bytes without creating 
 }
 
 test "storage files: full allocation extends files with zeros and keeps existing bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.createDirPath(io, "allocated/dir");
@@ -3460,19 +3462,19 @@ test "storage files: transactions never copy or overwrite the pool lock" {
     var source: Workspace = .{ .count = 3 };
     var target: Workspace = .{};
     try std.testing.expect(source.pool_lock.tryLock());
-    try begin_transaction(std.testing.io, &source, &target);
+    try begin_transaction(testing_io, &source, &target);
     try std.testing.expectEqual(@as(usize, 3), target.count);
     try std.testing.expect(target.pool_lock.tryLock());
     target.count = 5;
     commit_transaction(&source, &target);
     try std.testing.expectEqual(@as(usize, 5), source.count);
     try std.testing.expect(!source.pool_lock.tryLock());
-    source.pool_lock.unlock(std.testing.io);
+    source.pool_lock.unlock(testing_io);
     try std.testing.expect(source.pool_lock.tryLock());
 }
 
 test "storage files: allocate_file reserves a large length and keeps the existing prefix" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "large", .{ .read = true });
@@ -3492,7 +3494,7 @@ test "storage files: allocate_file reserves a large length and keeps the existin
 }
 
 test "storage files: rename_file moves bytes and rejects hostile names" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path: [path_bytes_max]u8 = undefined;
@@ -3548,7 +3550,7 @@ test "storage files: rename_file moves bytes and rejects hostile names" {
 }
 
 test "storage files: pooled handles serve concurrent readers" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
@@ -3582,7 +3584,7 @@ test "storage files: pooled handles serve concurrent readers" {
 }
 
 test "storage files: pooled entry stat skips relocking a closed handle held elsewhere" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -236,7 +237,7 @@ fn tracker(io: Io, socket: *Io.net.Socket, peer: Peer) anyerror!void {
 }
 
 fn compare_output(test_context: *context.Context, data: *const Fixture, corrupt: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const file = try test_context.directory.dir.openFile(io, "download", .{});
     defer file.close(io);
     if (corrupt) {
@@ -256,7 +257,7 @@ fn compare_output(test_context: *context.Context, data: *const Fixture, corrupt:
 }
 
 fn scenario(command: Command, mode: Mode) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

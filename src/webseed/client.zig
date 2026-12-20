@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const tcp = @import("../net/tcp_deadline.zig");
 const tls = @import("../tls/client.zig");
@@ -195,7 +196,7 @@ test "webseed client: configured proxy policy denies before sockets and rejects 
             .policy = .{ .kind = .socks5, .webseeds = false },
         },
     };
-    const io = std.testing.io;
+    const io = testing_io;
     try std.testing.expectError(
         error.SourceRouteDenied,
         fetch(io, options, &workspace, &output),

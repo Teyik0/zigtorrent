@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const files = @import("files.zig");
 const file_paths = @import("file_paths.zig");
@@ -361,12 +362,12 @@ fn test_torrent() metainfo.Torrent {
 
 fn absolute(dir: Io.Dir, name: []const u8, output: []u8) ![]const u8 {
     var parent: [path_bytes_max]u8 = undefined;
-    const length = try dir.realPath(std.testing.io, &parent);
+    const length = try dir.realPath(testing_io, &parent);
     return std.fmt.bufPrint(output, "{s}/{s}", .{ parent[0..length], name });
 }
 
 fn populate(dir: Io.Dir, name: []const u8, options: files.Options) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var path: [path_bytes_max]u8 = undefined;
     var effective = options;
     effective.path = try absolute(dir, name, &path);
@@ -378,11 +379,11 @@ fn populate(dir: Io.Dir, name: []const u8, options: files.Options) !void {
 
 fn expect_contents(dir: Io.Dir, path: []const u8, expected: []const u8) !void {
     var bytes: [16]u8 = undefined;
-    try std.testing.expectEqualStrings(expected, try dir.readFile(std.testing.io, path, &bytes));
+    try std.testing.expectEqualStrings(expected, try dir.readFile(testing_io, path, &bytes));
 }
 
 test "move storage: relocates every file and the sidecar and removes the source tree" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try populate(temporary.dir, "old", .{ .path = "", .selected_files = 0b001 });
@@ -410,7 +411,7 @@ test "move storage: relocates every file and the sidecar and removes the source 
 }
 
 test "move storage: replacement flags decide existing target files" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var source: [path_bytes_max]u8 = undefined;
@@ -484,7 +485,7 @@ const RenameFault = struct {
 };
 
 fn faulty_io(fault: *RenameFault, vtable: *Io.VTable) Io {
-    const base = std.testing.io;
+    const base = testing_io;
     vtable.* = base.vtable.*;
     fault.base_rename = base.vtable.dirRename;
     vtable.dirRename = RenameFault.rename;
@@ -493,7 +494,7 @@ fn faulty_io(fault: *RenameFault, vtable: *Io.VTable) Io {
 }
 
 test "move storage: cross-device renames fall back to copy and delete" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try populate(temporary.dir, "old", .{ .path = "" });
@@ -518,7 +519,7 @@ test "move storage: cross-device renames fall back to copy and delete" {
 }
 
 test "move storage: a failed rename rolls moved files back to the source" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try populate(temporary.dir, "old", .{ .path = "" });
@@ -545,7 +546,7 @@ test "move storage: a failed rename rolls moved files back to the source" {
 }
 
 test "move storage: invalid nested relative and identical paths are rejected" {
-    const io = std.testing.io;
+    const io = testing_io;
     const torrent = test_torrent();
     const cases = [_][2][]const u8{
         .{ "relative", "/tmp/x" },
@@ -565,7 +566,7 @@ test "move storage: invalid nested relative and identical paths are rejected" {
 }
 
 test "move storage: single file torrents carry their dynamic sidecar" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const single_files = [_]metainfo.File{.{

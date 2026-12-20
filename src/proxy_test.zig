@@ -4,6 +4,7 @@ test {
 }
 
 const std = @import("std");
+const testing_io = @import("io/testing.zig").io();
 const Io = std.Io;
 const proxy = @import("net/proxy/root.zig");
 const client = proxy.client;
@@ -109,7 +110,7 @@ fn fake_proxy(io: Io, server: *Io.net.Server, oracle: Oracle) !void {
 }
 
 fn exercise(oracle: Oracle) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var server = try address.listen(io, .{ .kernel_backlog = 1 });
     defer server.deinit(io);
@@ -155,7 +156,7 @@ fn stalled_negotiation(io: Io, stream: Io.net.Stream) !void {
 }
 
 test "proxy timeout closes socket without a direct retry" {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var server = try address.listen(io, .{ .kernel_backlog = 1 });
     defer server.deinit(io);
@@ -177,7 +178,7 @@ test "proxy timeout closes socket without a direct retry" {
 }
 
 test "proxy caller cancellation closes socket" {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var server = try address.listen(io, .{ .kernel_backlog = 1 });
     defer server.deinit(io);
@@ -193,7 +194,7 @@ test "proxy caller cancellation closes socket" {
 }
 
 test "dial rejects strict discovery and local DNS before connecting proxy socket" {
-    const io = std.testing.io;
+    const io = testing_io;
     const endpoint: proxy.socks5.Endpoint = .{
         .address = .{ .hostname = "never-resolve.invalid" },
         .port = 6881,

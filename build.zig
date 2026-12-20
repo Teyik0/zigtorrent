@@ -411,6 +411,11 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     }));
+    integration_tests.root_module.addImport("io_testing", b.createModule(.{
+        .root_source_file = b.path("src/io/testing.zig"),
+        .target = target,
+        .optimize = optimize,
+    }));
     const integration_run = b.addRunArtifact(integration_tests);
     integration_run.has_side_effects = true;
     const integration_step = b.step("test-integration", "Run real-process Zig integration tests");
@@ -1706,7 +1711,7 @@ fn link_windows_system_libraries(b: *std.Build) void {
         const module = compile.root_module;
         const resolved = module.resolved_target orelse continue;
         if (resolved.result.os.tag != .windows) continue;
-        module.linkSystemLibrary("iphlpapi", .{});
+        module.linkSystemLibrary("iphlpapi", .{ .use_pkg_config = .no });
     }
 }
 

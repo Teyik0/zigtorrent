@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const fixture = @import("fixture.zig");
@@ -47,7 +48,7 @@ fn respond(connection: network.Connection, data: *const fixture.Fixture, options
 }
 
 fn serve(peer: Peer) anyerror!void {
-    const io = std.testing.io;
+    const io = testing_io;
     const stream = try peer.listener.accept(io);
     defer stream.close(io);
     const connection: network.Connection = .{
@@ -69,7 +70,7 @@ fn serve(peer: Peer) anyerror!void {
 }
 
 fn slow(peer: Peer, connection: network.Connection) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var pending: [2][13]u8 = undefined;
     var other: ?[13]u8 = null;
     var count: usize = 0;
@@ -131,7 +132,7 @@ fn fast(peer: Peer, connection: network.Connection) !void {
     for (0..64) |_| {
         const message = connection.read_frame(&buffer) catch |err| {
             if (closed(err)) {
-                if (peer.mode == .corrupt) peer.gate.corrupt_closed.set(std.testing.io);
+                if (peer.mode == .corrupt) peer.gate.corrupt_closed.set(testing_io);
                 return;
             }
             return err;
@@ -141,14 +142,14 @@ fn fast(peer: Peer, connection: network.Connection) !void {
         const index = std.mem.readInt(u32, message[1..5], .big);
         if (index == 0) {
             peer.gate.duplicates += 1;
-            peer.gate.duplicate_requested.set(std.testing.io);
+            peer.gate.duplicate_requested.set(testing_io);
         }
         respond(connection, peer.data, .{
             .request = message[0..13].*,
             .corrupt = index == 0 and peer.mode == .corrupt,
         }) catch |err| {
             if (!closed(err)) return err;
-            if (peer.mode == .corrupt) peer.gate.corrupt_closed.set(std.testing.io);
+            if (peer.mode == .corrupt) peer.gate.corrupt_closed.set(testing_io);
             return;
         };
     }
@@ -161,7 +162,7 @@ fn closed(err: anyerror) bool {
 }
 
 fn transfer(mode: Mode) !Gate {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

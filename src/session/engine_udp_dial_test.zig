@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 
@@ -67,7 +68,7 @@ const Fixture = struct {
         self.engine.prepare();
         try self.engine.init_with_options(.{ .transfers_limit = 2 });
         errdefer self.engine.deinit();
-        self.parent_len = try self.temporary.dir.realPath(std.testing.io, &self.parent);
+        self.parent_len = try self.temporary.dir.realPath(testing_io, &self.parent);
     }
 
     fn deinit(self: *Fixture) void {
@@ -121,7 +122,7 @@ fn wait_verified(engine: *Engine, handle: u32) !void {
 const Mode = enum { plain, dynamic };
 
 fn dial_case(mode: Mode) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -191,13 +192,13 @@ fn wait_phase_seeding(engine: *Engine, handle: u32) !void {
 fn wait_announces(tracker: *PeerTracker, count: u32) !void {
     for (0..polls_max) |_| {
         if (tracker.announces.load(.acquire) >= count) return;
-        try std.testing.io.sleep(.fromMilliseconds(poll_ms), .awake);
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
     }
     return error.Timeout;
 }
 
 fn replaced_after_finish(mode: Mode) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const fixture = @import("fixture.zig");
@@ -185,7 +186,7 @@ fn send_block(connection: network.Connection, data: *const fixture.Fixture, bloc
 }
 
 fn corrupt_file(test_context: *context.Context) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const file = try test_context.directory.dir.openFile(io, "download", .{ .mode = .read_write });
     defer file.close(io);
     const byte = test_context.data.data[0] ^ 1;
@@ -193,7 +194,7 @@ fn corrupt_file(test_context: *context.Context) !void {
 }
 
 fn serve(peer: Peer) anyerror!void {
-    const io = std.testing.io;
+    const io = testing_io;
     if (peer.index == 0) {
         const data = &peer.test_context.data;
         try metadata.serve(io, peer.listener, .valid, data.info[0..data.info_len], peer.identity);
@@ -226,7 +227,7 @@ fn serve(peer: Peer) anyerror!void {
 }
 
 fn run(options: Options) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

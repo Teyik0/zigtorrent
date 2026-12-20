@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const transport_attempt = @import("../net/transport_attempt.zig");
 const transfer_rates = @import("transfer_rates.zig");
@@ -4539,14 +4540,14 @@ test "swarm: late disk failure during final join prevents successful completion"
     workspace.picker.reset();
     @memset(&workspace.verified, 0);
     var shared = Shared{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = undefined,
         .workspace = workspace,
         .options = .{
             .storage = .{ .single = .stdin() },
             .peers = &.{ .{ .ip4 = .loopback(1) }, .{ .ip4 = .loopback(2) } },
             .peer_id = @splat(0),
-            .deadline_ms = now_ms(std.testing.io) + 1000,
+            .deadline_ms = now_ms(testing_io) + 1000,
             .peer_timeout_ms = 1000,
         },
         .scheduler = try Scheduler.init(1, &workspace.verified),
@@ -4558,7 +4559,7 @@ test "swarm: late disk failure during final join prevents successful completion"
 }
 
 test "swarm: coalesced PEX wakeup leaves room for every worker completion" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     workspace.picker.reset();
@@ -4606,7 +4607,7 @@ test "swarm: coalesced PEX wakeup leaves room for every worker completion" {
 }
 
 test "swarm: PEX publication exposes only other connected peers in permitted scope" {
-    const io = std.testing.io;
+    const io = testing_io;
     var nodes: [32]bencode.Node = undefined;
     var files: [1]torrent_module.File = undefined;
     var paths: [1]bencode.Span = undefined;
@@ -4664,7 +4665,7 @@ test "swarm: PEX publication exposes only other connected peers in permitted sco
 }
 
 test "swarm: endgame winner writes and counts once while a completed duplicate is discarded" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "endgame", .{ .read = true });
@@ -4709,7 +4710,7 @@ test "swarm: completed endgame duplicate releases its lease before another piece
     workspace.picker.reset();
     @memset(&workspace.verified, 0);
     var shared = Shared{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = undefined,
         .workspace = workspace,
         .options = .{
@@ -4732,7 +4733,7 @@ test "swarm: completed endgame duplicate releases its lease before another piece
 test "swarm: decoded payload accounting includes losing data and excludes control messages" {
     var monitor: network_monitor.Monitor = .{};
     var shared: Shared = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = undefined,
         .workspace = undefined,
         .scheduler = undefined,
@@ -4798,7 +4799,7 @@ test "swarm uTP: skipped candidates advance without assignment or peer failure" 
     };
     var monitor: network_monitor.Monitor = .{};
     var shared: Shared = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = undefined,
         .workspace = workspace,
         .scheduler = undefined,
@@ -4841,7 +4842,7 @@ test "swarm: remote peer errors end one worker while local faults end the transf
     );
     var monitor: network_monitor.Monitor = .{};
     var shared: Shared = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = undefined,
         .workspace = undefined,
         .scheduler = undefined,
@@ -4869,7 +4870,7 @@ test "swarm: remote peer errors end one worker while local faults end the transf
 
 test "swarm: a peer budget expiry before the transfer deadline is PeerTimeout" {
     var shared: Shared = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = undefined,
         .workspace = undefined,
         .scheduler = undefined,
@@ -4919,7 +4920,7 @@ test "swarm: setup failures stay local even when their name reads as a peer erro
     defer fixture.deinit();
     var options = fixture.shared.options;
     options.piece_deadlines = &.{.{ .piece_index = 99, .deadline_ms = 0 }};
-    const io = std.testing.io;
+    const io = testing_io;
     const torrent = fixture.shared.torrent;
     const failure = transfer(io, torrent, options, fixture.workspace);
     try std.testing.expectError(error.LocalTransferFailure, failure);
@@ -4968,7 +4969,7 @@ test "swarm uTP: outgoing PEX flags describe the actual connected transport" {
     defer std.testing.allocator.destroy(workspace);
     workspace.picker.reset();
     var shared: Shared = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = undefined,
         .workspace = workspace,
         .scheduler = undefined,
@@ -5032,7 +5033,7 @@ test "swarm BEP 55: PEX publishes holepunch encryption and uTP flags like libtor
 test "swarm uTP: lifetime conversion rejects overflow before UDP access" {
     const workspace = try std.testing.allocator.create(utp.Workspace);
     defer std.testing.allocator.destroy(workspace);
-    try std.testing.expectError(error.TimerOverflow, PeerConnection.open(std.testing.io, .{
+    try std.testing.expectError(error.TimerOverflow, PeerConnection.open(testing_io, .{
         .transport = .utp,
         .address = .{ .ip4 = .loopback(1) },
         .timeout_ms = 1000,
@@ -5054,7 +5055,7 @@ fn test_prepare_picker(shared: *Shared, piece_count: u32) !void {
 }
 
 test "swarm: buffered choke transitions precede new block requests" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     @memset(&workspace.verified, 0);
@@ -5126,7 +5127,7 @@ test "swarm: buffered choke transitions precede new block requests" {
 }
 
 test "swarm: waiting for another lease renews the configured transport deadline" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     workspace.picker.reset();
@@ -5185,7 +5186,7 @@ test "swarm: waiting for another lease renews the configured transport deadline"
 }
 
 fn wait_policy_idle(policy: *file_policy.Controller, generation: u64) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     for (0..1000) |_| {
         policy.mutex.lockUncancelable(io);
         const waiting = policy.waiting;
@@ -5198,7 +5199,7 @@ fn wait_policy_idle(policy: *file_policy.Controller, generation: u64) !void {
 }
 
 test "swarm policy: idle survives its work deadline and reopens an empty file before cancellation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var nodes: [32]bencode.Node = undefined;
     var files: [1]torrent_module.File = undefined;
     var paths: [1]bencode.Span = undefined;
@@ -5273,7 +5274,7 @@ const TestPolicyBarrier = struct {
 };
 
 test "swarm policy: a requested update joins both leased workers before scheduler mutation" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     workspace.picker.reset();
@@ -5343,7 +5344,7 @@ const TestExpiryWorker = struct {
 };
 
 test "swarm streams: one expiry timer cancels and joins a blocked leased worker" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     workspace.picker.reset();
@@ -5437,7 +5438,7 @@ const TestStreamCatalogue = struct {
 };
 
 fn test_reserve_piece(policy: *file_policy.Controller, index: u8) !u64 {
-    const io = std.testing.io;
+    const io = testing_io;
     const admitted = try policy.reserve_range(io, .{
         .geometry = .{
             .file_index = index,
@@ -5455,7 +5456,7 @@ fn test_reserve_piece(policy: *file_policy.Controller, index: u8) !u64 {
 }
 
 test "swarm streams: failed work settles pending owners and preserves older active ranges" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     workspace.picker.reset();
@@ -5515,14 +5516,14 @@ test "webseed scheduler commit gate rejects policy interruption before storage" 
     workspace.picker.reset();
     @memset(&workspace.verified, 0);
     var shared: Shared = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = undefined,
         .workspace = workspace,
         .options = .{
             .storage = undefined,
             .peers = &.{},
             .peer_id = @splat(0),
-            .deadline_ms = now_ms(std.testing.io) + 1000,
+            .deadline_ms = now_ms(testing_io) + 1000,
             .peer_timeout_ms = 1000,
         },
         .scheduler = try Scheduler.init(1, &workspace.verified),
@@ -5594,14 +5595,14 @@ const TestSwarm = struct {
             .path_components = &self.paths,
         });
         self.shared = .{
-            .io = std.testing.io,
+            .io = testing_io,
             .torrent = torrent,
             .workspace = self.workspace,
             .options = .{
                 .storage = .{ .single = .stdin() },
                 .peers = peers,
                 .peer_id = @splat(0),
-                .deadline_ms = now_ms(std.testing.io) + 5000,
+                .deadline_ms = now_ms(testing_io) + 5000,
                 .peer_timeout_ms = 1000,
             },
             .scheduler = try Scheduler.init(
@@ -5624,7 +5625,7 @@ const TestSwarm = struct {
 
     fn with_storage(self: *TestSwarm) !void {
         self.temporary = std.testing.tmpDir(.{});
-        const file = try self.temporary.?.dir.createFile(std.testing.io, "data", .{ .read = true });
+        const file = try self.temporary.?.dir.createFile(testing_io, "data", .{ .read = true });
         self.file = file;
         self.shared.options.storage = .{ .single = file };
         self.progress.metadata(self.shared.torrent.length_bytes, self.shared.torrent.piece_count());
@@ -5632,7 +5633,7 @@ const TestSwarm = struct {
     }
 
     fn deinit(self: *TestSwarm) void {
-        if (self.file) |file| file.close(std.testing.io);
+        if (self.file) |file| file.close(testing_io);
         if (self.temporary) |*temporary| temporary.cleanup();
         std.testing.allocator.destroy(self.workspace);
     }
@@ -5911,7 +5912,7 @@ test "swarm connections per IP: loopback peers are distinct local clients" {
 }
 
 test "swarm BEP 28: the local tracker opt-in is per transfer and guards every merge" {
-    const io = std.testing.io;
+    const io = testing_io;
     const book = try std.testing.allocator.create(TrackerExchange);
     defer std.testing.allocator.destroy(book);
     @memset(std.mem.asBytes(book), 0xff);
@@ -5954,7 +5955,7 @@ test "swarm BEP 28: lt_tex merges received trackers and shares contacted ones" {
     try std.testing.expectEqual(tracker_exchange.Source.exchanged, book.list.sources[0]);
     try worker.publish_tex();
     try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
-    try book.record_contacted(std.testing.io, "http://a.example/announce");
+    try book.record_contacted(testing_io, "http://a.example/announce");
     try worker.publish_tex();
     const shared_trackers = try fixture.sent(&messages);
     try std.testing.expectEqual(@as(usize, 1), shared_trackers.len);
@@ -5963,14 +5964,14 @@ test "swarm BEP 28: lt_tex merges received trackers and shares contacted ones" {
         "d5:addedl25:http://a.example/announceee",
         shared_trackers[0].extended.payload,
     );
-    try book.record_contacted(std.testing.io, "udp://t.example.com:69");
+    try book.record_contacted(testing_io, "udp://t.example.com:69");
     try worker.publish_tex();
     try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
     try std.testing.expectError(error.TrackerExchangeInvalidMessage, worker.handle(.{
         .extended = .{ .id = local_tex_id, .payload = "d5:addedi1ee" },
     }));
     var copy: tracker_exchange.List = .{};
-    try book.snapshot(std.testing.io, &copy);
+    try book.snapshot(testing_io, &copy);
     try std.testing.expectEqual(@as(u32, 2), copy.len);
 }
 
@@ -6117,8 +6118,8 @@ fn expect_filter_untouched(
     filter: *ip_filter_module.Controller,
     peers: []const Io.net.IpAddress,
 ) !void {
-    for (peers) |peer| try std.testing.expect(filter.allows(std.testing.io, peer));
-    try std.testing.expectEqual(@as(u64, 0), filter.snapshot(std.testing.io).revision);
+    for (peers) |peer| try std.testing.expect(filter.allows(testing_io, peer));
+    try std.testing.expectEqual(@as(u64, 0), filter.snapshot(testing_io).revision);
 }
 
 test "swarm BEP 40: yourip enables candidate priority and evicts a lower-priority peer" {
@@ -6195,7 +6196,7 @@ const FastSeedPeer = struct {
 };
 
 test "swarm fast loopback: negotiates Fast, opens with have_none and downloads from have_all" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: TestSwarm = .{ .workspace = undefined };
     try fixture.init(&.{"abc"}, &.{});
     defer fixture.deinit();
@@ -6288,7 +6289,7 @@ test "swarm request queue: depth starts at eight then follows the measured rate"
     try fixture.init(&test_pieces, &.{});
     defer fixture.deinit();
     var worker = try fixture.worker(0, false);
-    const current_ms = now_ms(std.testing.io);
+    const current_ms = now_ms(testing_io);
     try worker.resize_queue(current_ms);
     try std.testing.expectEqual(@as(usize, request_window.requests_max), worker.peer.pending.len);
     fixture.shared.options.max_out_request_queue = 12;
@@ -6345,7 +6346,7 @@ test "swarm settings live: session changes reach the running choker and request 
         .max_out_request_queue = 12,
         .send_redundant_have = false,
     };
-    live.publish(std.testing.io, session.live_values());
+    live.publish(testing_io, session.live_values());
     try worker.update_choke();
     const unchoked = try fixture.sent(&messages);
     try std.testing.expectEqual(@as(usize, 1), unchoked.len);
@@ -6369,7 +6370,7 @@ test "swarm settings live: per-phase peer timeouts replace the single budget" {
     const budget_ms = fixture.shared.options.peer_timeout_ms;
     try std.testing.expectEqual(budget_ms, worker.silence_timeout_ms(true));
     try std.testing.expectEqual(@as(u32, 0), fixture.shared.timeout_ms("inactivity_ms"));
-    live.publish(std.testing.io, .{ .timeouts = .{
+    live.publish(testing_io, .{ .timeouts = .{
         .handshake_ms = 900,
         .request_ms = 700,
         .piece_ms = 500,
@@ -6381,8 +6382,8 @@ test "swarm settings live: per-phase peer timeouts replace the single budget" {
     try std.testing.expectEqual(@as(u32, 400), worker.silence_timeout_ms(false));
     try std.testing.expectEqual(@as(u32, 700), worker.request_timeout_ms());
     const handshake_finish = fixture.shared.handshake_finish_ms(0);
-    try std.testing.expect(handshake_finish >= now_ms(std.testing.io) + 800);
-    worker.payload_ms = now_ms(std.testing.io) - 5;
+    try std.testing.expect(handshake_finish >= now_ms(testing_io) + 800);
+    worker.payload_ms = now_ms(testing_io) - 5;
     try std.testing.expectError(error.Timeout, worker.check_inactivity());
     worker.peer.remote_interested = true;
     try worker.check_inactivity();
@@ -6520,7 +6521,7 @@ test "swarm: a piece finished during a policy interrupt is requested again" {
 }
 
 test "swarm: a piece whose storage write fails is abandoned and ends the transfer" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: TestSwarm = .{ .workspace = undefined };
     try fixture.init(&test_pieces, &.{});
     defer fixture.deinit();
@@ -6569,7 +6570,7 @@ test "swarm block picker: two peers fill distinct blocks of one piece and write 
     const written = try std.testing.allocator.alloc(u8, shared_piece_bytes_len);
     defer std.testing.allocator.free(written);
     const file = fixture.file.?;
-    const read_len = try file.readPositionalAll(std.testing.io, written, 0);
+    const read_len = try file.readPositionalAll(testing_io, written, 0);
     try std.testing.expectEqual(written.len, read_len);
     try std.testing.expectEqualSlices(u8, source.pieces[0], written);
     const written_bytes = fixture.progress.snapshot().written_bytes;
@@ -6825,7 +6826,7 @@ test "swarm peer classes: a zero tcp class holds requests and local peers bypass
     try fixture.init(&test_pieces, &.{});
     defer fixture.deinit();
     var registry: peer_classes.Registry = .{};
-    _ = try registry.set(std.testing.io, .tcp, .{ .download_limit_bytes_s = 0 });
+    _ = try registry.set(testing_io, .tcp, .{ .download_limit_bytes_s = 0 });
     var limiter = class_rates.Limiter.init(&registry);
     fixture.shared.options.class_limiter = &limiter;
     fixture.shared.choker = try choker_module.Choker.init(.{ .unchoke_slots_limit = 0 }, 1);
@@ -6948,7 +6949,7 @@ const MultiTorrent = struct {
 };
 
 test "swarm N peers: eight concurrent seeds each serve their share of exact bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     const data = try std.testing.allocator.alloc(u8, MultiSeed.piece_count * wire.block_bytes_max);
     defer std.testing.allocator.free(data);
     for (data, 0..) |*byte, index| byte.* = @truncate((index *% 131) ^ (index >> 9));
@@ -7005,7 +7006,7 @@ const EvictionAttempt = struct {
 };
 
 test "swarm inbound room: an evicted half-open outbound attempt is cancelled immediately" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: TestSwarm = .{ .workspace = undefined };
     try fixture.init(&.{"abc"}, &.{});
     defer fixture.deinit();
@@ -7079,7 +7080,7 @@ const LiveSeed = struct {
 };
 
 test "swarm live pieces loopback: priority zero pieces are neither requested nor written" {
-    const io = std.testing.io;
+    const io = testing_io;
     const data = try std.testing.allocator.alloc(u8, MultiSeed.piece_count * wire.block_bytes_max);
     defer std.testing.allocator.free(data);
     for (data, 0..) |*byte, index| byte.* = @as(u8, @truncate((index *% 131) ^ (index >> 9))) | 1;
@@ -7158,7 +7159,7 @@ test "swarm options: peer limits and trusted resume bitfields are validated" {
 }
 
 test "swarm resume: trusted verified pieces skip the storage rescan" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: TestSwarm = .{ .workspace = undefined };
     try fixture.init(&test_pieces, &.{});
     defer fixture.deinit();
@@ -7212,7 +7213,7 @@ fn test_ordering_shared(workspace: *Workspace, options: Options) !Shared {
         .last_piece_length_bytes = 32768,
     });
     return .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = .{
             .source = &test_ordering_hashes,
             .files = &.{},
@@ -7244,7 +7245,7 @@ fn test_ordering_options(io: Io) Options {
 }
 
 test "swarm slots: a startup arena above 32 peers keeps one piece in flight per peer" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     const workspace = try allocator.create(Workspace);
     defer allocator.destroy(workspace);
@@ -7268,7 +7269,7 @@ test "swarm slots: a startup arena above 32 peers keeps one piece in flight per 
 }
 
 test "swarm picker: deadlines then stream urgency outrank partial pieces" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var options = test_ordering_options(io);
@@ -7295,7 +7296,7 @@ test "swarm picker: deadlines then stream urgency outrank partial pieces" {
 }
 
 test "swarm picker: sequential download claims the first missing piece despite rarity" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var options = test_ordering_options(io);
@@ -7350,7 +7351,7 @@ const TestLive = struct {
 };
 
 fn test_live_shared(workspace: *Workspace, live: *TestLive) !Shared {
-    var options = test_ordering_options(std.testing.io);
+    var options = test_ordering_options(testing_io);
     options.live = &live.live;
     var shared = try test_ordering_shared(workspace, options);
     try shared.configure();
@@ -7367,7 +7368,7 @@ fn test_pick_piece(shared: *Shared, worker: u8) !u32 {
 }
 
 test "swarm live pieces: priority zero pieces are never claimed and idle partials are reaped" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const live = try TestLive.create();
@@ -7392,7 +7393,7 @@ test "swarm live pieces: priority zero pieces are never claimed and idle partial
 }
 
 test "swarm resume: storage rescan publishes each verified piece before it returns" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: TestSwarm = .{ .workspace = undefined };
     try fixture.init(&test_pieces, &.{});
     defer fixture.deinit();
@@ -7421,7 +7422,7 @@ test "swarm resume: storage rescan publishes each verified piece before it retur
 }
 
 test "swarm resume: unfinished blocks load from storage and are never requested again" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "partial", .{ .read = true });
@@ -7471,7 +7472,7 @@ test "swarm live pieces: sequential download toggles while pieces are in flight"
 }
 
 test "swarm live pieces: a deadline set mid-download is honored without restarting" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const live = try TestLive.create();
@@ -7486,7 +7487,7 @@ test "swarm live pieces: a deadline set mid-download is honored without restarti
 }
 
 test "swarm live pieces: availability and the download queue are published at most each second" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const live = try TestLive.create();
@@ -7540,7 +7541,7 @@ fn test_many_files_torrent(
 }
 
 test "swarm: an initial word set selects files past sixty four with and without a policy" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var files: [130]torrent_module.File = undefined;
     const source = try allocator.alloc(u8, files.len * 20);

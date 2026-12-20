@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const api = @import("root.zig");
 const catalog_module = @import("catalog.zig");
@@ -178,11 +179,11 @@ test "webseed adapter rejects invalid source before metadata or staging access" 
     };
     try std.testing.expectError(
         error.InvalidWebseedIndex,
-        download_v1(std.testing.io, undefined, catalog, undefined, request, undefined),
+        download_v1(testing_io, undefined, catalog, undefined, request, undefined),
     );
     try std.testing.expectError(
         error.InvalidWebseedIndex,
-        download_v2(std.testing.io, undefined, catalog, undefined, request, undefined),
+        download_v2(testing_io, undefined, catalog, undefined, request, undefined),
     );
 }
 

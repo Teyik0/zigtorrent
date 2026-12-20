@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const tcp = @import("../net/tcp.zig");
@@ -553,7 +554,7 @@ fn wait_route(route: Route, io: Io) !incoming.Accepted {
 }
 
 test "incoming listener: partial handshake before owner reuse cannot reach its replacement" {
-    const io = std.testing.io;
+    const io = testing_io;
     var listener: Listener = undefined;
     in_place.assign_defaults(Listener, &listener);
     const status = try listener.start(io, .{ .address = .{ .ip4 = .loopback(0) } });
@@ -589,7 +590,7 @@ test "incoming listener: partial handshake before owner reuse cannot reach its r
 }
 
 test "incoming listener: incomplete handshakes expire without blocking another valid owner" {
-    const io = std.testing.io;
+    const io = testing_io;
     var listener: Listener = undefined;
     in_place.assign_defaults(Listener, &listener);
     const status = try listener.start(io, .{
@@ -619,7 +620,7 @@ test "incoming listener: incomplete handshakes expire without blocking another v
 }
 
 test "incoming listener: silent connections filling every reader cannot block a valid owner" {
-    const io = std.testing.io;
+    const io = testing_io;
     var listener: Listener = undefined;
     in_place.assign_defaults(Listener, &listener);
     const status = try listener.start(io, .{
@@ -651,7 +652,7 @@ test "incoming listener: silent connections filling every reader cannot block a 
 }
 
 test "incoming listener: denied remote is closed before any handshake prefix" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(
         @import("../net/ip_filter_controller.zig").Controller,
     );
@@ -678,7 +679,7 @@ test "incoming listener: denied remote is closed before any handshake prefix" {
 }
 
 test "incoming listener: active prefix read retains a lease until banned reader has joined" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(
         @import("../net/ip_filter_controller.zig").Controller,
     );
@@ -710,7 +711,7 @@ test "incoming listener: active prefix read retains a lease until banned reader 
 }
 
 test "incoming listener: cancellation at dispatch lock propagates and releases pending ownership" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     const client = try test_connect(io, server.socket.address);
@@ -785,7 +786,7 @@ fn encrypted_channel(
 }
 
 test "incoming listener: MSE SKEY lookup routes a hybrid identity among several torrents" {
-    const io = std.testing.io;
+    const io = testing_io;
     var listener: Listener = undefined;
     in_place.assign_defaults(Listener, &listener);
     const status = try listener.start(io, .{
@@ -822,7 +823,7 @@ test "incoming listener: MSE SKEY lookup routes a hybrid identity among several 
 }
 
 test "incoming listener: incoming policies reject the disallowed handshake family" {
-    const io = std.testing.io;
+    const io = testing_io;
     const hash: [20]u8 = @splat(1);
     var bytes: [handshake.handshake_bytes_len]u8 = undefined;
     _ = try handshake.encode_handshake(.{ .info_hash = hash, .peer_id = @splat(2) }, &bytes);
@@ -860,7 +861,7 @@ test "incoming listener: incoming policies reject the disallowed handshake famil
 }
 
 test "incoming listener: MSE garbage and mismatched handshake identity are rejected" {
-    const io = std.testing.io;
+    const io = testing_io;
     var listener: Listener = undefined;
     in_place.assign_defaults(Listener, &listener);
     const status = try listener.start(io, .{
@@ -887,7 +888,7 @@ test "incoming listener: MSE garbage and mismatched handshake identity are rejec
 }
 
 test "incoming listener: truncated MSE handshake expires as a rejection" {
-    const io = std.testing.io;
+    const io = testing_io;
     var listener: Listener = undefined;
     in_place.assign_defaults(Listener, &listener);
     const status = try listener.start(io, .{
@@ -948,10 +949,11 @@ const OriginFixture = struct {
     fn relay(self: *OriginFixture, io: Io, real: Io.net.IpAddress) !Relayed {
         const stream = try test_connect(io, self.status.address.?);
         errdefer stream.close(io);
-        const ticket = try self.table.publish(io, stream.socket.address, .{
+        const publisher: relay_origins.Publisher = .{ .table = self.table };
+        const ticket = (try publisher.publish(io, stream, .{
             .address = real,
             .transport = .ssl,
-        });
+        })).?;
         var bytes: [handshake.handshake_bytes_len]u8 = undefined;
         _ = try handshake.encode_handshake(.{
             .info_hash = @splat(1),
@@ -965,7 +967,7 @@ const OriginFixture = struct {
 const Relayed = struct { stream: Io.net.Stream, ticket: relay_origins.Ticket };
 
 test "incoming listener: relayed loopback connection exposes the real remote origin" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture = try OriginFixture.init(io);
     defer fixture.deinit(io);
     const route = try fixture.listener.acquire(io, .{ .handle = 1, .hashes = &.{@splat(1)} });
@@ -994,7 +996,7 @@ test "incoming listener: relayed loopback connection exposes the real remote ori
 }
 
 test "incoming listener: relayed connection from a blocked real address is refused" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture = try OriginFixture.init(io);
     defer fixture.deinit(io);
     const route = try fixture.listener.acquire(io, .{ .handle = 1, .hashes = &.{@splat(1)} });

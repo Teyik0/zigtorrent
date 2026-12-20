@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const policy = @import("../session/file_policy.zig");
 const errors = @import("errors.zig");
 
@@ -156,7 +157,7 @@ test "file policy ABI validates every priority byte reserved field and truncatio
 
 test "file policy ABI preserves generations masks counters and owned priority snapshots" {
     var controller: policy.Controller = .{};
-    const io = std.testing.io;
+    const io = testing_io;
     try controller.configure(io, 64, @as(u64, 1) << 63);
     controller.requested_generation = (@as(u64, 1) << 54) + 3;
     controller.applied_generation = controller.requested_generation - 1;
@@ -210,7 +211,7 @@ fn fuzz_request(_: void, smith: *std.testing.Smith) !void {
 }
 
 test "file policy ABI places tables beyond sixty four files without truncation" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var memory = try policy.FilePolicyMemory.init(allocator, 200);
     defer memory.deinit(allocator);

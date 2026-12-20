@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const wire = @import("message.zig");
 
@@ -129,7 +130,7 @@ const FakeGateway = struct {
 };
 
 test "independent loopback PCP gateway grants MAP after rejecting forged nonce" {
-    const io = std.testing.io;
+    const io = testing_io;
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var gateway: FakeGateway = .{
         .socket = try local.bind(io, .{ .mode = .dgram, .protocol = .udp }),

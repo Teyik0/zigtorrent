@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const sam = @import("../net/i2p/sam.zig");
@@ -379,7 +380,7 @@ fn create_service(
 }
 
 fn destroy_service(service: *Service) void {
-    service.stop(std.testing.io);
+    service.stop(testing_io);
     std.testing.allocator.destroy(service);
 }
 
@@ -393,7 +394,7 @@ fn wait_idle(service: *Service, io: Io) !Snapshot {
 }
 
 test "I2P peers: outgoing relay reaches a destination whose accept loop feeds the target" {
-    const io = std.testing.io;
+    const io = testing_io;
     var bridge = try fake.Bridge.init(io, .none);
     defer bridge.deinit();
     try bridge.start();
@@ -426,7 +427,7 @@ test "I2P peers: outgoing relay reaches a destination whose accept loop feeds th
 }
 
 test "I2P peers: names resolve through SAM and failures surface explicit errors" {
-    const io = std.testing.io;
+    const io = testing_io;
     var bridge = try fake.Bridge.init(io, .none);
     defer bridge.deinit();
     try bridge.start();

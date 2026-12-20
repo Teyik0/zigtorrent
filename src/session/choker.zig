@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const swarm_settings = @import("swarm_settings.zig");
 const torrent_limits = @import("torrent_limits.zig");
@@ -802,7 +803,7 @@ test "choker: peer records are claimed in slot order and reset keeps them unclai
 }
 
 test "choker shared: concurrent connections decide under one clock and release slots" {
-    const io = std.testing.io;
+    const io = testing_io;
     var shared: Shared = .{};
     try shared.reset(.{ .unchoke_slots_limit = 2, .optimistic_slots = 1 }, 3);
     shared.choker.next_optimistic_ms = std.math.maxInt(u64);

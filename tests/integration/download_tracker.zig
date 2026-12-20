@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -40,7 +41,7 @@ const Tracker = struct {
     first_announce_ms: i64 = 0,
 
     fn serve(self: *Tracker) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         var bytes: [256]u8 = undefined;
         for (0..32) |_| {
             const packet = try self.socket.receiveTimeout(io, &bytes, network.deadline(io, 7000));
@@ -79,7 +80,7 @@ const Tracker = struct {
         try self.observe_identity(bytes);
         const event = get(u32, bytes, 80);
         if (self.announces == 0) {
-            self.first_announce_ms = Io.Clock.awake.now(std.testing.io).toMilliseconds();
+            self.first_announce_ms = Io.Clock.awake.now(testing_io).toMilliseconds();
             try std.testing.expectEqual(@as(u32, 2), event);
             try std.testing.expectEqual(@as(u64, 0), get(u64, bytes, 56));
             const left: u64 = if (self.options.magnet) 1 else fixture.data_len;
@@ -112,7 +113,7 @@ const Tracker = struct {
         const left = get(u64, bytes, 64);
         switch (event) {
             0 => {
-                const now_ms = Io.Clock.awake.now(std.testing.io).toMilliseconds();
+                const now_ms = Io.Clock.awake.now(testing_io).toMilliseconds();
                 try std.testing.expect(now_ms - self.first_announce_ms >= 1000);
                 try std.testing.expect(!self.shared.completed and !self.shared.stopped);
                 try std.testing.expect(downloaded <= fixture.data_len);
@@ -125,7 +126,7 @@ const Tracker = struct {
                     try std.testing.expectEqual(@as(u64, 0), downloaded);
                 }
                 self.shared.periodic_count += 1;
-                if (!self.options.reject_periodic) self.shared.periodic.set(std.testing.io);
+                if (!self.options.reject_periodic) self.shared.periodic.set(testing_io);
             },
             1 => {
                 try std.testing.expect(!self.shared.completed and !self.shared.stopped);
@@ -161,7 +162,7 @@ const Tracker = struct {
             std.mem.writeInt(u32, response[0..4], 3, .big);
             @memcpy(response[4..8], request[12..16]);
             try self.send(response[0..8]);
-            self.shared.periodic.set(std.testing.io);
+            self.shared.periodic.set(testing_io);
             return;
         }
         std.mem.writeInt(u32, response[0..4], 1, .big);
@@ -177,7 +178,7 @@ const Tracker = struct {
 
     fn send(self: *Tracker, bytes: []const u8) !void {
         const source = self.source orelse return error.MissingTrackerSource;
-        const io = std.testing.io;
+        const io = testing_io;
         try self.socket.sendTimeout(io, &source, bytes, network.deadline(io, 1000));
     }
 };
@@ -193,7 +194,7 @@ const Peer = struct {
     options: Options,
 
     fn serve(self: Peer) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         if (self.options.magnet) {
             if (self.options.metadata_wait) {
                 try self.shared.periodic.waitTimeout(io, network.deadline(io, 5000));
@@ -211,7 +212,7 @@ const Peer = struct {
     }
 
     fn exchange(self: Peer) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const stream = try self.listener.accept(io);
         defer stream.close(io);
         const connection = network.Connection{
@@ -241,7 +242,7 @@ const Peer = struct {
             };
             if (request.len == 0 or request[0] != 6) continue;
             if (self.options.periodic) {
-                try self.shared.periodic.waitTimeout(std.testing.io, connection.timeout);
+                try self.shared.periodic.waitTimeout(testing_io, connection.timeout);
             }
             try self.respond(connection, request);
         }
@@ -297,7 +298,7 @@ fn invoke(test_context: *context.Context, address: Io.net.IpAddress, options: Op
 }
 
 fn transfer(options: Options) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const builtin = @import("builtin");
 const Io = std.Io;
 const files = @import("files.zig");
@@ -350,19 +351,19 @@ fn anonymous_file(io: Io) !Io.File {
 }
 
 fn test_open(workspace: *Workspace) !Stage {
-    return Stage.open(std.testing.io, workspace);
+    return Stage.open(testing_io, workspace);
 }
 
 test "piece stage: temporary root is an absolute directory that opens" {
     var buffer: [temporary_root_bytes_max]u8 = undefined;
     const root = try temporary_root(&buffer);
     try std.testing.expect(std.fs.path.isAbsolute(root));
-    const directory = try Io.Dir.openDirAbsolute(std.testing.io, root, .{});
-    directory.close(std.testing.io);
+    const directory = try Io.Dir.openDirAbsolute(testing_io, root, .{});
+    directory.close(testing_io);
 }
 
 fn test_finish_ms() i64 {
-    return Io.Clock.awake.now(std.testing.io).toMilliseconds() + 60000;
+    return Io.Clock.awake.now(testing_io).toMilliseconds() + 60000;
 }
 
 fn test_expected(length: u32, block: []const u8) !Expected {
@@ -392,9 +393,10 @@ test "piece stage: real anonymous file receives four and sixty four MiB out of o
     defer std.testing.allocator.destroy(workspace);
     var stage = try test_open(workspace);
     defer stage.close();
-    const stat = try stage.file.?.stat(std.testing.io);
+    const stat = try stage.file.?.stat(testing_io);
     try std.testing.expectEqual(@as(u64, 0), stat.nlink);
-    try std.testing.expectEqual(@as(u32, 0o600), stat.permissions.toMode() & 0o777);
+    if (builtin.os.tag != .windows)
+        try std.testing.expectEqual(@as(u32, 0o600), stat.permissions.toMode() & 0o777);
     const block: [block_bytes_max]u8 = @splat(0x5a);
     const finish_ms = test_finish_ms();
     for ([_]u32{ 4 * 1024 * 1024, piece_bytes_max }) |length| {
@@ -418,7 +420,7 @@ test "piece stage: real anonymous file receives four and sixty four MiB out of o
 }
 
 test "piece stage: commit authenticates captured blocks and source may be read only" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var stage = try test_open(workspace);
@@ -736,7 +738,7 @@ const WriteExhaustion = struct {
 };
 
 test "piece stage: partial write exhaustion never marks a block received or ready" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var stage = try test_open(workspace);
@@ -764,7 +766,7 @@ test "piece stage: partial write exhaustion never marks a block received or read
 }
 
 test "piece stage: commit exhaustion leaves an authenticated incomplete prefix without readiness" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var stage = try test_open(workspace);

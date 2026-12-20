@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const state = @import("state.zig");
 const piece = @import("../torrent/piece.zig");
 const wire = @import("message.zig");
@@ -578,7 +579,7 @@ test "request window: staged backpressure preserves cursor and refills out of or
 }
 
 test "rate requests: denial and validation preserve pending slots and quota" {
-    const io = std.testing.io;
+    const io = testing_io;
     const fixture = try fixture_create(wire.block_bytes_max * 2);
     defer std.testing.allocator.destroy(fixture);
     var controller: rates.Controller = .{};
@@ -619,7 +620,7 @@ test "rate requests: denial and validation preserve pending slots and quota" {
 }
 
 test "rate requests: staged cursors and memory blocks share one global burst" {
-    const io = std.testing.io;
+    const io = testing_io;
     const fixture = try fixture_create(wire.block_bytes_max * 2);
     defer std.testing.allocator.destroy(fixture);
     var controller: rates.Controller = .{};

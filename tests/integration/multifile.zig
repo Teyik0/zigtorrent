@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const tcp = @import("tcp_peer.zig");
@@ -61,7 +62,7 @@ fn tree(state: *context.Context, root: []const u8, data: []const u8, verify: boo
             try state.expect_file(path, bytes);
         } else {
             if (std.fs.path.dirname(path)) |parent| {
-                try state.directory.dir.createDirPath(std.testing.io, parent);
+                try state.directory.dir.createDirPath(testing_io, parent);
             }
             try state.write(path, bytes);
         }
@@ -70,7 +71,7 @@ fn tree(state: *context.Context, root: []const u8, data: []const u8, verify: boo
 }
 
 fn transfer(state: *context.Context, resume_existing: bool, mask: u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var listener = try address.listen(io, .{ .kernel_backlog = 1 });
     defer listener.deinit(io);
@@ -120,7 +121,7 @@ test "integration multifile: test_resume_creates_missing_file_and_keeps_valid_la
     try init(&state);
     defer state.deinit();
     try tree(&state, "download", &state.data.data, false);
-    try state.directory.dir.deleteFile(std.testing.io, "download/a");
+    try state.directory.dir.deleteFile(testing_io, "download/a");
     try transfer(&state, true, 1);
 }
 test "integration multifile: test_resume_rejects_oversized_component_without_truncating_it" {
@@ -153,7 +154,7 @@ test "integration multifile: test_single_entry_multi_file_layout_still_uses_a_di
     try state.init();
     defer state.deinit();
     try torrent(&state, &.{.{ .len = 40001, .path = &.{ "nested", "only" } }});
-    try state.directory.dir.createDirPath(std.testing.io, "download/nested");
+    try state.directory.dir.createDirPath(testing_io, "download/nested");
     try state.write("download/nested/only", &state.data.data);
     try context.expect_result(try state.invoke(&.{
         "resume", "data.torrent", "127.0.0.1:1", "download", "3000",
@@ -180,15 +181,15 @@ test "integration multifile: test_all_empty_files_at_capacity_complete_without_a
         "fetch", "data.torrent", "127.0.0.1:1", "download", "3000",
     }), null);
     var directory = try state.directory.dir.openDir(
-        std.testing.io,
+        testing_io,
         "download",
         .{ .iterate = true },
     );
-    defer directory.close(std.testing.io);
+    defer directory.close(testing_io);
     var count: usize = 0;
     var buffer: [2048]u8 = undefined;
     var reader = directory.iterate();
-    while (try reader.next(std.testing.io)) |entry| {
+    while (try reader.next(testing_io)) |entry| {
         try state.expect_file(try std.fmt.bufPrint(&buffer, "download/{s}", .{entry.name}), "");
         count += 1;
     }
@@ -198,7 +199,7 @@ test "integration multifile: test_fresh_download_preserves_existing_root" {
     var state: context.Context = undefined;
     try init(&state);
     defer state.deinit();
-    try state.directory.dir.createDirPath(std.testing.io, "download");
+    try state.directory.dir.createDirPath(testing_io, "download");
     try state.write("download/preserve", "untouched");
     try context.expect_result(try state.invoke(&.{
         "fetch", "data.torrent", "127.0.0.1:1", "download", "3000",
@@ -227,7 +228,7 @@ test "integration multifile: test_invalid_file_layouts_fail_before_output_creati
         }
         try std.testing.expectError(
             error.FileNotFound,
-            state.directory.dir.openDir(std.testing.io, "download", .{}),
+            state.directory.dir.openDir(testing_io, "download", .{}),
         );
     }
 }
@@ -240,7 +241,7 @@ test "integration multifile: test_resume_refuses_symlink_components_and_never_wr
         defer state.deinit();
         try tree(&state, "outside", &state.data.data, false);
         const dir = state.directory.dir;
-        const io = std.testing.io;
+        const io = testing_io;
         if (kind == 0) {
             try dir.symLink(io, "outside", "download", .{ .is_directory = true });
         } else {
@@ -269,10 +270,10 @@ test "integration multifile: test_seeder_serves_non_aligned_cross_file_ranges" {
     try init(&state);
     defer state.deinit();
     var seeder = try start_seed(&state);
-    defer seeder.child.kill(std.testing.io);
+    defer seeder.child.kill(testing_io);
     const connection = try seed.connect(seeder.address, &state.data);
     {
-        defer connection.stream.close(std.testing.io);
+        defer connection.stream.close(testing_io);
         const requests = [_][3]u32{ .{ 0, 4990, 30 }, .{ 0, 11990, 40 }, .{ 1, 0, 7233 } };
         var buffer: [16393]u8 = undefined;
         for (requests) |item| {
@@ -297,7 +298,7 @@ test "integration multifile: test_seed_to_fetch_between_zig_processes" {
     try init(&state);
     defer state.deinit();
     var seeder = try start_seed(&state);
-    defer seeder.child.kill(std.testing.io);
+    defer seeder.child.kill(testing_io);
     var endpoint: [64]u8 = undefined;
     const text = try std.fmt.bufPrint(&endpoint, "{f}", .{seeder.address});
     try context.expect_result(
@@ -308,7 +309,7 @@ test "integration multifile: test_seed_to_fetch_between_zig_processes" {
     try tree(&state, "download", &state.data.data, true);
 }
 test "integration multifile: test_killed_transfer_resumes_after_cross_file_piece_write" {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try init(&state);
     defer state.deinit();

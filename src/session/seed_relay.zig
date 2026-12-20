@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const tcp = @import("../net/tcp.zig");
 const wire = @import("../peer/message.zig");
@@ -272,7 +273,7 @@ const RelayFixture = struct {
 };
 
 test "seed relay: a uTP seed publishes holepunch PEX and relays a rendezvous to both peers" {
-    const io = std.testing.io;
+    const io = testing_io;
     const seed = RelayFixture.seed;
     var fixture: RelayFixture = .{
         .workspace = try std.testing.allocator.create(seed.Workspace),

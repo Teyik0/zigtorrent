@@ -1,9 +1,10 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const context = @import("context.zig");
 const peer = @import("metadata_peer.zig");
 
 fn transfer(mode: peer.Mode, expected: ?[]const u8, custom: ?[]const u8, existing: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

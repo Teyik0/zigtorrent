@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const bencode = @import("../bencode.zig");
 const in_place = @import("../io/in_place.zig");
@@ -589,7 +590,7 @@ const test_responder: message.Contact = .{
 };
 
 fn start_test_search(harness: *SearchHarness, now_ms: u64, output: []u8) ![4]u8 {
-    const io = std.testing.io;
+    const io = testing_io;
     const claim = harness.registry.claim_due(io, .{ .family = .ip4, .now_ms = now_ms }).?;
     try harness.searches.start(.{
         .claim = claim,
@@ -604,7 +605,7 @@ fn start_test_search(harness: *SearchHarness, now_ms: u64, output: []u8) ![4]u8 
 }
 
 fn reject_hostile_replies(harness: *SearchHarness, transaction: [4]u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var reply_bytes: [256]u8 = undefined;
     const genuine = try test_reply(&reply_bytes, test_responder.id, &transaction, "tok");
     var receive: Receive = .{
@@ -633,7 +634,7 @@ fn acknowledge(harness: *SearchHarness, announce: Outbound, now_ms: u64) !void {
     try writer.writeAll("e1:t4:");
     try writer.writeAll(transaction);
     try writer.writeAll("1:y1:re");
-    try std.testing.expect(try harness.searches.receive(std.testing.io, .{
+    try std.testing.expect(try harness.searches.receive(testing_io, .{
         .registry = &harness.registry,
         .source = test_responder.address,
         .packet = writer.buffered(),
@@ -642,7 +643,7 @@ fn acknowledge(harness: *SearchHarness, announce: Outbound, now_ms: u64) !void {
 }
 
 test "DHT torrent search: hostile replies are ignored and verified tokens are announced" {
-    const io = std.testing.io;
+    const io = testing_io;
     const harness = try std.testing.allocator.create(SearchHarness);
     defer std.testing.allocator.destroy(harness);
     in_place.assign_defaults(SearchHarness, harness);

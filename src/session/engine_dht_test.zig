@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const engine_module = @import("engine.zig");
 const network_settings = @import("network_settings.zig");
@@ -113,7 +114,7 @@ fn wait_complete(engine: *Engine, seeder: *Engine, handle: u32) !void {
 }
 
 test "engine shared DHT: trackerless v1 transfer finds the seed through the shared node" {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try std.testing.allocator.create(Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(Setup, setup);

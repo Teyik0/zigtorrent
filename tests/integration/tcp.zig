@@ -1,11 +1,12 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const process = @import("process.zig");
 const fixture = @import("fixture.zig");
 const peer = @import("tcp_peer.zig");
 const executable = @import("integration_options").executable;
 
 fn run_peer(mode: peer.Mode) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var executable_buffer: [std.fs.max_path_bytes]u8 = undefined;
     const executable_path = executable_buffer[0..try std.Io.Dir.cwd().realPathFile(
         io,
@@ -84,7 +85,7 @@ test "integration TCP: test_stalled_handshake_times_out" {
 }
 
 test "integration TCP: test_existing_file_is_preserved" {
-    const io = std.testing.io;
+    const io = testing_io;
     var executable_buffer: [std.fs.max_path_bytes]u8 = undefined;
     const executable_path = executable_buffer[0..try std.Io.Dir.cwd().realPathFile(
         io,

@@ -1,11 +1,12 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const process = @import("integration/process.zig");
 const executable = @import("integration_options").executable;
 
 test "integration CLI: missing command returns usage and explicit error" {
     var stdout: [4096]u8 = undefined;
     var stderr: [32768]u8 = undefined;
-    const result = try process.run(std.testing.io, .{ .argv = &.{executable} }, &stdout, &stderr);
+    const result = try process.run(testing_io, .{ .argv = &.{executable} }, &stdout, &stderr);
     switch (result.term) {
         .exited => |code| try std.testing.expect(code != 0),
         else => return error.UnexpectedTermination,
@@ -18,7 +19,7 @@ test "integration CLI: output capture rejects exhaustion" {
     var stdout: [1]u8 = undefined;
     var stderr: [32768]u8 = undefined;
     try std.testing.expectError(error.OutputTooLarge, process.run(
-        std.testing.io,
+        testing_io,
         .{ .argv = &.{executable} },
         &stdout,
         &stderr,
@@ -26,7 +27,7 @@ test "integration CLI: output capture rejects exhaustion" {
 }
 
 test "integration CLI: parent deadline kills and reaps a stalled child" {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var listener = try address.listen(io, .{ .kernel_backlog = 1 });
     defer listener.deinit(io);

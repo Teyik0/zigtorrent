@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -16,7 +17,7 @@ fn invalid(endpoint: []const u8, timeout: []const u8, expected: []const u8) !voi
     });
     try context.expect_result(result, expected);
     try std.testing.expectError(error.FileNotFound, state.directory.dir.openFile(
-        std.testing.io,
+        testing_io,
         "download",
         .{},
     ));
@@ -40,7 +41,7 @@ test "integration utp CLI: zero port fails before input and output" {
 }
 
 test "integration utp CLI: silent real UDP endpoint reaches the network deadline" {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();
@@ -66,7 +67,7 @@ test "integration utp CLI: silent real UDP endpoint reaches the network deadline
 }
 
 test "integration utp CLI: malformed SYNs precede exact Zig transfer and clean shutdown" {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();

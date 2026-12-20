@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -26,8 +27,8 @@ const Shared = struct {
 
     fn observe(self: *Shared, packet: []const u8) !void {
         try self.identity.observe(packet[36..56]);
-        try self.mutex.lock(std.testing.io);
-        defer self.mutex.unlock(std.testing.io);
+        try self.mutex.lock(testing_io);
+        defer self.mutex.unlock(testing_io);
         if (self.key) |key| {
             try std.testing.expectEqualSlices(u8, &key, packet[88..92]);
         } else self.key = packet[88..92].*;
@@ -70,7 +71,7 @@ fn url_data(encoded: []const u8, expected: []const u8) !void {
 }
 
 fn tracker(state: *Tracker) anyerror!void {
-    const io = std.testing.io;
+    const io = testing_io;
     const timeout = network.deadline(io, 5000);
     var packet: [4096]u8 = undefined;
     const connect = try state.socket.receiveTimeout(io, &packet, timeout);
@@ -127,7 +128,7 @@ fn tracker(state: *Tracker) anyerror!void {
 }
 
 fn dns(socket: *Io.net.Socket, stop: *std.atomic.Value(bool)) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var requests: usize = 0;
     while (!stop.load(.acquire)) {
         var packet: [4096]u8 = undefined;
@@ -192,7 +193,7 @@ const Environment = struct {
     records: [2]tcp.Observations = .{ .{}, .{} },
 
     fn init(self: *Environment, options: Options, uri: *Io.Writer) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         try self.state.init();
         self.state_initialized = true;
         const hash = std.fmt.bytesToHex(self.state.data.info_hash, .lower);
@@ -232,7 +233,7 @@ const Environment = struct {
         mode: Mode,
         index: usize,
     ) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         self.trackers[index] = .{
             .socket = try address.bind(io, .{ .mode = .dgram, .protocol = .udp }),
             .mode = mode,
@@ -271,7 +272,7 @@ const Environment = struct {
     }
 
     fn deinit(self: *Environment) void {
-        const io = std.testing.io;
+        const io = testing_io;
         for (self.workers[0..self.workers_len]) |*worker| _ = worker.cancel(io) catch {};
         for (self.trackers[0..self.trackers_len]) |*item| item.socket.close(io);
         for (self.listeners[0..self.listeners_len]) |*item| item.deinit(io);
@@ -280,7 +281,7 @@ const Environment = struct {
 };
 
 fn invoke(state: *context.Context, uri: []const u8, options: Options) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var socket = try address.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer socket.close(io);
@@ -312,7 +313,7 @@ fn transfer(options: Options) ![2]u8 {
     defer env.deinit();
     try env.init(options, &writer);
     try invoke(&env.state, writer.buffered(), options);
-    for (env.workers[0..env.workers_len]) |*worker| try worker.await(std.testing.io);
+    for (env.workers[0..env.workers_len]) |*worker| try worker.await(testing_io);
     return .{ env.records[0].pieces, env.records[1].pieces };
 }
 
@@ -321,7 +322,7 @@ fn hostname_peer(hostname: []const u8, named: bool) !void {
     try env.state.init();
     env.state_initialized = true;
     defer env.deinit();
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     env.listeners[0] = try address.listen(io, .{ .kernel_backlog = 2 });
     env.listeners_len = 1;

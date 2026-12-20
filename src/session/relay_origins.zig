@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const ip_filter = @import("../net/ip_filter.zig");
 const ip_filter_controller = @import("../net/ip_filter_controller.zig");
@@ -179,7 +180,7 @@ fn loopback6(bytes: [16]u8) bool {
 }
 
 test "relay origins: publish lookup retract and stale tickets are keyed by loopback source" {
-    const io = std.testing.io;
+    const io = testing_io;
     const table = try std.testing.allocator.create(Table);
     defer std.testing.allocator.destroy(table);
     in_place.assign_defaults(Table, table);
@@ -213,7 +214,7 @@ test "relay origins: publish lookup retract and stale tickets are keyed by loopb
 }
 
 test "relay origins: capacity is bounded and the filter refuses blocked real addresses" {
-    const io = std.testing.io;
+    const io = testing_io;
     const table = try std.testing.allocator.create(Table);
     defer std.testing.allocator.destroy(table);
     in_place.assign_defaults(Table, table);
@@ -236,7 +237,7 @@ test "relay origins: capacity is bounded and the filter refuses blocked real add
 }
 
 test "relay origins: a wildcard local address from a Windows connect keys its loopback source" {
-    const io = std.testing.io;
+    const io = testing_io;
     const table = try std.testing.allocator.create(Table);
     defer std.testing.allocator.destroy(table);
     in_place.assign_defaults(Table, table);

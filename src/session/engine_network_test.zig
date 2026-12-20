@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const engine_module = @import("engine.zig");
 const network_settings = @import("network_settings.zig");
 const mse_policy = @import("../net/mse/policy.zig");
@@ -110,6 +111,7 @@ fn ensure_lsd(engine: *Engine) !void {
 }
 
 test "engine network: one apply disables LSD and DHT before validating a required proxy" {
+    if (!@import("../lsd/socket.zig").multicast_supported) return error.SkipZigTest;
     const engine = try open_engine();
     defer close_engine(engine);
     try ensure_lsd(engine);
@@ -127,6 +129,7 @@ test "engine network: one apply disables LSD and DHT before validating a require
 }
 
 test "engine network: a required proxy apply keeps services when the request keeps them" {
+    if (!@import("../lsd/socket.zig").multicast_supported) return error.SkipZigTest;
     const engine = try open_engine();
     defer close_engine(engine);
     try ensure_lsd(engine);
@@ -160,7 +163,7 @@ test "engine network: SSL certificates require metadata an SSL torrent and a lis
 
 test "engine network: I2P session follows settings and marks .i2p tracker torrents" {
     const fake = @import("../net/i2p/testing/fake_sam.zig");
-    const io = std.testing.io;
+    const io = testing_io;
     var bridge = try fake.Bridge.init(io, .none);
     defer bridge.deinit();
     try bridge.start();
@@ -314,7 +317,7 @@ fn wait_ssl_complete(engine: *Engine, handle: u32) !void {
 }
 
 test "engine network: SSL torrent transfers between two engines through mutual TLS" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.writeFile(io, .{ .sub_path = "source", .data = ssl_test_payload });
@@ -437,7 +440,7 @@ fn start_ssl_pair(
 }
 
 test "engine network: SSL torrent dials every peer through TLS and refuses plaintext" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.writeFile(io, .{ .sub_path = "source", .data = ssl_test_payload });
@@ -710,7 +713,7 @@ test "engine network: a refused SOCKS5 UDP association keeps Engine uTP fail clo
 }
 
 test "engine network: SSL metadata from a magnet switches the swarm and admission to TLS" {
-    const io = std.testing.io;
+    const io = testing_io;
     const torrent = try std.testing.allocator.create(SslTorrent);
     defer std.testing.allocator.destroy(torrent);
     torrent.* = .{};

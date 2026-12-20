@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const io_event = @import("../io/event.zig");
 
@@ -245,7 +246,7 @@ const ConcurrentWorker = struct {
 };
 
 test "DHT monitor: concurrent successful increments are never lost" {
-    const io = std.testing.io;
+    const io = testing_io;
     var monitor: Monitor = .{};
     var gate: std.Io.Event = .unset;
     var workers: [4]ConcurrentWorker = undefined;
@@ -277,7 +278,7 @@ test "DHT monitor: concurrent successful increments are never lost" {
 }
 
 test "DHT reannounce: only active publishers accept coalesced requests" {
-    const io = std.testing.io;
+    const io = testing_io;
     var monitor: Monitor = .{};
     try std.testing.expect(!monitor.request_reannounce(io));
     try monitor.begin_peer_lookup(true);
@@ -299,7 +300,7 @@ test "DHT reannounce: only active publishers accept coalesced requests" {
 }
 
 test "DHT reannounce: readonly worker requests stay separate from publisher requests" {
-    const io = std.testing.io;
+    const io = testing_io;
     var monitor: Monitor = .{};
     monitor.peer_refresh_active.store(true, .release);
     for (0..3) |_| try std.testing.expect(monitor.request_reannounce(io));
@@ -344,7 +345,7 @@ const DhtReannounceClock = struct {
 
 test "DHT reannounce: spurious waits preserve absolute expiry and cancellation" {
     var clock: DhtReannounceClock = .{};
-    var vtable = std.testing.io.vtable.*;
+    var vtable = testing_io.vtable.*;
     vtable.now = DhtReannounceClock.now;
     vtable.checkCancel = DhtReannounceClock.check_cancel;
     vtable.futexWait = DhtReannounceClock.wait;

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const in_place = @import("../io/in_place.zig");
 const tcp = @import("../net/tcp.zig");
@@ -466,7 +467,7 @@ const Route = struct {
 const RouteKind = enum { outgoing, inbound, multiplexed };
 
 fn run_v1_case(transport: tcp.Transport, kind: RouteKind, super_seeding: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     const data = try allocator.alloc(u8, v1_piece_count * piece_bytes);
     defer allocator.free(data);
@@ -582,7 +583,7 @@ const EngineCase = struct {
         settings.encryption = .{};
         settings.allow_multiple_connections_per_ip = true;
         try self.engine.apply_settings(settings);
-        self.parent_len = try self.temporary.dir.realPath(std.testing.io, &self.parent);
+        self.parent_len = try self.temporary.dir.realPath(testing_io, &self.parent);
     }
 
     fn deinit(self: *EngineCase) void {
@@ -605,14 +606,14 @@ const EngineCase = struct {
             const snapshot = try self.engine.snapshot(handle);
             if (snapshot.state == .failed) return error.UnexpectedTransferFailure;
             if (snapshot.progress.phase == .seeding) return;
-            try std.testing.io.sleep(.fromMilliseconds(1), .awake);
+            try testing_io.sleep(.fromMilliseconds(1), .awake);
         }
         return error.Timeout;
     }
 };
 
 test "seed handoff engine: a leecher keeps its connection across the Engine auto-seed" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     const data = try allocator.alloc(u8, v1_piece_count * piece_bytes);
     defer allocator.free(data);
@@ -782,7 +783,7 @@ const V2Downloader = struct {
 
     fn destroy(self: *V2Downloader) void {
         const allocator = std.testing.allocator;
-        if (self.live.storage_ready.load(.acquire)) self.live.storage.close(std.testing.io);
+        if (self.live.storage_ready.load(.acquire)) self.live.storage.close(testing_io);
         allocator.destroy(self.live);
         allocator.destroy(self.live_inboxes);
         allocator.destroy(self.seed_workspace);
@@ -819,7 +820,7 @@ const V2Downloader = struct {
 };
 
 test "seed handoff v2: a leecher stays connected across auto-seed and keeps receiving data" {
-    const io = std.testing.io;
+    const io = testing_io;
     var data: [v2_piece_count * piece_bytes]u8 = undefined;
     fill_pattern(&data);
     var metadata: V2Metadata = .{};

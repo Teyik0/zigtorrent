@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const in_place = @import("../io/in_place.zig");
 const swarm = @import("swarm.zig");
@@ -154,7 +155,7 @@ const Fixture = struct {
 
     fn init(self: *Fixture) !void {
         const allocator = std.testing.allocator;
-        const io = std.testing.io;
+        const io = testing_io;
         self.* = .{
             .data = try allocator.alloc(u8, data_bytes_len),
             .workspace = try allocator.create(swarm.Workspace),
@@ -174,7 +175,7 @@ const Fixture = struct {
 
     fn deinit(self: *Fixture) void {
         const allocator = std.testing.allocator;
-        const io = std.testing.io;
+        const io = testing_io;
         self.file.close(io);
         self.temporary.cleanup();
         self.listener.stop(io);
@@ -220,7 +221,7 @@ const Fixture = struct {
         peer_memory: ?download_peers.Arena = null,
         bans: ?*resume_controls.Bans = null,
     }) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         try swarm.transfer(io, self.torrent, .{
             .storage = .{ .single = self.file },
             .peers = options.peers,
@@ -241,14 +242,14 @@ const Fixture = struct {
     fn expect_written(self: *Fixture) !void {
         const written = try std.testing.allocator.alloc(u8, data_bytes_len);
         defer std.testing.allocator.free(written);
-        const length = try self.file.readPositionalAll(std.testing.io, written, 0);
+        const length = try self.file.readPositionalAll(testing_io, written, 0);
         try std.testing.expectEqual(@as(usize, data_bytes_len), length);
         try std.testing.expectEqualSlices(u8, self.data, written);
     }
 };
 
 test "swarm inbound: a downloader without candidates completes from a seed that dials in" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -262,7 +263,7 @@ test "swarm inbound: a downloader without candidates completes from a seed that 
 }
 
 test "swarm inbound: inbound and outbound peers share one download symmetrically" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -283,7 +284,7 @@ test "swarm inbound: inbound and outbound peers share one download symmetrically
 }
 
 fn duplicate_resolution(remote_id: u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -336,7 +337,7 @@ test "swarm inbound: a lower remote peer id keeps the local outgoing duplicate" 
 }
 
 test "swarm inbound: peers_max refuses an inbound peer beyond the occupied slots" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -366,7 +367,7 @@ test "swarm inbound: peers_max refuses an inbound peer beyond the occupied slots
 }
 
 test "swarm inbound: smart ban bans a corrupt inbound peer and refuses its reconnection" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -410,7 +411,7 @@ const AfterBlackhole = struct {
 };
 
 test "swarm inbound: a full swarm replaces a half-open outgoing attempt with an inbound seed" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -501,7 +502,7 @@ fn wait_verified(engine: *engine_module.Engine, handle: u32, bytes: u64) !void {
 }
 
 fn engine_inbound(seed_transport: tcp.Transport) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try std.testing.allocator.create(EngineSetup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(EngineSetup, setup);
@@ -595,7 +596,7 @@ const ScaleSwarm = struct {
 };
 
 test "swarm scale: forty outgoing peers stay connected at once through a startup arena" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var fixture: Fixture = undefined;
     try fixture.init();
@@ -624,7 +625,7 @@ test "swarm scale: forty outgoing peers stay connected at once through a startup
 }
 
 test "swarm bans: tracker and incoming peers from a banned address are refused" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();

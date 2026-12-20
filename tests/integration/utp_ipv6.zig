@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const process = @import("process.zig");
@@ -6,11 +7,11 @@ const network = @import("network.zig");
 const options = @import("integration_options");
 
 fn cleanup(child: *std.process.Child) void {
-    if (child.id != null) child.kill(std.testing.io);
+    if (child.id != null) child.kill(testing_io);
 }
 
 fn finish(state: *context.Context, child: *std.process.Child) !void {
-    const result = try process.finish(std.testing.io, child, 4000, &state.stdout, &state.stderr);
+    const result = try process.finish(testing_io, child, 4000, &state.stdout, &state.stderr);
     if (result.term != .exited or result.term.exited != 0)
         std.debug.print("IPv6 uTP child: {s}\n", .{result.stderr});
     try context.expect_result(result, null);
@@ -19,8 +20,8 @@ fn finish(state: *context.Context, child: *std.process.Child) !void {
 fn fixture(state: *context.Context, hybrid: bool) !void {
     var path: [std.fs.max_path_bytes]u8 = undefined;
     const script = if (hybrid) "sdk/tests/hybrid_peer.ts" else "sdk/tests/v2_peer.ts";
-    const length = try Io.Dir.cwd().realPathFile(std.testing.io, script, &path);
-    const result = try process.run(std.testing.io, .{
+    const length = try Io.Dir.cwd().realPathFile(testing_io, script, &path);
+    const result = try process.run(testing_io, .{
         .argv = &.{ "node", path[0..length], "fixture" },
         .cwd = .{ .dir = state.directory.dir },
     }, &state.stdout, &state.stderr);
@@ -42,7 +43,7 @@ fn endpoint(server: *std.process.Child, buffer: []u8) ![]const u8 {
 }
 
 fn compare_file(state: *context.Context, expected: []const u8, actual: []const u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const first = try state.directory.dir.openFile(io, expected, .{});
     defer first.close(io);
     const second = try state.directory.dir.openFile(io, actual, .{});
@@ -85,13 +86,13 @@ fn compare_at(state: *context.Context, root: []const u8) !void {
     const path = try std.fmt.bufPrint(&padding, "{s}/.pad", .{root});
     try std.testing.expectError(
         error.FileNotFound,
-        state.directory.dir.access(std.testing.io, path, .{}),
+        state.directory.dir.access(testing_io, path, .{}),
     );
 }
 
 fn corrupt(state: *context.Context, path: []const u8) !void {
     var bytes: [65536]u8 = undefined;
-    const content = try state.directory.dir.readFile(std.testing.io, path, &bytes);
+    const content = try state.directory.dir.readFile(testing_io, path, &bytes);
     bytes[0] +%= 1;
     try state.write(path, content);
 }
@@ -168,16 +169,16 @@ fn magnet_uri(state: *context.Context, topic: Topic, port: u16, buffer: []u8) ![
     var first: [40]u8 = undefined;
     var second: [64]u8 = undefined;
     if (topic == .btih) return std.fmt.bufPrint(buffer, prefix ++ "btih:{s}" ++ peer ++ "{d}", .{
-        try state.directory.dir.readFile(std.testing.io, "v1.hash", &first), port,
+        try state.directory.dir.readFile(testing_io, "v1.hash", &first), port,
     });
-    const hash = try state.directory.dir.readFile(std.testing.io, "v2.hash", &second);
+    const hash = try state.directory.dir.readFile(testing_io, "v2.hash", &second);
     if (topic == .btmh) return std.fmt.bufPrint(
         buffer,
         prefix ++ "btmh:1220{s}" ++ peer ++ "{d}",
         .{ hash, port },
     );
     return std.fmt.bufPrint(buffer, prefix ++ "btmh:1220{s}&xt=urn:btih:{s}" ++ peer ++ "{d}", .{
-        hash, try state.directory.dir.readFile(std.testing.io, "v1.hash", &first), port,
+        hash, try state.directory.dir.readFile(testing_io, "v1.hash", &first), port,
     });
 }
 
@@ -196,7 +197,7 @@ fn metadata_and_magnet(topic: Topic) !void {
     var hash_buffer: [64]u8 = undefined;
     const legacy_hash = std.fmt.bytesToHex(state.data.info_hash, .lower);
     const hash = if (v2)
-        try state.directory.dir.readFile(std.testing.io, "v2.hash", &hash_buffer)
+        try state.directory.dir.readFile(testing_io, "v2.hash", &hash_buffer)
     else
         &legacy_hash;
     try context.expect_result(try state.invoke(&.{
@@ -233,18 +234,18 @@ fn control(socket: Io.net.Socket, address: Io.net.IpAddress, request: Control) !
     std.mem.writeInt(u16, packet[16..18], 7, .big);
     std.mem.writeInt(u16, packet[18..20], request.ack, .big);
     try socket.sendTimeout(
-        std.testing.io,
+        testing_io,
         &address,
         &packet,
-        network.deadline(std.testing.io, 1000),
+        network.deadline(testing_io, 1000),
     );
 }
 
 fn state_reply(socket: Io.net.Socket, address: Io.net.IpAddress, id: u16) !u16 {
-    const deadline = network.deadline(std.testing.io, 1000);
+    const deadline = network.deadline(testing_io, 1000);
     var packet: [1501]u8 = undefined;
     for (0..16) |_| {
-        const received = try socket.receiveTimeout(std.testing.io, &packet, deadline);
+        const received = try socket.receiveTimeout(testing_io, &packet, deadline);
         try std.testing.expect(received.from.eql(&address));
         try std.testing.expect(received.data.len >= 20 and !received.flags.trunc);
         try std.testing.expectEqual(id, std.mem.readInt(u16, packet[2..4], .big));
@@ -257,7 +258,7 @@ fn state_reply(socket: Io.net.Socket, address: Io.net.IpAddress, id: u16) !u16 {
 }
 
 test "integration utp IPv6: wrong source RESET cannot close a held peer beside healthy transfer" {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();
@@ -315,11 +316,11 @@ fn to_reference(format: Format) !void {
     try state.init();
     defer state.deinit();
     try prepare(&state, format);
-    try state.directory.dir.createDir(std.testing.io, "reference", .default_dir);
+    try state.directory.dir.createDir(testing_io, "reference", .default_dir);
     var server = try source(&state, format != .v1, "1");
     defer cleanup(&server);
     var peer: [96]u8 = undefined;
-    const result = try process.run(std.testing.io, .{
+    const result = try process.run(testing_io, .{
         .argv = &.{
             options.utp_ipv6_reference,
             "download6",
@@ -350,7 +351,7 @@ fn copy_file(
     state: *context.Context,
     paths: struct { source: []const u8, target: []const u8 },
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const input = try state.directory.dir.openFile(io, paths.source, .{});
     defer input.close(io);
     const output = try state.directory.dir.createFile(io, paths.target, .{ .exclusive = true });
@@ -375,7 +376,7 @@ fn reference_files(state: *context.Context, format: Format) !void {
     var input: [128]u8 = undefined;
     var output: [128]u8 = undefined;
     try state.directory.dir.createDirPath(
-        std.testing.io,
+        testing_io,
         try std.fmt.bufPrint(&output, "{s}/nested", .{root}),
     );
     for ([_][]const u8{ "a", "nested/c", "nested/empty" }) |name| try copy_file(state, .{
@@ -385,7 +386,7 @@ fn reference_files(state: *context.Context, format: Format) !void {
 }
 
 fn reference_stop(state: *context.Context, child: *std.process.Child, format: Format) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     try child.stdin.?.writeStreamingAll(io, "stop\n");
     child.stdin.?.close(io);
     child.stdin = null;
@@ -406,7 +407,7 @@ fn from_reference(format: Format) !void {
     defer state.deinit();
     try prepare(&state, format);
     try reference_files(&state, format);
-    var server = try std.process.spawn(std.testing.io, .{
+    var server = try std.process.spawn(testing_io, .{
         .argv = &.{
             options.utp_ipv6_reference,
             "seed6",
@@ -419,7 +420,7 @@ fn from_reference(format: Format) !void {
         .stderr = .pipe,
     });
     defer {
-        if (server.stdin) |input| input.close(std.testing.io);
+        if (server.stdin) |input| input.close(testing_io);
         cleanup(&server);
     }
     var peer: [96]u8 = undefined;

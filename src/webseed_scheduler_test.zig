@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io/testing.zig").io();
 const in_place = @import("io/in_place.zig");
 const Io = std.Io;
 const swarm = @import("session/swarm.zig");
@@ -77,7 +78,7 @@ pub const Server = struct {
 };
 
 fn transfer_sources(corrupt_first: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try std.testing.allocator.create(Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.catalog), &setup.catalog);
@@ -177,7 +178,7 @@ const V2Setup = struct {
 };
 
 fn transfer_v2(hybrid: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try std.testing.allocator.create(V2Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.catalog), &setup.catalog);
@@ -232,7 +233,7 @@ test "webseed v2 scheduler and hybrid complete without a peer endpoint" {
 }
 
 test "webseed cached magnet forwards admitted source with no discovered peers" {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try std.testing.allocator.create(Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.catalog), &setup.catalog);

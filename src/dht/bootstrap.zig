@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const dns = @import("../net/dns_client.zig");
 const message = @import("message.zig");
@@ -190,13 +191,13 @@ test "DHT public bootstrap tries every public router before the retry interval" 
     const resolver = try Io.net.IpAddress.parseLiteral("127.0.0.1:9");
     for (0..default_routers.len) |index| {
         try std.testing.expectEqual(@as(u8, @intCast(index)), state.host_next);
-        try state.refresh(std.testing.io, .{ .resolver = resolver, .timeout_ms = 1 }, &session, 0);
+        try state.refresh(testing_io, .{ .resolver = resolver, .timeout_ms = 1 }, &session, 0);
         const last = index + 1 == default_routers.len;
         const expected_ms: u64 = if (last) retry_interval_ms else 0;
         try std.testing.expectEqual(expected_ms, state.next_ms);
     }
     try std.testing.expectEqual(@as(u64, default_routers.len), state.failures);
-    try state.refresh(std.testing.io, .{ .resolver = resolver, .timeout_ms = 1 }, &session, 1);
+    try state.refresh(testing_io, .{ .resolver = resolver, .timeout_ms = 1 }, &session, 1);
     try std.testing.expectEqual(@as(u8, 0), state.host_next);
 }
 
@@ -246,11 +247,11 @@ test "DHT routers: literal routers queue without a resolver and names require on
         .secret = @splat(2),
     });
     var state: RouterState = .{};
-    try state.refresh(std.testing.io, .{ .routers = &routers, .session = &session, .now_ms = 0 });
+    try state.refresh(testing_io, .{ .routers = &routers, .session = &session, .now_ms = 0 });
     try std.testing.expectEqual(@as(u8, 1), session.snapshot().queued);
-    try state.refresh(std.testing.io, .{ .routers = &routers, .session = &session, .now_ms = 0 });
+    try state.refresh(testing_io, .{ .routers = &routers, .session = &session, .now_ms = 0 });
     try std.testing.expectEqual(@as(u64, 1), state.failures);
     try std.testing.expectEqual(@as(u64, retry_interval_ms), state.next_ms);
-    try state.refresh(std.testing.io, .{ .routers = &routers, .session = &session, .now_ms = 1 });
+    try state.refresh(testing_io, .{ .routers = &routers, .session = &session, .now_ms = 1 });
     try std.testing.expectEqual(@as(u64, 1), state.resolved);
 }

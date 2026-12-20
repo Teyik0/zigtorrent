@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const transfer_deadline = @import("transfer_deadline.zig");
 const trust_bundle = @import("../crypto/trust_bundle.zig");
@@ -1402,7 +1403,7 @@ test "v2 discovery: invalid routes and selection fail before I O" {
 }
 
 test "v2 discovery: hostname and literal peers share bounded local resolution" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var parameters: [8]magnet_module.Parameter = undefined;
@@ -1491,7 +1492,7 @@ const ReplayTracker = struct {
 };
 
 fn replay_isolation(options: struct { announce_only: bool }) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var context = v2_context(io);
     context.announce_only = options.announce_only;
     var remote = ReplayTracker{
@@ -1556,7 +1557,7 @@ test "torrent envelope: announcement only replay ignores peers and preserves dis
 }
 
 test "torrent envelope: announcement only replay feeds tracker peers to the live inbox" {
-    const io = std.testing.io;
+    const io = testing_io;
     var context = v2_context(io);
     context.announce_only = true;
     var remote = ReplayTracker{
@@ -1638,7 +1639,7 @@ test "v2 discovery: finite capacities and initialization budgets reject excess" 
 }
 
 test "v2 discovery: normal tracker query records mask and SHA256 prefix" {
-    const io = std.testing.io;
+    const io = testing_io;
     const context = v2_context(io);
     var remote = ReplayTracker{
         .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
@@ -1675,7 +1676,7 @@ test "v2 discovery: normal tracker query records mask and SHA256 prefix" {
 }
 
 test "tracker exchange: successful announces are recorded and exchanged URLs feed discovery" {
-    const io = std.testing.io;
+    const io = testing_io;
     const context = v2_context(io);
     var remote = ReplayTracker{
         .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
@@ -1778,7 +1779,7 @@ test "direct discovery: WebSocket-only catalogues are left to WebRTC discovery" 
 }
 
 test "direct discovery: incompatible tracker family sends nothing and compatible tracker proceeds" {
-    const io = std.testing.io;
+    const io = testing_io;
     var context = v2_context(io);
     context.listening_address = .{ .ip4 = .loopback(6881) };
     const wrong = try (Io.net.IpAddress{ .ip6 = .loopback(0) }).bind(
@@ -1826,7 +1827,7 @@ test "direct discovery: incompatible tracker family sends nothing and compatible
 }
 
 test "discovery: a replayed tracker hands its peers to the walk without a second announce" {
-    const io = std.testing.io;
+    const io = testing_io;
     var context = v2_context(io);
     context.listening_address = .{ .ip4 = .loopback(6881) };
     var remote: ReplayTracker = .{
@@ -1866,7 +1867,7 @@ fn replay_announced_peers(
     prefilled_len: usize,
     admitted: *[peers_max]Io.net.IpAddress,
 ) ![]const Io.net.IpAddress {
-    const io = std.testing.io;
+    const io = testing_io;
     var context = v2_context(io);
     context.listening_address = .{ .ip4 = .loopback(6881) };
     var remote: ReplayTracker = .{
@@ -1925,7 +1926,7 @@ test "discovery: tracker peers beyond the discovery capacity are dropped without
 }
 
 test "discovery: injected peers beyond the discovery capacity are dropped without failing" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var inbox_records: @import("peer_inbox.zig").Records = undefined;
@@ -1943,7 +1944,7 @@ test "discovery: injected peers beyond the discovery capacity are dropped withou
 }
 
 test "discovery: injected metadata peers retry known endpoints and prioritize new contacts" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var inbox_records: @import("peer_inbox.zig").Records = undefined;
@@ -1976,7 +1977,7 @@ fn deliver_delayed_peer(inbox: *@import("peer_inbox.zig").Inbox, io: Io) !void {
 }
 
 test "discovery: managed waiting accepts late contacts preserves deadline and cancels" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var inbox_records: @import("peer_inbox.zig").Records = undefined;
@@ -2198,7 +2199,7 @@ test "discovery family fallback: silent IPv6 tracker leaves time for IPv4 tracke
 }
 
 test "discovery family fallback: bounded alternatives retain masks and reject exhausted budgets" {
-    const io = std.testing.io;
+    const io = testing_io;
     const context = v2_context(io);
     try std.testing.expectEqualDeep(context, try candidate_context(io, context, 0));
     const bounded = try candidate_context(io, context, 1);
@@ -2295,7 +2296,7 @@ fn fake_magnet(
 }
 
 test "announce network: BEP 8 tracker is admitted first and masked peers are decoded" {
-    const io = std.testing.io;
+    const io = testing_io;
     const context = v2_context(io);
     var remote = try FakeHttpTracker.init(io);
     defer remote.server.deinit(io);
@@ -2337,7 +2338,7 @@ test "announce network: BEP 8 tracker is admitted first and masked peers are dec
 }
 
 test "announce network: failed BEP 8 endpoint defers legacy URL and ssl port is sent" {
-    const io = std.testing.io;
+    const io = testing_io;
     const context = v2_context(io);
     var remote = try FakeHttpTracker.init(io);
     defer remote.server.deinit(io);
@@ -2366,7 +2367,7 @@ test "announce network: failed BEP 8 endpoint defers legacy URL and ssl port is 
 }
 
 test "announce network: proxy denies UDP offline and forwards tracker hostnames" {
-    const io = std.testing.io;
+    const io = testing_io;
     const context = v2_context(io);
     var remote = try FakeHttpTracker.init(io);
     defer remote.server.deinit(io);
@@ -2407,7 +2408,7 @@ test "announce network: proxy denies UDP offline and forwards tracker hostnames"
 }
 
 test "announce network: I2P trackers fail explicitly without network access" {
-    const io = std.testing.io;
+    const io = testing_io;
     var parameters: [8]magnet_module.Parameter = undefined;
     var decoded: [256]u8 = undefined;
     const magnet = try fake_magnet(v2_prefix ++ "&tr=http://tracker.i2p/a", &parameters, &decoded);
@@ -2560,7 +2561,7 @@ const TierTracker = struct {
 };
 
 fn tier_walk_case(fanout: ?tracker_tiers.Fanout) !u32 {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var trackers: [2]TierTracker = undefined;
     var urls: [2][64]u8 = undefined;

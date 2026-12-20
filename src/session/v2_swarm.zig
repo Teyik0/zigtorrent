@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 const tcp = @import("../net/tcp.zig");
@@ -1474,7 +1475,7 @@ fn clock_ms(io: Io) u64 {
 
 test "v2 swarm: a local commit failure ends the swarm while cancellation does not" {
     var shared: Shared = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = undefined,
         .storage = undefined,
         .workspace = undefined,
@@ -1509,7 +1510,7 @@ test "v2 swarm smart ban: staged failures strike every contributor and ban repea
     try workspace.picker.begin_piece(0, 0);
     workspace.trust.reset();
     var shared: Shared = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .torrent = undefined,
         .storage = undefined,
         .workspace = workspace,

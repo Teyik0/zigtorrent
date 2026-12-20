@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../../io/testing.zig").io();
 const Io = std.Io;
 const socks5 = @import("socks5.zig");
 const udp_associate = @import("udp_associate.zig");
@@ -315,7 +316,7 @@ fn probe_after_early_cancel(
 }
 
 test "UDP relay: a cancel seen while polling the control stream reaches the next cancel point" {
-    const io = std.testing.io;
+    const io = testing_io;
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var server = try local.listen(io, .{ .reuse_address = true });
     defer server.deinit(io);

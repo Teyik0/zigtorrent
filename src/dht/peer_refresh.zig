@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const lookup = @import("lookup.zig");
 const monitor_module = @import("monitor.zig");
@@ -164,7 +165,7 @@ fn wait_for_peer(io: Io, inbox: *inbox_module.Inbox, revision: *u64) !void {
 }
 
 test "DHT peer refresh: manual readonly rounds coalesce and forward repeated contacts" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(lookup.Workspace);
     defer std.testing.allocator.destroy(workspace);
     var responder: TestResponder = .{
@@ -215,7 +216,7 @@ test "DHT peer refresh: manual readonly rounds coalesce and forward repeated con
 }
 
 test "DHT peer refresh: cancel while workspace is borrowed joins before teardown" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(lookup.Workspace);
     defer std.testing.allocator.destroy(workspace);
     var monitor: monitor_module.Monitor = .{};
@@ -245,7 +246,7 @@ test "DHT peer refresh: cancel while workspace is borrowed joins before teardown
 }
 
 test "DHT peer refresh: invalid startup and absolute expiry issue no queries" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(lookup.Workspace);
     defer std.testing.allocator.destroy(workspace);
     var monitor: monitor_module.Monitor = .{};
@@ -281,7 +282,7 @@ test "DHT peer refresh: invalid startup and absolute expiry issue no queries" {
 }
 
 test "DHT peer refresh: idle policy preserves queued discovery for a new epoch" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(lookup.Workspace);
     defer std.testing.allocator.destroy(workspace);
     var responder: TestResponder = .{

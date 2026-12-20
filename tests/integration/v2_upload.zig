@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const process = @import("process.zig");
@@ -7,11 +8,11 @@ const transfer = @import("v2_transfer.zig");
 fn start_peer(state: *context.Context, mode: []const u8, hybrid: bool) !std.process.Child {
     var path: [std.fs.max_path_bytes]u8 = undefined;
     const length = try Io.Dir.cwd().realPathFile(
-        std.testing.io,
+        testing_io,
         "sdk/tests/v2_upload_peer.ts",
         &path,
     );
-    return std.process.spawn(std.testing.io, .{
+    return std.process.spawn(testing_io, .{
         .argv = &.{ "node", path[0..length], mode, if (hybrid) "hybrid" else "pure" },
         .cwd = .{ .dir = state.directory.dir },
         .stdin = .pipe,
@@ -21,7 +22,7 @@ fn start_peer(state: *context.Context, mode: []const u8, hybrid: bool) !std.proc
 }
 
 fn prepare_resume(state: *context.Context) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     try state.directory.dir.createDirPath(io, "download/nested");
     for ([_][]const u8{ "a", "nested/c", "nested/empty" }) |name| {
         var path: [128]u8 = undefined;
@@ -38,7 +39,7 @@ fn prepare_resume(state: *context.Context) !void {
 }
 
 fn mutate_after_have(state: *context.Context, peer: *std.process.Child) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     for (0..3000) |_| {
         state.directory.dir.access(io, "peer.mutate", .{}) catch |err| {
             if (err != error.FileNotFound) return err;
@@ -61,14 +62,14 @@ const Options = struct { hybrid: bool = false, mode: []const u8 = "roundtrip" };
 
 fn close_peer(peer: *std.process.Child) void {
     if (peer.stdin) |input| {
-        input.close(std.testing.io);
+        input.close(testing_io);
         peer.stdin = null;
     }
-    peer.kill(std.testing.io);
+    peer.kill(testing_io);
 }
 
 fn run(options: Options) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const engine_module = @import("engine.zig");
 const network_settings = @import("network_settings.zig");
 const choker = @import("choker.zig");
@@ -169,10 +170,10 @@ test "engine settings: session swarm changes reach running torrents through a li
     var subscription = engine.slots[0].options.swarm_tuning.settings_live.?;
     try std.testing.expect(subscription.fields.choking);
     try std.testing.expect(!subscription.fields.request_queue_time);
-    try std.testing.expect(subscription.poll(std.testing.io) == null);
+    try std.testing.expect(subscription.poll(testing_io) == null);
     try engine.load_state("d8:settingsd21:max_out_request_queuei12e" ++
         "19:unchoke_slots_limiti3eee");
-    const values = subscription.poll(std.testing.io) orelse return error.TestExpectedLiveValues;
+    const values = subscription.poll(testing_io) orelse return error.TestExpectedLiveValues;
     try std.testing.expectEqual(@as(?u16, 3), values.choking.unchoke_slots_limit);
     try std.testing.expectEqual(@as(u32, 12), values.max_out_request_queue);
 }
@@ -183,7 +184,7 @@ test "engine settings: uTP tracker webseed and upload queue keys apply to the se
     try engine.load_state("d8:settingsd28:max_allowed_in_request_queuei40e" ++
         "31:tracker_maximum_response_lengthi4096e15:urlseed_timeouti9e" ++
         "10:user_agent8:Agent/1.15:utp_num_resendsi3e16:utp_target_delayi75eee");
-    const io = std.testing.io;
+    const io = testing_io;
     try std.testing.expectEqual(@as(u32, 1), engine.utp_tuning.generation.load(.acquire));
     const tuning = engine.utp_tuning.read(io);
     try std.testing.expectEqual(@as(u8, 3), tuning.num_resends);
@@ -310,7 +311,7 @@ test "engine settings: peer timeouts publish live and DHT policy keys reach the 
     settings.dht.node.search_branching = 6;
     settings.dht.node.restrict_routing_ips = false;
     try load_policy(engine, &settings);
-    const values = subscription.poll(std.testing.io) orelse return error.TestExpectedLiveValues;
+    const values = subscription.poll(testing_io) orelse return error.TestExpectedLiveValues;
     try std.testing.expectEqual(@as(u32, 40_000), values.timeouts.peer_ms);
     try std.testing.expectEqual(@as(u32, 25_000), values.timeouts.request_ms);
     try std.testing.expectEqual(@as(u32, 7000), engine.incoming_tcp.handshake_timeout_ms);

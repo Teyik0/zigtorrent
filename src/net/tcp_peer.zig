@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const policy = @import("ip_filter_controller.zig");
@@ -433,7 +434,7 @@ test {
 }
 
 test "TCP peer: denied mapped destination precedes connect timeout and socket creation" {
-    const io = std.testing.io;
+    const io = testing_io;
     const filter = try std.testing.allocator.create(policy.Controller);
     defer std.testing.allocator.destroy(filter);
     in_place.assign_defaults(@TypeOf(filter.*), filter);
@@ -448,7 +449,7 @@ test "TCP peer: denied mapped destination precedes connect timeout and socket cr
 }
 
 test "TCP peer: connection owner releases registration before closing and close is idempotent" {
-    const io = std.testing.io;
+    const io = testing_io;
     const filter = try std.testing.allocator.create(policy.Controller);
     defer std.testing.allocator.destroy(filter);
     in_place.assign_defaults(@TypeOf(filter.*), filter);
@@ -536,7 +537,7 @@ fn encrypted_peer(io: Io, server: *Io.net.Server, info_hash: [20]u8) anyerror!vo
 }
 
 test "TCP peer: forced RC4 both ends carries ciphertext and transparent peer wire bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     const info_hash: [20]u8 = @splat(0x42);
@@ -582,7 +583,7 @@ fn plaintext_only_peer(io: Io, server: *Io.net.Server, connections: u8) anyerror
 }
 
 test "TCP peer: enabled policy retries plaintext after a plaintext-only peer drops MSE" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     var remote = try io.concurrent(plaintext_only_peer, .{ io, &server, 2 });
@@ -605,7 +606,7 @@ test "TCP peer: enabled policy retries plaintext after a plaintext-only peer dro
 }
 
 test "TCP peer: forced policy never downgrades and disabled policy never encrypts" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     var remote = try io.concurrent(plaintext_only_peer, .{ io, &server, 1 });

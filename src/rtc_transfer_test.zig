@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io/testing.zig").io();
 const fixture = @import("rtc_tracker_fixture.zig");
 const rtc_peer = @import("session/rtc_peer.zig");
 const peer_module = @import("net/webrtc/peer.zig");
@@ -158,7 +159,7 @@ const Outcome = struct {
 };
 
 fn transfer(plan: Plan) !Outcome {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try Setup.create(io);
     defer setup.destroy();
     if (plan.reflexive) {
@@ -216,7 +217,7 @@ fn download(
     discovery: *rtc_peer.Discovery,
     outcome: *Outcome,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const peer_id: [20]u8 = @splat(0x44);
     var session: browser_download.Session = .{};
     defer session.cancel();
@@ -298,7 +299,7 @@ test "rtc transfer: peer close after establishment fails the seed explicitly" {
 }
 
 test "rtc transfer: cancellation while awaiting an offer erases tracker workspace" {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try Setup.create(io);
     defer setup.destroy();
     var seed: SeedTask = .{
@@ -319,7 +320,7 @@ test "rtc transfer: cancellation while awaiting an offer erases tracker workspac
 }
 
 test "rtc transfer: a seed declines its own engine's offer and serves the next peer" {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try Setup.create(io);
     defer setup.destroy();
     const identity: rtc_peer.Identity = .{ .key = @splat(9) };
@@ -369,7 +370,7 @@ test "rtc transfer: a seed declines its own engine's offer and serves the next p
 }
 
 test "rtc transfer: engine identities are recognized per torrent only" {
-    const io = std.testing.io;
+    const io = testing_io;
     const identity: rtc_peer.Identity = .{ .key = @splat(9) };
     const other: rtc_peer.Identity = .{ .key = @splat(8) };
     const peer_id = identity.peer_id(io, @splat(1));
@@ -381,7 +382,7 @@ test "rtc transfer: engine identities are recognized per torrent only" {
 }
 
 test "rtc transfer: admission bounds reject before any network work" {
-    const io = std.testing.io;
+    const io = testing_io;
     const space = try std.testing.allocator.create(rtc_peer.Workspace);
     defer std.testing.allocator.destroy(space);
     var discovery: rtc_peer.Discovery = undefined;
@@ -431,7 +432,7 @@ const DirectPeer = struct {
 };
 
 test "rtc transfer: the public ICE ufrag shares no entropy with the ICE password" {
-    const io = std.testing.io;
+    const io = testing_io;
     const space = try std.testing.allocator.create(peer_module.Workspace);
     defer std.testing.allocator.destroy(space);
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -459,7 +460,7 @@ test "rtc transfer: the public ICE ufrag shares no entropy with the ICE password
 }
 
 test "rtc transfer: total datagram loss ends at the absolute deadline with explicit errors" {
-    const io = std.testing.io;
+    const io = testing_io;
     var spaces: [2]*peer_module.Workspace = undefined;
     for (&spaces) |*space| space.* = try std.testing.allocator.create(peer_module.Workspace);
     defer for (spaces) |space| std.testing.allocator.destroy(space);

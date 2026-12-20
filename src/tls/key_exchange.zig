@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const mutual_wire = @import("mutual_wire.zig");
 const X25519 = std.crypto.dh.X25519;
@@ -61,7 +62,7 @@ fn shared_p256(secret: [32]u8, peer: []const u8) ![shared_bytes]u8 {
 }
 
 test "TLS key exchange: x25519 and secp256r1 agree and reject hostile shares" {
-    const io = std.testing.io;
+    const io = testing_io;
     inline for (.{ mutual_wire.Group.x25519, mutual_wire.Group.secp256r1 }) |group| {
         var left = try Exchange.generate(io, group);
         defer left.clear();

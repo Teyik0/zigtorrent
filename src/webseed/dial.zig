@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const proxy_route = @import("../net/proxy/route.zig");
 const policy = @import("../net/proxy/policy.zig");
@@ -103,7 +104,7 @@ test "webseed dial: resolution follows proxy hostnames and fails closed" {
 }
 
 test "webseed dial: deferred endpoints never dial unspecified addresses directly" {
-    const io = std.testing.io;
+    const io = testing_io;
     const timeout: Io.Timeout = .{ .deadline = deadline_after(io, 500) };
     const config: proxy_route.Config = .{
         .address = .{ .ip4 = .loopback(1) },
@@ -124,7 +125,7 @@ test "webseed dial: deferred endpoints never dial unspecified addresses directly
 }
 
 test "webseed dial: an unspecified web seed host is never dialed directly" {
-    const io = std.testing.io;
+    const io = testing_io;
     const timeout: Io.Timeout = .{ .deadline = deadline_after(io, 500) };
     for ([_]bool{ false, true }) |local_network_allowed| {
         try std.testing.expectError(error.UnresolvedAddress, connect(io, .{
@@ -148,7 +149,7 @@ test "webseed dial: an unspecified web seed host is never dialed directly" {
 }
 
 test "webseed dial: local addresses need an explicit opt in after resolution" {
-    const io = std.testing.io;
+    const io = testing_io;
     const timeout: Io.Timeout = .{ .deadline = deadline_after(io, 500) };
     try std.testing.expectError(error.SsrfRejected, connect(io, .{
         .config = null,

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const tcp = @import("../net/tcp.zig");
 const pex = @import("../peer/pex.zig");
@@ -192,7 +193,7 @@ fn test_registration(text: []const u8, id: u8) !Registration {
 }
 
 test "v2 PEX publish: incoming TCP requires a listen port and outgoing uses verified endpoint" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: Registry = .{};
     try registry.connected(io, 0, try test_registration("127.0.0.1:45000", 10));
     var outgoing = try test_registration("127.0.0.1:6881", 11);
@@ -213,7 +214,7 @@ test "v2 PEX publish: incoming TCP requires a listen port and outgoing uses veri
 }
 
 test "v2 PEX publish: hybrid wire swarms private torrents and own identities stay isolated" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: Registry = .{};
     try registry.connected(io, 0, try test_registration("11.0.0.1:45000", 10));
     var peer = try test_registration("11.0.0.2:6881", 11);
@@ -235,7 +236,7 @@ test "v2 PEX publish: hybrid wire swarms private torrents and own identities sta
 }
 
 test "v2 PEX publish: mapped local addresses cannot leak to a public recipient" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: Registry = .{};
     try registry.connected(io, 0, try test_registration("11.0.0.1:45000", 10));
     var peer = try test_registration("[::ffff:127.0.0.1]:6881", 11);
@@ -249,7 +250,7 @@ test "v2 PEX publish: mapped local addresses cannot leak to a public recipient" 
 }
 
 test "v2 PEX publish: duplicates own listener and recipient endpoint are excluded" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: Registry = .{};
     try registry.connected(io, 0, try test_registration("127.0.0.1:45000", 10));
     var peer = try test_registration("127.0.0.1:6881", 11);
@@ -268,7 +269,7 @@ test "v2 PEX publish: duplicates own listener and recipient endpoint are exclude
 }
 
 test "v2 PEX publish: UDP source and TCP advertised port do not prove an incoming uTP listener" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: Registry = .{};
     try registry.connected(io, 0, try test_registration("[::1]:45000", 10));
     var peer = try test_registration("[::1]:6881", 11);
@@ -287,7 +288,7 @@ test "v2 PEX publish: UDP source and TCP advertised port do not prove an incomin
 }
 
 test "v2 PEX publish: disabled and failed writes preserve the advertised snapshot" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: Registry = .{};
     try registry.connected(io, 0, try test_registration("127.0.0.1:45000", 10));
     var peer = try test_registration("127.0.0.1:6881", 11);
@@ -326,7 +327,7 @@ test "v2 PEX publish: disabled and failed writes preserve the advertised snapsho
 }
 
 test "v2 PEX publish: incoming uTP may identify a different reusable TCP listen endpoint" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: Registry = .{};
     try registry.connected(io, 0, try test_registration("[::1]:45000", 10));
     var peer = try test_registration("[::1]:6881", 11);
@@ -343,7 +344,7 @@ test "v2 PEX publish: incoming uTP may identify a different reusable TCP listen 
 }
 
 test "v2 PEX publish: uTP encryption and holepunch flags follow the v1 swarm contact bits" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: Registry = .{};
     var incoming = try test_registration("127.0.0.1:45000", 10);
     incoming.transport = .utp;
@@ -367,7 +368,7 @@ test "v2 PEX publish: uTP encryption and holepunch flags follow the v1 swarm con
 }
 
 test "v2 PEX publish: registry snapshots publish every other connected seed peer" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: Registry = .{};
     const entries_len = @typeInfo(@FieldType(publish.Snapshot, "entries")).array.len;
     const count = @min(outgoing_index, entries_len + 1, pex.changes_max + 1);

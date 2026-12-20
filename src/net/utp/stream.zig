@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../../io/testing.zig").io();
 const in_place = @import("../../io/in_place.zig");
 const connection_module = @import("connection.zig");
 const packet = @import("packet.zig");
@@ -641,15 +642,15 @@ test "uTP stream: reject invalid options before network access" {
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(1) };
-    try std.testing.expectError(error.InvalidTimeout, Stream.connect(std.testing.io, .{
+    try std.testing.expectError(error.InvalidTimeout, Stream.connect(testing_io, .{
         .address = address,
         .timeout_ms = 0,
     }, workspace));
-    try std.testing.expectError(error.InvalidTimeout, Stream.connect(std.testing.io, .{
+    try std.testing.expectError(error.InvalidTimeout, Stream.connect(testing_io, .{
         .address = address,
         .timeout_ms = 60001,
     }, workspace));
-    try std.testing.expectError(error.InvalidPort, Stream.connect(std.testing.io, .{
+    try std.testing.expectError(error.InvalidPort, Stream.connect(testing_io, .{
         .address = .{ .ip4 = .loopback(0) },
         .timeout_ms = 1,
     }, workspace));
@@ -700,7 +701,7 @@ fn test_closed_stream(io: Io, workspace: *Workspace, address: Io.net.IpAddress) 
 }
 
 test "uTP stream: close control packets retain the terminal FIN sequence" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var stream = try test_closed_stream(io, workspace, .{ .ip4 = .loopback(1) });
@@ -717,7 +718,7 @@ test "uTP stream: close control packets retain the terminal FIN sequence" {
 }
 
 test "uTP stream: queued writes piggyback ACK unless an immutable STATE is already prepared" {
-    const io = std.testing.io;
+    const io = testing_io;
     for ([_]bool{ false, true }) |prepared| {
         const workspace = try std.testing.allocator.create(Workspace);
         defer std.testing.allocator.destroy(workspace);
@@ -767,7 +768,7 @@ test "uTP stream: queued writes piggyback ACK unless an immutable STATE is alrea
 }
 
 test "uTP stream: bounded socket receive batches retain exact bytes and cumulative ACKs" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -822,7 +823,7 @@ test "uTP stream: bounded socket receive batches retain exact bytes and cumulati
 }
 
 test "uTP stream: hostile datagrams inside a receive batch retain the following valid data" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -870,7 +871,7 @@ test "uTP stream: hostile datagrams inside a receive batch retain the following 
 }
 
 test "uTP stream: cancellation interrupts the post close grace without its full delay" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -893,7 +894,7 @@ test "uTP stream: cancellation interrupts the post close grace without its full 
 }
 
 test "uTP stream: the completed connection grace never extends its global deadline" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -963,7 +964,7 @@ const TestReadable = struct {
 };
 
 test "uTP stream: partial reads retain prepared ACK across operation timeout and renewed deadline" {
-    const io = std.testing.io;
+    const io = testing_io;
     const server_workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(server_workspace);
     const client_workspace = try std.testing.allocator.create(Workspace);
@@ -1014,7 +1015,7 @@ test "uTP stream: partial reads retain prepared ACK across operation timeout and
 }
 
 test "uTP stream: partial data EOF and truncation never consume bytes after hard deadline" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -1040,7 +1041,7 @@ test "uTP stream: partial data EOF and truncation never consume bytes after hard
 }
 
 test "uTP stream: terminal retransmission failure differs from recoverable operation timeout" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -1071,7 +1072,7 @@ const TestPartialWait = struct {
 };
 
 test "uTP stream: partial wait honors cancellation without resetting connection" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -1096,7 +1097,7 @@ test "uTP stream: partial wait honors cancellation without resetting connection"
 }
 
 test "uTP stream: timeout conversion is checked and preserves finite awake caps" {
-    const io = std.testing.io;
+    const io = testing_io;
     const current_us = try now_us(io);
     const finish_us = current_us + 1000000;
     try std.testing.expectEqual(finish_us, try timeout_finish_us(io, .none, finish_us));
@@ -1122,7 +1123,7 @@ test "uTP stream: timeout conversion is checked and preserves finite awake caps"
 }
 
 test "uTP stream: incomplete FIN abort uses remote identity within cleanup budget" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -1161,7 +1162,7 @@ test "uTP stream: incomplete FIN abort uses remote identity within cleanup budge
 }
 
 test "uTP stream: completed FIN never emits RESET and expired abort never sends" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -1194,7 +1195,7 @@ test "uTP stream: completed FIN never emits RESET and expired abort never sends"
 }
 
 test "uTP stream: abandoned connected stream notifies the peer with RESET" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -1214,7 +1215,7 @@ test "uTP stream: abandoned connected stream notifies the peer with RESET" {
 }
 
 test "uTP stream: abandoning an unsent SYN never sends RESET" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -1236,7 +1237,7 @@ test "uTP stream: abandoning an unsent SYN never sends RESET" {
 }
 
 test "uTP stream: abandoning a closed stream never sends RESET" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -1254,7 +1255,7 @@ test "uTP stream: abandoning a closed stream never sends RESET" {
 }
 
 test "uTP stream: RESET never mutates the prepared reliable datagram" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -1441,7 +1442,7 @@ test "uTP stream: persistent accepted stream renews bounded default reads and fi
 }
 
 test "uTP stream: persistent defaults and explicit timeouts never create unbounded operations" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var stream = try test_closed_stream(io, workspace, .{ .ip4 = .loopback(1) });
@@ -1558,7 +1559,7 @@ const Ipv6Echo = struct {
 };
 
 test "uTP stream: real IPv6 wildcard listener exchanges data FIN and releases its port" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspaces = try std.testing.allocator.create([2]Workspace);
     defer std.testing.allocator.destroy(workspaces);
     const any: Io.net.IpAddress = .{ .ip6 = .{ .bytes = @splat(0), .port = 0 } };
@@ -1595,12 +1596,12 @@ test "uTP stream: real IPv6 wildcard listener exchanges data FIN and releases it
 
 test "uTP stream: hostile IPv6 addresses fail before workspace or socket access" {
     for ([_][]const u8{ "[::]:1", "[ff02::1]:1", "[::ffff:127.0.0.1]:1" }) |text| {
-        try std.testing.expectError(error.UnsupportedPeerAddress, Stream.connect(std.testing.io, .{
+        try std.testing.expectError(error.UnsupportedPeerAddress, Stream.connect(testing_io, .{
             .address = try Io.net.IpAddress.parseLiteral(text),
             .timeout_ms = 1000,
         }, undefined));
     }
-    try std.testing.expectError(error.ScopedAddressUnsupported, Stream.connect(std.testing.io, .{
+    try std.testing.expectError(error.ScopedAddressUnsupported, Stream.connect(testing_io, .{
         .address = try Io.net.IpAddress.parseLiteral("[fe80::1]:1"),
         .timeout_ms = 1000,
     }, undefined));
@@ -1676,7 +1677,7 @@ test "uTP stream: native local MTU rejection retries identical bytes with fragme
 }
 
 fn test_local_mtu_rejection(address: Io.net.IpAddress) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var context: TestMtuRejection = .{ .io = io };
     test_mtu_rejection = &context;
     defer test_mtu_rejection = null;
@@ -1782,7 +1783,7 @@ test "uTP stream: queued peer FIN is confirmed without waiting through active cl
 }
 
 fn test_passive_stream(lose_first_ack: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -1845,7 +1846,7 @@ fn test_passive_stream(lose_first_ack: bool) !void {
 }
 
 test "uTP stream: final ACK retries honor expired operation and global deadlines" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };

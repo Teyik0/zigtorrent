@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../../io/testing.zig").io();
 pub const wire = @import("wire.zig");
 const tcp = @import("../tcp_deadline.zig");
 const deadline_writer = @import("write_deadline.zig");
@@ -371,22 +372,22 @@ fn bounded_timeout(io: Io, timeout: Io.Timeout) !Io.Timeout {
 test "WebSocket: preflight trust deadlines and cancellation do not open resources" {
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
-    try std.testing.expectError(error.InvalidTimeout, Connection.connect(std.testing.io, .{
+    try std.testing.expectError(error.InvalidTimeout, Connection.connect(testing_io, .{
         .url = try wire.parse_url("ws://127.0.0.1:1/"),
         .address = .{ .ip4 = .loopback(1) },
         .timeout = .none,
     }, workspace));
-    try std.testing.expectError(error.TlsTrustRequired, Connection.connect(std.testing.io, .{
+    try std.testing.expectError(error.TlsTrustRequired, Connection.connect(testing_io, .{
         .url = try wire.parse_url("wss://127.0.0.1:1/"),
         .address = .{ .ip4 = .loopback(1) },
         .timeout = .none,
     }, workspace));
-    try std.testing.expectError(error.InvalidTrackerAddress, Connection.connect(std.testing.io, .{
+    try std.testing.expectError(error.InvalidTrackerAddress, Connection.connect(testing_io, .{
         .url = try wire.parse_url("ws://127.0.0.1:1/"),
         .address = .{ .ip4 = .loopback(2) },
         .timeout = .none,
     }, workspace));
-    var connection: Connection = .{ .io = std.testing.io, .workspace = workspace };
+    var connection: Connection = .{ .io = testing_io, .workspace = workspace };
     connection.cancel();
     connection.cancel();
     try std.testing.expectEqual(State.closed, connection.state);

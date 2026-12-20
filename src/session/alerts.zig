@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const association_state = @import("../net/proxy/association_state.zig");
 
@@ -499,7 +500,7 @@ test "alerts: mask filters categories and default keeps only errors" {
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
-    const io = std.testing.io;
+    const io = testing_io;
     queue.post(io, .{ .kind = .piece_finished, .payload = .{ .piece = 1 } });
     queue.post(io, .{ .kind = .torrent_error, .error_name = "FileLengthMismatch" });
     var output: [4]Alert = undefined;
@@ -525,7 +526,7 @@ test "alerts: overflow drops new alerts counts them and reports alerts_dropped o
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
-    const io = std.testing.io;
+    const io = testing_io;
     try queue.configure(io, 3, mask_all);
     for (0..5) |index| queue.post(io, .{
         .kind = .piece_finished,
@@ -559,7 +560,7 @@ test "alerts: ring wraps at capacity and shrinking the limit evicts oldest first
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
-    const io = std.testing.io;
+    const io = testing_io;
     try queue.configure(io, capacity_max, mask_all);
     var output: [pop_max]Alert = undefined;
     for (0..capacity_max + 10) |index| {
@@ -580,7 +581,7 @@ test "alerts: ring wraps at capacity and shrinking the limit evicts oldest first
 }
 
 test "alerts: sink without a queue is inert and with a queue stamps its handle" {
-    const io = std.testing.io;
+    const io = testing_io;
     const inert: Sink = .{};
     inert.post(io, .hash_failed, .{ .piece = 1 });
     try std.testing.expect(!inert.wants(.hash_failed));
@@ -1078,13 +1079,13 @@ fn verified_bits(comptime bytes: usize, value: [bytes]u8) [bytes]std.atomic.Valu
 
 fn drain_kinds(queue: *Queue, output: []Kind) []Kind {
     var alerts_buffer: [32]Alert = undefined;
-    const popped = queue.pop(std.testing.io, &alerts_buffer).alerts;
+    const popped = queue.pop(testing_io, &alerts_buffer).alerts;
     for (popped, 0..) |alert, index| output[index] = alert.kind;
     return output[0..popped.len];
 }
 
 test "alerts watch: pieces files state and finish are ordered and checked pieces stay silent" {
-    const io = std.testing.io;
+    const io = testing_io;
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
@@ -1131,7 +1132,7 @@ test "alerts watch: pieces files state and finish are ordered and checked pieces
 }
 
 test "alerts watch: tracker scrape dht failure stats and limit saturation are reported once" {
-    const io = std.testing.io;
+    const io = testing_io;
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
@@ -1192,7 +1193,7 @@ test "alerts watch: tracker scrape dht failure stats and limit saturation are re
 }
 
 test "alerts watch: a failure before metadata posts metadata_failed then torrent_error" {
-    const io = std.testing.io;
+    const io = testing_io;
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
@@ -1227,7 +1228,7 @@ test "alerts watch: a failure before metadata posts metadata_failed then torrent
 }
 
 test "alerts session watch: dht bootstrap blocks external ip listen and port mapping" {
-    const io = std.testing.io;
+    const io = testing_io;
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
@@ -1258,7 +1259,7 @@ test "alerts session watch: dht bootstrap blocks external ip listen and port map
 }
 
 test "alerts session watch: IPv6 PCP lane posts portmap and portmap_error as pcp" {
-    const io = std.testing.io;
+    const io = testing_io;
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
@@ -1282,7 +1283,7 @@ test "alerts session watch: IPv6 PCP lane posts portmap and portmap_error as pcp
 }
 
 test "alerts watch: direct tracker alerts suppress counter replays but keep DHT replies" {
-    const io = std.testing.io;
+    const io = testing_io;
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
@@ -1317,7 +1318,7 @@ test "alerts: session stats counters ring bounds outstanding snapshots" {
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
-    const io = std.testing.io;
+    const io = testing_io;
     try std.testing.expectEqual(@as(u32, 0), Kind.session_stats.categories());
     try std.testing.expect(!queue.wants(.dht_stats));
     for (0..counters_ring_max + 2) |index| {
@@ -1360,7 +1361,7 @@ test "alerts: tally counts masked posts and shrinking releases counter snapshots
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
-    const io = std.testing.io;
+    const io = testing_io;
     queue.post(io, .{ .kind = .piece_finished, .payload = .{ .piece = 3 } });
     queue.post(io, .{ .kind = .hash_failed, .payload = .{ .piece = 3 } });
     try std.testing.expectEqual(@as(u64, 1), queue.total(.piece_finished));
@@ -1378,7 +1379,7 @@ test "alerts: tally counts masked posts and shrinking releases counter snapshots
 }
 
 test "alerts watch: direct pieces and failures are tracked without duplicate posts" {
-    const io = std.testing.io;
+    const io = testing_io;
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
@@ -1414,7 +1415,7 @@ test "alerts: kinds above 63 keep their categories and appear in the dropped mas
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
-    const io = std.testing.io;
+    const io = testing_io;
     try queue.configure(io, 1, mask_of(&.{ .block_progress, .dht }));
     try std.testing.expect(queue.wants(.block_finished));
     try std.testing.expect(queue.wants(.dht_immutable_item));
@@ -1434,7 +1435,7 @@ test "alerts session watch: service failures post lsd_error i2p socks5 and udp_e
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
-    const io = std.testing.io;
+    const io = testing_io;
     try queue.configure(io, 16, mask_all);
     var watch: SessionWatch = .{};
     const sink: Sink = .{ .queue = queue };
@@ -1460,7 +1461,7 @@ test "alerts session watch: proxy associations post refusal loss and recovery wi
     const queue = try std.testing.allocator.create(Queue);
     defer std.testing.allocator.destroy(queue);
     queue.reset();
-    const io = std.testing.io;
+    const io = testing_io;
     try queue.configure(io, 16, mask_all);
     var watch: SessionWatch = .{};
     const sink: Sink = .{ .queue = queue };

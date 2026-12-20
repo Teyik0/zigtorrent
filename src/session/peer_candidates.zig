@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const pex = @import("../peer/pex.zig");
 const peer_priority = @import("../peer/peer_priority.zig");
@@ -1200,7 +1201,7 @@ test "peer candidates: extension handshake yourip yields the BEP 40 local addres
 }
 
 test "peer candidates: the torrent ban table refuses tracker, PEX and incoming peers" {
-    const io = std.testing.io;
+    const io = testing_io;
     var ban_records: resume_controls.BanRecords = .{};
     var bans: resume_controls.Bans = .{ .records = &ban_records };
     const tracker: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 7 }, .port = 6881 } };

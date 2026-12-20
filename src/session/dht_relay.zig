@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const proxy = @import("../net/proxy/root.zig");
 const udp_relay = @import("../net/proxy/udp_relay.zig");
@@ -195,7 +196,7 @@ fn wait_snapshot(service: *Service, io: Io, failed_min: u64, running: bool) !Sna
 }
 
 test "DHT relay: a refused association keeps the route closed and re-associates later" {
-    const io = std.testing.io;
+    const io = testing_io;
     var relay = try udp_fixture.Server.init(io, .{ .refuse_udp = true });
     defer relay.deinit(io);
     try relay.start(io);
@@ -219,7 +220,7 @@ test "DHT relay: a refused association keeps the route closed and re-associates 
 }
 
 test "DHT relay: a lost association closes the route and is re-established with backoff" {
-    const io = std.testing.io;
+    const io = testing_io;
     var relay = try udp_fixture.Server.init(io, .{});
     defer relay.deinit(io);
     try relay.start(io);
@@ -251,7 +252,7 @@ const Stopper = struct {
 };
 
 test "DHT relay: stop cancels a re-association blocked on a silent proxy" {
-    const io = std.testing.io;
+    const io = testing_io;
     var reserved = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     const address = reserved.socket.address;
     reserved.deinit(io);
@@ -281,6 +282,6 @@ test "DHT relay: only a SOCKS5 UDP associate that admits DHT may start" {
     tunnel_only.policy.udp_associate = false;
     try std.testing.expectError(
         error.ProxyExposureDenied,
-        service.start(std.testing.io, .{ .config = tunnel_only }),
+        service.start(testing_io, .{ .config = tunnel_only }),
     );
 }

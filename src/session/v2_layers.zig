@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const utp_address = @import("../net/utp/address.zig");
 const Io = std.Io;
 const tcp = @import("../net/tcp.zig");
@@ -674,7 +675,7 @@ test "v2 layers: empty plan needs no frame buffers socket or transport" {
         .hashes_bytes_len = 0,
         .metainfo_bytes_len = 25,
     };
-    try fetch(std.testing.io, torrent, plan, .{
+    try fetch(testing_io, torrent, plan, .{
         .hashes = &.{},
         .incoming = &.{},
         .outgoing = &.{},
@@ -866,7 +867,7 @@ fn invalid_transport_buffers(fallback: bool) !void {
     };
     try std.testing.expectError(
         error.InvalidBuffers,
-        fetch(std.testing.io, torrent, fixture.plan(), buffers, options),
+        fetch(testing_io, torrent, fixture.plan(), buffers, options),
     );
     options.utp_workspace = transport;
     inline for (.{ "hashes", "incoming", "outgoing" }) |field| {
@@ -874,31 +875,31 @@ fn invalid_transport_buffers(fallback: bool) !void {
         @field(aliased, field) = bytes;
         try std.testing.expectError(
             error.BufferOverlap,
-            fetch(std.testing.io, torrent, fixture.plan(), aliased, options),
+            fetch(testing_io, torrent, fixture.plan(), aliased, options),
         );
     }
     var aliased = torrent;
     aliased.source = bytes;
     try std.testing.expectError(
         error.BufferOverlap,
-        fetch(std.testing.io, aliased, fixture.plan(), buffers, options),
+        fetch(testing_io, aliased, fixture.plan(), buffers, options),
     );
     aliased = torrent;
     aliased.files = @as([*]metainfo.File, @ptrCast(@alignCast(transport)))[0..1];
     try std.testing.expectError(
         error.BufferOverlap,
-        fetch(std.testing.io, aliased, fixture.plan(), buffers, options),
+        fetch(testing_io, aliased, fixture.plan(), buffers, options),
     );
     var plan = fixture.plan();
     plan.layers = @as([*]bundle.Layer, @ptrCast(@alignCast(transport)))[0..1];
     try std.testing.expectError(
         error.BufferOverlap,
-        fetch(std.testing.io, torrent, plan, buffers, options),
+        fetch(testing_io, torrent, plan, buffers, options),
     );
     options.address = try Io.net.IpAddress.parseLiteral("[fe80::1]:1");
     try std.testing.expectError(
         error.ScopedAddressUnsupported,
-        fetch(std.testing.io, torrent, fixture.plan(), buffers, options),
+        fetch(testing_io, torrent, fixture.plan(), buffers, options),
     );
 }
 

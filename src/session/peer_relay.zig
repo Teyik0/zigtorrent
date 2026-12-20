@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const mutual = @import("../tls/mutual.zig");
@@ -517,7 +518,7 @@ fn wait_idle(pool: anytype, io: Io) !Snapshot {
 }
 
 test "peer relay: pipes bytes both ways, closes on peer exit and stops cleanly" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server: echo.Server = .{};
     try server.start(io);
     defer server.stop(io);
@@ -555,7 +556,7 @@ test "peer relay: pipes bytes both ways, closes on peer exit and stops cleanly" 
 }
 
 test "peer relay: idle relays expire and invalid launches release the slot" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server: echo.Server = .{};
     try server.start(io);
     defer server.stop(io);

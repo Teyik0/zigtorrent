@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -43,14 +44,14 @@ test "integration HTTPS CLI: missing empty malformed oversized and directory tru
     const oversized: [256 * 1024 + 1]u8 = @splat(0);
     try test_context.write("root.der", &oversized);
     try invalid_root(&test_context, "root.der", "CertificateInputTooLarge");
-    try test_context.directory.dir.createDir(std.testing.io, "root-directory", .default_dir);
+    try test_context.directory.dir.createDir(testing_io, "root-directory", .default_dir);
     try invalid_root(&test_context, "root-directory", "IsDir");
 }
 
 fn root(test_context: *context.Context) !void {
     var buffer: [16384]u8 = undefined;
     const bytes = try Io.Dir.cwd().readFile(
-        std.testing.io,
+        testing_io,
         "sdk/tests/fixtures/root.der",
         &buffer,
     );
@@ -59,13 +60,13 @@ fn root(test_context: *context.Context) !void {
 
 fn peer_run(test_context: *context.Context, server: *Io.net.Server, resume_existing: bool) !void {
     try metadata.serve(
-        std.testing.io,
+        testing_io,
         server,
         .valid,
         test_context.data.info[0..test_context.data.info_len],
         null,
     );
-    if (!resume_existing) try tcp.serve(std.testing.io, server, .valid, &test_context.data);
+    if (!resume_existing) try tcp.serve(testing_io, server, .valid, &test_context.data);
 }
 
 fn tracker(
@@ -75,7 +76,7 @@ fn tracker(
 ) !std.process.Child {
     var script_buffer: [std.fs.max_path_bytes]u8 = undefined;
     const length = try Io.Dir.cwd().realPathFile(
-        std.testing.io,
+        testing_io,
         "sdk/tests/https_tracker_cli.ts",
         &script_buffer,
     );
@@ -83,7 +84,7 @@ fn tracker(
     const hash_text = try std.fmt.bufPrint(&hash, "{x}", .{test_context.data.info_hash});
     var port: [5]u8 = undefined;
     const port_text = try std.fmt.bufPrint(&port, "{d}", .{peer.getPort()});
-    return std.process.spawn(std.testing.io, .{
+    return std.process.spawn(testing_io, .{
         .argv = &.{
             "node", script_buffer[0..length], hash_text, port_text,
             mode,
@@ -96,7 +97,7 @@ fn tracker(
 }
 
 fn wait_tracker(child: *std.process.Child) !void {
-    const term = try child.wait(std.testing.io);
+    const term = try child.wait(testing_io);
     switch (term) {
         .exited => |code| try std.testing.expectEqual(@as(u8, 0), code),
         else => return error.UnexpectedTermination,
@@ -107,14 +108,14 @@ const DownloadOptions = struct { resume_existing: bool = false, multiple_roots: 
 
 fn multiple_roots(test_context: *context.Context) !void {
     var bytes: [16384]u8 = undefined;
-    const unrelated = try Io.Dir.cwd().readFile(std.testing.io, "src/crypto/testing/public_roots/godaddy-g2.der", &bytes);
-    const matching = try Io.Dir.cwd().readFile(std.testing.io, "sdk/tests/fixtures/root.der", bytes[unrelated.len..]);
+    const unrelated = try Io.Dir.cwd().readFile(testing_io, "src/crypto/testing/public_roots/godaddy-g2.der", &bytes);
+    const matching = try Io.Dir.cwd().readFile(testing_io, "sdk/tests/fixtures/root.der", bytes[unrelated.len..]);
     try test_context.write("root.der", bytes[0 .. unrelated.len + matching.len]);
 }
 
 fn download(options: DownloadOptions) !void {
     const resume_existing = options.resume_existing;
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -166,7 +167,7 @@ test "integration HTTPS CLI: unrelated root preceding matching authority allows 
 }
 
 fn wait_started(test_context: *context.Context) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var buffer: [128]u8 = undefined;
     for (0..1000) |_| {
         const bytes = test_context.directory.dir.readFile(
@@ -185,7 +186,7 @@ fn wait_started(test_context: *context.Context) !void {
 }
 
 test "integration HTTPS CLI: seed advertises listener uploads and sends stopped over TLS" {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

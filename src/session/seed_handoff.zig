@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const in_place = @import("../io/in_place.zig");
 const tcp = @import("../net/tcp.zig");
@@ -240,7 +241,7 @@ pub fn settled_receiver(receiver: *wire.Receiver, unread_bytes: usize) bool {
 }
 
 test "seed handoff: stash stores bounded peers, adopts each once and closes the rest" {
-    const io = std.testing.io;
+    const io = testing_io;
     const stash = try std.testing.allocator.create(Stash);
     defer std.testing.allocator.destroy(stash);
     stash.reset();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -15,7 +16,7 @@ const Gate = struct {
     identity: metadata.Identity = .{},
 
     fn observe(self: *Gate, id: []const u8) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         try self.identity.observe(id);
         if (self.count.fetchAdd(1, .acq_rel) + 1 == 3) self.ready.set(io);
         try self.ready.waitTimeout(io, network.deadline(io, 6000));
@@ -39,7 +40,7 @@ const Node = struct {
         else
             .{ .ip4 = .loopback(0) };
         return .{
-            .socket = address.bind(std.testing.io, .{
+            .socket = address.bind(testing_io, .{
                 .mode = .dgram,
                 .protocol = .udp,
             }) catch |err| {
@@ -53,7 +54,7 @@ const Node = struct {
 
     fn serve(self: *Node) anyerror!void {
         var bytes: [4096]u8 = undefined;
-        const io = std.testing.io;
+        const io = testing_io;
         const packet = try self.socket.receiveTimeout(io, &bytes, network.deadline(io, 6000));
         try std.testing.expect(!packet.flags.trunc);
         const query = try self.validate_query(packet.data, packet.from);
@@ -141,7 +142,7 @@ const Node = struct {
     }
 
     fn forge(self: *Node, query: Query) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
         const socket = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
         defer socket.close(io);
@@ -187,7 +188,7 @@ fn invoke_lookup(test_context: *context.Context, address: Io.net.IpAddress) ![]c
 }
 
 fn lookup_branches(mode: Mode) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -228,7 +229,7 @@ fn lookup_branches(mode: Mode) !void {
 }
 
 fn direct_lookup(ipv6: bool, mode: Mode) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -256,7 +257,7 @@ const Peer = struct {
     observed: tcp_peer.Observations = .{},
 
     fn serve(self: *Peer) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         var identity: metadata.Identity = .{};
         try metadata.serve(
             io,
@@ -307,7 +308,7 @@ fn private_info(test_context: *context.Context) void {
 }
 
 fn transfer(mode: TransferMode) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -347,7 +348,7 @@ fn transfer(mode: TransferMode) !void {
 fn expect_absent(test_context: *context.Context) !void {
     try std.testing.expectError(
         error.FileNotFound,
-        test_context.directory.dir.access(std.testing.io, "download", .{}),
+        test_context.directory.dir.access(testing_io, "download", .{}),
     );
 }
 
@@ -401,7 +402,7 @@ test "integration DHT: private metadata forbids DHT data before output creation"
 }
 
 test "integration DHT: silent bootstrap reaches the caller deadline" {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -424,7 +425,7 @@ const Exhaustion = struct {
     nodes: bool,
 
     fn init(self: *Exhaustion) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         errdefer self.deinit();
         const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
         for (&self.addresses, 0..) |*address, index| {
@@ -441,7 +442,7 @@ const Exhaustion = struct {
     }
 
     fn deinit(self: *Exhaustion) void {
-        const io = std.testing.io;
+        const io = testing_io;
         for (0..self.length) |index| {
             if (self.nodes) self.sockets[index].close(io) else self.servers[index].deinit(io);
         }
@@ -449,7 +450,7 @@ const Exhaustion = struct {
     }
 
     fn touched(self: *Exhaustion, index: usize) !bool {
-        const io = std.testing.io;
+        const io = testing_io;
         var bytes: [256]u8 = undefined;
         if (self.nodes) {
             const socket = &self.sockets[index];
@@ -479,7 +480,7 @@ const Exhaustion = struct {
 const contact_capacity = 64;
 
 fn exhaust(nodes: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

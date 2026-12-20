@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -37,7 +38,7 @@ const Session = struct {
         self.child = try self.context.spawn(&.{
             "seed", "data.torrent", "127.0.0.1:0", "source", timeout, limit,
         });
-        errdefer self.child.kill(std.testing.io);
+        errdefer self.child.kill(testing_io);
         var line: [128]u8 = undefined;
         self.address = try context.ready(&self.child, &line);
     }
@@ -47,13 +48,13 @@ const Session = struct {
     }
 
     fn deinit(self: *Session) void {
-        self.child.kill(std.testing.io);
+        self.child.kill(testing_io);
         self.context.deinit();
     }
 
     fn finish(self: *Session, expected: ?[]const u8) !void {
         const result = try process.finish(
-            std.testing.io,
+            testing_io,
             &self.child,
             5000,
             &self.context.stdout,
@@ -70,7 +71,7 @@ const Client = struct {
 };
 
 fn connect(session: *Session, negotiate: bool) !Client {
-    const io = std.testing.io;
+    const io = testing_io;
     const stream = try network.connect(io, session.address, 3000);
     errdefer stream.close(io);
     const connection: network.Connection = .{
@@ -141,7 +142,7 @@ fn scenario(mode: Scenario) !void {
     defer session.deinit();
     const client = try connect(&session, mode != .no_mapping);
     {
-        defer client.connection.stream.close(std.testing.io);
+        defer client.connection.stream.close(testing_io);
         switch (mode) {
             .exact => try expect_metadata(&session, client.connection, 0, 7),
             .padded => for (0..2) |piece| {
@@ -254,13 +255,13 @@ test "integration metadata seed: test_peer_identity_and_mapping_are_per_connecti
     var identity: [20]u8 = undefined;
     {
         const client = try connect(&session, true);
-        defer client.connection.stream.close(std.testing.io);
+        defer client.connection.stream.close(testing_io);
         identity = client.identity;
         try expect_metadata(&session, client.connection, 0, 7);
     }
     {
         const client = try connect(&session, false);
-        defer client.connection.stream.close(std.testing.io);
+        defer client.connection.stream.close(testing_io);
         try std.testing.expectEqualSlices(u8, &identity, &client.identity);
         try protocol.send(client.connection, "\x14\x00d1:md11:ut_metadatai13eee");
         try expect_metadata(&session, client.connection, 0, 13);
@@ -301,7 +302,7 @@ test "integration metadata seed: test_ready_message_flood_cannot_extend_the_abso
     defer session.deinit();
     const client = try connect(&session, true);
     {
-        defer client.connection.stream.close(std.testing.io);
+        defer client.connection.stream.close(testing_io);
         const zeros: [65536]u8 = @splat(0);
         for (0..32) |_| {
             client.connection.write_all(&zeros) catch |err| switch (err) {

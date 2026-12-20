@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const tcp = @import("../net/tcp.zig");
 const wire = @import("../peer/message.zig");
@@ -259,7 +260,7 @@ const TestPair = struct {
     },
 
     fn init(self: *TestPair) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
         self.listener = try address.listen(io, .{});
         errdefer self.listener.deinit(io);
@@ -275,7 +276,7 @@ const TestPair = struct {
     fn channel(self: *TestPair, sender: bool) tcp.Channel {
         return .{
             .network = .{
-                .io = std.testing.io,
+                .io = testing_io,
                 .stream = if (sender) self.remote else self.client,
                 .timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(1) } },
             },
@@ -285,14 +286,14 @@ const TestPair = struct {
     }
 
     fn deinit(self: *TestPair) void {
-        self.remote.close(std.testing.io);
-        self.client.close(std.testing.io);
-        self.listener.deinit(std.testing.io);
+        self.remote.close(testing_io);
+        self.client.close(testing_io);
+        self.listener.deinit(testing_io);
     }
 };
 
 test "seed receive: fragmented frames survive poll timeout and outgoing HAVE" {
-    const io = std.testing.io;
+    const io = testing_io;
     var pair: TestPair = .{};
     try pair.init();
     defer pair.deinit();
@@ -316,7 +317,7 @@ test "seed receive: fragmented frames survive poll timeout and outgoing HAVE" {
 }
 
 test "seed receive: coalesced frames are served from one read without losing bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var pair: TestPair = .{};
     try pair.init();
     defer pair.deinit();
@@ -351,7 +352,7 @@ test "seed receive: coalesced frames are served from one read without losing byt
 }
 
 test "seed receive: raw frames preserve BEP52 hash messages and reject hostile lengths" {
-    const io = std.testing.io;
+    const io = testing_io;
     var pair: TestPair = .{};
     try pair.init();
     defer pair.deinit();
@@ -422,7 +423,7 @@ test "seed receive: repeated polls preserve inactivity and hard deadlines" {
 }
 
 test "seed receive: EOF truncation and invalid message errors preserve strict framing" {
-    const io = std.testing.io;
+    const io = testing_io;
     const layout: wire.Layout = .{
         .piece_count = 2,
         .piece_length_bytes = 3,
@@ -526,7 +527,7 @@ test "seed receive: failed HAVE transmission never admits its piece" {
     };
     var advertised: [1]u8 = @splat(0);
     var announcement: Announcement = .{};
-    if (announcement.publish(std.testing.io, channel, &live, &advertised)) |_| {
+    if (announcement.publish(testing_io, channel, &live, &advertised)) |_| {
         return error.TestExpectedWriteFailure;
     } else |_| {}
     try std.testing.expectEqual(@as(u8, 0), advertised[0]);

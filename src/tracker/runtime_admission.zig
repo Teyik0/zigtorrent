@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const dns = @import("../net/dns_client.zig");
 const http_url = @import("http_url.zig");
@@ -113,14 +114,14 @@ test "runtime tracker admission: literal localhost and scheme policy resolve wit
     const timing: Timing = .{ .family = null, .timeout_ms = 100, .deadline_ms = 0 };
     const udp = try target("udp://127.0.0.1:6969/announce", false);
     try std.testing.expect(udp.http == null);
-    const address = try resolve(std.testing.io, udp, timing, buffers);
+    const address = try resolve(testing_io, udp, timing, buffers);
     try std.testing.expectEqual(@as(u16, 6969), address.getPort());
     const http = try target("http://localhost:8080/announce", false);
     try std.testing.expect(http.http != null);
-    const local = try resolve(std.testing.io, http, timing, buffers);
+    const local = try resolve(testing_io, http, timing, buffers);
     try std.testing.expect(local.eql(&.{ .ip4 = .loopback(8080) }));
     try std.testing.expectError(error.TlsTrustRequired, target("https://a/announce", false));
-    try std.testing.expectError(error.InvalidPort, resolve(std.testing.io, .{
+    try std.testing.expectError(error.InvalidPort, resolve(testing_io, .{
         .host = "x",
         .port = 0,
         .literal = null,

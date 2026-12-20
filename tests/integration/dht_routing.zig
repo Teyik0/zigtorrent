@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -68,7 +69,7 @@ fn find(session: *Session, target: [20]u8) ![]const u8 {
 fn await_contact(session: *Session, id: [20]u8, address: Io.net.IpAddress) !void {
     for (0..16) |_| {
         if (try contains_contact(try find(session, id), id, address)) return;
-        try std.testing.io.sleep(.fromMilliseconds(250), .awake);
+        try testing_io.sleep(.fromMilliseconds(250), .awake);
     }
     return error.DhtRoutingDidNotConverge;
 }
@@ -109,7 +110,7 @@ test "integration DHT routing: read-only observation is never inserted" {
     const id = try identity(&session);
     for (0..3) |_| {
         try std.testing.expectEqual(@as(usize, 0), (try find(&session, id)).len);
-        try std.testing.io.sleep(.fromMilliseconds(250), .awake);
+        try testing_io.sleep(.fromMilliseconds(250), .awake);
     }
 }
 
@@ -127,15 +128,15 @@ fn spoof_reply(
     try writer.writeAll(transaction);
     try writer.writeAll("1:y1:re");
     try socket.sendTimeout(
-        std.testing.io,
+        testing_io,
         &destination,
         writer.buffered(),
-        network.deadline(std.testing.io, 1000),
+        network.deadline(testing_io, 1000),
     );
 }
 
 fn poison(session: *Session) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const candidate = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer candidate.close(io);
@@ -165,7 +166,7 @@ test "integration DHT routing: uncorrelated source transaction identity never ad
     try session.init(false, 5000);
     defer session.deinit();
     try poison(&session);
-    try std.testing.io.sleep(.fromMilliseconds(2250), .awake);
+    try testing_io.sleep(.fromMilliseconds(2250), .awake);
     try std.testing.expectEqual(@as(usize, 0), (try find(&session, @splat('N'))).len);
     try std.testing.expectEqual(@as(usize, 0), (try find(&session, @splat('X'))).len);
 }
@@ -198,7 +199,7 @@ fn await_peer(session: *Session, expected: Io.net.IpAddress) !void {
     for (0..16) |_| {
         const reply = try session.success(try session.query(.{ .method = .get_peers }));
         const encoded = (try wire.field(reply, "values")) orelse {
-            try std.testing.io.sleep(.fromMilliseconds(250), .awake);
+            try testing_io.sleep(.fromMilliseconds(250), .awake);
             continue;
         };
         try std.testing.expect(encoded[0] == 'l' and encoded[encoded.len - 1] == 'e');
@@ -213,7 +214,7 @@ fn await_peer(session: *Session, expected: Io.net.IpAddress) !void {
 }
 
 test "integration DHT routing: B follows referrals to announced peers and flushes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var a: Session = undefined;
     try a.init(false, 15000);
     defer a.deinit();
@@ -264,7 +265,7 @@ const RestartPeer = struct {
     fn init(server: Io.net.IpAddress) !RestartPeer {
         const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
         return .{
-            .socket = try local.bind(std.testing.io, .{ .mode = .dgram, .protocol = .udp }),
+            .socket = try local.bind(testing_io, .{ .mode = .dgram, .protocol = .udp }),
             .server = server,
         };
     }
@@ -274,15 +275,15 @@ const RestartPeer = struct {
         const query: Query = .{ .method = .ping, .read_only = false, .id = id };
         const packet = try wire.encode(query, @splat(0), &bytes);
         try self.socket.sendTimeout(
-            std.testing.io,
+            testing_io,
             &self.server,
             packet,
-            network.deadline(std.testing.io, 1000),
+            network.deadline(testing_io, 1000),
         );
     }
 
     fn request(self: *RestartPeer, method: []const u8) ![]const u8 {
-        const io = std.testing.io;
+        const io = testing_io;
         const timeout = network.deadline(io, 1500);
         for (0..3) |_| {
             const packet = try self.socket.receiveTimeout(io, &self.response, timeout);
@@ -312,10 +313,10 @@ const RestartPeer = struct {
         try writer.writeAll(transaction);
         try writer.writeAll("1:y1:re");
         try self.socket.sendTimeout(
-            std.testing.io,
+            testing_io,
             &self.server,
             writer.buffered(),
-            network.deadline(std.testing.io, 1000),
+            network.deadline(testing_io, 1000),
         );
     }
 };
@@ -323,13 +324,13 @@ const RestartPeer = struct {
 fn await_absent(session: *Session, id: [20]u8, address: Io.net.IpAddress) !void {
     for (0..12) |_| {
         if (!try contains_contact(try find(session, id), id, address)) return;
-        try std.testing.io.sleep(.fromMilliseconds(250), .awake);
+        try testing_io.sleep(.fromMilliseconds(250), .awake);
     }
     return error.UnresponsiveNodeStillPublished;
 }
 
 test "integration DHT routing: restarted BAD endpoint is probed and admits its new identity" {
-    const io = std.testing.io;
+    const io = testing_io;
     var session: Session = undefined;
     try session.init(false, 9000);
     defer session.deinit();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const tcp_deadline = @import("../net/tcp_deadline.zig");
@@ -725,7 +726,7 @@ fn test_operation(session: TestSession, _: Connection, index: u8, _: Io.Timeout)
 }
 
 test "seed server: final join preserves a late fatal after another peer succeeds" {
-    const io = std.testing.io;
+    const io = testing_io;
     var gate: TestGate = .{};
     const Session = State(TestSession, test_operation);
     var completions: [active_connections_max + 1]Completion = undefined;
@@ -751,7 +752,7 @@ test "seed server: final join preserves a late fatal after another peer succeeds
 }
 
 test "seed server: persistent operations renew duration while finite peers retain both bounds" {
-    const io = std.testing.io;
+    const io = testing_io;
     const Options = struct { persistent: bool, peer_timeout_ms: u32 };
     const Session = struct { io: Io, options: Options, timeout: Io.Timeout };
     var session: Session = .{
@@ -774,7 +775,7 @@ test "seed server: persistent operations renew duration while finite peers retai
 }
 
 test "seed server: prebound UDP survives failed attachment and transfers one socket" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try Server.bind(io, .utp, .{ .ip4 = .loopback(0) });
     defer server.stop(io) catch {};
     const address_value = try server.address(io);
@@ -815,7 +816,7 @@ test "seed server: prebound UDP survives failed attachment and transfers one soc
 }
 
 test "seed server: prebound sockets close after metadata failure without an attached worker" {
-    const io = std.testing.io;
+    const io = testing_io;
     for ([_]tcp.Transport{ .tcp, .utp }) |transport| {
         var server = try Server.bind(io, transport, .{ .ip4 = .loopback(0) });
         defer server.stop(io) catch {};
@@ -861,7 +862,7 @@ fn wake_cancel_serve(session: WakeCancelSession, server: *Server) !void {
 }
 
 test "seed server cancellation: completion racing with cancellation keeps the request" {
-    const io = std.testing.io;
+    const io = testing_io;
     for (0..1000) |_| {
         var server = try Server.bind(io, .tcp, .{ .ip4 = .loopback(0) });
         defer server.stop(io) catch {};
@@ -883,7 +884,7 @@ test "seed server cancellation: completion racing with cancellation keeps the re
 }
 
 test "seed server: a full engine connection budget refuses one peer and keeps serving" {
-    const io = std.testing.io;
+    const io = testing_io;
     const seed_monitor = @import("seed_monitor.zig");
     var budget: seed_monitor.SessionBudget = .{};
     budget.set_limit(1);
@@ -932,7 +933,7 @@ fn blocked_routed_serve(session: WakeCancelSession, server: *Server) !void {
 }
 
 test "seed server routed TCP: retirement cancels full active capacity and closes owned sockets" {
-    const io = std.testing.io;
+    const io = testing_io;
     var listener = try Server.bind(io, .tcp, .{ .ip4 = .loopback(0) });
     defer listener.stop(io) catch {};
     const address_value = try listener.address(io);
@@ -985,7 +986,7 @@ test "seed server routed TCP: retirement cancels full active capacity and closes
 }
 
 test "seed server IP filter: denied remote closes before handshake and acceptance remains bounded" {
-    const io = std.testing.io;
+    const io = testing_io;
     const filter = try std.testing.allocator.create(ip_filter.Controller);
     defer std.testing.allocator.destroy(filter);
     in_place.assign_defaults(@TypeOf(filter.*), filter);
@@ -1013,7 +1014,7 @@ test "seed server IP filter: denied remote closes before handshake and acceptanc
 }
 
 test "seed server IP filter: uTP multiplexer drops a denied SYN before acceptance" {
-    const io = std.testing.io;
+    const io = testing_io;
     const filter = try std.testing.allocator.create(ip_filter.Controller);
     defer std.testing.allocator.destroy(filter);
     in_place.assign_defaults(@TypeOf(filter.*), filter);

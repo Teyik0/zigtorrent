@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -19,7 +20,7 @@ const cookie: u64 = 0x0102030405060708;
 const discover_peers_capacity = 128;
 
 fn tracker(socket: *Io.net.Socket, mode: Mode) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const timeout = network.deadline(io, 22000);
     var packet: [2048]u8 = undefined;
     const initial = try socket.receiveTimeout(io, &packet, timeout);
@@ -111,7 +112,7 @@ fn validate_announce(packet: []const u8, request: *const [16]u8) !void {
 }
 
 fn invoke(mode: Mode, expected: ?[]const u8, ipv6: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();

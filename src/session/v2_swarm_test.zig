@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 const bencode = @import("../bencode.zig");
@@ -374,14 +375,14 @@ const Run = struct {
     }
 
     fn deinit(self: *Run) void {
-        self.live.close(std.testing.io);
+        self.live.close(testing_io);
         self.temporary.cleanup();
         std.testing.allocator.destroy(self.scratch);
         std.testing.allocator.destroy(self.fixture);
     }
 
     fn fetch_with(self: *Run, patch: FetchPatch) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         var parent: [4096]u8 = undefined;
         const length = try self.temporary.dir.realPath(io, &parent);
         var path: [4096]u8 = undefined;
@@ -399,7 +400,7 @@ const Run = struct {
     }
 
     fn fetch(self: *Run, swarm: *Swarm, peers_max: u8) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         self.live.bind_inboxes(&self.live_inboxes);
         for (1..swarm.count) |index| try self.live.peers.push(io, swarm.address(index));
         var parent: [4096]u8 = undefined;
@@ -418,7 +419,7 @@ const Run = struct {
     }
 
     fn expect_files(self: *Run) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         self.live.close(io);
         const names = [_][]const u8{ "out/a", "out/b" };
         const spans = [_]Span{
@@ -440,7 +441,7 @@ const Run = struct {
 };
 
 fn eight_peer_download(hybrid: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var run = try Run.init(hybrid);
     defer run.deinit();
     var swarm: Swarm = .{};
@@ -468,7 +469,7 @@ test "v2 swarm: eight data peers download a pure v2 torrent with exact bytes" {
 }
 
 fn scaled_download(hybrid: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var run = try Run.init(hybrid);
     defer run.deinit();
@@ -502,7 +503,7 @@ test "v2 swarm: eight data peers download a hybrid torrent with exact bytes" {
 }
 
 test "v2 swarm: a corrupt peer is banned by merkle while the honest peer completes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var run = try Run.init(false);
     defer run.deinit();
     var swarm: Swarm = .{};
@@ -553,14 +554,14 @@ const Bench = struct {
             try self.pool.activate(candidate);
         }
         self.shared = try v2_swarm.Shared.init(.{
-            .io = std.testing.io,
+            .io = testing_io,
             .torrent = self.fixture.torrent,
             .storage = undefined,
             .workspace = self.workspace,
             .candidates = &self.pool,
             .verified = &self.verified,
             .priorities = &self.priorities,
-            .finish_ms = Io.Clock.awake.now(std.testing.io).toMilliseconds() + 5000,
+            .finish_ms = Io.Clock.awake.now(testing_io).toMilliseconds() + 5000,
             .seed = 1,
             .config = config,
         });
@@ -770,7 +771,7 @@ test "v2 swarm smart ban: forged leaf hashes are rejected against the piece laye
 }
 
 test "v2 swarm commit: a piece that lost its priority before commit is dropped not written" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "unwanted", .{ .read = true });
@@ -927,7 +928,7 @@ test "v2 swarm share mode: a zero ratio target is rejected before any peer work"
     defer std.testing.allocator.destroy(workspace);
     try std.testing.expectError(
         error.InvalidShareTarget,
-        download.fetch(std.testing.io, fixture.torrent, options, workspace),
+        download.fetch(testing_io, fixture.torrent, options, workspace),
     );
 }
 
@@ -996,7 +997,7 @@ const InboundRoute = struct {
 };
 
 test "v2 swarm inbound: routed v2 and v1 hash peers that dial us complete a hybrid download" {
-    const io = std.testing.io;
+    const io = testing_io;
     var run = try Run.init(true);
     defer run.deinit();
     var route: InboundRoute = .{
@@ -1044,7 +1045,7 @@ const BackgroundFetch = struct {
 };
 
 test "v2 swarm classes: a zero TCP download class stalls requests until it is lifted" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: peer_classes.Registry = .{};
     _ = try registry.set(io, .tcp, .{ .download_limit_bytes_s = 0 });
     var limiter = class_rates.Limiter.init(&registry);
@@ -1130,7 +1131,7 @@ fn hybrid_uri(output: []u8, torrent: torrent_module.Torrent, port: u16) ![]const
 }
 
 test "v2 swarm hybrid: separate v1 and v2 tracker announces each feed one download swarm" {
-    const io = std.testing.io;
+    const io = testing_io;
     const v2_magnet = @import("v2_magnet.zig");
     const magnet_module = @import("../torrent/magnet.zig");
     var run = try Run.init(true);
@@ -1231,7 +1232,7 @@ fn pick_piece(bench: *Bench, worker: u8) !u32 {
 }
 
 test "v2 swarm live pieces: priority zero pieces are skipped and remaining excludes them" {
-    const io = std.testing.io;
+    const io = testing_io;
     const fixture = try LiveFixture.create();
     defer std.testing.allocator.destroy(fixture);
     var table: [piece_count]u8 = @splat(0);
@@ -1251,7 +1252,7 @@ test "v2 swarm live pieces: priority zero pieces are skipped and remaining exclu
 }
 
 test "v2 swarm live pieces: a piece under verification is never reaped from its slot" {
-    const io = std.testing.io;
+    const io = testing_io;
     const fixture = try LiveFixture.create();
     defer std.testing.allocator.destroy(fixture);
     var bench: Bench = undefined;
@@ -1279,7 +1280,7 @@ test "v2 swarm live pieces: a piece under verification is never reaped from its 
 }
 
 test "v2 swarm live pieces: sequential and deadlines apply mid-download and progress publishes" {
-    const io = std.testing.io;
+    const io = testing_io;
     const fixture = try LiveFixture.create();
     defer std.testing.allocator.destroy(fixture);
     var bench: Bench = undefined;
@@ -1340,7 +1341,7 @@ test "v2 swarm connections per IP: loopback peers are distinct local clients" {
 }
 
 test "v2 swarm resume: unfinished blocks load from storage and complete the piece" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "partial", .{ .read = true });

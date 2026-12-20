@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const wire = @import("message.zig");
 const leases = @import("lease.zig");
@@ -259,7 +260,7 @@ pub const Service = struct {
 };
 
 test "snapshot expiry withdraws endpoint without waiting for worker renewal" {
-    const io = std.testing.io;
+    const io = testing_io;
     var service: Service = .{};
     const request: wire.Request = .{
         .client_address = @splat(0),

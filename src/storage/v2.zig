@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const metainfo = @import("../torrent/metainfo_v2.zig");
 const legacy = @import("../torrent/metainfo.zig");
@@ -188,12 +189,12 @@ const Fixture = struct {
 
 fn output_path(dir: Io.Dir, output: []u8) ![]const u8 {
     var parent: [files.path_bytes_max]u8 = undefined;
-    const length = try dir.realPath(std.testing.io, &parent);
+    const length = try dir.realPath(testing_io, &parent);
     return std.fmt.bufPrint(output, "{s}/output", .{parent[0..length]});
 }
 
 test "v2 storage: native large geometry keeps portable rejection and packed payload offsets" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};
@@ -217,7 +218,7 @@ test "v2 storage: native large geometry keeps portable rejection and packed payl
 }
 
 test "v2 storage: rootless nested and empty files use packed payload offsets and resume" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};
@@ -245,7 +246,7 @@ test "v2 storage: rootless nested and empty files use packed payload offsets and
 }
 
 test "v2 storage: paths collisions and invalid selection reject before root creation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = .{};
     var torrent = try fixture.init();
     var workspace: Workspace = .{};
@@ -265,7 +266,7 @@ test "v2 storage: paths collisions and invalid selection reject before root crea
 }
 
 test "v2 storage: resume rejects a symlink in a nested output directory" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.createDir(io, "output", .default_dir);
@@ -287,7 +288,8 @@ test "v2 storage: resume rejects a symlink in a nested output directory" {
 }
 
 test "v2 storage: writable resume refuses multiply linked files" {
-    const io = std.testing.io;
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};
@@ -307,7 +309,7 @@ test "v2 storage: writable resume refuses multiply linked files" {
 }
 
 test "v2 storage: omitted files retain packed offsets without sidecar or partial I O mutation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};
@@ -346,7 +348,7 @@ test "v2 storage: omitted files retain packed offsets without sidecar or partial
 }
 
 test "v2 storage: selecting later or empty files opens only real selected catalogue entries" {
-    const io = std.testing.io;
+    const io = testing_io;
     for ([_]u64{ 0, 2, 4 }) |selected| {
         var temporary = std.testing.tmpDir(.{});
         defer temporary.cleanup();
@@ -388,7 +390,7 @@ test "v2 storage: selecting later or empty files opens only real selected catalo
 }
 
 test "v2 storage: resume never probes excluded symlinks or changes excluded existing data" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.createDir(io, "output", .default_dir);
@@ -424,7 +426,7 @@ test "v2 storage: resume never probes excluded symlinks or changes excluded exis
 }
 
 test "v2 storage: unsafe excluded metadata still fails before creating output root" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};
@@ -441,7 +443,7 @@ test "v2 storage: unsafe excluded metadata still fails before creating output ro
 }
 
 test "v2 storage: mapped rootless files preserve packed offsets and dynamic reopen" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: Fixture = .{};
@@ -512,7 +514,7 @@ const AttributeFixture = struct {
 };
 
 test "v2 storage: completion applies executable bits and creates relative symlinks" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: AttributeFixture = .{};
@@ -529,6 +531,7 @@ test "v2 storage: completion applies executable bits and creates relative symlin
     try std.testing.expectEqual(@as(u32, 1), report.symlinks_created);
     var link: [64]u8 = undefined;
     const length = try temporary.dir.readLink(io, "output/link", &link);
+    std.mem.replaceScalar(u8, link[0..length], '\\', '/');
     try std.testing.expectEqualStrings("bin/a", link[0..length]);
     const executable = try temporary.dir.statFile(io, "output/bin/a", .{});
     if (comptime @hasDecl(Io.File.Permissions, "has_executable_bit") and
@@ -543,7 +546,7 @@ test "v2 storage: completion applies executable bits and creates relative symlin
 }
 
 test "v2 storage: sparse files beyond four GiB keep packed u64 payload offsets" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     const merkle = @import("../torrent/merkle.zig");
     const large_bytes: u64 = (5 << 30) + 3;

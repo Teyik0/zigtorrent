@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../../io/testing.zig").io();
 const builtin = @import("builtin");
 const Io = std.Io;
 
@@ -104,7 +105,7 @@ test "uTP socket MTU: native IPv4 and IPv6 probes restore normal transmission" {
 }
 
 fn test_roundtrip(address: Io.net.IpAddress) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const receiver = try address.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer receiver.close(io);
     const sender = try address.bind(io, .{ .mode = .dgram, .protocol = .udp });
@@ -173,7 +174,7 @@ const TestContext = struct {
 
 test "uTP socket MTU: native oversized datagram error still restores fragmentation" {
     if (builtin.os.tag != .macos and builtin.os.tag != .linux) return error.SkipZigTest;
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const socket = try address.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer socket.close(io);
@@ -190,7 +191,7 @@ test "uTP socket MTU: native oversized datagram error still restores fragmentati
 
 test "uTP socket MTU: timeout and cancellation restore the native socket mode" {
     if (builtin.os.tag != .macos and builtin.os.tag != .linux) return error.SkipZigTest;
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const socket = try address.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer socket.close(io);
@@ -217,7 +218,7 @@ test "uTP socket MTU: timeout and cancellation restore the native socket mode" {
 
 test "uTP socket MTU: custom Io backend cannot mutate unrelated native socket modes" {
     if (builtin.os.tag != .macos and builtin.os.tag != .linux) return error.SkipZigTest;
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const socket = try address.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer socket.close(io);

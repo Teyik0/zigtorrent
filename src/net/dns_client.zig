@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const dns = @import("dns.zig");
 
@@ -441,7 +442,7 @@ fn test_resolution(mode: TestMode) !void {
 }
 
 fn test_network(family: Io.net.IpAddress.Family, mode: TestMode) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const address: Io.net.IpAddress = if (family == .ip4)
         .{ .ip4 = .loopback(0) }
     else
@@ -546,7 +547,7 @@ fn serve_alias(io: Io, socket: Io.net.Socket, cycle: bool) !void {
 }
 
 fn test_alias(cycle: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
         .mode = .dgram,
         .protocol = .udp,
@@ -595,7 +596,7 @@ fn serve_both(io: Io, socket: Io.net.Socket, silent_a: bool) !void {
 }
 
 fn test_both(silent_a: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
         .mode = .dgram,
         .protocol = .udp,
@@ -622,7 +623,7 @@ test "DNS client: missing or timed out A records cannot starve a valid AAAA look
 }
 
 test "DNS client: cancellation reaps an outstanding UDP lookup" {
-    const io = std.testing.io;
+    const io = testing_io;
     const server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
         .mode = .dgram,
         .protocol = .udp,
@@ -644,7 +645,7 @@ test "DNS client: scripted resolver transport also supports IPv6 UDP" {
 }
 
 test "DNS client: extreme absolute timestamps are bounded before integer conversion" {
-    const io = std.testing.io;
+    const io = testing_io;
     var options = Options{
         .server = .{ .ip4 = .loopback(53) },
         .host = "tracker.test",
@@ -688,7 +689,7 @@ fn serve_text(io: Io, socket: Io.net.Socket) !void {
 }
 
 test "DNS client: TXT query returns only the correlated echoed response packet" {
-    const io = std.testing.io;
+    const io = testing_io;
     const server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
         .mode = .dgram,
         .protocol = .udp,
@@ -717,7 +718,7 @@ test "DNS client: TXT query returns only the correlated echoed response packet" 
 }
 
 test "DNS client: TXT query validates options before opening sockets" {
-    const io = std.testing.io;
+    const io = testing_io;
     var packet: [512]u8 = undefined;
     const options = TextOptions{ .server = .{ .ip4 = .loopback(53) }, .host = "tracker.test" };
     var invalid = options;

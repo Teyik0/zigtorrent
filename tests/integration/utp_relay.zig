@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const network = @import("network.zig");
 
@@ -22,14 +23,14 @@ pub const Relay = struct {
     pub fn init(upstream: Io.net.IpAddress, mode: Mode) !Relay {
         const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
         return .{
-            .socket = try address.bind(std.testing.io, .{ .mode = .dgram, .protocol = .udp }),
+            .socket = try address.bind(testing_io, .{ .mode = .dgram, .protocol = .udp }),
             .upstream = upstream,
             .mode = mode,
         };
     }
 
     pub fn serve(self: *Relay) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const timeout = network.deadline(io, if (self.mode == .observe) 30000 else 8000);
         var bytes: [2048]u8 = undefined;
         for (0..if (self.mode == .observe) @as(usize, 32768) else 512) |_| {
@@ -83,7 +84,7 @@ pub const Relay = struct {
         client: Io.net.IpAddress,
         timeout: Io.Timeout,
     ) !bool {
-        const io = std.testing.io;
+        const io = testing_io;
         if (packet.len < 20) return error.InvalidReferencePacket;
         if (self.mode == .noise and self.injected == 0) {
             var changed: [2048]u8 = undefined;

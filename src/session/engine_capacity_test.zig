@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 const tcp = @import("../net/tcp.zig");
@@ -33,7 +34,7 @@ const Fixture = struct {
         self.engine.prepare();
         try self.engine.init_with_options(options);
         errdefer self.engine.deinit();
-        self.parent_len = try self.temporary.dir.realPath(std.testing.io, &self.parent);
+        self.parent_len = try self.temporary.dir.realPath(testing_io, &self.parent);
     }
 
     fn deinit(self: *Fixture) void {
@@ -78,7 +79,7 @@ fn payload_byte(offset: usize) u8 {
 }
 
 fn write_seed_files(fixture: *Fixture, layout: Layout) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     try fixture.temporary.dir.createDir(io, "seed", .default_dir);
     var seed_dir = try fixture.temporary.dir.openDir(io, "seed", .{});
     defer seed_dir.close(io);
@@ -146,7 +147,7 @@ fn wait_complete(engine: *Engine, handle: u32) !void {
 }
 
 fn expect_file(fixture: *Fixture, root: []const u8, index: usize, layout: Layout) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var dir = try fixture.temporary.dir.openDir(io, root, .{});
     defer dir.close(io);
     var name: [name_bytes]u8 = undefined;
@@ -317,7 +318,7 @@ const LargeMetadataPeer = struct {
     blocks_served: std.atomic.Value(u32) = .init(0),
 
     fn serve(self: *LargeMetadataPeer) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const timeout = (Io.Timeout{ .duration = .{
             .clock = .awake,
             .raw = .fromMilliseconds(10000),
@@ -371,7 +372,7 @@ fn large_info(allocator: std.mem.Allocator, padding_bytes: usize) ![]u8 {
 }
 
 test "engine capacity: an Engine magnet fetches info metadata larger than one MiB" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     const info = try large_info(allocator, 3 * metadata.metadata_bytes_max / 2);
     defer allocator.free(info);
@@ -473,7 +474,7 @@ fn abc_source(output: []u8, announce: []const u8) ![]const u8 {
 }
 
 fn start_abc_seed(fixture: *Fixture, announce: []const u8, resume_bytes: []const u8) !u32 {
-    const io = std.testing.io;
+    const io = testing_io;
     fixture.temporary.dir.createDir(io, "abc", .default_dir) catch |err| switch (err) {
         error.PathAlreadyExists => {},
         else => return err,
@@ -492,7 +493,7 @@ fn start_abc_seed(fixture: *Fixture, announce: []const u8, resume_bytes: []const
 }
 
 test "engine capacity: a seed Engine serves eight concurrent downloaders" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init(.{ .transfers_limit = 1, .seed_connections_max = 8 });
     defer fixture.deinit();
@@ -535,7 +536,7 @@ const leechers_count = 40;
 const leechers_seed_peers = 48;
 
 test "engine capacity: one seed serves 40 concurrent leechers within the session budget" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init(.{
         .transfers_limit = 1,
@@ -694,7 +695,7 @@ fn listed(engine: *Engine, handle: u32, url: []const u8) !bool {
 }
 
 test "engine capacity: replaced trackers persist through resume without original announces" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     var original = try UdpTracker.open(io);
     defer original.socket.close(io);
@@ -790,7 +791,7 @@ const FakeDns = struct {
 };
 
 test "engine capacity: local tracker discovery adds the ISP tracker to public torrents" {
-    const io = std.testing.io;
+    const io = testing_io;
     const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var dns: FakeDns = .{
         .socket = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp }),
@@ -825,7 +826,7 @@ test "engine capacity: local tracker discovery adds the ISP tracker to public to
 }
 
 test "engine capacity: seed announces carry the configured announce_ip" {
-    const io = std.testing.io;
+    const io = testing_io;
     const script = @import("../tracker/download_lifecycle_test.zig");
     var tracker = try script.ScriptHttpTracker.init(io, &.{"d8:intervali1800e5:peers0:e"});
     defer tracker.server.deinit(io);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const rtc_peer = @import("rtc_peer.zig");
@@ -490,7 +491,7 @@ test "rtc swarm: tracker URLs require ws literals and bounded counts" {
     );
     try std.testing.expectError(error.WebSocketSchemeUnsupported, endpoint_for("http://1.2.3.4/a"));
     try std.testing.expectError(error.InvalidTrackerUrl, endpoint_for(""));
-    const io = std.testing.io;
+    const io = testing_io;
     const service = try std.testing.allocator.create(Service);
     defer std.testing.allocator.destroy(service);
     in_place.assign_defaults(@TypeOf(service.*), service);
@@ -528,7 +529,7 @@ test "rtc swarm: banned remote origins are refused before the local relay opens"
     var bans: resume_controls.Bans = .{ .records = &ban_records };
     const banned: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 198, 51, 100, 4 }, .port = 9 } };
     const other: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 198, 51, 100, 5 }, .port = 9 } };
-    _ = try bans.ban(std.testing.io, banned);
+    _ = try bans.ban(testing_io, banned);
     const options: Attach = .{ .handle = 1, .info_hash = @splat(1), .role = .download };
     try refuse_banned(options, banned);
     var guarded = options;

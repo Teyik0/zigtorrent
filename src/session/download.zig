@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const incoming_seed = @import("incoming_seed.zig");
@@ -409,7 +410,7 @@ test "download: tracker answers longer than the peer table are truncated, not ov
 }
 
 test "download: completion syncs storage and applies BEP 47 attributes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const source = "d4:infod5:filesl" ++
@@ -436,6 +437,7 @@ test "download: completion syncs storage and applies BEP 47 attributes" {
     try complete(io, torrent, storage);
     var link: [64]u8 = undefined;
     const length = try temporary.dir.readLink(io, "output/link", &link);
+    std.mem.replaceScalar(u8, link[0..length], '\\', '/');
     try std.testing.expectEqualStrings("bin/a", link[0..length]);
     const stat = try temporary.dir.statFile(io, "output/bin/a", .{});
     if (comptime @hasDecl(Io.File.Permissions, "has_executable_bit") and
@@ -462,7 +464,7 @@ test "download: swarm tuning validates choker and request queue bounds" {
 }
 
 test "download: BEP 40 priority address prefers the tracker vote and keeps listen port" {
-    const io = std.testing.io;
+    const io = testing_io;
     var shared: external_address.ExternalAddress = .{};
     const listen: Io.net.IpAddress = .{ .ip4 = .loopback(6881) };
     try std.testing.expect((try priority_address(io, .{})) == null);
@@ -476,7 +478,7 @@ test "download: BEP 40 priority address prefers the tracker vote and keeps liste
 }
 
 test "download: BEP 28 records contacted public trackers and skips private ones" {
-    const io = std.testing.io;
+    const io = testing_io;
     const book = try std.testing.allocator.create(TrackerExchange);
     defer std.testing.allocator.destroy(book);
     book.* = .{};

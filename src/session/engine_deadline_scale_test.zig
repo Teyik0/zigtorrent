@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 const Engine = engine_module.Engine;
@@ -39,7 +40,7 @@ const Fixture = struct {
             .piece_deadlines_max = deadlines_capacity,
         });
         errdefer self.engine.deinit();
-        self.parent_len = try self.temporary.dir.realPath(std.testing.io, &self.parent);
+        self.parent_len = try self.temporary.dir.realPath(testing_io, &self.parent);
         try self.write_seed();
     }
 
@@ -57,7 +58,7 @@ const Fixture = struct {
     }
 
     fn write_seed(self: *Fixture) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         for (self.data, 0..) |*byte, index| byte.* = @truncate(index *% 13 +% (index >> 14));
         try self.temporary.dir.createDir(io, "seed", .default_dir);
         var seed_dir = try self.temporary.dir.openDir(io, "seed", .{});

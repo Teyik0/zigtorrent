@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const message = @import("message.zig");
 
@@ -254,7 +255,7 @@ const TestSink = struct {
 };
 
 test "DHT torrents: registration bounds duplicates stale handles and limits" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: Registry = .{ .limit = 2 };
     const first = try registry.add(io, .{ .info_hash = @splat(1), .port = 6881 });
     try std.testing.expectError(
@@ -281,7 +282,7 @@ test "DHT torrents: registration bounds duplicates stale handles and limits" {
 }
 
 test "DHT torrents: claims are per family scheduled and delivery stops after removal" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: Registry = .{};
     var sink: TestSink = .{};
     const handle = try registry.add(io, .{
@@ -319,7 +320,7 @@ test "DHT torrents: claims are per family scheduled and delivery stops after rem
 }
 
 test "DHT torrents: failed lookups retry sooner than the announce interval" {
-    const io = std.testing.io;
+    const io = testing_io;
     var registry: Registry = .{};
     const handle = try registry.add(io, .{ .info_hash = @splat(4), .port = 1 });
     _ = registry.claim_due(io, .{ .family = .ip4, .now_ms = 0 });

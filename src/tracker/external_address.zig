@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const udp = @import("udp.zig");
 
@@ -190,7 +191,7 @@ test "external address: unusable addresses are rejected before counting" {
 }
 
 test "external address: shared ballot exposes socket addresses for DHT consumers" {
-    const io = std.testing.io;
+    const io = testing_io;
     var shared: ExternalAddress = .{};
     try std.testing.expect((try shared.address(io, .ipv4, 6881)) == null);
     try shared.vote(io, "tracker.example", first_ip);

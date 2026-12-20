@@ -1,0 +1,72 @@
+const std = @import("std");
+const builtin = @import("builtin");
+const Io = std.Io;
+const operation_deadline = @import("operation_deadline.zig");
+const socket_failure = @import("socket_failure.zig");
+
+const network_deadlines_raced = builtin.os.tag == .windows;
+const base = std.testing.io;
+
+pub fn io() Io {
+    if (!network_deadlines_raced) return base;
+    return .{ .userdata = base.userdata, .vtable = &raced_vtable };
+}
+
+const raced_vtable: Io.VTable = vtable: {
+    var vtable = base.vtable.*;
+    vtable.batchAwaitConcurrent = batch_await_concurrent;
+    vtable.operate = operate;
+    vtable.netConnectIp = net_connect_ip;
+    vtable.netAccept = net_accept;
+    break :vtable vtable;
+};
+
+fn batch_await_concurrent(
+    userdata: ?*anyopaque,
+    batch: *Io.Batch,
+    timeout: Io.Timeout,
+) Io.Batch.AwaitConcurrentError!void {
+    if (operation_deadline.network_submission(batch) == null)
+        return base.vtable.batchAwaitConcurrent(userdata, batch, timeout);
+    return operation_deadline.await_network(io(), batch, timeout);
+}
+
+fn operate(userdata: ?*anyopaque, operation: Io.Operation) Io.Cancelable!Io.Operation.Result {
+    return socket_failure.contain(try base.vtable.operate(userdata, operation));
+}
+
+fn net_connect_ip(
+    userdata: ?*anyopaque,
+    address: *const Io.net.IpAddress,
+    options: Io.net.IpAddress.ConnectOptions,
+) Io.net.IpAddress.ConnectError!Io.net.Socket {
+    return base.vtable.netConnectIp(userdata, address, options) catch |err|
+        return socket_failure.reset(err);
+}
+
+fn net_accept(
+    userdata: ?*anyopaque,
+    server: Io.net.Socket.Handle,
+    options: Io.net.Server.AcceptOptions,
+) Io.net.Server.AcceptError!Io.net.Socket {
+    return base.vtable.netAccept(userdata, server, options) catch |err|
+        return socket_failure.replace_unexpected(err, error.ConnectionAborted);
+}
+
+test "testing io: a socket receive deadline expires on every platform" {
+    const test_io = io();
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const socket = try address.bind(test_io, .{ .mode = .dgram, .protocol = .udp });
+    defer socket.close(test_io);
+    var buffer: [16]u8 = undefined;
+    const timeout: Io.Timeout = .{ .duration = .{
+        .clock = .awake,
+        .raw = .fromMilliseconds(20),
+    } };
+    try std.testing.expectError(error.Timeout, socket.receiveTimeout(test_io, &buffer, timeout));
+}
+
+pub fn delete_directory_link(test_io: Io, directory: Io.Dir, sub_path: []const u8) !void {
+    if (builtin.os.tag == .windows) return directory.deleteDir(test_io, sub_path);
+    return directory.deleteFile(test_io, sub_path);
+}

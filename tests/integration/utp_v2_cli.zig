@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const process = @import("process.zig");
@@ -8,17 +9,17 @@ const names = [_][]const u8{ "a", "nested/c", "nested/empty" };
 const Topic = enum { btmh, dual, btih };
 
 fn cleanup(child: *std.process.Child) void {
-    if (child.id != null) child.kill(std.testing.io);
+    if (child.id != null) child.kill(testing_io);
 }
 
 fn fixture(state: *context.Context, hybrid: bool) !void {
     var buffer: [std.fs.max_path_bytes]u8 = undefined;
     const length = try Io.Dir.cwd().realPathFile(
-        std.testing.io,
+        testing_io,
         if (hybrid) "sdk/tests/hybrid_peer.ts" else "sdk/tests/v2_peer.ts",
         &buffer,
     );
-    const result = try process.run(std.testing.io, .{
+    const result = try process.run(testing_io, .{
         .argv = &.{ "node", buffer[0..length], "fixture" },
         .cwd = .{ .dir = state.directory.dir },
     }, &state.stdout, &state.stderr);
@@ -38,7 +39,7 @@ fn source(state: *context.Context, count: []const u8) !std.process.Child {
 }
 
 fn finish(state: *context.Context, child: *std.process.Child) !void {
-    const result = try process.finish(std.testing.io, child, 4000, &state.stdout, &state.stderr);
+    const result = try process.finish(testing_io, child, 4000, &state.stdout, &state.stderr);
     if (result.term != .exited or result.term.exited != 0)
         std.debug.print("uTP v2 CLI child: {s}\n", .{result.stderr});
     try context.expect_result(result, null);
@@ -47,12 +48,12 @@ fn finish(state: *context.Context, child: *std.process.Child) !void {
 fn absent(state: *context.Context, path: []const u8) !void {
     try std.testing.expectError(
         error.FileNotFound,
-        state.directory.dir.access(std.testing.io, path, .{}),
+        state.directory.dir.access(testing_io, path, .{}),
     );
 }
 
 fn compare_file(state: *context.Context, root: []const u8, name: []const u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var source_path: [256]u8 = undefined;
     var output_path: [256]u8 = undefined;
     const expected = try state.directory.dir.openFile(
@@ -99,7 +100,7 @@ fn endpoint(address: Io.net.IpAddress, buffer: []u8) ![]const u8 {
 
 fn digest(state: *context.Context, legacy: bool, buffer: []u8) ![]const u8 {
     return state.directory.dir.readFile(
-        std.testing.io,
+        testing_io,
         if (legacy) "v1.hash" else "v2.hash",
         buffer,
     );
@@ -122,7 +123,7 @@ fn transfer(state: *context.Context, resume_existing: bool, path: []const u8) !v
 
 fn repair(state: *context.Context) !void {
     var bytes: [65536]u8 = undefined;
-    const content = try state.directory.dir.readFile(std.testing.io, "download/a", &bytes);
+    const content = try state.directory.dir.readFile(testing_io, "download/a", &bytes);
     bytes[0] +%= 1;
     try state.write("download/a", content);
     try transfer(state, true, "download");
@@ -182,7 +183,7 @@ fn metadata_transfer(hybrid: bool) !void {
     const text = try digest(&state, false, &hash);
     try metadata(&state, text, address, false, "info", null);
     var expected: [4096]u8 = undefined;
-    const raw = try state.directory.dir.readFile(std.testing.io, "expected.info", &expected);
+    const raw = try state.directory.dir.readFile(testing_io, "expected.info", &expected);
     try state.expect_file("info", raw);
     var actual_hash: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(raw, &actual_hash, .{});
@@ -368,7 +369,7 @@ test "integration utp v2 cli: corrupt source fails authentication before listeni
     defer state.deinit();
     try fixture(&state, true);
     var bytes: [65536]u8 = undefined;
-    const payload = try state.directory.dir.readFile(std.testing.io, "expected/a", &bytes);
+    const payload = try state.directory.dir.readFile(testing_io, "expected/a", &bytes);
     bytes[0] +%= 1;
     try state.write("expected/a", payload);
     const result = try state.invoke(&.{
@@ -386,7 +387,7 @@ test "integration utp v2 cli: corrupt source fails authentication before listeni
     try std.testing.expectEqualSlices(
         u8,
         payload,
-        try state.directory.dir.readFile(std.testing.io, "expected/a", &actual),
+        try state.directory.dir.readFile(testing_io, "expected/a", &actual),
     );
 }
 
@@ -395,13 +396,13 @@ fn reference_transfer(hybrid: bool) !void {
     try state.init();
     defer state.deinit();
     try fixture(&state, hybrid);
-    try state.directory.dir.createDir(std.testing.io, "reference", .default_dir);
+    try state.directory.dir.createDir(testing_io, "reference", .default_dir);
     var server = try source(&state, "1");
     defer cleanup(&server);
     var ready: [128]u8 = undefined;
     var peer: [64]u8 = undefined;
     const address = try endpoint(try context.ready(&server, &ready), &peer);
-    const result = try process.run(std.testing.io, .{
+    const result = try process.run(testing_io, .{
         .argv = &.{ options.utp_reference, "download", "v2.torrent", "reference", address },
         .cwd = .{ .dir = state.directory.dir },
         .timeout_ms = 25000,
@@ -423,7 +424,7 @@ test "integration utp v2 cli: independent libtorrent downloads pure and hybrid U
 const Copy = struct { source: []const u8, output: []const u8 };
 
 fn copy_file(state: *context.Context, paths: Copy) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const input = try state.directory.dir.openFile(io, paths.source, .{});
     defer input.close(io);
     const output = try state.directory.dir.createFile(io, paths.output, .{ .exclusive = true });
@@ -447,7 +448,7 @@ fn reference_source_files(state: *context.Context, hybrid: bool) !void {
     var target_path: [128]u8 = undefined;
     const root = if (hybrid) "hybrid" else "v2";
     try state.directory.dir.createDirPath(
-        std.testing.io,
+        testing_io,
         try std.fmt.bufPrint(&target_path, "{s}/nested", .{root}),
     );
     for (names) |name| try copy_file(state, .{
@@ -457,7 +458,7 @@ fn reference_source_files(state: *context.Context, hybrid: bool) !void {
 }
 
 fn reference_stopped(state: *context.Context, server: *std.process.Child) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     try server.stdin.?.writeStreamingAll(io, "stop\n");
     server.stdin.?.close(io);
     server.stdin = null;
@@ -481,7 +482,7 @@ fn from_reference(hybrid: bool) !void {
     defer state.deinit();
     try fixture(&state, hybrid);
     try reference_source_files(&state, hybrid);
-    var server = try std.process.spawn(std.testing.io, .{
+    var server = try std.process.spawn(testing_io, .{
         .argv = &.{ options.utp_reference, "seed", "v2.torrent", "." },
         .cwd = .{ .dir = state.directory.dir },
         .stdin = .pipe,
@@ -489,7 +490,7 @@ fn from_reference(hybrid: bool) !void {
         .stderr = .pipe,
     });
     defer {
-        if (server.stdin) |input| input.close(std.testing.io);
+        if (server.stdin) |input| input.close(testing_io);
         cleanup(&server);
     }
     var ready: [128]u8 = undefined;

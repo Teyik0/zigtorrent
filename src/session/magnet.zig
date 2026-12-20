@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const utp_address = @import("../net/utp/address.zig");
 const Io = std.Io;
@@ -1239,7 +1240,7 @@ test "magnet hybrid: transfer-wide limits and deadlines follow the switch to hyb
     defer std.testing.allocator.destroy(workspace);
     var limiter: @import("class_rates.zig").Limiter = undefined;
     const listen: Io.net.IpAddress = .{ .ip4 = .loopback(6881) };
-    const forwarded = try hybrid_options(std.testing.io, undefined, .{
+    const forwarded = try hybrid_options(testing_io, undefined, .{
         .listening_address = listen,
         .info_hash = @splat(1),
         .peer_id = @splat(2),
@@ -1258,7 +1259,7 @@ test "magnet hybrid: transfer-wide limits and deadlines follow the switch to hyb
 }
 
 test "magnet download: oversized peer budget fails before discovery" {
-    try std.testing.expectError(error.InvalidTimeout, get(std.testing.io, undefined, .{
+    try std.testing.expectError(error.InvalidTimeout, get(testing_io, undefined, .{
         .output_path = "unused-magnet-deadline",
         .timeout_ms = std.math.maxInt(u32),
         .peer_timeout_ms = 60001,
@@ -1273,13 +1274,13 @@ test "magnet uTP: unsupported formats and invalid seeding fail before discovery 
         .info_hash_v1 = @splat(1),
         .info_hash_v2 = @splat(2),
     };
-    try std.testing.expectError(error.UnsupportedTransport, get(std.testing.io, magnet, .{
+    try std.testing.expectError(error.UnsupportedTransport, get(testing_io, magnet, .{
         .transport = .utp,
         .output_path = "unused-utp-hybrid",
     }, undefined));
     var v1 = magnet;
     v1.info_hash_v2 = null;
-    try std.testing.expectError(error.InvalidSeedOptions, get(std.testing.io, v1, .{
+    try std.testing.expectError(error.InvalidSeedOptions, get(testing_io, v1, .{
         .transport = .utp,
         .output_path = "unused-utp-auto-seed",
         .seed_after_download = .{},
@@ -1287,7 +1288,7 @@ test "magnet uTP: unsupported formats and invalid seeding fail before discovery 
 }
 
 test "magnet: a stalling metadata peer is a peer timeout while the deadline remains" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     const workspace = try std.testing.allocator.create(Workspace);
@@ -1308,7 +1309,7 @@ test "magnet: a stalling metadata peer is a peer timeout while the deadline rema
 
 test "magnet uTP: IPv6 metadata candidates preserve the global deadline" {
     const peers = [_]Io.net.IpAddress{.{ .ip6 = .loopback(1) }};
-    try std.testing.expectError(error.Timeout, resolve(std.testing.io, .{
+    try std.testing.expectError(error.Timeout, resolve(testing_io, .{
         .transport = .utp,
         .peers = &peers,
         .info_hash = @splat(0),
@@ -1319,7 +1320,7 @@ test "magnet uTP: IPv6 metadata candidates preserve the global deadline" {
 }
 
 fn wait_cached_policy(policy: *file_policy.Controller) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     for (0..1000) |_| {
         policy.mutex.lockUncancelable(io);
         const waiting = policy.waiting;
@@ -1331,7 +1332,7 @@ fn wait_cached_policy(policy: *file_policy.Controller) !void {
 }
 
 test "magnet policy: authenticated cached metadata resumes an empty target without its peer" {
-    const io = std.testing.io;
+    const io = testing_io;
     var nodes: [32]bencode.Node = undefined;
     var files: [1]torrent_module.File = undefined;
     var paths: [1]bencode.Span = undefined;
@@ -1373,7 +1374,7 @@ test "magnet policy: authenticated cached metadata resumes an empty target witho
 }
 
 test "torrent envelope: preparation saturation fails before cached storage or source access" {
-    const io = std.testing.io;
+    const io = testing_io;
     var vtable = io.vtable.*;
     vtable.concurrent = Io.failing.vtable.concurrent;
     const saturated: Io = .{ .userdata = io.userdata, .vtable = &vtable };
@@ -1422,7 +1423,7 @@ test "torrent envelope: cache preparation preserves primary errors and late fata
 }
 
 test "magnet policy: metadata publication enables streams before storage and workers" {
-    const io = std.testing.io;
+    const io = testing_io;
     var nodes: [32]bencode.Node = undefined;
     var files: [1]torrent_module.File = undefined;
     var paths: [1]bencode.Span = undefined;
@@ -1466,7 +1467,7 @@ test "magnet policy: metadata publication enables streams before storage and wor
 }
 
 test "magnet trackers: the IP filter blocks tracker hosts unless trackers are exempted" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller_module = @import("../net/ip_filter_controller.zig");
     const filter = try std.testing.allocator.create(controller_module.Controller);
     defer std.testing.allocator.destroy(filter);
@@ -1512,7 +1513,7 @@ test "magnet trackers: catalogs shuffle only within their tiers" {
     catalog.len = urls.len;
     var changed = false;
     for (0..32) |round| {
-        const shuffled = shuffled_catalog(std.testing.io, catalog, @splat(@intCast(round)));
+        const shuffled = shuffled_catalog(testing_io, catalog, @splat(@intCast(round)));
         try std.testing.expectEqual(catalog.len, shuffled.len);
         for (shuffled.entries[0..shuffled.len], tiers) |entry, tier| {
             try std.testing.expectEqual(tier, entry.tier);

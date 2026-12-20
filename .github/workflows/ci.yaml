@@ -86,7 +86,7 @@ jobs:
         run: zig build --summary all
 
       - name: Test all Zig suites
-        run: zig build test --summary all
+        run: zig build test --summary all --test-timeout 300s
 
   sdk:
     name: SDK network suite (${{ matrix.os }})

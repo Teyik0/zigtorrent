@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const seed = @import("seed.zig");
 const swarm = @import("swarm.zig");
@@ -41,7 +42,7 @@ const SeedFixture = struct {
     task: ?Io.Future(ServeResult) = null,
 
     fn start(self: *SeedFixture, encryption: mse.policy.Settings) !torrent_module.Torrent {
-        const io = std.testing.io;
+        const io = testing_io;
         self.workspace = try std.testing.allocator.create(seed.Workspace);
         errdefer std.testing.allocator.destroy(self.workspace);
         self.temporary = std.testing.tmpDir(.{});
@@ -90,7 +91,7 @@ const SeedFixture = struct {
     }
 
     fn address(self: *SeedFixture) !Io.net.IpAddress {
-        const io = std.testing.io;
+        const io = testing_io;
         for (0..3000) |_| {
             if (self.monitor.snapshot().bound_address) |bound|
                 return .{ .ip4 = .loopback(bound.getPort()) };
@@ -100,8 +101,8 @@ const SeedFixture = struct {
     }
 
     fn deinit(self: *SeedFixture) void {
-        if (self.task) |*task| _ = task.cancel(std.testing.io) catch {};
-        self.live.close(std.testing.io);
+        if (self.task) |*task| _ = task.cancel(testing_io) catch {};
+        self.live.close(testing_io);
         self.temporary.cleanup();
         std.testing.allocator.destroy(self.workspace);
     }
@@ -118,7 +119,7 @@ fn swarm_download(
     peer: Io.net.IpAddress,
     options: Download,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const workspace = try std.testing.allocator.create(swarm.Workspace);
@@ -142,7 +143,7 @@ fn tcp_download(
     peer: Io.net.IpAddress,
     encryption: mse.policy.Settings,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const workspace = try std.testing.allocator.create(tcp.Workspace);
@@ -160,7 +161,7 @@ fn tcp_download(
 
 fn expect_payload(file: Io.File) !void {
     var actual: [payload_bytes_len]u8 = undefined;
-    const count = try file.readPositionalAll(std.testing.io, &actual, 0);
+    const count = try file.readPositionalAll(testing_io, &actual, 0);
     try std.testing.expectEqual(@as(usize, payload_bytes_len), count);
     try std.testing.expectEqualSlices(u8, &test_payload(), &actual);
 }
@@ -196,7 +197,7 @@ test "peer security: enabled seed serves plaintext and RC4 preferring downloader
 }
 
 fn proxied_download(kind: test_relay.Kind, credentials: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: SeedFixture = .{};
     const torrent = try fixture.start(forced);
     defer fixture.deinit();
@@ -233,7 +234,7 @@ test "peer security: encrypted swarm download through HTTP CONNECT" {
 }
 
 test "peer security: required proxy failure never falls back to a direct peer connection" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: SeedFixture = .{};
     const torrent = try fixture.start(.{});
     defer fixture.deinit();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const lazy_memory = @import("../io/lazy_memory.zig");
 const Io = std.Io;
@@ -1036,7 +1037,7 @@ const InterruptedWait = struct {
 
 test "file policy streams: spurious interrupted waits retain pending cancellation" {
     var interrupted: InterruptedWait = .{};
-    var vtable = std.testing.io.vtable.*;
+    var vtable = testing_io.vtable.*;
     vtable.now = InterruptedWait.now;
     vtable.futexWait = InterruptedWait.wait;
     vtable.checkCancel = InterruptedWait.check;
@@ -1050,7 +1051,7 @@ test "file policy streams: spurious interrupted waits retain pending cancellatio
 }
 
 test "file policy: external failures wake idle streams and survive policy requests" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller_streams: StreamStorage = undefined;
     var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 1, 0);
@@ -1072,7 +1073,7 @@ test "file policy: external failures wake idle streams and survive policy reques
 }
 
 test "file policy: an acknowledged wake lets a later change wake the same epoch" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller_streams: StreamStorage = undefined;
     var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 1, 0);
@@ -1105,7 +1106,7 @@ fn test_stream_admission() stream_control.Admission {
 }
 
 test "file policy streams: reservations preserve file intent and coalesce epoch notifications" {
-    const io = std.testing.io;
+    const io = testing_io;
     var policy_streams: StreamStorage = undefined;
     var policy: Controller = .{ .streams_storage = &policy_streams };
     try policy.configure(io, 2, 0);
@@ -1168,7 +1169,7 @@ const StreamExpiryClock = struct {
 
 test "file policy streams: idle reservation expiry wakes without another SDK command" {
     var clock: StreamExpiryClock = .{};
-    var vtable = std.testing.io.vtable.*;
+    var vtable = testing_io.vtable.*;
     vtable.now = StreamExpiryClock.now;
     vtable.futexWait = StreamExpiryClock.wait;
     vtable.futexWake = StreamExpiryClock.wake;
@@ -1194,7 +1195,7 @@ test "file policy streams: idle reservation expiry wakes without another SDK com
 }
 
 test "file policy controller: transactions and failures cannot complete obsolete generations" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller_streams: StreamStorage = undefined;
     var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 2, 1);
@@ -1251,7 +1252,7 @@ test "file policy controller: transactions and failures cannot complete obsolete
 }
 
 test "file policy controller: validation exhaustion and resume preserve intents" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller_streams: StreamStorage = undefined;
     var controller: Controller = .{ .streams_storage = &controller_streams };
     try std.testing.expectError(error.FilePolicyNotReady, controller.request(io, &.{4}, false));
@@ -1295,7 +1296,7 @@ test "file policy controller: validation exhaustion and resume preserve intents"
 }
 
 test "file policy controller: canceled transaction retains its generation and storage report" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller_streams: StreamStorage = undefined;
     var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 2, 1);
@@ -1345,7 +1346,7 @@ fn wait_for_waiter(controller: *Controller, io: Io) !void {
 }
 
 test "file policy controller: idle waiter wakes and cancellation joins safely" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller_streams: StreamStorage = undefined;
     var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 1, 1);
@@ -1404,7 +1405,7 @@ fn request_one(controller: *Controller, io: Io) !u64 {
 }
 
 test "file policy controller: detach waits for borrowed signal completion" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller_streams: StreamStorage = undefined;
     var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 1, 1);
@@ -1463,7 +1464,7 @@ test "file policy controller: seeded transaction model preserves rejected and ob
 }
 
 fn fuzz_controller(_: void, smith: *std.testing.Smith) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller_streams: StreamStorage = undefined;
     var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 4, 15);
@@ -1525,7 +1526,7 @@ fn fuzz_controller(_: void, smith: *std.testing.Smith) !void {
 }
 
 fn model_request(controller: *Controller, model: *Model, smith: *std.testing.Smith) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var priorities: [4]u8 = undefined;
     var invalid = false;
     for (&priorities) |*priority| {
@@ -1558,7 +1559,7 @@ fn model_request(controller: *Controller, model: *Model, smith: *std.testing.Smi
 }
 
 test "file policy: a resume scan invalidation withdraws an earlier completion" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller_streams: StreamStorage = undefined;
     var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 1, 1);
@@ -1575,7 +1576,7 @@ test "file policy: a resume scan invalidation withdraws an earlier completion" {
 }
 
 test "file policy: resume invalidates empty completion without changing its intent" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller_streams: StreamStorage = undefined;
     var controller: Controller = .{ .streams_storage = &controller_streams };
     try controller.configure(io, 1, 0);

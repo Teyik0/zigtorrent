@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const bencode = @import("../bencode.zig");
@@ -482,7 +483,7 @@ test "BEP44 item put: lookup token target kind and signature are required first"
     };
     try std.testing.expectError(
         error.DhtItemLookupRequired,
-        put(std.testing.io, options, workspace),
+        put(testing_io, options, workspace),
     );
     workspace.begin(testing_get(mutable_item.immutable_target("5:other"), .immutable));
     workspace.ready = true;

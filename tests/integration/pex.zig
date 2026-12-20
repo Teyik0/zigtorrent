@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const fixture = @import("fixture.zig");
@@ -101,7 +102,7 @@ fn read_extension(connection: network.Connection, gate: *Gate) !void {
 }
 
 fn relay(peer: Peer) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const stream = try peer.listener.accept(io);
     defer stream.close(io);
     defer peer.gate.relay_closed.store(true, .release);
@@ -144,7 +145,7 @@ fn await_closed(connection: network.Connection) !void {
 }
 
 fn provider(peer: Peer) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const stream = try peer.listener.accept(io);
     defer stream.close(io);
     try std.testing.expect(!peer.gate.relay_closed.load(.acquire));
@@ -215,7 +216,7 @@ fn expected_error(mode: Mode) ?[]const u8 {
 }
 
 fn run(options: Options) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();
@@ -277,13 +278,13 @@ fn run(options: Options) !void {
 }
 
 fn accept_one(listener: *Io.net.Server) !void {
-    const stream = try listener.accept(std.testing.io);
-    stream.close(std.testing.io);
+    const stream = try listener.accept(testing_io);
+    stream.close(testing_io);
 }
 
 fn expect_no_connection(listener: *Io.net.Server) !void {
     try std.testing.expectError(error.Timeout, network.bounded(
-        std.testing.io,
+        testing_io,
         accept_one,
         .{listener},
         50,

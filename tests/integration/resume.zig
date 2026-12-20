@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const builtin = @import("builtin");
 const Io = std.Io;
 const context = @import("context.zig");
@@ -7,13 +8,13 @@ const peer = @import("tcp_peer.zig");
 const network = @import("network.zig");
 
 fn inode(test_context: *context.Context) !Io.File.INode {
-    const file = try test_context.directory.dir.openFile(std.testing.io, "download", .{});
-    defer file.close(std.testing.io);
-    return (try file.stat(std.testing.io)).inode;
+    const file = try test_context.directory.dir.openFile(testing_io, "download", .{});
+    defer file.close(testing_io);
+    return (try file.stat(testing_io)).inode;
 }
 
 pub fn repair(test_context: *context.Context, expected_mask: u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const initial_inode = try inode(test_context);
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var listener = try address.listen(io, .{ .kernel_backlog = 1 });
@@ -97,7 +98,7 @@ test "integration resume: test_resume_requires_an_existing_file" {
     }), "FileNotFound");
     try std.testing.expectError(
         error.FileNotFound,
-        test_context.directory.dir.openFile(std.testing.io, "download", .{}),
+        test_context.directory.dir.openFile(testing_io, "download", .{}),
     );
 }
 
@@ -107,12 +108,12 @@ test "integration resume: test_cooperating_writer_lock_is_respected" {
     try test_context.init();
     defer test_context.deinit();
     try test_context.write("download", test_context.data.data[0..fixture.piece_len]);
-    const locked = try test_context.directory.dir.openFile(std.testing.io, "download", .{
+    const locked = try test_context.directory.dir.openFile(testing_io, "download", .{
         .mode = .read_write,
         .lock = .exclusive,
         .lock_nonblocking = true,
     });
-    defer locked.close(std.testing.io);
+    defer locked.close(testing_io);
     try context.expect_result(try test_context.invoke(&.{
         "resume", "data.torrent", "127.0.0.1:1", "download", "3000",
     }), "WouldBlock");
@@ -120,7 +121,7 @@ test "integration resume: test_cooperating_writer_lock_is_respected" {
 }
 
 test "integration resume: test_killed_download_resumes_same_file" {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

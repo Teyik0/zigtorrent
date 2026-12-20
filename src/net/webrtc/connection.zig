@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../../io/testing.zig").io();
 const rtc = @import("transport.zig");
 const sctp = @import("../sctp/root.zig");
 const keys = @import("../dtls/keys.zig");
@@ -403,7 +404,7 @@ fn bind_drivers(
     sockets: *const [2]std.Io.net.Socket,
     drivers: *[2]SocketDriver,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     for (&fixture.connections, 0..) |*connection, index| {
         const options = connection.options;
         connection.cancel();
@@ -425,18 +426,18 @@ fn open_drivers(fixture: *Fixture, drivers: *[2]SocketDriver, timeout: std.Io.Ti
 
 fn bind_loopback() !std.Io.net.Socket {
     const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
-    return address.bind(std.testing.io, .{ .mode = .dgram, .protocol = .udp });
+    return address.bind(testing_io, .{ .mode = .dgram, .protocol = .udp });
 }
 
 fn seconds_from_now(seconds: i64) std.Io.Timeout {
     return .{ .deadline = .{
         .clock = .awake,
-        .raw = std.Io.Clock.awake.now(std.testing.io).addDuration(.fromSeconds(seconds)),
+        .raw = std.Io.Clock.awake.now(testing_io).addDuration(.fromSeconds(seconds)),
     } };
 }
 
 test "rtc connection: unauthenticated junk datagrams never fail an established socket driver" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init_at(false, @intCast(io_time_ms(io)));
     defer fixture.deinit();
@@ -473,7 +474,7 @@ test "rtc connection: unauthenticated junk datagrams never fail an established s
 }
 
 test "rtc connection: real UDP socket driver authenticates and carries peer-wire bytes" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Fixture = undefined;
     try fixture.init_at(false, @intCast(io_time_ms(io)));
     defer fixture.deinit();
@@ -523,11 +524,11 @@ test "rtc connection: stream reader preserves fragments and reports truncated EO
     };
     const timeout: std.Io.Timeout = .{ .deadline = .{
         .clock = .awake,
-        .raw = std.Io.Clock.awake.now(std.testing.io).addDuration(.fromSeconds(1)),
+        .raw = std.Io.Clock.awake.now(testing_io).addDuration(.fromSeconds(1)),
     } };
     var stream: @import("stream.zig").Stream = .{
         .connection = &fixture.connections[1],
-        .io = std.testing.io,
+        .io = testing_io,
         .driver = .{ .context = &fixture, .progress = Driver.progress },
         .timeout = .none,
     };

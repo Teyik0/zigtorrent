@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const wire = @import("handshake.zig");
@@ -733,7 +734,7 @@ fn ready_for_test(
     workspace: *Workspace,
     keys: TestKeys,
 ) Connection {
-    var result = Connection.init(std.testing.io, stream, role, test_timeout(), workspace);
+    var result = Connection.init(testing_io, stream, role, test_timeout(), workspace);
     result.install_send(keys.send);
     result.install_receive(keys.receive);
     result.send_protected = true;
@@ -751,7 +752,7 @@ fn send_key_update_request(connection: *Connection) !void {
 }
 
 test "mutual TLS: a requested key update is sealed by the writer, never by the reader" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspaces = try std.testing.allocator.alloc(Workspace, 2);
     defer std.testing.allocator.free(workspaces);
     var server = try tcp_listener.listen(io, .{ .address = .{ .ip4 = .loopback(0) } });

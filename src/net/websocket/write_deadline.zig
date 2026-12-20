@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../../io/testing.zig").io();
 const native_os = @import("builtin").os.tag;
 const Io = std.Io;
 const posix = std.posix;
@@ -112,17 +113,17 @@ test "WebSocket: POSIX writer requires a live monotonic deadline before any sysc
         .handle = -1,
         .address = .{ .ip4 = .loopback(1) },
     } };
-    try std.testing.expectError(error.InvalidTimeout, write(std.testing.io, stream, "x", .none));
-    try std.testing.expectError(error.InvalidDeadline, write(std.testing.io, stream, "x", .{
+    try std.testing.expectError(error.InvalidTimeout, write(testing_io, stream, "x", .none));
+    try std.testing.expectError(error.InvalidDeadline, write(testing_io, stream, "x", .{
         .deadline = .{ .clock = .real, .raw = .fromNanoseconds(0) },
     }));
-    try std.testing.expectError(error.Timeout, write(std.testing.io, stream, "x", .{
+    try std.testing.expectError(error.Timeout, write(testing_io, stream, "x", .{
         .deadline = .{ .clock = .awake, .raw = .fromNanoseconds(0) },
     }));
 }
 
 test "WebSocket: operation writer delivers every byte to a reading peer" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     const client = try server.socket.address.connect(io, .{ .mode = .stream, .protocol = .tcp });
@@ -156,7 +157,7 @@ test "WebSocket: operation writer delivers every byte to a reading peer" {
 }
 
 test "WebSocket: operation writer refuses an expired deadline before writing" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     const client = try server.socket.address.connect(io, .{ .mode = .stream, .protocol = .tcp });

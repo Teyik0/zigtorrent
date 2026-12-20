@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const process = @import("process.zig");
@@ -22,7 +23,7 @@ const Relay = struct {
     original_id: ?u16 = null,
 
     fn serve(self: *Relay) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const finish = network.deadline(io, 20000);
         const finish_ms = Io.Clock.awake.now(io).toMilliseconds() + 20000;
         var bytes: [1501]u8 = undefined;
@@ -89,7 +90,7 @@ const Relay = struct {
         if (self.held_len == 0) {
             @memcpy(self.held[0..bytes.len], bytes);
             self.held_len = bytes.len;
-            self.gated.set(std.testing.io);
+            self.gated.set(testing_io);
         }
         return true;
     }
@@ -98,10 +99,10 @@ const Relay = struct {
         const id = self.connection_id orelse return error.MissingConnectionId;
         const bytes = packet(.{ .kind = 0x31, .id = id +% 1, .ack = self.server_sequence });
         try self.socket.sendTimeout(
-            std.testing.io,
+            testing_io,
             &self.upstream,
             &bytes,
-            network.deadline(std.testing.io, 1000),
+            network.deadline(testing_io, 1000),
         );
     }
 };
@@ -132,7 +133,7 @@ fn packet(options: Packet) [20]u8 {
 
 fn socket() !Io.net.Socket {
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
-    return address.bind(std.testing.io, .{ .mode = .dgram, .protocol = .udp });
+    return address.bind(testing_io, .{ .mode = .dgram, .protocol = .udp });
 }
 
 fn seed(state: *context.Context, limit: []const u8, timeout: []const u8) !std.process.Child {
@@ -163,7 +164,7 @@ fn fetch(state: *context.Context, options: Fetch) !std.process.Child {
 
 fn finish_child(state: *context.Context, child: *std.process.Child, timeout_ms: u32) !void {
     const result = try process.finish(
-        std.testing.io,
+        testing_io,
         child,
         timeout_ms,
         &state.stdout,
@@ -174,18 +175,18 @@ fn finish_child(state: *context.Context, child: *std.process.Child, timeout_ms: 
 }
 
 fn wait_gated(relay: *Relay) !void {
-    try relay.gated.wait(std.testing.io);
+    try relay.gated.wait(testing_io);
 }
 
 fn cancel_relay(future: anytype) !void {
-    _ = future.cancel(std.testing.io) catch |err| switch (err) {
+    _ = future.cancel(testing_io) catch |err| switch (err) {
         error.Canceled => {},
         else => return err,
     };
 }
 
 fn expect_bytes(state: *context.Context, name: []const u8, expected: []const u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const file = try state.directory.dir.openFile(io, name, .{});
     defer file.close(io);
     try std.testing.expectEqual(@as(u64, expected.len), (try file.stat(io)).size);
@@ -201,7 +202,7 @@ fn expect_bytes(state: *context.Context, name: []const u8, expected: []const u8)
 }
 
 fn two_clients(state: *context.Context, data: []const u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     try state.write("data", data);
     var seeder = try state.spawn(&.{
         "seed-utp", "data.torrent", "127.0.0.1:0", "data", "20000", "2",
@@ -281,10 +282,10 @@ test "integration utp concurrent: separate staging across two 4MiB piece streams
 fn send(socket_value: Io.net.Socket, address: Io.net.IpAddress, options: Packet) !void {
     const bytes = packet(options);
     try socket_value.sendTimeout(
-        std.testing.io,
+        testing_io,
         &address,
         &bytes,
-        network.deadline(std.testing.io, 1000),
+        network.deadline(testing_io, 1000),
     );
 }
 
@@ -293,7 +294,7 @@ fn has_state(socket_value: Io.net.Socket, address: Io.net.IpAddress, id: u16, ms
 }
 
 fn state_sequence(socket_value: Io.net.Socket, address: Io.net.IpAddress, id: u16, ms: u32) !?u16 {
-    const io = std.testing.io;
+    const io = testing_io;
     const until = network.deadline(io, ms);
     var bytes: [1501]u8 = undefined;
     for (0..32) |_| {
@@ -310,7 +311,7 @@ fn state_sequence(socket_value: Io.net.Socket, address: Io.net.IpAddress, id: u1
 }
 
 test "integration utp concurrent: source and ID isolation preserve full slots and recycling" {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();
@@ -358,7 +359,7 @@ test "integration utp concurrent: source and ID isolation preserve full slots an
 }
 
 test "integration utp concurrent: persistent deadline survives hostile UDP and releases port" {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();
@@ -381,7 +382,7 @@ test "integration utp concurrent: persistent deadline survives hostile UDP and r
 }
 
 fn wait_partial(state: *context.Context) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var bytes: [40001]u8 = undefined;
     for (0..100) |_| {
         const actual = state.directory.dir.readFile(io, "partial", &bytes) catch |err| {
@@ -399,7 +400,7 @@ fn wait_partial(state: *context.Context) !void {
 }
 
 test "integration utp concurrent: interrupted verified prefix resumes after peer slot reset" {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();

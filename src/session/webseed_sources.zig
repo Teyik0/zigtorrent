@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const webseed = @import("../webseed/root.zig");
@@ -152,7 +153,7 @@ test "webseed sources: startup owns URLs and staging preserves bans until remova
     in_place.assign_defaults(@TypeOf(sources.*), sources);
     defer sources.close();
     var url: [18]u8 = "http://localhost/x".*;
-    try sources.prepare(std.testing.io, &.{.{
+    try sources.prepare(testing_io, &.{.{
         .url = &url,
         .address = .{ .ip4 = .loopback(8080) },
     }});
@@ -170,12 +171,12 @@ test "webseed sources: reject conflicting endpoints and invalid peers before sta
     defer std.testing.allocator.destroy(sources);
     in_place.assign_defaults(@TypeOf(sources.*), sources);
     defer sources.close();
-    try std.testing.expectError(error.InvalidWebseedCatalog, sources.prepare(std.testing.io, &.{
+    try std.testing.expectError(error.InvalidWebseedCatalog, sources.prepare(testing_io, &.{
         .{ .url = "http://a/x", .address = .{ .ip4 = .loopback(1) } },
         .{ .url = "http://a/x", .address = .{ .ip4 = .loopback(2) } },
     }));
     try std.testing.expect(sources.stage == null);
-    try std.testing.expectError(error.InvalidPort, sources.prepare(std.testing.io, &.{.{
+    try std.testing.expectError(error.InvalidPort, sources.prepare(testing_io, &.{.{
         .url = "http://a/x",
         .address = .{ .ip4 = .loopback(0) },
     }}));
@@ -248,7 +249,7 @@ const HttpSeedSetup = struct {
 };
 
 test "webseed sources: BEP 17 http seeds download pieces after a busy seed backs off" {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try std.testing.allocator.create(HttpSeedSetup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.*), setup);

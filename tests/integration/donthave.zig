@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const fixture = @import("fixture.zig");
@@ -197,7 +198,7 @@ fn hostile(connection: network.Connection, peer: Peer) !void {
 }
 
 fn exchange(peer: Peer) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const stream = try peer.listener.accept(io);
     defer stream.close(io);
     defer if (!peer.secondary) peer.gate.primary_closed.store(true, .release);
@@ -230,7 +231,7 @@ fn compact(address: Io.net.IpAddress, output: []u8) usize {
 }
 
 fn tracker(socket: *Io.net.Socket, peers: [2]Io.net.IpAddress, data: *const fixture.Fixture) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const timeout = network.deadline(io, 6000);
     var packet: [128]u8 = undefined;
     const connect = try socket.receiveTimeout(io, &packet, timeout);
@@ -261,7 +262,7 @@ fn tracker(socket: *Io.net.Socket, peers: [2]Io.net.IpAddress, data: *const fixt
 }
 
 fn listeners(address: Io.net.IpAddress, ipv6: bool) ![2]Io.net.Server {
-    const io = std.testing.io;
+    const io = testing_io;
     var first = address.listen(io, .{ .kernel_backlog = 1 }) catch |err| switch (err) {
         error.AddressFamilyUnsupported, error.AddressUnavailable => {
             if (ipv6) return error.SkipZigTest;
@@ -274,7 +275,7 @@ fn listeners(address: Io.net.IpAddress, ipv6: bool) ![2]Io.net.Server {
 }
 
 fn run(options: Options) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try test_context.init();
     defer test_context.deinit();

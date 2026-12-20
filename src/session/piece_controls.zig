@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const lazy_memory = @import("../io/lazy_memory.zig");
 const Io = std.Io;
 const block_picker = @import("../torrent/block_picker.zig");
@@ -474,7 +475,7 @@ const TestControls = struct {
 };
 
 test "piece controls: priorities validate, round trip and survive clear of values" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: TestControls = .{};
     fixture.attach();
     const controls = &fixture.controls;
@@ -504,7 +505,7 @@ test "piece controls: priorities validate, round trip and survive clear of value
 }
 
 test "piece controls: deadlines replace, reset, and fire read alerts once verified" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: TestControls = .{};
     fixture.attach();
     const controls = &fixture.controls;
@@ -535,7 +536,7 @@ test "piece controls: deadlines replace, reset, and fire read alerts once verifi
 }
 
 test "piece controls: deadline capacity is bounded and alert flags follow compaction" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: TestControls = .{};
     fixture.attach();
     const controls = &fixture.controls;
@@ -561,7 +562,7 @@ test "piece controls: deadline capacity is bounded and alert flags follow compac
 }
 
 test "piece controls: availability and queue are absent until published" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: TestControls = .{};
     fixture.attach();
     const controls = &fixture.controls;
@@ -594,7 +595,7 @@ test "piece controls: derived priorities take the highest overlapping file prior
 }
 
 test "piece controls: sync reloads on revision, filters deadlines and merges file priorities" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: TestControls = .{};
     fixture.attach();
     const controls = &fixture.controls;

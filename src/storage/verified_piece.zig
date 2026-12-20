@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const files = @import("files.zig");
 const metainfo = @import("../torrent/metainfo.zig");
@@ -195,7 +196,7 @@ fn test_torrent(hash: *const [20]u8, length: u64) metainfo.Torrent {
 }
 
 fn test_deadline() i64 {
-    return Io.Clock.awake.now(std.testing.io).toMilliseconds() + 60000;
+    return Io.Clock.awake.now(testing_io).toMilliseconds() + 60000;
 }
 
 fn write_fixture(file: Io.File, length: u32, block: []const u8) ![20]u8 {
@@ -203,7 +204,7 @@ fn write_fixture(file: Io.File, length: u32, block: []const u8) ![20]u8 {
     var offset: u32 = 0;
     while (offset < length) {
         const count = @min(length - offset, block.len);
-        try file.writePositionalAll(std.testing.io, block[0..count], offset);
+        try file.writePositionalAll(testing_io, block[0..count], offset);
         sha1.update(block[0..count]);
         offset += @intCast(count);
     }
@@ -213,7 +214,7 @@ fn write_fixture(file: Io.File, length: u32, block: []const u8) ![20]u8 {
 }
 
 test "verified piece: four and sixty four MiB files verify and capture nonaligned ranges" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "source", .{ .read = true });
@@ -239,7 +240,7 @@ test "verified piece: four and sixty four MiB files verify and capture nonaligne
 }
 
 test "verified piece: cross file capture detects mutation outside the requested range every call" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const first = try temporary.dir.createFile(io, "first", .{ .read = true });
@@ -303,7 +304,7 @@ test "verified piece: cross file capture detects mutation outside the requested 
 }
 
 test "verified piece: trusted reads return the range without hashing the whole piece" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "source", .{ .read = true });
@@ -338,7 +339,7 @@ test "verified piece: trusted reads return the range without hashing the whole p
 }
 
 test "verified piece: sources written at or after the trust epoch are not unchanged" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "source", .{ .read = true });
@@ -358,7 +359,7 @@ test "verified piece: sources written at or after the trust epoch are not unchan
 }
 
 test "verified piece: invalid metadata ranges and overlapping buffers fail before storage access" {
-    const io = std.testing.io;
+    const io = testing_io;
     var hash: [20]u8 = undefined;
     std.crypto.hash.Sha1.hash("abc", &hash, .{});
     const torrent = test_torrent(&hash, 3);
@@ -442,7 +443,7 @@ test "verified piece: oversized output clears only the bounded prefix with senti
     var scratch: [3]u8 = undefined;
     var buffer: [range_bytes_max + 10]u8 = @splat(0xab);
     try std.testing.expectError(error.InvalidBlockRange, capture(
-        std.testing.io,
+        testing_io,
         undefined,
         torrent,
         .{ .piece_index = 0, .begin_bytes = 0, .length_bytes = 3 },
@@ -493,7 +494,7 @@ const ReadMutation = struct {
 };
 
 test "verified piece: capture borrows the authenticated scan bytes without a second disk read" {
-    const base = std.testing.io;
+    const base = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(base, "source", .{ .read = true });

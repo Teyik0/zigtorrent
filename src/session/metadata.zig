@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const utp_address = @import("../net/utp/address.zig");
 const Io = std.Io;
 const bencode = @import("../bencode.zig");
@@ -332,7 +333,7 @@ fn acknowledge_tcp_finish(io: Io, channel: tcp.Channel, observed: *bool) !void {
 }
 
 test "metadata TCP: finish waits for remote EOF observation before identity reuse" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     const timeout = tcp.bounded_timeout(io, .none, 2000);
@@ -782,7 +783,7 @@ const UpgradePeer = struct {
     known_v2: bool = false,
 
     fn serve(self: *UpgradePeer) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const timeout = (Io.Timeout{ .duration = .{
             .clock = .awake,
             .raw = .fromMilliseconds(2000),
@@ -842,7 +843,7 @@ const UpgradePeer = struct {
 };
 
 fn test_upgrade(mode: UpgradeMode, expected: ?anyerror) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     var peer: UpgradePeer = .{
@@ -1082,7 +1083,7 @@ test "metadata uTP: corrupted metadata preserves authentication error during clo
 }
 
 test "metadata uTP: missing workspace and scoped IPv6 fail before network access" {
-    const io = std.testing.io;
+    const io = testing_io;
     try std.testing.expectError(error.InvalidBuffers, fetch(io, .{
         .transport = .utp,
         .address = .{ .ip4 = .loopback(1) },
@@ -1104,7 +1105,7 @@ test "metadata uTP: aliased transport workspace fails before socket creation" {
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const transport: *utp.Workspace = @ptrCast(@alignCast(workspace));
-    try std.testing.expectError(error.BufferOverlap, fetch(std.testing.io, .{
+    try std.testing.expectError(error.BufferOverlap, fetch(testing_io, .{
         .transport = .utp,
         .utp_workspace = transport,
         .address = .{ .ip4 = .loopback(1) },
@@ -1113,7 +1114,7 @@ test "metadata uTP: aliased transport workspace fails before socket creation" {
 }
 
 test "metadata: known v2 identity announces BEP52 over TCP" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     var peer: UpgradePeer = .{
@@ -1150,10 +1151,10 @@ test "metadata v2 uTP: missing and aliased workspace fail before network" {
         .info_hash = @splat(0),
         .transport = .utp,
     };
-    try std.testing.expectError(error.InvalidBuffers, fetch_v2(std.testing.io, options, workspace));
+    try std.testing.expectError(error.InvalidBuffers, fetch_v2(testing_io, options, workspace));
     var aliased = options;
     aliased.utp_workspace = @ptrCast(@alignCast(workspace));
-    try std.testing.expectError(error.BufferOverlap, fetch_v2(std.testing.io, aliased, workspace));
+    try std.testing.expectError(error.BufferOverlap, fetch_v2(testing_io, aliased, workspace));
 }
 
 test "metadata uTP: IPv6 authenticates v1 hybrid upgrade and full v2 identities" {
@@ -1272,16 +1273,16 @@ test "metadata transport fallback: absent aliased and expired buffers fail befor
         .address = .{ .ip4 = .loopback(9) },
         .info_hash = @splat(0),
     };
-    try std.testing.expectError(error.InvalidBuffers, fetch(std.testing.io, options, workspace));
+    try std.testing.expectError(error.InvalidBuffers, fetch(testing_io, options, workspace));
     options.utp_workspace = @ptrCast(@alignCast(workspace));
-    try std.testing.expectError(error.BufferOverlap, fetch(std.testing.io, options, workspace));
+    try std.testing.expectError(error.BufferOverlap, fetch(testing_io, options, workspace));
     const transport = try std.testing.allocator.create(utp.Workspace);
     defer std.testing.allocator.destroy(transport);
     options.utp_workspace = transport;
     options.deadline = .{ .clock = .awake, .raw = .zero };
-    try std.testing.expectError(error.Timeout, fetch(std.testing.io, options, workspace));
+    try std.testing.expectError(error.Timeout, fetch(testing_io, options, workspace));
     options.timeout_ms = 0;
-    try std.testing.expectError(error.InvalidTimeout, fetch(std.testing.io, options, workspace));
+    try std.testing.expectError(error.InvalidTimeout, fetch(testing_io, options, workspace));
 }
 
 const LargeMetadataPeer = struct {
@@ -1291,7 +1292,7 @@ const LargeMetadataPeer = struct {
     blocks_served: u32 = 0,
 
     fn serve(self: *LargeMetadataPeer) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const service_module = @import("../peer/metadata_service.zig");
         const timeout = (Io.Timeout{ .duration = .{
             .clock = .awake,
@@ -1342,7 +1343,7 @@ fn large_info(allocator: std.mem.Allocator, length_bytes: usize) ![]u8 {
 }
 
 test "metadata session: a startup memory region fetches an info dictionary above one MiB" {
-    const io = std.testing.io;
+    const io = testing_io;
     const allocator = std.testing.allocator;
     const info = try large_info(allocator, 3 * metadata.metadata_bytes_max / 2);
     defer allocator.free(info);

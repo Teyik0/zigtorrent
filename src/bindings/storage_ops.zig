@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const engine_module = @import("../session/engine.zig");
 const webseed_table = @import("../webseed/table.zig");
 
@@ -262,11 +263,11 @@ test "storage ops ABI: move rename and web seed requests decode with strict boun
 test "storage ops ABI: listings and move reports encode fixed records" {
     var snapshot: engine_module.WebseedSnapshot = .{};
     var table: webseed_table.Table = .{};
-    _ = try table.add(std.testing.io, .{
+    _ = try table.add(testing_io, .{
         .bytes = "http://a/x",
         .address = .{ .ip4 = .loopback(80) },
     });
-    table.snapshot(std.testing.io, &snapshot);
+    table.snapshot(testing_io, &snapshot);
     var output: [output_bytes_max]u8 = undefined;
     const bytes = encode_listing(&output, 7, .{
         .handle = 3,

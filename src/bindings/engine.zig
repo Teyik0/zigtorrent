@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const lazy_memory = @import("../io/lazy_memory.zig");
 const errors = @import("errors.zig");
@@ -2810,7 +2811,7 @@ test "native ABI engine: DHT seed request has independent bounded bootstrap" {
 test "native ABI engine: ZTS7 keeps transfer tracker and DHT errors independent" {
     const monitor_module = @import("../session/seed_monitor.zig");
     var monitor: monitor_module.Monitor = .{};
-    try monitor.received(std.testing.io, 9007199254740993);
+    try monitor.received(testing_io, 9007199254740993);
     try monitor.dht.begin_lookup();
     try monitor.dht.failed(error.DhtAnnounceRejected);
     try monitor.tracker.failed(error.Timeout);
@@ -2930,7 +2931,7 @@ test "native ABI engine: metadata dispatch preserves full v2 hash private flag a
     defer local.engine.deinit();
     var parent: [engine_module.path_bytes_max]u8 = undefined;
     var path: [engine_module.path_bytes_max]u8 = undefined;
-    const parent_length = try temporary.dir.realPath(std.testing.io, &parent);
+    const parent_length = try temporary.dir.realPath(testing_io, &parent);
     const output = try std.fmt.bufPrint(&path, "{s}/output", .{parent[0..parent_length]});
     const source = "d4:infod9:file treed5:emptyd0:d6:lengthi0eeee12:meta versioni2e" ++
         "4:name1:t12:piece lengthi16384e7:privatei1ee12:piece layersdee";
@@ -3682,7 +3683,7 @@ test "native ABI creation: independent output survives controls and close cancel
     defer local.engine.deinit();
     try local.attach_creation(.{ .files_capacity = 64 }, 1);
     defer local.release_creation();
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.writeFile(io, .{ .sub_path = "sample", .data = "abc" });
@@ -3773,9 +3774,9 @@ test "native ABI creation: controls and close operate while source read is block
     gate.vtable.fileReadPositional = TestCreationGate.blocked_read;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
-    try temporary.dir.writeFile(std.testing.io, .{ .sub_path = "sample", .data = "abc" });
+    try temporary.dir.writeFile(testing_io, .{ .sub_path = "sample", .data = "abc" });
     var path: [engine_module.path_bytes_max]u8 = undefined;
-    const length = try temporary.dir.realPathFile(std.testing.io, "sample", &path);
+    const length = try temporary.dir.realPathFile(testing_io, "sample", &path);
     const job = gate.state.creation_jobs.idle() orelse return error.TestUnexpectedResult;
     _ = try job.start(.{
         .userdata = runtime_io.userdata,
@@ -3951,6 +3952,10 @@ test "native ABI LSD: dispatch owns interfaces and rejects foreign session contr
     write_u32(&bytes, 40, address.len);
     write_u32(&bytes, 44, 8);
     @memcpy(bytes[56..], address);
+    if (!@import("../lsd/socket.zig").multicast_supported) {
+        const started = state_value.execute(&bytes, bytes.len);
+        return std.testing.expectError(error.LsdMulticastUnsupported, started);
+    }
     try state_value.execute(&bytes, bytes.len);
     @memset(&bytes, 0xff);
     var control: [40]u8 = @splat(0);

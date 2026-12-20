@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 
 pub const max_failcount_default: u32 = 3;
@@ -73,7 +74,7 @@ pub const Boost = struct {
 };
 
 test "dial control: connection_speed refills one attempt per interval and caps bursts" {
-    const io = std.testing.io;
+    const io = testing_io;
     var control: Control = .{};
     control.configure(io, .{ .attempts_per_s = 2 });
     try std.testing.expect(control.take(io, 1000));
@@ -89,7 +90,7 @@ test "dial control: connection_speed refills one attempt per interval and caps b
 }
 
 test "dial control: torrent_connect_boost bypasses the session rate first" {
-    const io = std.testing.io;
+    const io = testing_io;
     var control: Control = .{};
     control.configure(io, .{ .attempts_per_s = 0 });
     var boost: Boost = .{ .remaining = 2 };

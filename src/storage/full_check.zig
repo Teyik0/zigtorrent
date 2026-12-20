@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const Sha1 = @import("../crypto/sha1.zig").Sha1;
 const torrent_module = @import("../torrent/metainfo.zig");
@@ -392,18 +393,18 @@ const TestTorrent = struct {
 
 fn test_root(dir: Io.Dir, output: []u8) ![]const u8 {
     var parent: [files_module.path_bytes_max]u8 = undefined;
-    const length = try dir.realPath(std.testing.io, &parent);
+    const length = try dir.realPath(testing_io, &parent);
     return std.fmt.bufPrint(output, "{s}/output", .{parent[0..length]});
 }
 
 fn write_test_file(dir: Io.Dir, path: []const u8, bytes: []const u8) !void {
-    const file = try dir.createFile(std.testing.io, path, .{});
-    defer file.close(std.testing.io);
-    try file.writePositionalAll(std.testing.io, bytes, 0);
+    const file = try dir.createFile(testing_io, path, .{});
+    defer file.close(testing_io);
+    try file.writePositionalAll(testing_io, bytes, 0);
 }
 
 test "full check: every piece is verified read-only past corruption and missing files" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestTorrent = .{};
@@ -442,7 +443,7 @@ test "full check: every piece is verified read-only past corruption and missing 
 }
 
 test "full check: a symlinked intermediate directory is not followed" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestTorrent = .{};
@@ -467,7 +468,7 @@ test "full check: a symlinked intermediate directory is not followed" {
 }
 
 test "full check: complete data verifies and a missing root reports no pieces" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var fixture: TestTorrent = .{};
@@ -550,7 +551,7 @@ const V2Fixture = struct {
             const relative = try file_paths.resolve(view, index, null, &path_bytes);
             var full_bytes: [files_module.path_bytes_max]u8 = undefined;
             const full = try std.fmt.bufPrint(&full_bytes, "{s}/{s}", .{ root, relative });
-            try dir.createDirPath(std.testing.io, std.fs.path.dirname(full).?);
+            try dir.createDirPath(testing_io, std.fs.path.dirname(full).?);
             const bytes: []const u8 = if (index == 0) &self.data else "abc";
             try write_test_file(dir, full, bytes);
         }
@@ -558,7 +559,7 @@ const V2Fixture = struct {
 };
 
 test "full check v2: merkle pieces are verified read-only past corruption and missing files" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const fixture = try std.testing.allocator.create(V2Fixture);

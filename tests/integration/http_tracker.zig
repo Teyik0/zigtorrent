@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const Io = std.Io;
 const context = @import("context.zig");
 const network = @import("network.zig");
@@ -26,11 +27,11 @@ const Tracker = struct {
     port: ?u16 = null,
 
     fn run(self: *Tracker) !void {
-        try network.bounded(std.testing.io, loop, .{self}, 7000);
+        try network.bounded(testing_io, loop, .{self}, 7000);
     }
 
     fn loop(self: *Tracker) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         for (0..8) |_| {
             const stream = try self.listener.accept(io);
             defer stream.close(io);
@@ -90,7 +91,7 @@ const Tracker = struct {
     fn observe_final(self: *Tracker, request: []const u8, event: []const u8) !void {
         if (event.len == 0) {
             try std.testing.expect(self.seed);
-            self.periodic.set(std.testing.io);
+            self.periodic.set(testing_io);
         } else if (std.mem.eql(u8, event, "completed")) {
             try std.testing.expect(
                 !self.seed and !self.partial and !self.completed and !self.stopped,
@@ -218,8 +219,8 @@ fn chunked(connection: network.Connection, body: []const u8) !void {
 }
 
 fn peer_run(state: *context.Context, server: *Io.net.Server, info: []const u8) !void {
-    try metadata.serve(std.testing.io, server, .valid, info, null);
-    try tcp.serve(std.testing.io, server, .valid, &state.data);
+    try metadata.serve(testing_io, server, .valid, info, null);
+    try tcp.serve(testing_io, server, .valid, &state.data);
 }
 
 fn partial_info(state: *context.Context, output: []u8) ![]const u8 {
@@ -235,7 +236,7 @@ fn partial_info(state: *context.Context, output: []u8) ![]const u8 {
 }
 
 fn listen(address: Io.net.IpAddress, ipv6: bool) !Io.net.Server {
-    return address.listen(std.testing.io, .{ .kernel_backlog = 8 }) catch |err| switch (err) {
+    return address.listen(testing_io, .{ .kernel_backlog = 8 }) catch |err| switch (err) {
         error.AddressFamilyUnsupported, error.AddressUnavailable => {
             if (ipv6) return error.SkipZigTest;
             return err;
@@ -245,7 +246,7 @@ fn listen(address: Io.net.IpAddress, ipv6: bool) !Io.net.Server {
 }
 
 fn run(options: Options) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();
@@ -364,7 +365,7 @@ test "integration HTTP tracker: completed selection retains missing bytes and sk
 }
 
 fn seed_lifecycle() !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();

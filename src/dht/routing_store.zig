@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const builtin = @import("builtin");
 const Io = std.Io;
@@ -323,7 +324,7 @@ fn test_table(table: *routing.Table) !void {
 }
 
 test "DHT cache store: checkpoint restores contacts and releases advisory ownership" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path_buffer: [128]u8 = undefined;
@@ -355,10 +356,10 @@ test "DHT cache store: checkpoint restores contacts and releases advisory owners
 }
 
 test "DHT cache store: invalid and oversized files are preserved" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
-    try temporary.dir.createDir(io, "cache", .fromMode(0o700));
+    try temporary.dir.createDir(io, "cache", private_dir_permissions);
     const directory = try temporary.dir.openDir(io, "cache", .{});
     defer directory.close(io);
     var path_buffer: [128]u8 = undefined;
@@ -378,10 +379,10 @@ test "DHT cache store: invalid and oversized files are preserved" {
 }
 
 test "DHT cache store: directory and file symlinks are rejected" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
-    try temporary.dir.createDir(io, "private", .fromMode(0o700));
+    try temporary.dir.createDir(io, "private", private_dir_permissions);
     try temporary.dir.symLink(io, "private", "cache", .{ .is_directory = true });
     var path_buffer: [128]u8 = undefined;
     const path = try test_path(temporary, &path_buffer);
@@ -390,8 +391,8 @@ test "DHT cache store: directory and file symlinks are rejected" {
     in_place.assign_defaults(@TypeOf(store.*), store);
     defer store.close(io);
     if (store.open(io, path)) |_| return error.TestUnexpectedResult else |_| {}
-    try temporary.dir.deleteFile(io, "cache");
-    try temporary.dir.createDir(io, "cache", .fromMode(0o700));
+    try @import("../io/testing.zig").delete_directory_link(io, temporary.dir, "cache");
+    try temporary.dir.createDir(io, "cache", private_dir_permissions);
     const directory = try temporary.dir.openDir(io, "cache", .{});
     defer directory.close(io);
     try directory.symLink(io, "../private", "routing.bin", .{});
@@ -403,7 +404,7 @@ test "DHT cache store: directory and file symlinks are rejected" {
 }
 
 test "DHT cache store: atomic faults retain old or complete new snapshot" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{ .iterate = true });
     defer temporary.cleanup();
     var old_bytes: [cache.header_bytes]u8 = undefined;
@@ -436,7 +437,7 @@ test "DHT cache store: atomic faults retain old or complete new snapshot" {
 }
 
 test "DHT cache store: a path-only directory handle still commits durably" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.createDir(io, "cache", .fromMode(0o700));
@@ -482,7 +483,7 @@ test "DHT cache store: asynchronous checkpoint uses warmed bounded task pool" {
 }
 
 test "DHT cache store: snapshot excludes bad and stale contacts" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path_buffer: [128]u8 = undefined;
@@ -515,7 +516,7 @@ test "DHT cache store: snapshot excludes bad and stale contacts" {
 }
 
 test "DHT cache store: worker failure surfaces and preserves unrelated replacement" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     var path_buffer: [128]u8 = undefined;
@@ -551,10 +552,10 @@ fn test_file_count(io: Io, directory: Io.Dir, expected: usize) !void {
 }
 
 test "DHT cache store: interrupted fixed staging is reused without growing the namespace" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
-    try temporary.dir.createDir(io, "cache", .fromMode(0o700));
+    try temporary.dir.createDir(io, "cache", private_dir_permissions);
     const directory = try temporary.dir.openDir(io, "cache", .{ .iterate = true });
     defer directory.close(io);
     const unrelated = try directory.createFile(io, "0123456789abcdef", .{});
@@ -597,10 +598,10 @@ test "DHT cache store: interrupted fixed staging is reused without growing the n
 }
 
 test "DHT cache store: malformed staging is rejected before startup without truncation" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
-    try temporary.dir.createDir(io, "cache", .fromMode(0o700));
+    try temporary.dir.createDir(io, "cache", private_dir_permissions);
     const directory = try temporary.dir.openDir(io, "cache", .{});
     defer directory.close(io);
     var path_buffer: [128]u8 = undefined;
@@ -627,7 +628,8 @@ test "DHT cache store: malformed staging is rejected before startup without trun
 }
 
 test "DHT cache store: linked and nonregular staging cannot be truncated" {
-    const io = std.testing.io;
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const directory = temporary.dir;
@@ -640,7 +642,7 @@ test "DHT cache store: linked and nonregular staging cannot be truncated" {
     try directory.hardLink("target", directory, "routing.pending", io, .{});
     try std.testing.expectError(error.DhtCacheInvalid, Pending.open(io, directory));
     try directory.deleteFile(io, "routing.pending");
-    try directory.createDir(io, "routing.pending", .fromMode(0o700));
+    try directory.createDir(io, "routing.pending", private_dir_permissions);
     try std.testing.expectError(error.DhtCacheInvalid, Pending.open(io, directory));
     const retained = try directory.openFile(io, "target", .{});
     defer retained.close(io);

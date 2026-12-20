@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const handshake = @import("../peer/handshake.zig");
@@ -208,7 +209,7 @@ const TestSignal = struct {
 };
 
 test "incoming TCP queue: bounded handoff transfers ownership and retirement drains pending" {
-    const io = std.testing.io;
+    const io = testing_io;
     var queue: Queue = .{};
     try queue.activate(io, test_ticket);
     defer queue.retire(io, test_ticket);
@@ -252,7 +253,7 @@ test "incoming TCP queue: bounded handoff transfers ownership and retirement dra
 }
 
 test "incoming TCP queue: stale generations cannot offer retire or attach a reused owner" {
-    const io = std.testing.io;
+    const io = testing_io;
     var queue: Queue = .{};
     try std.testing.expectError(error.InvalidIncomingRoute, queue.activate(io, .{
         .index = routes.routes_capacity_max,
@@ -322,7 +323,7 @@ const BorrowedSignal = struct {
 };
 
 test "incoming TCP queue: detach joins a borrowed callback before owner reuse" {
-    const io = std.testing.io;
+    const io = testing_io;
     var queue: Queue = .{};
     try queue.activate(io, test_ticket);
     var signal: BorrowedSignal = .{ .queue = &queue };
@@ -350,7 +351,7 @@ test "incoming TCP queue: detach joins a borrowed callback before owner reuse" {
 }
 
 test "incoming TCP queue: ban removes queued ownership before delivery and releases its lease" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(
         @import("../net/ip_filter_controller.zig").Controller,
     );

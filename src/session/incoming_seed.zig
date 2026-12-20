@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const pex_publish = @import("v2_pex_publish.zig");
@@ -593,7 +594,7 @@ const Test = struct {
     }
 
     fn deinit(self: *Test) void {
-        self.manager.stop(std.testing.io) catch {};
+        self.manager.stop(testing_io) catch {};
         std.testing.allocator.destroy(self.workspace);
     }
 
@@ -631,7 +632,7 @@ const Test = struct {
 };
 
 fn bound_lifetime(transport: tcp.Transport) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Test = .{};
     try fixture.init(transport);
     defer fixture.deinit();
@@ -663,7 +664,7 @@ test "incoming seed: UDP bind precedes metadata and survives pause until stop" {
 }
 
 test "incoming seed: a whole handover keeps the published listener until retire returns" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Test = undefined;
     in_place.assign_defaults(Test, &fixture);
     try fixture.init(.tcp);
@@ -695,7 +696,7 @@ test "incoming seed: a whole handover keeps the published listener until retire 
 }
 
 fn prepared_lifetime(transport: tcp.Transport, shared: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Test = undefined;
     in_place.assign_defaults(Test, &fixture);
     try fixture.init(transport);
@@ -765,7 +766,7 @@ test "incoming shared TCP: v1 epochs release only their route and preserve the g
 }
 
 test "incoming shared TCP: failed launch retires its route and a duplicate owner remains isolated" {
-    const io = std.testing.io;
+    const io = testing_io;
     var first: Test = undefined;
     in_place.assign_defaults(Test, &first);
     try first.init(.tcp);
@@ -819,7 +820,7 @@ test "incoming shared TCP: failed launch retires its route and a duplicate owner
 }
 
 test "incoming seed: fatal result survives concurrent stop and is reported before collection" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Test = .{};
     try fixture.init(.tcp);
     defer fixture.deinit();
@@ -834,7 +835,7 @@ test "incoming seed: fatal result survives concurrent stop and is reported befor
 }
 
 test "incoming seed: only requested cancellation suppresses external failure" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Test = .{};
     try fixture.init(.tcp);
     defer fixture.deinit();
@@ -850,9 +851,9 @@ test "incoming seed: only requested cancellation suppresses external failure" {
 
 test "incoming seed: unprepared epochs cannot launch a worker" {
     var manager: Manager = .{};
-    try std.testing.expectError(error.InvalidSeedOptions, manager.ensure_bound(std.testing.io));
-    try std.testing.expectError(error.MetadataNotReady, manager.start_epoch(std.testing.io));
-    try manager.stop(std.testing.io);
+    try std.testing.expectError(error.InvalidSeedOptions, manager.ensure_bound(testing_io));
+    try std.testing.expectError(error.MetadataNotReady, manager.start_epoch(testing_io));
+    try manager.stop(testing_io);
 }
 
 test "incoming seed: invalid timeout is rejected before binding or worker acquisition" {
@@ -873,7 +874,7 @@ fn tcp_peer(
     info_hash: [20]u8,
     layout: @import("../peer/message.zig").Layout,
 ) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const timeout: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(2) } };
     const socket = try @import("../net/tcp_deadline.zig").connect(io, address, timeout);
     defer socket.close(io);
@@ -894,7 +895,7 @@ fn tcp_peer(
 }
 
 fn shared_peer_rejected(address: Io.net.IpAddress, info_hash: [20]u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const timeout: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(2) } };
     const socket = try @import("../net/tcp_deadline.zig").connect(io, address, timeout);
     defer socket.close(io);
@@ -917,7 +918,7 @@ fn shared_peer_rejected(address: Io.net.IpAddress, info_hash: [20]u8) !void {
 }
 
 fn prepared_v2_lifetime(transport: tcp.Transport, shared: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Test = undefined;
     in_place.assign_defaults(Test, &fixture);
     try fixture.init(transport);
@@ -986,7 +987,7 @@ test "incoming shared TCP: v2 epochs release only their route and preserve the g
 }
 
 fn routed_handshake(address: Io.net.IpAddress, info_hash: [20]u8) !Io.net.Stream {
-    const io = std.testing.io;
+    const io = testing_io;
     const timeout: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(2) } };
     const socket = try @import("../net/tcp_deadline.zig").connect(io, address, timeout);
     errdefer socket.close(io);
@@ -1003,7 +1004,7 @@ fn routed_handshake(address: Io.net.IpAddress, info_hash: [20]u8) !Io.net.Stream
 }
 
 fn take_routed(inbound: incoming_tcp.Inbound) !incoming_tcp.Accepted {
-    const io = std.testing.io;
+    const io = testing_io;
     for (0..2000) |_| {
         if (try inbound.queue.take(io, inbound.ticket)) |accepted| return accepted;
         try io.sleep(.fromMilliseconds(1), .awake);
@@ -1012,7 +1013,7 @@ fn take_routed(inbound: incoming_tcp.Inbound) !incoming_tcp.Accepted {
 }
 
 test "incoming shared TCP: v2 swarm epochs route inbound download peers to the transfer" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Test = undefined;
     in_place.assign_defaults(Test, &fixture);
     try fixture.init(.tcp);
@@ -1054,7 +1055,7 @@ test "incoming seed: private metadata cannot start publication or bind" {
     var first = try fixture.torrent();
     first.private_torrent = true;
     try std.testing.expectError(error.PrivateTorrentDhtForbidden, fixture.manager.prepare_v1(
-        std.testing.io,
+        testing_io,
         first,
         undefined,
         @splat(1),
@@ -1062,7 +1063,7 @@ test "incoming seed: private metadata cannot start publication or bind" {
     var second = try fixture.torrent_v2();
     second.private_torrent = true;
     try std.testing.expectError(error.PrivateTorrentDhtForbidden, fixture.manager.prepare_v2(
-        std.testing.io,
+        testing_io,
         second,
         undefined,
         @splat(1),
@@ -1074,7 +1075,7 @@ test "incoming seed: private metadata cannot start publication or bind" {
 }
 
 test "incoming seed: DHT identity survives stop and reconfiguration" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Test = .{};
     try fixture.init(.tcp);
     defer fixture.deinit();
@@ -1089,7 +1090,7 @@ test "incoming seed: DHT identity survives stop and reconfiguration" {
 }
 
 test "incoming seed: publisher saturation leaves listener retryable without another workspace" {
-    const io = std.testing.io;
+    const io = testing_io;
     var fixture: Test = .{};
     try fixture.init(.tcp);
     defer fixture.deinit();
@@ -1126,13 +1127,13 @@ const WorkerGate = struct {
     ready: Io.Event = .unset,
     release: Io.Event = .unset,
     full: Io.Event = .unset,
-    ready_count: u32 = @import("../io/runtime.zig").workers_max,
+    ready_count: u32 = @import("../io/runtime.zig").tasks_max,
     count: std.atomic.Value(u32) = .init(0),
 
     fn run(self: *WorkerGate, io: Io) !void {
         const count = self.count.fetchAdd(1, .acq_rel) + 1;
         if (count == self.ready_count) self.ready.set(io);
-        if (count == @import("../io/runtime.zig").workers_max) self.full.set(io);
+        if (count == @import("../io/runtime.zig").tasks_max) self.full.set(io);
         try self.release.wait(io);
     }
 };
@@ -1164,7 +1165,7 @@ test "incoming seed: simulated two-slot budget leaves two workers and rejects ov
     for (0..gate.ready_count) |_| try group.concurrent(io, WorkerGate.run, .{ &gate, io });
     try gate.ready.wait(io);
     try std.testing.expectEqual(@as(u32, 22), runtime.pool.snapshot().used);
-    for (gate.ready_count..runtime_module.workers_max) |_|
+    for (gate.ready_count..runtime_module.tasks_max) |_|
         try group.concurrent(io, WorkerGate.run, .{ &gate, io });
     try gate.full.wait(io);
     try std.testing.expectError(error.ConcurrencyUnavailable, fixture.manager.start_epoch(io));

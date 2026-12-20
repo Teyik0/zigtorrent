@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 
@@ -49,7 +50,7 @@ const Fixture = struct {
         const bytes = try std.testing.allocator.alloc(u8, payload_bytes);
         defer std.testing.allocator.free(bytes);
         for (bytes, 0..) |*byte, index| byte.* = @truncate(index *% 31 +% index / 257);
-        try self.temporary.dir.writeFile(std.testing.io, .{ .sub_path = "utp", .data = bytes });
+        try self.temporary.dir.writeFile(testing_io, .{ .sub_path = "utp", .data = bytes });
         const head = try std.fmt.bufPrint(
             &self.info,
             "d6:lengthi{d}e4:name3:utp12:piece lengthi{d}e6:pieces{d}:",
@@ -72,7 +73,7 @@ fn wait_listening(engine: *Engine, handle: u32) !u16 {
         if (snapshot.state == .failed) return error.UnexpectedTransferFailure;
         if (snapshot.network.listening and snapshot.progress.phase == .seeding)
             return snapshot.network.bound_address.?.getPort();
-        try std.testing.io.sleep(.fromMilliseconds(poll_ms), .awake);
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
     }
     return error.Timeout;
 }
@@ -84,13 +85,13 @@ fn wait_moving(engine: *Engine, handle: u32) !void {
         const verified = snapshot.progress.verified_bytes;
         if (verified >= 4 * piece_bytes and verified < payload_bytes) return;
         if (verified == payload_bytes) return error.TransferEndedEarly;
-        try std.testing.io.sleep(.fromMilliseconds(poll_ms), .awake);
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
     }
     return error.Timeout;
 }
 
 fn expect_close_bounded(engine: *Engine) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const started_ms = Io.Clock.awake.now(io).toMilliseconds();
     try engine.close();
     const elapsed_ms = Io.Clock.awake.now(io).toMilliseconds() - started_ms;
@@ -113,7 +114,7 @@ fn close_case(closing: Closing) !void {
     const info = try fixture.write_payload();
     const torrent = try std.fmt.bufPrint(&fixture.torrent, "d4:info{s}e", .{info});
     var parent: [engine_module.path_bytes_max]u8 = undefined;
-    const parent_len = try fixture.temporary.dir.realPath(std.testing.io, &parent);
+    const parent_len = try fixture.temporary.dir.realPath(testing_io, &parent);
     var source: [engine_module.path_bytes_max]u8 = undefined;
     var output: [engine_module.path_bytes_max]u8 = undefined;
     const limit: i32 = 256 * 1024;

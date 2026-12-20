@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const engine_module = @import("engine.zig");
 const fixture = @import("../rtc_tracker_fixture.zig");
@@ -155,7 +156,7 @@ test "engine RTC: a seed with its own listener bridges WebRTC peers without list
 }
 
 test "engine RTC: a relay origin published after the bridge connects still labels the peer" {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try std.testing.allocator.create(Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.*), setup);
@@ -204,7 +205,7 @@ fn bridge_seed(seeder: *Engine, seed_handle: u32) !Io.net.Stream {
                 .clock = .awake,
                 .raw = .fromMilliseconds(5000),
             } };
-            return @import("../net/tcp_deadline.zig").connect(std.testing.io, address, timeout);
+            return @import("../net/tcp_deadline.zig").connect(testing_io, address, timeout);
         };
         try seeder.runtime.io().sleep(.fromMilliseconds(2), .awake);
     }
@@ -219,7 +220,7 @@ fn send_handshake(stream: Io.net.Stream, info_hash: [20]u8) !void {
     @memcpy(bytes[28..48], &info_hash);
     @memcpy(bytes[48..68], "-ZT0000-relayorigin1");
     var buffer: [68]u8 = undefined;
-    var writer = stream.writer(std.testing.io, &buffer);
+    var writer = stream.writer(testing_io, &buffer);
     try writer.interface.writeAll(&bytes);
     try writer.interface.flush();
 }
@@ -229,7 +230,7 @@ test "engine RTC: sibling sessions never receive each other's offers and converg
 }
 
 test "engine RTC: an unanswered offer is replaced within seconds" {
-    const io = std.testing.io;
+    const io = testing_io;
     const started = Io.Clock.awake.now(io).toMilliseconds();
     try native_transfer(.{ .prefer_downloaders = true, .offers_drop_first = 1 });
     const elapsed = Io.Clock.awake.now(io).toMilliseconds() - started;
@@ -246,7 +247,7 @@ fn wait_rtc_slots(engine: *Engine, handle: u32, slots: u32) !void {
 }
 
 fn native_transfer(case: NativeCase) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try std.testing.allocator.create(Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.*), setup);
@@ -370,7 +371,7 @@ const V2Setup = struct {
 };
 
 fn transfer_v2(format: Format) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try std.testing.allocator.create(V2Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.*), setup);
@@ -448,7 +449,7 @@ test {
 const TurnCase = enum { relayed, rejected };
 
 fn turn_transfer(case: TurnCase) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const setup = try std.testing.allocator.create(Setup);
     defer std.testing.allocator.destroy(setup);
     in_place.assign_defaults(@TypeOf(setup.*), setup);

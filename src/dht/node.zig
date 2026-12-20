@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const listener_module = @import("listener.zig");
@@ -220,7 +221,7 @@ test "DHT node: configuration requires one family and rejects mismatched address
     const node = try std.testing.allocator.create(Node);
     defer std.testing.allocator.destroy(node);
     create_in_place(node);
-    const io = std.testing.io;
+    const io = testing_io;
     try std.testing.expectError(error.DhtAddressRequired, node.start(io, .{}));
     try std.testing.expectError(error.AddressFamilyUnsupported, node.start(io, .{
         .address_ip4 = .{ .ip6 = .loopback(0) },

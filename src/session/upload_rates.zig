@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const wire = @import("../peer/message.zig");
 const rates = @import("transfer_rates.zig");
@@ -96,7 +97,7 @@ fn request_at(index: u32) wire.Request {
 }
 
 test "upload rates: zero queues requests and cancellation never spends shared credit" {
-    const io = std.testing.io;
+    const io = testing_io;
     var controller: rates.Controller = .{};
     try controller.configure(io, 0, .{ .upload_limit_bytes_s = 1 });
     try controller.configure(io, 1, .{ .upload_limit_bytes_s = 0 });
@@ -121,7 +122,7 @@ test "upload rates: zero queues requests and cancellation never spends shared cr
 }
 
 test "upload rates: bounded queue wraps retains FIFO and ignores duplicate pending requests" {
-    var queue = Queue.init(std.testing.io, null);
+    var queue = Queue.init(testing_io, null);
     for (0..requests_max) |index| try queue.push(test_layout, request_at(@intCast(index)));
     try queue.push(test_layout, request_at(0));
     try std.testing.expectEqual(@as(u16, requests_max), queue.count);
@@ -141,7 +142,7 @@ test "upload rates: bounded queue wraps retains FIFO and ignores duplicate pendi
 }
 
 test "upload rates: hostile ranges leave the queue unchanged" {
-    var queue = Queue.init(std.testing.io, null);
+    var queue = Queue.init(testing_io, null);
     var hostile = request_at(0);
     hostile.piece_index = 1;
     try std.testing.expectError(error.InvalidPieceIndex, queue.push(test_layout, hostile));
@@ -158,7 +159,7 @@ fn mixed_request_at(index: u32) wire.Request {
 }
 
 test "upload rates: withdrawn piece drops wrapped queued requests before rate admission" {
-    const io = std.testing.io;
+    const io = testing_io;
     var layout = test_layout;
     layout.piece_count = 2;
     var queue = Queue.init(io, null);

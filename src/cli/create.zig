@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("zigtorrent").io_testing.io();
 const zigtorrent = @import("zigtorrent");
 const Io = std.Io;
 const creator = zigtorrent.torrent_create_files;
@@ -55,7 +56,7 @@ pub fn run(
 }
 
 test "CLI creation: directory input uses sorted shared metadata and preserves source" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.createDirPath(io, "bundle/nested");
@@ -109,7 +110,7 @@ test "CLI creation: directory input uses sorted shared metadata and preserves so
 }
 
 test "CLI creation: symlink input fails before creating output and validates arguments" {
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try temporary.dir.writeFile(io, .{ .sub_path = "original", .data = "secret" });

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 
@@ -189,7 +190,7 @@ test "udp share: bencode lead byte selects DHT datagrams and uTP headers do not"
 }
 
 test "udp share: datagrams queue in order, drop when full and need a consumer" {
-    const io = std.testing.io;
+    const io = testing_io;
     const channel = try std.testing.allocator.create(Channel);
     defer std.testing.allocator.destroy(channel);
     in_place.assign_defaults(Channel, channel);
@@ -220,7 +221,7 @@ test "udp share: datagrams queue in order, drop when full and need a consumer" {
 }
 
 test "udp share: receive times out, truncates into small buffers and fails when detached" {
-    const io = std.testing.io;
+    const io = testing_io;
     const channel = try std.testing.allocator.create(Channel);
     defer std.testing.allocator.destroy(channel);
     in_place.assign_defaults(Channel, channel);

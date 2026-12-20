@@ -1,11 +1,12 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const context = @import("context.zig");
 const process = @import("process.zig");
 const options = @import("integration_options");
 const relay = @import("utp_relay.zig");
 
 fn spawn(state: *context.Context) !std.process.Child {
-    return std.process.spawn(std.testing.io, .{
+    return std.process.spawn(testing_io, .{
         .argv = &.{ options.utp_reference, "seed", "data.torrent", "." },
         .cwd = .{ .dir = state.directory.dir },
         .stdin = .pipe,
@@ -16,18 +17,18 @@ fn spawn(state: *context.Context) !std.process.Child {
 
 fn cleanup(child: *std.process.Child) void {
     if (child.stdin) |input| {
-        input.close(std.testing.io);
+        input.close(testing_io);
         child.stdin = null;
     }
-    if (child.id != null) child.kill(std.testing.io);
+    if (child.id != null) child.kill(testing_io);
 }
 
 fn stop(state: *context.Context, child: *std.process.Child) !u64 {
-    try child.stdin.?.writeStreamingAll(std.testing.io, "stop\n");
-    child.stdin.?.close(std.testing.io);
+    try child.stdin.?.writeStreamingAll(testing_io, "stop\n");
+    child.stdin.?.close(testing_io);
     child.stdin = null;
     const result = try process.finish(
-        std.testing.io,
+        testing_io,
         child,
         3000,
         &state.stdout,
@@ -107,7 +108,7 @@ test "integration utp: unavailable UDP endpoint times out without TCP fallback" 
 }
 
 fn relayed(mode: relay.Mode) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();
@@ -152,7 +153,7 @@ test "integration utp: malformed wrong CID and spoofed datagrams do not abort do
 }
 
 test "integration utp: independent libtorrent downloads from the Zig uTP seeder" {
-    const io = std.testing.io;
+    const io = testing_io;
     var state: context.Context = undefined;
     try state.init();
     defer state.deinit();
@@ -193,7 +194,7 @@ fn start_download(
     directory: []const u8,
     endpoint: []const u8,
 ) !std.process.Child {
-    return std.process.spawn(std.testing.io, .{
+    return std.process.spawn(testing_io, .{
         .argv = &.{ options.utp_reference, "download", "data.torrent", directory, endpoint },
         .cwd = .{ .dir = state.directory.dir },
         .stdin = .ignore,
@@ -204,7 +205,7 @@ fn start_download(
 
 fn finish_download(state: *context.Context, child: *std.process.Child, length: usize) !void {
     const result = process.finish(
-        std.testing.io,
+        testing_io,
         child,
         25000,
         &state.stdout,
@@ -231,15 +232,15 @@ fn check_download(result: process.Result, length: usize) !void {
 }
 
 fn expect_payload(state: *context.Context, path: []const u8, expected: []const u8) !void {
-    const file = try state.directory.dir.openFile(std.testing.io, path, .{});
-    defer file.close(std.testing.io);
-    try std.testing.expectEqual(expected.len, (try file.stat(std.testing.io)).size);
+    const file = try state.directory.dir.openFile(testing_io, path, .{});
+    defer file.close(testing_io);
+    try std.testing.expectEqual(expected.len, (try file.stat(testing_io)).size);
     var bytes: [65536]u8 = undefined;
     var offset: usize = 0;
     while (offset < expected.len) {
         const block = bytes[0..@min(bytes.len, expected.len - offset)];
         try std.testing.expectEqual(block.len, try file.readPositionalAll(
-            std.testing.io,
+            testing_io,
             block,
             offset,
         ));
@@ -249,7 +250,7 @@ fn expect_payload(state: *context.Context, path: []const u8, expected: []const u
 }
 
 fn paired_reference(state: *context.Context, payload: []const u8) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     try state.write("data", payload);
     try state.directory.dir.createDir(io, "first", .default_dir);
     try state.directory.dir.createDir(io, "second", .default_dir);

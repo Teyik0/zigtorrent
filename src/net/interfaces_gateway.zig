@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const builtin = @import("builtin");
 const Io = std.Io;
 const posix = std.posix;
@@ -596,7 +597,7 @@ test "gateway: darwin malformed route messages are rejected explicitly" {
 test "gateway: real routing query on darwin returns a usable gateway when one exists" {
     if (builtin.os.tag != .macos) return error.SkipZigTest;
     var buffer: [bytes_max]u8 = undefined;
-    const routes = try discover(std.testing.io, &buffer);
+    const routes = try discover(testing_io, &buffer);
     if (routes.ip4) |gateway| {
         try std.testing.expect(gateway.address == .ip4);
         try std.testing.expect(!std.mem.allEqual(u8, &gateway.address.ip4.bytes, 0));
@@ -789,7 +790,7 @@ test "gateway: windows best route source address is validated per family" {
 test "gateway: real routing query on windows returns a usable gateway when one exists" {
     if (builtin.os.tag != .windows) return error.SkipZigTest;
     var buffer: [bytes_max]u8 = undefined;
-    const routes = try discover(std.testing.io, &buffer);
+    const routes = try discover(testing_io, &buffer);
     if (routes.ip4) |gateway| {
         try std.testing.expect(gateway.address == .ip4);
         const local = try local_address_toward(gateway.address);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io_testing").io();
 const context = @import("context.zig");
 const fixtures = @import("certificate_fixtures");
 const Io = std.Io;
@@ -98,12 +99,12 @@ fn write_pem_roots(test_context: *context.Context) !void {
 fn server(test_context: *context.Context, mode: Mode) !std.process.Child {
     var script_buffer: [std.fs.max_path_bytes]u8 = undefined;
     const script_len = try Io.Dir.cwd().realPathFile(
-        std.testing.io,
+        testing_io,
         "sdk/tests/tls_interop.ts",
         &script_buffer,
     );
     const script = script_buffer[0..script_len];
-    return std.process.spawn(std.testing.io, .{
+    return std.process.spawn(testing_io, .{
         .argv = &.{ "node", script, @tagName(mode), "leaf.der", "issuer.der", "root.der" },
         .cwd = .{ .dir = test_context.directory.dir },
         .stdin = .ignore,
@@ -113,7 +114,7 @@ fn server(test_context: *context.Context, mode: Mode) !std.process.Child {
 }
 
 fn run(options: Options) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var test_context: context.Context = undefined;
     try initialize(&test_context, options);
     defer test_context.deinit();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("io/testing.zig").io();
 const webseed = @import("webseed/root.zig");
 
 test {
@@ -14,7 +15,7 @@ test "webseed metadata authentication precedes network and staging" {
     };
     var source: webseed.Source = .{ .url = "http://localhost/x", .provenance = .metainfo };
     try std.testing.expectError(error.MetadataNotAuthenticated, webseed.download_v1(
-        std.testing.io,
+        testing_io,
         undefined,
         0,
         &source,
@@ -23,7 +24,7 @@ test "webseed metadata authentication precedes network and staging" {
         undefined,
     ));
     try std.testing.expectError(error.MetadataNotAuthenticated, webseed.download_v2(
-        std.testing.io,
+        testing_io,
         undefined,
         0,
         &source,
@@ -72,7 +73,7 @@ const HttpSeed = struct {
 };
 
 fn crossing_transfer(corrupt: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     var seed: HttpSeed = .{ .io = io, .server = &server, .corrupt = corrupt };
@@ -148,7 +149,7 @@ test "webseed real HTTP crossing files authenticates or disables corrupt source"
 }
 
 fn v2_transfer(hybrid: bool, corrupt: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     var seed: HttpSeed = .{ .io = io, .server = &server, .corrupt = corrupt, .v2 = true };
@@ -236,22 +237,22 @@ test "webseed absolute deadline and TLS trust reject before network" {
     };
     try std.testing.expectError(
         error.Timeout,
-        webseed.client.fetch(std.testing.io, options, workspace, &output),
+        webseed.client.fetch(testing_io, options, workspace, &output),
     );
     try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0 }, &output);
     options.deadline.raw = .fromNanoseconds(
-        Io.Clock.awake.now(std.testing.io).nanoseconds + 5000 * std.time.ns_per_ms,
+        Io.Clock.awake.now(testing_io).nanoseconds + 5000 * std.time.ns_per_ms,
     );
     try std.testing.expectError(
         error.TlsTrustRequired,
-        webseed.client.fetch(std.testing.io, options, workspace, &output),
+        webseed.client.fetch(testing_io, options, workspace, &output),
     );
     options.deadline.raw = .fromNanoseconds(
-        Io.Clock.awake.now(std.testing.io).nanoseconds + 61000 * std.time.ns_per_ms,
+        Io.Clock.awake.now(testing_io).nanoseconds + 61000 * std.time.ns_per_ms,
     );
     try std.testing.expectError(
         error.InvalidDeadline,
-        webseed.client.fetch(std.testing.io, options, workspace, &output),
+        webseed.client.fetch(testing_io, options, workspace, &output),
     );
 }
 
@@ -260,13 +261,13 @@ fn canceled(_: ?*anyopaque) Io.Cancelable!void {
 }
 
 test "webseed cancellation propagates before connection without source banning" {
-    var vtable = std.testing.io.vtable.*;
+    var vtable = testing_io.vtable.*;
     vtable.checkCancel = canceled;
-    const io: Io = .{ .userdata = std.testing.io.userdata, .vtable = &vtable };
+    const io: Io = .{ .userdata = testing_io.userdata, .vtable = &vtable };
     const workspace = try std.testing.allocator.create(webseed.client.Workspace);
     defer std.testing.allocator.destroy(workspace);
     var output: [3]u8 = @splat(0xa5);
-    const finish = Io.Clock.awake.now(std.testing.io).nanoseconds + 5000 * std.time.ns_per_ms;
+    const finish = Io.Clock.awake.now(testing_io).nanoseconds + 5000 * std.time.ns_per_ms;
     try std.testing.expectError(error.Canceled, webseed.client.fetch(io, .{
         .address = .{ .ip4 = .loopback(80) },
         .url = try webseed.client.url.parse("http://localhost/file"),
@@ -300,7 +301,7 @@ test "webseed proxy and denied routes fail before stage and never fall back dire
         .deadline = .{ .clock = .awake, .raw = .fromNanoseconds(0) },
     };
     try std.testing.expectError(error.ProxyTransportUnavailable, webseed.download_v1(
-        std.testing.io,
+        testing_io,
         undefined,
         0,
         &source,
@@ -466,7 +467,7 @@ const TwoFileFixture = struct {
 };
 
 fn http_seed_v2_transfer(corrupt_padding: bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer server.deinit(io);
     var seed: PieceSeed = .{

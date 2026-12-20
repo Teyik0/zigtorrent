@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const io_event = @import("../io/event.zig");
 const Io = std.Io;
@@ -272,7 +273,7 @@ var completion_signal: Io.Event = .unset;
 var notified_count: std.atomic.Value(u32) = .init(0);
 
 fn signal_completion() callconv(.c) void {
-    completion_signal.set(std.testing.io);
+    completion_signal.set(testing_io);
 }
 
 fn count_notification() callconv(.c) void {
@@ -285,7 +286,7 @@ fn milliseconds(value: u32) Io.Clock.Duration {
 }
 
 fn await_signal(context: anytype, comptime ready: fn (@TypeOf(context)) bool) !void {
-    const io = std.testing.io;
+    const io = testing_io;
     const deadline = Io.Clock.Timestamp.now(io, .awake).addDuration(milliseconds(test_wait_ms_max));
     while (true) {
         io_event.rearm(&completion_signal);
@@ -313,7 +314,7 @@ fn abort_bridge(token: u32) !void {
     if (status == 0) return;
     if (status != code(error.EngineBusy)) return error.InvalidNativeResult;
     const bound: Io.Timeout = .{ .duration = milliseconds(test_wait_ms_max) };
-    bridge.halted.waitTimeout(std.testing.io, bound) catch |err| switch (err) {
+    bridge.halted.waitTimeout(testing_io, bound) catch |err| switch (err) {
         error.Timeout => return error.Timeout,
         else => |other| return other,
     };

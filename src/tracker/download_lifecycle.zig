@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const trust_bundle = @import("../crypto/trust_bundle.zig");
 const Io = std.Io;
@@ -1030,7 +1031,7 @@ const PolicyClock = struct {
 
 test "download tracker: virtual clock retains idle and expired policies for later rearming" {
     var clock: PolicyClock = .{};
-    var vtable = std.testing.io.vtable.*;
+    var vtable = testing_io.vtable.*;
     vtable.now = PolicyClock.now;
     vtable.sleep = PolicyClock.sleep;
     vtable.futexWait = PolicyClock.wait;
@@ -1127,7 +1128,7 @@ test "download tracker: byte counters distinguish resumed data from downloads" {
     var monitor: monitor_module.Monitor = .{};
     var progress: progress_module.Progress = .{};
     const service = Service{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .monitor = &monitor,
         .progress = &progress,
@@ -1170,14 +1171,14 @@ test "download tracker: invalid requests and empty task admission perform no soc
     var monitor: monitor_module.Monitor = .{};
     var progress: progress_module.Progress = .{};
     var service = Service{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .monitor = &monitor,
         .progress = &progress,
         .info_hash = @splat(1),
         .peer_id = @splat(2),
         .key = 3,
-        .deadline_ms = now_ms(std.testing.io) + 1000,
+        .deadline_ms = now_ms(testing_io) + 1000,
         .timeout_ms = 1000,
     };
     try std.testing.expect((try service.start()) == null);
@@ -1212,14 +1213,14 @@ test "download tracker: failed attempts retain bounded retry schedule and diagno
     var monitor: monitor_module.Monitor = .{};
     var progress: progress_module.Progress = .{};
     const service = Service{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .monitor = &monitor,
         .progress = &progress,
         .info_hash = @splat(1),
         .peer_id = @splat(2),
         .key = 3,
-        .deadline_ms = now_ms(std.testing.io) + 1000,
+        .deadline_ms = now_ms(testing_io) + 1000,
         .timeout_ms = 1000,
     };
     const record = &workspace.records[0];
@@ -1258,7 +1259,7 @@ const RetryHttpTracker = struct {
 };
 
 test "download tracker: BEP 31 retry in delays and never retires an HTTP tracker" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{ .kernel_backlog = 1 });
     defer server.deinit(io);
     var remote: RetryHttpTracker = .{ .server = &server, .bodies = &.{
@@ -1342,7 +1343,7 @@ const AmbiguousTracker = struct {
 };
 
 test "download tracker: lost started then rejection still sends stopped" {
-    const io = std.testing.io;
+    const io = testing_io;
     var remote = AmbiguousTracker{
         .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
             .mode = .dgram,
@@ -1415,7 +1416,7 @@ test "download tracker: HTTP options preserve transfer identity events and exact
     var progress: progress_module.Progress = .{};
     var uploaded: std.atomic.Value(u64) = .init(9007199254740993);
     const service: Service = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .tls_root_der = "root DER",
         .monitor = &monitor,
@@ -1465,14 +1466,14 @@ test "download tracker: mismatched HTTP destination and mixed UDP fields fail be
     var monitor: monitor_module.Monitor = .{};
     var progress: progress_module.Progress = .{};
     const service: Service = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .monitor = &monitor,
         .progress = &progress,
         .info_hash = @splat(1),
         .peer_id = @splat(2),
         .key = 3,
-        .deadline_ms = now_ms(std.testing.io) + 1000,
+        .deadline_ms = now_ms(testing_io) + 1000,
         .timeout_ms = 1000,
     };
     var query_options: Query = .{
@@ -1496,14 +1497,14 @@ test "download tracker: network proxy denies UDP before sockets and shapes HTTP 
     var monitor: monitor_module.Monitor = .{};
     var progress: progress_module.Progress = .{};
     var service: Service = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .monitor = &monitor,
         .progress = &progress,
         .info_hash = @splat(1),
         .peer_id = @splat(2),
         .key = 3,
-        .deadline_ms = now_ms(std.testing.io) + 1000,
+        .deadline_ms = now_ms(testing_io) + 1000,
         .timeout_ms = 1000,
         .network = .{
             .proxy = .{ .address = .{ .ip4 = .loopback(1) }, .policy = .{ .kind = .socks5 } },
@@ -1523,7 +1524,7 @@ test "download tracker: network proxy denies UDP before sockets and shapes HTTP 
         .http_url = url,
         .port = 6881,
         .left_bytes = 1,
-    }, url, .started, now_ms(std.testing.io) + 1000);
+    }, url, .started, now_ms(testing_io) + 1000);
     try std.testing.expect(options.obfuscated);
     try std.testing.expectEqual(@as(?u16, 4433), options.ssl_port);
     try std.testing.expect(options.proxy != null);
@@ -1533,7 +1534,7 @@ test "download tracker: network proxy denies UDP before sockets and shapes HTTP 
         .http_url = url,
         .port = 6881,
         .left_bytes = 1,
-    }, url, .started, now_ms(std.testing.io) + 1000).obfuscated);
+    }, url, .started, now_ms(testing_io) + 1000).obfuscated);
 }
 
 const AmbiguousHttpTracker = struct {
@@ -1597,7 +1598,7 @@ fn http_test_write(io: Io, stream: Io.net.Stream, bytes: []const u8) !void {
 }
 
 test "download tracker: HTTP lost started then rejection still sends stopped without UDP session" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{ .kernel_backlog = 1 });
     defer server.deinit(io);
     var remote: AmbiguousHttpTracker = .{ .server = &server };
@@ -1645,7 +1646,7 @@ test "download tracker: HTTPS trust rejection precedes admission or network I/O"
     var monitor: monitor_module.Monitor = .{};
     var progress: progress_module.Progress = .{};
     const service: Service = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .monitor = &monitor,
         .progress = &progress,
@@ -1800,7 +1801,7 @@ test "download tracker: virtual UDP idle refresh preserves global bytes and expi
     progress.written_bytes.store(4, .release);
     progress.completed();
     var clock: PolicyTracker = .{ .progress = &progress };
-    var vtable = std.testing.io.vtable.*;
+    var vtable = testing_io.vtable.*;
     vtable.now = PolicyTracker.now;
     vtable.sleep = PolicyTracker.sleep;
     vtable.futexWait = PolicyTracker.wait;
@@ -1815,7 +1816,10 @@ test "download tracker: virtual UDP idle refresh preserves global bytes and expi
     workspace.records[0] = .{
         .query = .{ .address = address, .port = 6881, .left_bytes = 10 },
         .session = .{
-            .socket = .{ .handle = 37, .address = .{ .ip4 = .loopback(1) } },
+            .socket = .{
+                .handle = @import("../net/fake_socket.zig").handle(37),
+                .address = .{ .ip4 = .loopback(1) },
+            },
             .address = address,
             .key = 3,
             .connection = 123,
@@ -1988,7 +1992,7 @@ fn exercise_completion(service: Service, query_options: Query, lost_error: anyer
 }
 
 test "download tracker: UDP completion is acknowledged before stop and retries lost or failed ACK" {
-    const io = std.testing.io;
+    const io = testing_io;
     var remote = CompletionUdpTracker{
         .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
             .mode = .dgram,
@@ -2031,7 +2035,7 @@ test "download tracker: UDP completion is acknowledged before stop and retries l
 }
 
 test "download tracker: HTTP acknowledges completion before stop and retries lost or failed ACK" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{ .kernel_backlog = 1 });
     defer server.deinit(io);
     var remote: CompletionHttpTracker = .{ .server = &server };
@@ -2078,7 +2082,7 @@ test "download tracker: completion event requires global proof flush and newly w
     var progress: progress_module.Progress = .{};
     var monitor: monitor_module.Monitor = .{};
     const service: Service = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .progress = &progress,
         .monitor = &monitor,
@@ -2115,7 +2119,7 @@ test "download tracker: completion event requires global proof flush and newly w
 }
 
 test "download tracker: synchronous refresh never steals an active worker request" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     in_place.assign_defaults(@TypeOf(workspace.*), workspace);
@@ -2150,7 +2154,7 @@ test "download tracker: synchronous refresh never steals an active worker reques
 }
 
 test "download tracker: completed workers release synchronous ownership before reuse" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     in_place.assign_defaults(@TypeOf(workspace.*), workspace);
@@ -2221,7 +2225,7 @@ const CopyTracker = struct {
 };
 
 test "download tracker: copied discovery response survives reuse of periodic peer buffers" {
-    const io = std.testing.io;
+    const io = testing_io;
     var remote: CopyTracker = .{
         .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
             .mode = .dgram,
@@ -2269,7 +2273,7 @@ test "download tracker: copied discovery response survives reuse of periodic pee
 }
 
 test "download tracker: a refreshed peer with port zero is skipped without failing the tracker" {
-    const io = std.testing.io;
+    const io = testing_io;
     var remote: CopyTracker = .{
         .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
             .mode = .dgram,
@@ -2316,7 +2320,7 @@ test "download tracker: a refreshed peer with port zero is skipped without faili
 }
 
 test "download tracker: copied query deadline intersects policy without retaining bounds" {
-    const io = std.testing.io;
+    const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     in_place.assign_defaults(@TypeOf(workspace.*), workspace);
@@ -2352,7 +2356,7 @@ test "download tracker: copied query deadline intersects policy without retainin
 }
 
 test "download tracker: HTTP external ip answers vote for the shared BEP 24 address" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{ .kernel_backlog = 1 });
     defer server.deinit(io);
     var remote: RetryHttpTracker = .{ .server = &server, .bodies = &.{
@@ -2401,13 +2405,13 @@ test "download tracker: opt-in BEP 34 policy gates admission and moves UDP ports
     var monitor: monitor_module.Monitor = .{};
     var progress: progress_module.Progress = .{};
     var resolver: dns_policy.Resolver = .{ .server = .{ .ip4 = .loopback(9) } };
-    const now = now_ms(std.testing.io);
+    const now = now_ms(testing_io);
     const Preference = @import("dns_preferences.zig").Preference;
     const listed = [_]Preference{.{ .protocol = .udp, .port = 6969 }};
     try resolver.cache.store(try dns.Name.init("udp.test"), .{ .ordered = &listed }, 600, now);
     try resolver.cache.store(try dns.Name.init("denied.test"), .deny_all, 600, now);
     var service = Service{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .monitor = &monitor,
         .progress = &progress,
@@ -2448,7 +2452,7 @@ test "download tracker: UDP failures ignore stale HTTP retry hints and use norma
     var monitor: monitor_module.Monitor = .{};
     var progress: progress_module.Progress = .{};
     const service = Service{
-        .io = std.testing.io,
+        .io = testing_io,
         .workspace = &workspace,
         .monitor = &monitor,
         .progress = &progress,
@@ -2467,10 +2471,10 @@ test "download tracker: UDP failures ignore stale HTTP retry hints and use norma
     const hint = service.retry_hint(query_options);
     try std.testing.expect(hint == .unspecified);
     var record: Record = .{ .query = query_options };
-    const before_ms = now_ms(std.testing.io);
+    const before_ms = now_ms(testing_io);
     try service.failed_with_hint(&record, error.TrackerFailure, hint);
     try std.testing.expect(!record.schedule.retired);
     try std.testing.expect(record.schedule.next_ms >= before_ms + schedule_module.backoff_ms_min);
-    try std.testing.expect(record.schedule.next_ms <= now_ms(std.testing.io) + 15000);
+    try std.testing.expect(record.schedule.next_ms <= now_ms(testing_io) + 15000);
     try std.testing.expectEqualStrings("TrackerFailure", monitor.snapshot().error_name);
 }

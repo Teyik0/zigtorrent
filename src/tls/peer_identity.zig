@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const chain = @import("../crypto/chain.zig");
 const certificate = @import("../crypto/certificate.zig");
 const der = @import("../crypto/der.zig");
@@ -245,7 +246,7 @@ test "TLS peer identity: Ed25519 identity signs and rejects mismatched leaf keys
         error.TlsIdentityKeyMismatch,
         Identity.init(.{ .ed25519 = other }, &.{leaf}),
     );
-    const p256 = EcdsaP256.KeyPair.generate(std.testing.io);
+    const p256 = EcdsaP256.KeyPair.generate(testing_io);
     try std.testing.expectError(
         error.TlsIdentityKeyMismatch,
         Identity.init(.{ .ecdsa_p256 = p256 }, &.{leaf}),

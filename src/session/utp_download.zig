@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const utp_address = @import("../net/utp/address.zig");
 const Io = std.Io;
 const tcp = @import("../net/tcp.zig");
@@ -134,7 +135,7 @@ test "uTP download: complete resume publishes verified progress without connecti
         .files = &files,
         .path_components = &paths,
     });
-    const io = std.testing.io;
+    const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     const file = try temporary.dir.createFile(io, "complete", .{ .read = true });

@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const choker = @import("choker.zig");
 const request_window = @import("../peer/request_window.zig");
@@ -294,7 +295,7 @@ test "swarm settings: session values reach tuning unless the torrent overrides t
 
 test "swarm settings: live subscriptions observe each published change once" {
     var live: Live = .{};
-    const io = std.testing.io;
+    const io = testing_io;
     try std.testing.expect(live.subscribe(.{}) == null);
     var subscription = live.subscribe(.{ .choking = true }).?;
     try std.testing.expect(subscription.poll(io) == null);

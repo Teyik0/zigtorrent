@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const urls = @import("../tracker/http_url.zig");
 
 pub const search_targets = [_][]const u8{
@@ -174,7 +175,7 @@ const FakeDiscovery = struct {
 };
 
 test "loopback SSDP gateway answers multi-target search with a source-bound location" {
-    const io = std.testing.io;
+    const io = testing_io;
     const local: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     var gateway: FakeDiscovery = .{
         .socket = try local.bind(io, .{ .mode = .dgram, .protocol = .udp }),

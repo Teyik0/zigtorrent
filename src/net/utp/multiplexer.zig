@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../../io/testing.zig").io();
 const lazy_memory = @import("../../io/lazy_memory.zig");
 const in_place = @import("../../io/in_place.zig");
 const packet = @import("packet.zig");
@@ -3423,7 +3424,7 @@ fn test_unstarted(io: Io) !*Multiplexer {
 }
 
 test "uTP multiplexer: solicited filter keeps routing established peers past its capacity" {
-    const io = std.testing.io;
+    const io = testing_io;
     const mux = try test_unstarted(io);
     defer std.testing.allocator.destroy(mux);
     mux.solicited = .{ .filter = .solicited_only };
@@ -3470,7 +3471,7 @@ test "uTP multiplexer: one source address cannot fill the pending SYN table" {
 }
 
 test "uTP multiplexer: reused endpoints start idle and stale owners keep new flags" {
-    const io = std.testing.io;
+    const io = testing_io;
     const mux = try test_unstarted(io);
     defer std.testing.allocator.destroy(mux);
     const peer: Io.net.IpAddress = .{ .ip4 = .loopback(2000) };
@@ -3526,7 +3527,7 @@ fn await_filtered_peers(io: Io, mux: *Multiplexer, expected: u64) !void {
 
 test "uTP multiplexer: peer filter drops blocked inbound SYN and admits allowed peers" {
     const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
-    const setup_io = std.testing.io;
+    const setup_io = testing_io;
     const blocked = try local.bind(setup_io, .{ .mode = .dgram, .protocol = .udp });
     defer blocked.close(setup_io);
     const allowed = try local.bind(setup_io, .{ .mode = .dgram, .protocol = .udp });
@@ -3578,7 +3579,7 @@ test "uTP multiplexer: peer filter refuses blocked outgoing reservations only" {
 }
 
 test "uTP multiplexer: controller filter adapts IP filter controller decisions" {
-    const io = std.testing.io;
+    const io = testing_io;
     const controller = try std.testing.allocator.create(ip_filter_controller.Controller);
     defer std.testing.allocator.destroy(controller);
     in_place.assign_defaults(@TypeOf(controller.*), controller);
@@ -3631,7 +3632,7 @@ test "uTP multiplexer: capacities validate bounds and regions report exact memor
     const mux = try std.testing.allocator.create(Multiplexer);
     defer std.testing.allocator.destroy(mux);
     in_place.assign_defaults(@TypeOf(mux.*), mux);
-    try std.testing.expectError(error.InvalidUtpMuxRegion, mux.start(std.testing.io, .{
+    try std.testing.expectError(error.InvalidUtpMuxRegion, mux.start(testing_io, .{
         .address = .{ .ip4 = .loopback(0) },
         .region = broken,
     }));

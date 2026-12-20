@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const bencode = @import("../bencode.zig");
@@ -255,7 +256,7 @@ const TestTracker = struct {
 };
 
 test "DHT lookup: readonly UDP query finds peers or terminates an empty search" {
-    const io = std.testing.io;
+    const io = testing_io;
     for ([_]bool{ true, false }) |found| {
         var remote = TestTracker{
             .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
@@ -291,7 +292,7 @@ test "DHT lookup: readonly UDP query finds peers or terminates an empty search" 
 }
 
 test "DHT lookup: a matching packet cannot revive an expired request" {
-    const io = std.testing.io;
+    const io = testing_io;
     var workspace: Workspace = undefined;
     in_place.assign_defaults(Workspace, &workspace);
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(1234) };
@@ -328,7 +329,7 @@ const IdentityFixture = struct {
     search: Search = undefined,
 
     fn init(self: *IdentityFixture, address: Io.net.IpAddress, expected: ?[20]u8) !void {
-        const io = std.testing.io;
+        const io = testing_io;
         const now = now_ms(io);
         in_place.assign_defaults(@TypeOf(self.*), self);
         try self.workspace.candidates.add(address, expected);

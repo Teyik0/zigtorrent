@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const wire = @import("handshake.zig");
@@ -435,7 +436,7 @@ fn validate_ticket(body: []const u8) !void {
 test "TLS client: malformed ticket messages and missing trust fail explicitly" {
     try std.testing.expectError(error.TlsInvalidHandshake, validate_ticket(&.{}));
     var workspace: Workspace = undefined;
-    try std.testing.expectError(error.TlsTrustRequired, Connection.connect(std.testing.io, .{
+    try std.testing.expectError(error.TlsTrustRequired, Connection.connect(testing_io, .{
         .address = .{ .ip4 = .loopback(1) },
         .hostname = "localhost",
         .roots = .{ .bytes = &.{}, .spans = &.{} },
@@ -444,7 +445,7 @@ test "TLS client: malformed ticket messages and missing trust fail explicitly" {
 }
 
 test "TLS client: adopted streams close on invalid or expired absolute deadlines" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try @import("../net/tcp_listener.zig").listen(io, .{
         .address = .{ .ip4 = .loopback(0) },
     });
@@ -490,7 +491,7 @@ test "TLS client: KeyUpdate changes the receive epoch and rejects exhausted upda
     var workspace: Workspace = undefined;
     in_place.assign_defaults(@TypeOf(workspace.messages), &workspace.messages);
     var connection: Connection = .{
-        .io = std.testing.io,
+        .io = testing_io,
         .stream = undefined,
         .options = undefined,
         .workspace = &workspace,
@@ -530,8 +531,11 @@ test "TLS client: caller transport receives records and preserves write failures
     };
     var workspace: Workspace = undefined;
     var connection: Connection = .{
-        .io = std.testing.io,
-        .stream = .{ .socket = .{ .handle = -1, .address = .{ .ip4 = .loopback(42) } } },
+        .io = testing_io,
+        .stream = .{ .socket = .{
+            .handle = @import("../net/fake_socket.zig").unused(),
+            .address = .{ .ip4 = .loopback(42) },
+        } },
         .options = .{
             .address = .{ .ip4 = .loopback(42) },
             .hostname = "localhost",
@@ -553,7 +557,7 @@ test "TLS client: caller transport receives records and preserves write failures
 fn test_connection(workspace: *Workspace, stream: Io.net.Stream) Connection {
     in_place.assign_defaults(@TypeOf(workspace.messages), &workspace.messages);
     return .{
-        .io = std.testing.io,
+        .io = testing_io,
         .stream = stream,
         .options = .{
             .address = .{ .ip4 = .loopback(1) },
@@ -568,7 +572,7 @@ fn test_connection(workspace: *Workspace, stream: Io.net.Stream) Connection {
 }
 
 test "TLS client: handshake record and byte caps never limit an established connection" {
-    const io = std.testing.io;
+    const io = testing_io;
     var server = try @import("../net/tcp_listener.zig").listen(io, .{
         .address = .{ .ip4 = .loopback(0) },
     });

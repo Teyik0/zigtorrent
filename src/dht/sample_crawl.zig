@@ -1,4 +1,5 @@
 const std = @import("std");
+const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const message = @import("message.zig");
@@ -246,7 +247,7 @@ test "BEP51 crawl: samples deduplicate truncated replies retry and capacity is e
         .timeout_ms = 1000,
         .transaction_seed = 0x74657374,
     });
-    var handler: Handler = .{ .io = std.testing.io, .workspace = workspace, .ipv6 = false };
+    var handler: Handler = .{ .io = testing_io, .workspace = workspace, .ipv6 = false };
     const partial = "d1:rd2:id20:" ++ id ++ "8:intervali60e5:nodes0:3:numi3e7:samples20:" ++
         "aaaaaaaaaaaaaaaaaaaa5:token3:abce1:t4:test1:y1:re";
     var nodes: [64]@import("../bencode.zig").Node = undefined;
@@ -257,7 +258,7 @@ test "BEP51 crawl: samples deduplicate truncated replies retry and capacity is e
         .contacts = &workspace.buffers.contacts,
     };
     try std.testing.expectEqual(driver.Outcome.retry, (try handler.receive(reply)).outcome);
-    try std.testing.expect(!workspace.schedule.due(address, driver.now_ms(std.testing.io)));
+    try std.testing.expect(!workspace.schedule.due(address, driver.now_ms(testing_io)));
     var output: [256]u8 = undefined;
     const query = (try handler.encode(0, "test".*, &output)).?;
     try std.testing.expect(std.mem.indexOf(u8, query, "5:token3:abc") != null);
