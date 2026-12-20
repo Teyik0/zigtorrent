@@ -1,0 +1,253 @@
+sdk/tests/v2_auto_seed_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,200,285
+sdk/tests/dht_operations_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,122,126
+sdk/tests/streaming_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 9,40,449
+sdk/tests/tls_profile_remote.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,18
+sdk/tests/stream_reservation_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 3,13
+sdk/tests/browser_webtorrent_client_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,39
+sdk/tests/large_v2_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,215
+sdk/tests/tofu_transport_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 19
+sdk/tests/v2_pex_fixture.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,68
+sdk/tests/long_timeout_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,201
+sdk/tests/session_engine_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,15
+sdk/tests/v2_auto_seed_fixture.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,19
+sdk/tests/shared_tcp_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,31
+sdk/tests/hybrid_engine_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,269
+sdk/tests/dht_hostname_bootstrap_network.ts
+  s_83c8e8eccad2bb::t_ca98c1fd571130 4,12
+sdk/tests/hybrid_process.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,10-13
+sdk/tests/metadata_persistence_worker.ts
+  s_83c8e8eccad2bb::t_ca98c1fd571130 4,36
+sdk/tests/tls_cache_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,87
+sdk/tests/partial_seed_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,17
+sdk/tests/large_v2_interop.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 10,823-826,832,844
+sdk/tests/metadata_persistence_network.ts
+  s_83c8e8eccad2bb::t_ca98c1fd571130 6,22,26
+sdk/tests/lower_hash_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,19-21,190
+sdk/tests/browser_native_ice.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,166
+sdk/tests/v2_selection_fixture.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,20
+sdk/tests/seed_tracker_replace_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 8,147
+sdk/tests/v2_pex_outgoing_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,17,42
+sdk/tests/proxy_seed_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 21
+sdk/tests/seed_idle_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 33
+sdk/tests/generic_transport_fallback.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,14
+sdk/tests/v2_metadata_persistence_fixture.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 4,67
+sdk/tests/v2_utp_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 4,19
+sdk/tests/v2_file_policy_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,22
+sdk/tests/connect_peer_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,219
+sdk/tests/creation_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,15
+sdk/tests/partial_seed_reference.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 8,27
+sdk/tests/tofu_swarm_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 9,17,82
+sdk/tests/availability_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,32,36
+sdk/tests/v2_utp_reference.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 4,22
+sdk/tests/udp_tracker_dial_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,125,241
+sdk/tests/file_policy_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,13,17
+sdk/tests/rate_limits_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,152
+sdk/tests/utp_seed_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 9,20,22
+sdk/tests/tofu_swarm_seed.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 3,9
+sdk/tests/engine_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 8,38
+sdk/tests/rtc_transfer_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 8,115,266
+sdk/tests/dynamic_seed_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,24,28
+sdk/tests/reannounce_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,89
+sdk/tests/v2_utp_fixture.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,73-75
+sdk/tests/public_dht_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,15
+sdk/tests/long_timeout_fixture.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,77
+sdk/tests/scale_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,14
+sdk/tests/v2_metadata_persistence_worker.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 4,41
+sdk/tests/idle_budget_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,17,22
+sdk/tests/tofu_parity_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,13
+sdk/tests/v2_utp_large.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,171
+sdk/tests/utp_only_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 17
+sdk/tests/dht_share_listener_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 3,41
+sdk/tests/index.test.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,17,348
+sdk/tests/tls_profile_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,174
+sdk/tests/natpmp_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,275
+sdk/tests/seeding_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 9,42,524
+sdk/tests/dynamic_seed_fixture.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,186
+sdk/tests/large_piece_remote.ts
+  s_83c8e8eccad2bb::t_ca98c1fd571130 6,15
+sdk/tests/capacity_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,14
+sdk/tests/lsd_auto_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,14
+sdk/tests/v2_upload_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,14,163
+sdk/tests/family_fallback.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 9,20
+sdk/tests/rtc_turn.test.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 3,11
+sdk/tests/browser_webtorrent_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 4,23
+sdk/tests/bun_inline_busy.test.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 3,9
+sdk/tests/auto_seed_tracker_network.ts
+  s_83c8e8eccad2bb::t_ca98c1fd571130 5,251
+sdk/scripts/build.ts
+  s_83c8e8eccad2bb::t_2cb50791774fc3 2,18
+sdk/tests/bun_ffi.test.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 4,15,263-267
+sdk/tests/utp_ipv6.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,35,37
+sdk/tests/super_seed_swarm_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 8,116,197
+sdk/tests/large_v2_remote.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,15
+sdk/tests/browser_native_sdp.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,32
+sdk/tests/metadata_persistence_fixture.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 4,74
+sdk/tests/session_controls_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,252
+sdk/tests/tls_profile_generate.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,27
+sdk/tests/v2_seed_lifecycle_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,14
+sdk/tests/v2_pex_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,14
+sdk/tests/progress_deadline_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,18,135
+sdk/tests/seed_outgoing_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,15
+sdk/tests/restart_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 9,17,303-304
+sdk/tests/v2_metadata_persistence_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 16,31
+sdk/tests/large_piece_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,237
+sdk/tests/creation.test.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,152
+sdk/tests/bun_library_lifetime.test.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 3,9
+sdk/tests/v2_peer_fixture.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,9
+sdk/tests/dynamic_seed_dht.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,25,29
+sdk/tests/v2_seeding_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,22-23,303
+sdk/tests/v2_wide_selection_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,12
+sdk/tests/bun_slow_command.test.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 3,9
+sdk/tests/default_trust_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,121
+sdk/tests/persistent_discovery_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,170
+sdk/tests/private_tracker_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,17
+sdk/tests/multifile_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 8,30
+sdk/tests/large_v2_seed_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 3,34
+sdk/tests/engine.test.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 4,14
+sdk/tests/v2_pex_publish_wire.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 7,19
+sdk/tests/v2_transport_reference.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,131
+sdk/tests/v2_engine_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,14,403
+sdk/tests/rediscovery_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,194
+sdk/tests/readonly_dht_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,125
+sdk/tests/browser_webtorrent_seed_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,39
+sdk/tests/v2_transport_fallback.ts
+  s_83c8e8eccad2bb::t_ca98c1fd571130 6,127
+sdk/tests/utp_engine_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 9,18,22
+sdk/tests/lsd_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 8,17,105
+sdk/tests/file_paths_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,15
+sdk/tests/v2_selection_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 4,162
+sdk/tests/browser_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 4,23
+sdk/tests/storage_admission_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 6,19,23
+sdk/tests/dht_public_options_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,14
+sdk/tests/dht_listener_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 8,250
+sdk/tests/v2_discovery_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,292
+sdk/tests/hash_reject_transport.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 4,92
+sdk/tests/auto_seed_network.ts
+  s_83c8e8eccad2bb::t_0a6f7044584a86 5,13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1d80811296d78d7ddb4916b67958eb1b3cf75d0d",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
