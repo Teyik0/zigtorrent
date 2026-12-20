@@ -1864,7 +1864,17 @@ fn existing_symlink(
     if (stat.kind != .sym_link) return false;
     var link_bytes: [path_bytes_max]u8 = undefined;
     const length = try parent.dir.readLink(io, parent.name, &link_bytes);
-    if (!std.mem.eql(u8, link_bytes[0..length], text)) return error.SymlinkMismatch;
+    if (!same_link_text(link_bytes[0..length], text)) return error.SymlinkMismatch;
+    return true;
+}
+
+fn same_link_text(link: []const u8, text: []const u8) bool {
+    if (builtin.os.tag != .windows) return std.mem.eql(u8, link, text);
+    if (link.len != text.len) return false;
+    for (link, text) |link_byte, text_byte| {
+        if (link_byte == text_byte) continue;
+        if (link_byte != '\\' or text_byte != '/') return false;
+    }
     return true;
 }
 
