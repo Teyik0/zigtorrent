@@ -1,0 +1,45 @@
+sdk/tests/udp_errors.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 1-9
+sdk/tests/v2_metadata_persistence_peer.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 6,172
+sdk/tests/v2_selection_tracker.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 4,34
+sdk/tests/partial_seed_tracker.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 4,26
+sdk/tests/auto_seed_tracker_fixture.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 7,96
+sdk/tests/utp_seed_network.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 13,66
+sdk/tests/dynamic_seed_dht_fixture.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 5,34
+sdk/tests/file_policy_fixture.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 8,449
+sdk/tests/utp_engine_network.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 11,76
+sdk/tests/utp_ipv6_fixture.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 9,179
+sdk/tests/dht_network.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 10,109
+sdk/tests/v2_file_policy_fixture.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 12,586,795
+sdk/tests/v2_discovery_fixture.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 7,93
+sdk/tests/v2_seed_discovery.ts
+  s_83c8e8eccad2bb::t_ce7d27e05e475e 11,293
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "57f18562a85be02102ceb2993ec0572f7ce119df",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
