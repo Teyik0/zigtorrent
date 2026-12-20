@@ -129,9 +129,7 @@ fn serve_requests(
             try connection.write_all(response[0..12]);
             return;
         }
-        try connection.write_all(response[0..1]);
-        try connection.write_all(response[1..8]);
-        connection.write_all(response[8 .. 13 + length]) catch |err| {
+        write_fragmented(connection, response[0 .. 13 + length]) catch |err| {
             if (mode == .corrupt and (err == error.ConnectionResetByPeer or
                 err == error.BrokenPipe)) return;
             return err;
@@ -145,4 +143,10 @@ fn serve_requests(
         }
     }
     return error.FrameBudgetExhausted;
+}
+
+fn write_fragmented(connection: network.Connection, response: []const u8) !void {
+    try connection.write_all(response[0..1]);
+    try connection.write_all(response[1..8]);
+    try connection.write_all(response[8..]);
 }
