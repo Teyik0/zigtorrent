@@ -540,6 +540,25 @@ fn test_message(added: []const u8, dropped: []const u8) pex.Message {
     };
 }
 
+pub fn expect_pool_equal(expected: *const Pool, actual: *const Pool) !void {
+    try std.testing.expectEqual(expected.len, actual.len);
+    try std.testing.expectEqualDeep(
+        expected.records[0..expected.len],
+        actual.records[0..actual.len],
+    );
+    inline for (@typeInfo(Pool).@"struct".field_names) |name| {
+        if (comptime std.mem.eql(u8, name, "records")) continue;
+        try std.testing.expectEqualDeep(@field(expected, name), @field(actual, name));
+    }
+}
+
+test "PEX candidates: pool equality reads only occupied records" {
+    const pool = try Pool.init(&.{.{ .ip4 = .loopback(1) }}, 0);
+    var copy = pool;
+    copy.records[pool.len] = .{ .address = .{ .ip4 = .loopback(2) } };
+    try expect_pool_equal(&pool, &copy);
+}
+
 test "retained candidates: an unset list loads nothing until a pool is stored" {
     var ready = false;
     var storage: Pool = undefined;
@@ -707,11 +726,11 @@ test "PEX candidates: per-source saturation rolls back additions and drops atomi
         error.PexSourceCapacityExceeded,
         pool.apply(source.index, test_message(added, initial_contacts[0..6])),
     );
-    try std.testing.expectEqualDeep(before, pool);
+    try expect_pool_equal(&before, &pool);
     try std.testing.expectEqual(@as(u8, source_peers_max), pool.records[0].source_count);
     try std.testing.expectError(error.InvalidPeerIndex, pool.apply(127, .{}));
     try std.testing.expectError(error.PexInvalidContacts, pool.apply(0, test_message("x", &.{})));
-    try std.testing.expectEqualDeep(before, pool);
+    try expect_pool_equal(&before, &pool);
 }
 
 test "PEX candidates: global lifetime and pool saturation drop contacts without failing" {
@@ -735,7 +754,7 @@ test "PEX candidates: global lifetime and pool saturation drop contacts without 
     const late = test_message(test_contacts(&late_bytes, 250, 1, 1), &.{});
     try std.testing.expect(pool.saturated());
     try std.testing.expect(!try pool.apply(source[sources_full].index, late));
-    try std.testing.expectEqualDeep(before, pool);
+    try expect_pool_equal(&before, &pool);
     var full = try Pool.init(&initial, 0);
     const owners: [2]Entry = .{ full.next().?, full.next().? };
     const remaining = peers_max - initial.len;
@@ -750,7 +769,7 @@ test "PEX candidates: global lifetime and pool saturation drop contacts without 
     try std.testing.expectEqual(@as(u8, peers_max), full.len);
     const full_before = full;
     try std.testing.expect(!try full.apply(owners[1].index, late));
-    try std.testing.expectEqualDeep(full_before, full);
+    try expect_pool_equal(&full_before, &full);
     var mixed_bytes: [12]u8 = undefined;
     const known = test_contacts(&mixed_bytes, 1, 1, 1);
     const fresh = test_contacts(mixed_bytes[6..], 251, 1, 1);
@@ -793,7 +812,7 @@ fn fuzz_pool(_: void, smith: *std.testing.Smith) !void {
         _ = pool.apply(source.index, message) catch |err| {
             try std.testing.expect(err == error.PexSourceCapacityExceeded or
                 err == error.TooManyPexPeers);
-            try std.testing.expectEqualDeep(before, pool);
+            try expect_pool_equal(&before, &pool);
             continue;
         };
         if (smith.value(bool)) {
@@ -852,7 +871,7 @@ test "PEX candidates: public sources cannot introduce local targets across eithe
                 error.PexForbiddenAddress,
                 pool.apply(source.index, test_peer_message(target, &bytes)),
             );
-            try std.testing.expectEqualDeep(before, pool);
+            try expect_pool_equal(&before, &pool);
         }
     }
 }
@@ -896,13 +915,13 @@ test "PEX candidates: forbidden address rolls back a full batch without deleting
         error.PexForbiddenAddress,
         pool.apply(source.index, test_message(&bytes, &.{})),
     );
-    try std.testing.expectEqualDeep(before, pool);
+    try expect_pool_equal(&before, &pool);
     var trusted_bytes: [18]u8 = undefined;
     try std.testing.expect(!try pool.apply(
         source.index,
         test_peer_message(trusted, &trusted_bytes),
     ));
-    try std.testing.expectEqualDeep(before, pool);
+    try expect_pool_equal(&before, &pool);
 }
 
 test "PEX candidates: local network prefix boundaries do not classify adjacent public ranges" {
@@ -923,7 +942,7 @@ test "PEX candidates: direct discovery and joined epochs preserve endpoint and s
     const active = pool.next().?;
     const before = pool;
     try std.testing.expectError(error.InvalidPeerIndex, pool.restart());
-    try std.testing.expectEqualDeep(before, pool);
+    try expect_pool_equal(&before, &pool);
     try std.testing.expectError(error.InvalidPeerIndex, pool.activate(active.index));
     pool.finish(active.index);
     try pool.restart();
@@ -993,7 +1012,7 @@ test "PEX candidates: direct promotions never refund a source lifetime quota" {
     const before = pool;
     const saturated = pool.apply(owner.index, test_message(next, &.{}));
     try std.testing.expectError(error.PexSourceCapacityExceeded, saturated);
-    try std.testing.expectEqualDeep(before, pool);
+    try expect_pool_equal(&before, &pool);
 }
 
 test "PEX candidates: direct promotions preserve global lifetime and total capacity bounds" {
@@ -1021,14 +1040,14 @@ test "PEX candidates: direct promotions preserve global lifetime and total capac
     const next = test_contacts(&extra, 250, 1, 5000);
     const before = pool;
     try std.testing.expect(!try pool.apply(owners[0].index, test_message(next, &.{})));
-    try std.testing.expectEqualDeep(before, pool);
+    try expect_pool_equal(&before, &pool);
     while (pool.len < peers_max) {
         _ = try pool.admit_direct(.{ .ip4 = .loopback(40000 + @as(u16, pool.len)) });
     }
     const full = pool;
     const exhausted = pool.admit_direct(.{ .ip4 = .loopback(60000) });
     try std.testing.expectError(error.TooManyPeers, exhausted);
-    try std.testing.expectEqualDeep(full, pool);
+    try expect_pool_equal(&full, &pool);
     try std.testing.expectEqual(@as(u8, pex_peers_max), pool.pex_len);
 }
 
@@ -1039,7 +1058,7 @@ test "peer candidates: retried discovery peers beyond a full pool are dropped" {
     }
     const full = pool;
     try pool.retry_direct(.{ .ip4 = .loopback(60000) });
-    try std.testing.expectEqualDeep(full, pool);
+    try expect_pool_equal(&full, &pool);
     const first = pool.next().?;
     pool.finish(first.index);
     try pool.retry_direct(pool.records[first.index].address);
@@ -1093,7 +1112,7 @@ test "PEX candidates: pending alternatives deduplicate direct contacts and prese
     try std.testing.expectEqual(@as(usize, 2), try pool.pending_count(.{
         .direct = &.{ a, b, c, d, d },
     }));
-    try std.testing.expectEqualDeep(original, pool);
+    try expect_pool_equal(&original, &pool);
     pool.records[2].source = 0;
     pool.records[2].flags = 0;
     try std.testing.expectEqual(@as(usize, 0), try pool.pending_count(.{ .utp_only = true }));

@@ -77,6 +77,20 @@ function answer(request: Request): Buffer {
     payload_bytes += request.length;
     return payload;
 }
+function next_index(connection: Connection): number {
+    if (!gated) {
+        return connection.queue.length - 1;
+    }
+    if (mode !== "pause") {
+        return -1;
+    }
+    for (let index = connection.queue.length - 1; index >= 0; index -= 1) {
+        if (connection.queue[index]?.piece === 0) {
+            return index;
+        }
+    }
+    return -1;
+}
 function flush(socket: Socket, connection: Connection): void {
     clearTimeout(connection.timer);
     connection.timer = undefined;
@@ -84,11 +98,12 @@ function flush(socket: Socket, connection: Connection): void {
         return;
     }
     while (connection.queue.length > 0) {
-        if (gated && (mode !== "pause" || connection.queue.at(-1)?.piece === 1)) {
+        const index = next_index(connection);
+        if (index < 0) {
             writeFileSync("peer.gated", "ready");
             return;
         }
-        const request = connection.queue.pop();
+        const [request] = connection.queue.splice(index, 1);
         assert(request);
         if (connection.last?.piece === request.piece && connection.last.begin > request.begin) {
             reversed += 1;

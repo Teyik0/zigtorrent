@@ -111,12 +111,12 @@ class Socks5UdpProxy {
         };
         this.associations.push(association);
         control.on("close", () => close_association(association));
-        relay.on("error", () => close_association(association));
+        relay.on("error", (error) => close_on_fatal(association, error));
         relay.on("message", (bytes, from) => this.forward(association, bytes, from));
         if (this.mode.upstream) {
             const upstream = createSocket("udp4");
             association.upstream = upstream;
-            upstream.on("error", () => close_association(association));
+            upstream.on("error", (error) => close_on_fatal(association, error));
             upstream.on("message", (bytes, from) => this.deliver(association, bytes, from));
             upstream.bind(0, "127.0.0.1");
         }
@@ -193,6 +193,15 @@ class Socks5UdpProxy {
             await new Promise<void>((done) => server.close(() => done()));
         }
     }
+}
+
+const icmp_send_errors = new Set(["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH"]);
+
+function close_on_fatal(association: Association, error: NodeJS.ErrnoException): void {
+    if (icmp_send_errors.has(error.code ?? "")) {
+        return;
+    }
+    close_association(association);
 }
 
 function close_association(association: Association): void {

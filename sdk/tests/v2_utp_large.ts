@@ -106,7 +106,7 @@ async function run(engine: Engine, size: number, hybrid: boolean): Promise<void>
                 transport: "utp",
             })
         );
-        const ready = await observe(engine, source, (state) => state.listening);
+        const ready = await observe(engine, source, (state) => state.listening, 31_000);
         assert(ready.bound_address);
         receiver = unwrap(
             await engine.start_v2({

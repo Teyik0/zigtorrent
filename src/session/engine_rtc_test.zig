@@ -19,6 +19,7 @@ const Setup = struct {
     uri_len: usize = 0,
     url: [64]u8 = undefined,
     url_len: usize = 0,
+    info_hash: [20]u8 = undefined,
     nodes: [64]@import("../bencode.zig").Node = undefined,
     files: [1]@import("../torrent/metainfo.zig").File = undefined,
     paths: [1]@import("../bencode.zig").Span = undefined,
@@ -44,6 +45,7 @@ const Setup = struct {
             .files = &self.files,
             .path_components = &self.paths,
         });
+        self.info_hash = torrent.info_hash;
         const envelope = try @import("torrent_envelope.zig").encode(torrent, .{}, &self.envelope);
         self.envelope_len = envelope.len;
         self.metainfo_len = (try std.fmt.bufPrint(&self.metainfo, "d4:info{s}e", .{info})).len;
@@ -150,6 +152,76 @@ test "engine RTC: unspecified seed listener transfers to a non-discovering downl
 
 test "engine RTC: a seed with its own listener bridges WebRTC peers without listen_tcp" {
     try native_transfer(.{ .listen = null, .seed_address = .{ .ip4 = .unspecified(0) } });
+}
+
+test "engine RTC: a relay origin published after the bridge connects still labels the peer" {
+    const io = std.testing.io;
+    const setup = try std.testing.allocator.create(Setup);
+    defer std.testing.allocator.destroy(setup);
+    in_place.assign_defaults(@TypeOf(setup.*), setup);
+    try setup.encode();
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    try temporary.dir.writeFile(io, .{ .sub_path = "source", .data = &setup.content });
+    var root: [engine_module.path_bytes_max]u8 = undefined;
+    const root_len = try temporary.dir.realPath(io, &root);
+    var source_path: [engine_module.path_bytes_max]u8 = undefined;
+    const seeder = try open_engine();
+    defer close_engine(seeder);
+    const seed_handle = try seeder.start_seed(.{
+        .torrent = setup.metainfo[0..setup.metainfo_len],
+        .source_path = try std.fmt.bufPrint(&source_path, "{s}/source", .{root[0..root_len]}),
+        .address = .{ .ip4 = .loopback(0) },
+        .announce_trackers = false,
+    });
+    const bridge = try bridge_seed(seeder, seed_handle);
+    defer bridge.close(io);
+    try seeder.runtime.io().sleep(.fromMilliseconds(100), .awake);
+    const remote: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 192, 0, 2, 7 }, .port = 6881 } };
+    const ticket = try seeder.origins.publish(io, bridge.socket.address, .{
+        .address = remote,
+        .transport = .rtc,
+        .flags = .{ .encrypted = true },
+    });
+    defer seeder.origins.retract(io, ticket);
+    try send_handshake(bridge, setup.info_hash);
+    for (0..2000) |_| {
+        if (try observe_rtc(seeder, seed_handle, false)) break;
+        try seeder.runtime.io().sleep(.fromMilliseconds(2), .awake);
+    } else return error.Timeout;
+    var peers: [8]engine_module.peer_stats.Info = undefined;
+    const listed = try seeder.peer_info(seed_handle, &peers);
+    try std.testing.expectEqual(@as(usize, 1), listed.len);
+    try std.testing.expect(listed[0].endpoint.eql(&remote));
+    try seeder.remove(seed_handle);
+}
+
+fn bridge_seed(seeder: *Engine, seed_handle: u32) !Io.net.Stream {
+    for (0..5000) |_| {
+        const snapshot = try seeder.snapshot(seed_handle);
+        if (snapshot.network.listening) if (snapshot.network.bound_address) |address| {
+            const timeout: Io.Timeout = .{ .duration = .{
+                .clock = .awake,
+                .raw = .fromMilliseconds(5000),
+            } };
+            return @import("../net/tcp_deadline.zig").connect(std.testing.io, address, timeout);
+        };
+        try seeder.runtime.io().sleep(.fromMilliseconds(2), .awake);
+    }
+    return error.Timeout;
+}
+
+fn send_handshake(stream: Io.net.Stream, info_hash: [20]u8) !void {
+    var bytes: [68]u8 = undefined;
+    bytes[0] = 19;
+    @memcpy(bytes[1..20], "BitTorrent protocol");
+    @memset(bytes[20..28], 0);
+    @memcpy(bytes[28..48], &info_hash);
+    @memcpy(bytes[48..68], "-ZT0000-relayorigin1");
+    var buffer: [68]u8 = undefined;
+    var writer = stream.writer(std.testing.io, &buffer);
+    try writer.interface.writeAll(&bytes);
+    try writer.interface.flush();
 }
 
 test "engine RTC: sibling sessions never receive each other's offers and converge repeatedly" {

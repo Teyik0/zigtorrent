@@ -253,9 +253,24 @@ pub fn remaining_ms(io: Io, timeout: Io.Timeout) !u32 {
         end.raw.nanoseconds,
         Io.Clock.awake.now(io).nanoseconds,
     ) catch return error.InvalidDeadline;
-    if (remaining < std.time.ns_per_ms) return error.Timeout;
-    if (remaining > 60000 * std.time.ns_per_ms) return error.InvalidTimeout;
-    return @intCast(@divFloor(remaining, std.time.ns_per_ms));
+    return whole_ms_remaining(remaining, 60000);
+}
+
+pub fn whole_ms_remaining(remaining_ns: i96, ms_max: u32) !u32 {
+    if (remaining_ns <= 0) return error.Timeout;
+    if (remaining_ns > @as(i96, ms_max) * std.time.ns_per_ms) return error.InvalidTimeout;
+    return @intCast(@divFloor(remaining_ns + std.time.ns_per_ms - 1, std.time.ns_per_ms));
+}
+
+test "native signaling: remaining milliseconds round up so no wait ends before the deadline" {
+    try std.testing.expectError(error.Timeout, whole_ms_remaining(0, 60000));
+    try std.testing.expectError(error.Timeout, whole_ms_remaining(-1, 60000));
+    try std.testing.expectEqual(@as(u32, 1), try whole_ms_remaining(1, 60000));
+    try std.testing.expectEqual(@as(u32, 1), try whole_ms_remaining(std.time.ns_per_ms, 60000));
+    try std.testing.expectEqual(@as(u32, 2), try whole_ms_remaining(std.time.ns_per_ms + 1, 60000));
+    const ms_max_ns: i96 = 60000 * std.time.ns_per_ms;
+    try std.testing.expectEqual(@as(u32, 60000), try whole_ms_remaining(ms_max_ns, 60000));
+    try std.testing.expectError(error.InvalidTimeout, whole_ms_remaining(ms_max_ns + 1, 60000));
 }
 
 fn now_ms(io: Io) u64 {

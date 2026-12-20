@@ -33,7 +33,7 @@ async function polled(engine: Engine, cycles: bigint): Promise<LsdSnapshot> {
 async function automatic(): Promise<void> {
     assert.equal(unwrap(await engine.lsd_start({ enabled: false })).phase, "disabled");
     const started = await engine.lsd_start();
-    if (process.platform !== "darwin") {
+    if (!["darwin", "linux"].includes(process.platform)) {
         assert.equal(started.error?.code, "LsdInterfaceEnumerationUnsupported");
         stages.push("automatic-enumeration-explicitly-unsupported");
         return;

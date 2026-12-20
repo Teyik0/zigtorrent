@@ -47,6 +47,7 @@ const Gate = struct {
 const Record = struct {
     pieces: u8 = 0,
     blocks: usize = 0,
+    piece_blocks: [2]usize = @splat(0),
     stalled_ms: i64 = 0,
     cancels: u8 = 0,
     client_closed: bool = false,
@@ -181,6 +182,7 @@ fn requests(peer: Peer, connection: network.Connection) !void {
         try validate_request(peer, block, replacement_sent);
         peer.record.pieces |= @as(u8, 1) << @intCast(block.index);
         peer.record.blocks += 1;
+        peer.record.piece_blocks[block.index] += 1;
         if (peer.options.mode == .stalled) {
             const started_ms = Io.Clock.awake.now(peer.io).toMilliseconds();
             peer.gate.stalled_requested.set(peer.io);
@@ -394,8 +396,11 @@ test "integration swarm: corrupt lease is reclaimed by an already connected peer
     });
     try std.testing.expectEqual(@as(u8, 1), result.records[0].pieces);
     try std.testing.expectEqual(@as(u8, 3), result.records[1].pieces);
-    try std.testing.expect(result.records[1].blocks >= 3);
-    try std.testing.expect(result.records[1].blocks <= 4);
+    const corrupt_piece_blocks = fixture.piece_len / 16384;
+    const replacement = result.records[1];
+    try std.testing.expectEqual(@as(usize, 1), replacement.piece_blocks[1]);
+    try std.testing.expect(replacement.piece_blocks[0] >= corrupt_piece_blocks);
+    try std.testing.expect(replacement.piece_blocks[0] <= 2 * corrupt_piece_blocks);
 }
 
 test "integration swarm: completed piece survives a truncated parallel peer without redownload" {
