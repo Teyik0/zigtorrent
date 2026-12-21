@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const testing_io = @import("../io/testing.zig").io();
 const file_selection = @import("../torrent/selection.zig");
 const in_place = @import("../io/in_place.zig");
@@ -5150,6 +5151,8 @@ fn run_utp_case(scenario: UtpCase, ipv6: bool) !void {
     return run_utp_transport_case(scenario, ipv6, false);
 }
 
+const refused_dial_ms: u64 = if (builtin.os.tag == .windows) 2000 else 0;
+
 fn run_utp_transport_case(scenario: UtpCase, ipv6: bool, fallback: bool) !void {
     const Runtime = @import("../io/runtime.zig").Runtime;
     const Multiplexer = @import("../net/utp/multiplexer.zig").Multiplexer;
@@ -5191,7 +5194,7 @@ fn run_utp_transport_case(scenario: UtpCase, ipv6: bool, fallback: bool) !void {
         .transport_fallback = fallback,
         .address = try multiplexer.address(io),
         .output_path = try fixture.output_path(&path),
-        .timeout_ms = 3000,
+        .timeout_ms = 3000 + refused_dial_ms * 3,
         .peer_timeout_ms = if (scenario == .stall) 50 else 1000,
         .peer_id = @splat(0x71),
         .progress = &progress,
@@ -5203,7 +5206,7 @@ fn run_utp_transport_case(scenario: UtpCase, ipv6: bool, fallback: bool) !void {
         .bad_hash => try std.testing.expectError(error.InfoHashMismatch, result),
         .stall => {
             try std.testing.expectError(error.PeerTimeout, result);
-            try std.testing.expect(now_ms(io) - started_ms < 500);
+            try std.testing.expect(now_ms(io) - started_ms < 500 + refused_dial_ms);
         },
         else => try result,
     }
