@@ -1,0 +1,23 @@
+src/net/tcp.zig
+  s_83c8e8eccad2bb::t_59e65486ea6d76 1328
+src/session/peer_relay.zig
+  s_83c8e8eccad2bb::t_6e5764439c1d47 66-67
+src/net/ip_filter_controller.zig
+  s_83c8e8eccad2bb::t_6e5764439c1d47 268
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "60854bdf8aec5dfcc88b3c56cff72b142262df9a",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
