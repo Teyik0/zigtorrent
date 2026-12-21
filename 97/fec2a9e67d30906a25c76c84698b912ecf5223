@@ -1,0 +1,20 @@
+src/net/utp/stream.zig
+  s_83c8e8eccad2bb::t_4656e239392737 1757,1780-1785
+  s_83c8e8eccad2bb::t_e31219f1fb7b55 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "97fec2a9e67d30906a25c76c84698b912ecf5223",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
