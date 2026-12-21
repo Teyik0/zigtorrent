@@ -630,12 +630,17 @@ pub const Observation = struct {
     tracker_direct: bool = false,
     pieces_direct: bool = false,
     direct_alerts_pending: bool = false,
+    metadata_alerted: ?*std.atomic.Value(bool) = null,
     failure_direct: bool = false,
     uploaded_bytes: u64 = 0,
     downloaded_bytes: u64 = 0,
     download_limit_bytes_s: i32 = 0,
     upload_limit_bytes_s: i32 = 0,
 };
+
+pub fn claim_once(flag: *std.atomic.Value(bool)) bool {
+    return flag.cmpxchgStrong(false, true, .acq_rel, .acquire) == null;
+}
 
 pub const Rates = struct { upload_bytes_s: u32 = 0, download_bytes_s: u32 = 0 };
 
@@ -699,7 +704,8 @@ pub const Watch = struct {
     ) void {
         if (current.metadata_ready and !self.metadata_ready) {
             self.metadata_ready = true;
-            sink.post(io, .metadata_received, .none);
+            const claimed = if (current.metadata_alerted) |flag| claim_once(flag) else true;
+            if (claimed) sink.post(io, .metadata_received, .none);
         }
         self.observe_pieces(io, sink, current);
         const announce_files = current.announce_pieces and !current.pieces_direct;

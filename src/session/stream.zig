@@ -52,6 +52,7 @@ pub const Live = struct {
         @splat(std.atomic.Value(u8).init(0)),
     verified_publications: std.atomic.Value(u32) = .init(0),
     direct_alerts_in_flight: std.atomic.Value(u32) = .init(0),
+    metadata_alerted: std.atomic.Value(bool) = .init(false),
     verified_bytes_used: std.atomic.Value(u32) = .init(0),
     files_alerted_bytes_used: std.atomic.Value(u32) = .init(0),
     limits: @import("torrent_limits.zig").Limits = .{},
@@ -223,6 +224,7 @@ pub const Live = struct {
         const previous = self.verified[index / 8].fetchOr(mask, .acq_rel);
         if (previous & mask != 0) return;
         const sink = self.alert_sink orelse return;
+        if (alerts.claim_once(&self.metadata_alerted)) sink.post(io, .metadata_received, .none);
         sink.post(io, .piece_finished, .{ .piece = index });
         const format = self.metadata_format() catch return;
         switch (format) {
@@ -646,12 +648,14 @@ test "stream: downloaded pieces post piece and file completion once at the sourc
     try std.testing.expectError(error.InvalidPieceIndex, live.mark_downloaded(io, pieces_max));
     var output: [64]alerts.Alert = undefined;
     const popped = queue.pop(io, &output).alerts;
-    try std.testing.expectEqual(@as(usize, 34), popped.len);
-    try std.testing.expectEqual(alerts.Kind.piece_finished, popped[32].kind);
-    try std.testing.expectEqual(@as(u32, 31), popped[32].payload.piece);
-    try std.testing.expectEqual(alerts.Kind.file_completed, popped[33].kind);
-    try std.testing.expectEqual(@as(u32, 0), popped[33].payload.file);
-    try std.testing.expectEqual(@as(u32, 3), popped[33].handle);
+    try std.testing.expectEqual(@as(usize, 35), popped.len);
+    try std.testing.expectEqual(alerts.Kind.metadata_received, popped[0].kind);
+    try std.testing.expectEqual(alerts.Kind.piece_finished, popped[1].kind);
+    try std.testing.expectEqual(alerts.Kind.piece_finished, popped[33].kind);
+    try std.testing.expectEqual(@as(u32, 31), popped[33].payload.piece);
+    try std.testing.expectEqual(alerts.Kind.file_completed, popped[34].kind);
+    try std.testing.expectEqual(@as(u32, 0), popped[34].payload.file);
+    try std.testing.expectEqual(@as(u32, 3), popped[34].handle);
     try live.mark_verified(40);
     try std.testing.expectEqual(@as(usize, 0), queue.pop(io, &output).alerts.len);
 }

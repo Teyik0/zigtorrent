@@ -5934,6 +5934,7 @@ pub const Engine = struct {
         slot.posted_update = null;
         const ready = if (slot.live.metadata_format()) |_| true else |_| false;
         slot.watch.reset(Io.Clock.awake.now(io).toMilliseconds(), ready);
+        slot.live.metadata_alerted.store(ready, .release);
         slot.auto_managed = false;
         slot.seed_limit_reached = false;
         slot.active_remainder_ms = 0;
@@ -7718,6 +7719,7 @@ pub const Engine = struct {
             .tracker_direct = slot.seed_monitor.tracker.alert_sink != null,
             .pieces_direct = slot.live.alert_sink != null,
             .direct_alerts_pending = slot.live.direct_alerts_in_flight.load(.acquire) != 0,
+            .metadata_alerted = &slot.live.metadata_alerted,
             .failure_direct = slot.failure_alerted.load(.acquire),
             .uploaded_bytes = value.network.uploaded_bytes,
             .downloaded_bytes = value.network.received_bytes,
