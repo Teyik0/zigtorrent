@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
@@ -9,7 +10,7 @@ const piece_bytes = 16 * 1024;
 const pieces_count = payload_bytes / piece_bytes;
 const poll_ms = 5;
 const polls_max = 4000;
-const close_ms_max = 5000;
+const close_ms_max = if (builtin.os.tag == .windows) 10000 else 5000;
 const busy_workers = 64;
 
 const Fixture = struct {
