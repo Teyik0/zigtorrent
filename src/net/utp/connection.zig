@@ -119,6 +119,7 @@ pub const Connection = struct {
     send_next: u16,
     send_base: u16,
     send_count: u16 = 0,
+    delivery_progress_us: u64 = 0,
     in_flight_bytes: u32 = 0,
     incoming_active_bits: IncomingBits = 0,
     receive_ack: u16 = 0,
@@ -690,7 +691,10 @@ pub const Connection = struct {
                     progressed;
             }
         }
-        if (progressed) self.timeout_rounds = 0;
+        if (progressed) {
+            self.timeout_rounds = 0;
+            self.delivery_progress_us = now_us;
+        }
         if (progressed or incoming.window_size != self.remote_window) {
             self.duplicate_acks = 0;
         } else if (incoming.kind == .state and incoming.ack_nr == self.send_base -% 1) {
@@ -997,6 +1001,23 @@ test "uTP connection: selective ACK path probe loss retains the ordinary congest
     try std.testing.expectEqual(length, retry.payload.len);
     try std.testing.expectEqualSlices(u8, source[0..length], retry.payload);
     try std.testing.expect(!pair.client.output_path_probe());
+}
+
+test "uTP connection: only newly acknowledged data advances delivery progress" {
+    var pair = try TestPair.init();
+    defer pair.deinit();
+    const idle_us = pair.client.delivery_progress_us;
+    try std.testing.expectEqual(@as(usize, 4), try pair.client.write("data", pair.now_us));
+    try std.testing.expect(try pair.move(&pair.client, &pair.server));
+    try std.testing.expectEqual(idle_us, pair.client.delivery_progress_us);
+    pair.now_us += 100000;
+    const ack = (try pair.server.poll(pair.now_us)) orelse return error.TestUnexpectedResult;
+    try pair.server.sent(pair.now_us);
+    try pair.client.ingest(ack, pair.now_us);
+    const delivered_us = pair.now_us;
+    try std.testing.expectEqual(delivered_us, pair.client.delivery_progress_us);
+    try pair.client.ingest(ack, pair.now_us + 5000);
+    try std.testing.expectEqual(delivered_us, pair.client.delivery_progress_us);
 }
 
 test "uTP connection: libutp handshake IDs sequence rollover bidirectional data and FIN" {

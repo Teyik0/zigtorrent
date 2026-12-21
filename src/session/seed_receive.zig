@@ -126,18 +126,20 @@ pub const Receiver = struct {
     }
 
     fn finish_ns(self: *const Receiver, channel: tcp.Channel) !i96 {
+        const active_ns = self.last_active_ns(channel);
         var finish = try std.math.add(
             i96,
-            self.last_receive_ns,
+            active_ns,
             @as(i96, self.options.timeout_ms) * 1000000,
         );
         if (self.options.deadline) |limit| finish = @min(finish, limit.raw.nanoseconds);
         if (channel.network) |network| {
-            finish = @min(finish, try self.timeout_ns(network.timeout));
+            finish = @min(finish, try self.timeout_ns(network.timeout, active_ns));
             if (network.idle_timeout_ms) |idle_ms|
-                finish = @min(finish, self.last_receive_ns +| @as(i96, idle_ms) * 1000000);
+                finish = @min(finish, active_ns +| @as(i96, idle_ms) * 1000000);
         }
-        if (channel.utp_timeout) |timeout| finish = @min(finish, try self.timeout_ns(timeout));
+        if (channel.utp_timeout) |timeout|
+            finish = @min(finish, try self.timeout_ns(timeout, active_ns));
         if (channel.utp) |transport| {
             if (transport.finish_us) |limit_us|
                 finish = @min(finish, @as(i96, limit_us) * 1000);
@@ -147,15 +149,21 @@ pub const Receiver = struct {
             }
         }
         if (channel.utp_idle_timeout_ms) |idle_ms|
-            finish = @min(finish, self.last_receive_ns +| @as(i96, idle_ms) * 1000000);
+            finish = @min(finish, active_ns +| @as(i96, idle_ms) * 1000000);
         return finish;
     }
 
-    fn timeout_ns(self: *const Receiver, timeout: Io.Timeout) !i96 {
+    fn last_active_ns(self: *const Receiver, channel: tcp.Channel) i96 {
+        const transport = channel.utp orelse return self.last_receive_ns;
+        const delivered_ns = @as(i96, transport.connection.delivery_progress_us) * 1000;
+        return @max(self.last_receive_ns, delivered_ns);
+    }
+
+    fn timeout_ns(self: *const Receiver, timeout: Io.Timeout, active_ns: i96) !i96 {
         return switch (timeout) {
-            .none => self.last_receive_ns +| @as(i96, self.options.timeout_ms) * 1000000,
+            .none => active_ns +| @as(i96, self.options.timeout_ms) * 1000000,
             .duration => |duration| if (duration.clock == .awake)
-                self.last_receive_ns +| duration.raw.nanoseconds
+                active_ns +| duration.raw.nanoseconds
             else
                 error.InvalidTimeout,
             .deadline => |deadline| if (deadline.clock == .awake)
@@ -420,6 +428,32 @@ test "seed receive: repeated polls preserve inactivity and hard deadlines" {
     try std.testing.expectError(error.Timeout, receiver.poll(io, channel));
     try std.testing.expectEqual(hard_initial_ns, receiver.last_receive_ns);
     try std.testing.expectEqual(@as(usize, 0), receiver.buffered_bytes);
+}
+
+test "seed receive: acknowledged uTP upload data extends inactivity but not the hard deadline" {
+    var clock_ns: i96 = 1000000000;
+    var vtable = Io.failing.vtable.*;
+    vtable.now = test_now;
+    const io: Io = .{ .userdata = &clock_ns, .vtable = &vtable };
+    var frame: [64]u8 = undefined;
+    var buffer: [64]u8 = undefined;
+    var stream: @import("../net/utp/stream.zig").Stream = undefined;
+    stream.finish_us = null;
+    stream.operation_finish_us = null;
+    stream.connection.delivery_progress_us = 0;
+    const channel: tcp.Channel = .{
+        .frame = &frame,
+        .layout = fuzz_layout,
+        .utp = &stream,
+        .utp_timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(65) } },
+        .utp_idle_timeout_ms = 65,
+    };
+    var receiver = try Receiver.init(io, fuzz_layout, &buffer, .{ .timeout_ms = 65 });
+    try std.testing.expectEqual(1065000000, try receiver.finish_ns(channel));
+    stream.connection.delivery_progress_us = 1040000;
+    try std.testing.expectEqual(1105000000, try receiver.finish_ns(channel));
+    stream.finish_us = 1090000;
+    try std.testing.expectEqual(1090000000, try receiver.finish_ns(channel));
 }
 
 test "seed receive: EOF truncation and invalid message errors preserve strict framing" {
