@@ -39,6 +39,10 @@ pub fn operate(io: Io, operation: Io.Operation, timeout: Io.Timeout) Error!Io.Op
     return switch (operation) {
         .net_send => io.operate(operation),
         .net_read => |read| read_when_ready(io, read, deadline),
+        .net_receive => |receive| if (builtin.os.tag == .windows)
+            receive_when_ready(io, receive, deadline)
+        else
+            race_until(io, operation, deadline),
         else => race_until(io, operation, deadline),
     };
 }
@@ -52,6 +56,19 @@ fn read_when_ready(
     const ready = try race_until(io, probe.operation(read.socket_handle), deadline);
     if (ReadProbe.failure(ready)) |failure| return .{ .net_read = failure };
     return io.operate(.{ .net_read = read });
+}
+
+fn receive_when_ready(
+    io: Io,
+    receive: Io.Operation.NetReceive,
+    deadline: Io.Clock.Timestamp,
+) Error!Io.Operation.Result {
+    var probe = receive;
+    probe.flags.peek = true;
+    const ready = try race_until(io, .{ .net_receive = probe }, deadline);
+    if (receive.flags.peek) return ready;
+    if (!delivered(ready)) return race_until(io, .{ .net_receive = receive }, deadline);
+    return io.operate(.{ .net_receive = receive });
 }
 
 const AfdPeek = struct {
@@ -208,6 +225,46 @@ test "operation deadline: an idle receive expires and a queued datagram is deliv
     );
     try std.testing.expectEqual(@as(usize, 1), result.net_receive[1]);
     try std.testing.expectEqualStrings("ping", message.data);
+}
+
+fn send_paced(io: Io, sender: Io.net.Socket, receiver: *const Io.net.IpAddress) !void {
+    for (0..datagrams_paced) |index| {
+        const byte: [1]u8 = .{@intCast(index)};
+        try sender.send(io, receiver, &byte);
+        if (index % 3 == 0) try io.sleep(.fromMilliseconds(1), .awake);
+    }
+}
+
+const datagrams_paced: usize = 250;
+
+test "operation deadline: receives expiring at once lose no queued datagram" {
+    const io = testing_io;
+    const receiver = try loopback_socket(io);
+    defer receiver.close(io);
+    const sender = try loopback_socket(io);
+    defer sender.close(io);
+    var writer = try io.concurrent(send_paced, .{ io, sender, &receiver.address });
+    defer writer.cancel(io) catch {};
+    const finish_ms = Io.Clock.awake.now(io).toMilliseconds() + 20000;
+    var received: usize = 0;
+    while (received < datagrams_paced) {
+        if (Io.Clock.awake.now(io).toMilliseconds() >= finish_ms) break;
+        var message: Io.net.IncomingMessage = .init;
+        var buffer: [64]u8 = undefined;
+        const result = receive_when_ready(
+            io,
+            receive_operation(receiver, &message, &buffer).net_receive,
+            timeout_ms(@intCast(received % 2)).toTimestamp(io).?,
+        ) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        if (!delivered(result)) continue;
+        try std.testing.expectEqualSlices(u8, &.{@as(u8, @intCast(received))}, message.data);
+        received += 1;
+    }
+    try writer.await(io);
+    try std.testing.expectEqual(datagrams_paced, received);
 }
 
 test "operation deadline: a single network batch completes in place of the default path" {
