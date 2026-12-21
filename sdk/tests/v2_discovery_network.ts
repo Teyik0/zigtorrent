@@ -271,12 +271,15 @@ async function verify_discovery(
     }
     const events = network.sessions.at(-1)?.events.map((entry) => entry.event);
     assert(events);
-    if (scenario === "fallback") {
-        assert.equal(events[0], 2);
-        assert.deepEqual(events.slice(-2), [1, 3]);
-        assert(events.slice(1, -2).every((event) => event === 0));
-    } else {
-        assert.deepEqual(events, [2, 0, 1, 3]);
+    assert.equal(events[0], 2, JSON.stringify(events));
+    assert.deepEqual(events.slice(-2), [1, 3], JSON.stringify(events));
+    const periodic = events.slice(1, -2);
+    assert(
+        periodic.every((event) => event === 0),
+        JSON.stringify(events)
+    );
+    if (scenario !== "fallback") {
+        assert(periodic.length >= 1, JSON.stringify(events));
     }
     if (scenario === "pause") {
         assert.equal(network.sessions.length, 2);

@@ -180,6 +180,15 @@ const PieceLog = struct {
         }
         return error.Timeout;
     }
+
+    fn wait_reads(self: *PieceLog, engine: *Engine, handle: u32, count: usize) !void {
+        for (0..polls_max) |_| {
+            try self.drain(engine, handle);
+            if (self.reads_len >= count) return;
+            try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+        }
+        return error.Timeout;
+    }
 };
 
 fn limit_download(engine: *Engine, handle: u32) !void {
@@ -237,6 +246,7 @@ test "engine pieces: deadline piece is fetched first and posts read_piece with i
     var log: PieceLog = .{};
     try log.wait_finished(engine, handle, 1);
     try std.testing.expectEqual(@as(u32, last), log.finished[0]);
+    try log.wait_reads(engine, handle, 1);
     try std.testing.expectEqual(@as(usize, 1), log.reads_len);
     const read = log.reads[0].payload.piece_read;
     try std.testing.expectEqual(@as(u32, last), read.piece);
