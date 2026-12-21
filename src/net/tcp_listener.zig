@@ -13,13 +13,15 @@ pub fn listen(io: Io, options: Options) !Io.net.Server {
     const native = io.vtable.netListenIp == Threaded.global_single_threaded.io().vtable.netListenIp;
     if (native and (builtin.os.tag == .macos or builtin.os.tag == .linux))
         return listen_native(io, options);
-    const explicit_port = options.address.getPort() != 0;
-    if (native and builtin.os.tag == .windows and explicit_port) return windows_listener.listen(
-        io,
-        options.address,
-        options.kernel_backlog,
-    );
+    if (native and builtin.os.tag == .windows) return listen_windows(io, options);
     return options.address.listen(io, .{ .kernel_backlog = options.kernel_backlog });
+}
+
+fn listen_windows(io: Io, options: Options) !Io.net.Server {
+    const backlog = options.kernel_backlog;
+    if (options.address.getPort() != 0)
+        return windows_listener.listen(io, options.address, backlog);
+    return windows_listener.listen_shared_port(io, options.address, backlog);
 }
 
 fn listen_native(io: Io, options: Options) !Io.net.Server {
