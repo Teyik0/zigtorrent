@@ -4975,7 +4975,8 @@ const UtpPeer = struct {
         const fallback = self.scenario == .hybrid_v1 or self.scenario == .hybrid_upgrade or
             self.scenario == .bad_sha1;
         for (0..@as(usize, if (fallback) 2 else 1)) |attempt| {
-            const finish_us = try utp.execution_finish(self.io, 2000);
+            const accept_ms: u32 = 2000 + refused_dial_ms;
+            const finish_us = try utp.execution_finish(self.io, accept_ms);
             const handle = try self.multiplexer.accept(self.io, finish_us);
             var transport = try utp.Stream.from_multiplexer(self.io, handle, .{
                 .timeout_ms = 1000,
@@ -5151,7 +5152,7 @@ fn run_utp_case(scenario: UtpCase, ipv6: bool) !void {
     return run_utp_transport_case(scenario, ipv6, false);
 }
 
-const refused_dial_ms: u64 = if (builtin.os.tag == .windows) 2000 else 0;
+const refused_dial_ms: u32 = if (builtin.os.tag == .windows) 2000 else 0;
 
 fn run_utp_transport_case(scenario: UtpCase, ipv6: bool, fallback: bool) !void {
     const Runtime = @import("../io/runtime.zig").Runtime;
