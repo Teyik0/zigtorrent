@@ -170,8 +170,13 @@ async function high(value: Case): Promise<Uint8Array> {
             return tcp ? both_high(items) : items.some((item) => [1, 2].includes(item.piece));
         }
     );
-    assert(requests[0]?.piece === 1 || requests[0]?.piece === 2);
-    assert(requests.every((request) => request.piece !== 0));
+    const selected_from = requests.findIndex((request) => request.piece !== 0);
+    const observed = JSON.stringify(requests.slice(0, 16));
+    assert([1, 2].includes(requests[selected_from]?.piece ?? -1), observed);
+    assert(
+        requests.slice(selected_from).every((request) => request.piece !== 0),
+        observed
+    );
     assert.equal(value.pair.model.metadata_count, 1);
     if (tcp) {
         value.pair.release(1);

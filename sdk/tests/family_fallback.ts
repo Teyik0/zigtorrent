@@ -302,6 +302,8 @@ async function start_source(
     return handle;
 }
 
+const refused_dial_ms = process.platform === "win32" ? 2000 : 0;
+
 async function start_download(
     engine: Engine,
     value: Fixture,
@@ -324,7 +326,7 @@ async function start_download(
             output_path: output,
             peer_timeout_ms: 5000,
             source_timeout_ms: 5000,
-            timeout_ms: progressing ? 12_000 : 2500,
+            timeout_ms: progressing ? 12_000 : 2500 + refused_dial_ms * 2,
             torrent: imported ? value.torrent : undefined,
             transport: auto ? "auto" : undefined,
         })

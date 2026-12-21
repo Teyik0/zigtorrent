@@ -104,7 +104,14 @@ class Network {
     }
 
     private connect(socket: Socket): void {
-        assert(++this.connections <= 2);
+        this.connections += 1;
+        if (this.connections > 2) {
+            this.failure ??= new Error(
+                `DownloadUploadExtraConnection ${this.mode} ${this.connections}`
+            );
+            socket.destroy();
+            return;
+        }
         this.sockets.add(socket);
         const connection: Connection = {
             pending: Buffer.alloc(0),

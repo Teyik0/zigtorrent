@@ -528,6 +528,7 @@ async function example_seed(source_path: string, directory: string): Promise<voi
     let output = "";
     let stderr = "";
     let status: number | null | undefined;
+    let stopped_by: NodeJS.Signals | null = null;
     let failure: Error | null = null;
     child.stdout.on("data", (bytes: Buffer) => {
         output = (output + bytes.toString()).slice(0, 512);
@@ -538,8 +539,9 @@ async function example_seed(source_path: string, directory: string): Promise<voi
     child.once("error", (error) => {
         failure = error;
     });
-    child.once("close", (code) => {
+    child.once("close", (code, signal) => {
         status = code;
+        stopped_by = signal;
     });
     const timeout = setTimeout(() => child.kill("SIGKILL"), 8000);
     try {
@@ -566,7 +568,11 @@ async function example_seed(source_path: string, directory: string): Promise<voi
             () => status,
             (value) => value !== undefined
         );
-        assert.equal(status, 0, stderr);
+        if (process.platform === "win32") {
+            assert.equal(stopped_by, "SIGTERM", stderr);
+        } else {
+            assert.equal(status, 0, stderr);
+        }
         await assert.rejects(connect(bound));
     } finally {
         clearTimeout(timeout);
