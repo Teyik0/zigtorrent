@@ -11609,9 +11609,13 @@ test "torrent envelope: v2 export preserves layers and import rejects layer muta
 const CachedDataPeer = struct {
     server: *Io.net.Server,
     info_hash: [20]u8,
+    starts_after: ?*Io.Event = null,
+    finished: Io.Event = .unset,
     requests: std.atomic.Value(u32) = .init(0),
 
     fn run(self: *CachedDataPeer, io: Io) !void {
+        defer self.finished.set(io);
+        if (self.starts_after) |event| try event.wait(io);
         const socket = try self.server.accept(io);
         defer socket.close(io);
         var frame: [256]u8 = undefined;
@@ -11914,16 +11918,20 @@ test "torrent envelope: imported v2 repairs from explicit data only peer after l
     const view = try torrent_envelope.decode(source, &nodes);
     var hash: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(view.info, &hash, .{});
-    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
-    defer server.deinit(io);
-    var remote: CachedDataPeer = .{ .server = &server, .info_hash = hash[0..20].* };
-    var remote_task = try io.concurrent(CachedDataPeer.run, .{ &remote, io });
-    defer _ = remote_task.cancel(io) catch {};
     var rejected_server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
     defer rejected_server.deinit(io);
     var rejected: CachedDataPeer = .{ .server = &rejected_server, .info_hash = @splat(0) };
     var rejected_task = try io.concurrent(CachedDataPeer.run, .{ &rejected, io });
     defer _ = rejected_task.cancel(io) catch {};
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer server.deinit(io);
+    var remote: CachedDataPeer = .{
+        .server = &server,
+        .info_hash = hash[0..20].*,
+        .starts_after = &rejected.finished,
+    };
+    var remote_task = try io.concurrent(CachedDataPeer.run, .{ &remote, io });
+    defer _ = remote_task.cancel(io) catch {};
     var address_uri: [320]u8 = undefined;
     const handle = try fixture.engine.start(.{
         .magnet = try std.fmt.bufPrint(&address_uri, "{s}&x.pe=127.0.0.1:{d}&x.pe=127.0.0.1:{d}", .{
