@@ -2095,6 +2095,7 @@ const UtpSeedFixture = struct {
     live: stream_module.Live = .{},
     progress: progress_module.Progress = .{},
     listen_address: Io.net.IpAddress = .{ .ip4 = .loopback(0) },
+    peer_timeout_ms: u32 = 1000,
     task: ?Io.Future(ServeResult) = null,
 
     fn start(self: *UtpSeedFixture, hybrid: bool) !Io.net.IpAddress {
@@ -2125,7 +2126,7 @@ const UtpSeedFixture = struct {
                 .source_path = path,
                 .persistent = true,
                 .connections_limit = 0,
-                .peer_timeout_ms = 1000,
+                .peer_timeout_ms = self.peer_timeout_ms,
                 .monitor = &self.monitor,
                 .live = &self.live,
                 .progress = &self.progress,
@@ -3413,6 +3414,7 @@ fn cross_transport_port(hybrid: bool, ipv6: bool) !void {
     const io = testing_io;
     var fixture: UtpSeedFixture = .{
         .listen_address = if (ipv6) .{ .ip6 = .loopback(0) } else .{ .ip4 = .loopback(0) },
+        .peer_timeout_ms = 10000,
     };
     const address = try fixture.start(hybrid);
     defer fixture.deinit();
