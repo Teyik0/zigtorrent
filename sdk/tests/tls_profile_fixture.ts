@@ -3,9 +3,11 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { ServerOptions } from "node:https";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-export const directory = new URL("../../src/crypto/testing/tls_profiles/", import.meta.url)
-    .pathname;
+export const directory = fileURLToPath(
+    new URL("../../src/crypto/testing/tls_profiles/", import.meta.url)
+);
 export const manifest = JSON.parse(readFileSync(join(directory, "manifest.json"), "utf8")) as {
     public_test_keys: boolean;
     profiles: { name: string; kinds: [string, string, string]; digest?: string }[];
