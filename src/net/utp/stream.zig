@@ -299,7 +299,7 @@ pub const Stream = struct {
         const end_us = self.bounded_finish(operation_finish_us);
         try self.flush_output_until(end_us);
         if (self.multiplexed == null and !self.connection.finish_requested)
-            try self.receive_batch(try self.operation_time(end_us), end_us);
+            try self.drain_queued(end_us);
         try self.connection.finish(try self.operation_time(end_us));
         while (self.connection.state != .closed) try self.pump_until(end_us);
         try self.flush_output_until(end_us);
@@ -498,7 +498,7 @@ pub const Stream = struct {
                 else => return err,
             };
             try self.ingest_datagram(received, finish_us);
-        } else try self.receive_batch(wake_us, finish_us);
+        } else _ = try self.receive_batch(wake_us, finish_us);
         try self.flush_output_until(finish_us);
     }
 
@@ -513,7 +513,15 @@ pub const Stream = struct {
         try self.connection.ingest(received, try self.operation_time(finish_us));
     }
 
-    fn receive_batch(self: *Stream, wake_us: u64, finish_us: u64) !void {
+    fn drain_queued(self: *Stream, finish_us: u64) !void {
+        var batches: u32 = 0;
+        while (batches < receive_batch_max) : (batches += 1) {
+            const wake_us = try self.operation_time(finish_us);
+            if (try self.receive_batch(wake_us, finish_us) == 0) return;
+        }
+    }
+
+    fn receive_batch(self: *Stream, wake_us: u64, finish_us: u64) !usize {
         var messages: [receive_batch_max]Io.net.IncomingMessage = @splat(.init);
         const failure, const count = self.socket.receiveManyTimeout(
             self.io,
@@ -523,7 +531,7 @@ pub const Stream = struct {
             deadline(wake_us),
         );
         if (failure) |err| switch (err) {
-            error.Timeout => return,
+            error.Timeout => return 0,
             else => return err,
         };
         for (messages[0..count]) |message| {
@@ -538,6 +546,7 @@ pub const Stream = struct {
             }
             try self.ingest_datagram(message.data, finish_us);
         }
+        return count;
     }
 
     fn ignore_packet(self: *Stream) !void {
@@ -1754,7 +1763,7 @@ const PassiveFinishPeer = struct {
             );
             const message = try packet.decode(received.data);
             if (message.kind != .fin) continue;
-            try expect_fin_ack(self.remote_fin, message.ack_nr);
+            try std.testing.expectEqual(self.remote_fin, message.ack_nr);
             self.fins += 1;
             if (self.lose_first_ack and self.fins == 1) continue;
             const response = try packet.encode(.{
@@ -1776,12 +1785,6 @@ const PassiveFinishPeer = struct {
         return error.MissingPassiveFin;
     }
 };
-
-fn expect_fin_ack(remote_fin: u16, ack_nr: u16) !void {
-    const one_datagram_per_receive = builtin.os.tag == .windows;
-    if (one_datagram_per_receive and ack_nr == remote_fin -% 1) return;
-    try std.testing.expectEqual(remote_fin, ack_nr);
-}
 
 test "uTP stream: queued peer FIN is confirmed without waiting through active close grace" {
     try test_passive_stream(false);
