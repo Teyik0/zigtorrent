@@ -98,7 +98,7 @@ fn expect_close_bounded(engine: *Engine) !void {
     const elapsed_ms = Io.Clock.awake.now(io).toMilliseconds() - started_ms;
     if (elapsed_ms >= close_ms_max) {
         std.debug.print("engine close took {d} ms, bound {d} ms\n", .{ elapsed_ms, close_ms_max });
-        return error.CloseExceededBound;
+        return error.Timeout;
     }
 }
 
