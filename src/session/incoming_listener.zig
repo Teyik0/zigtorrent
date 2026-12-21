@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
@@ -644,12 +645,17 @@ test "incoming listener: silent connections filling every reader cannot block a 
     try test_channel(io, fresh).write_all(&bytes);
     const accepted = try wait_route(route, io);
     defer accepted.close(io);
-    var received: [1]u8 = undefined;
-    try std.testing.expectEqual(@as(usize, 0), try test_channel(io, silent[0]).read_some(
-        &received,
-        .none,
-    ));
+    try expect_evicted(io, silent[0]);
     try std.testing.expectEqual(@as(u64, 1), listener.snapshot(io).rejected);
+}
+
+fn expect_evicted(io: Io, stream: Io.net.Stream) !void {
+    var received: [1]u8 = undefined;
+    const count = test_channel(io, stream).read_some(&received, .none) catch |err| {
+        if (builtin.os.tag == .windows and err == error.ConnectionResetByPeer) return;
+        return err;
+    };
+    try std.testing.expectEqual(@as(usize, 0), count);
 }
 
 test "incoming listener: denied remote is closed before any handshake prefix" {
