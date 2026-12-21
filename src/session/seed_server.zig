@@ -148,7 +148,6 @@ pub const Server = struct {
         return .{ .transport = switch (transport) {
             .tcp => .{ .tcp = try @import("../net/tcp_listener.zig").listen(io, .{
                 .address = address_value,
-                .kernel_backlog = 1,
             }) },
             .utp => .{ .udp = try address_value.bind(io, .{
                 .mode = .dgram,
@@ -646,6 +645,23 @@ fn same_host(left: Io.net.IpAddress, right: Io.net.IpAddress) bool {
         .ip4 => |value| right == .ip4 and std.mem.eql(u8, &value.bytes, &right.ip4.bytes),
         .ip6 => |value| right == .ip6 and std.mem.eql(u8, &value.bytes, &right.ip6.bytes),
     };
+}
+
+test "seed server: a TCP seed admits peers that dial before its first accept" {
+    const io = testing_io;
+    var server = try Server.bind(io, .tcp, .{ .ip4 = .loopback(0) });
+    defer server.stop(io) catch {};
+    const listening = try server.address(io);
+    const timeout = duration_ms(2000);
+    var dialed: [4]Io.net.Stream = undefined;
+    var dialed_len: usize = 0;
+    defer for (dialed[0..dialed_len]) |stream| stream.close(io);
+    while (dialed_len < dialed.len) : (dialed_len += 1)
+        dialed[dialed_len] = try tcp_deadline.connect(io, listening, timeout);
+    for (0..dialed.len) |_| {
+        const accepted = try server.accept_stream(io, timeout);
+        accepted.close(io);
+    }
 }
 
 test "seed server: one public address holds at most two slots while local peers are exempt" {

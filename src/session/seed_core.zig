@@ -584,7 +584,6 @@ pub fn Seeder(comptime Format: type) type {
                 .transport = .{
                     .tcp = try @import("../net/tcp_listener.zig").listen(session.io, .{
                         .address = seed.listen_address(options),
-                        .kernel_backlog = 1,
                     }),
                 },
             };
