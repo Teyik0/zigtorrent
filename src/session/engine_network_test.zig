@@ -504,7 +504,7 @@ test "engine uTP listener: startup region admits more than four concurrent inbou
     defer for (clients[0..opened]) |*client| client.deinit();
     for (&clients, workspaces) |*client, *workspace| {
         client.* = try utp_stream.Stream.connect(io, .{
-            .address = listening.address.?,
+            .address = listening.address orelse return error.UtpIngressUnavailable,
             .timeout_ms = 5000,
         }, workspace);
         opened += 1;

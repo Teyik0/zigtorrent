@@ -96,7 +96,10 @@ fn expect_close_bounded(engine: *Engine) !void {
     const started_ms = Io.Clock.awake.now(io).toMilliseconds();
     try engine.close();
     const elapsed_ms = Io.Clock.awake.now(io).toMilliseconds() - started_ms;
-    try std.testing.expect(elapsed_ms < close_ms_max);
+    if (elapsed_ms >= close_ms_max) {
+        std.debug.print("engine close took {d} ms, bound {d} ms\n", .{ elapsed_ms, close_ms_max });
+        return error.CloseExceededBound;
+    }
 }
 
 fn burn(stop: *std.atomic.Value(bool)) void {

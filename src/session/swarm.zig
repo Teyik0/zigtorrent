@@ -5354,6 +5354,7 @@ test "swarm streams: one expiry timer cancels and joins a blocked leased worker"
     var policy: file_policy.Controller = .{ .streams_storage = &policy_streams };
     try policy.configure(io, 1, 0);
     try policy.enable_streams(io, 1);
+    const reserved_ms = now_ms(io);
     const owner = try policy.reserve_range(io, .{
         .geometry = .{
             .file_index = 0,
@@ -5365,7 +5366,7 @@ test "swarm streams: one expiry timer cancels and joins a blocked leased worker"
             .urgent_first_piece = 0,
             .urgent_end_piece = 1,
         },
-        .now_ms = now_ms(io),
+        .now_ms = reserved_ms,
         .ttl_ms = 200,
     });
     const work = (try policy.take_stream_work(io, now_ms(io))).?;
@@ -5403,7 +5404,8 @@ test "swarm streams: one expiry timer cancels and joins a blocked leased worker"
     try std.testing.expect(TestExpiryWorker.canceled.load(.acquire));
     try std.testing.expect(shared.scheduler.leases[0] == null);
     try std.testing.expect(shared.completion_queue == null);
-    const expired = try policy.reservation_snapshot(io, owner.token, now_ms(io));
+    const observed_ms = @max(now_ms(io), reserved_ms + 200);
+    const expired = try policy.reservation_snapshot(io, owner.token, observed_ms);
     try std.testing.expectEqual(@import("stream_reservations.zig").Status.expired, expired.status);
 }
 
