@@ -28,14 +28,16 @@ pub fn listen(io: Io, address: Io.net.IpAddress, kernel_backlog: u31) !Io.net.Se
     };
 }
 
-pub const shared_port_attempts_max: u32 = 16;
+pub const shared_port_attempts_max: u32 = 64;
+pub const dynamic_port_first: u16 = 49152;
 
 pub fn listen_shared_port(io: Io, address: Io.net.IpAddress, kernel_backlog: u31) !Io.net.Server {
     std.debug.assert(address.getPort() == 0);
     var attempts: u32 = 0;
     while (attempts < shared_port_attempts_max) : (attempts += 1) {
         var candidate = address;
-        candidate.setPort(try datagram_port(io, address));
+        candidate.setPort(random_dynamic_port(io));
+        if (!try datagram_port_free(io, candidate)) continue;
         return listen(io, candidate, kernel_backlog) catch |err| {
             if (!port_unavailable(err)) return err;
             continue;
@@ -44,10 +46,20 @@ pub fn listen_shared_port(io: Io, address: Io.net.IpAddress, kernel_backlog: u31
     return error.AddressInUse;
 }
 
-fn datagram_port(io: Io, address: Io.net.IpAddress) !u16 {
-    const socket = try address.bind(io, .{ .mode = .dgram, .protocol = .udp });
-    defer socket.close(io);
-    return socket.address.getPort();
+fn random_dynamic_port(io: Io) u16 {
+    var bytes: [2]u8 = undefined;
+    io.random(&bytes);
+    const span: u16 = std.math.maxInt(u16) - dynamic_port_first + 1;
+    return dynamic_port_first + std.mem.readInt(u16, &bytes, .little) % span;
+}
+
+fn datagram_port_free(io: Io, candidate: Io.net.IpAddress) !bool {
+    const socket = candidate.bind(io, .{ .mode = .dgram, .protocol = .udp }) catch |err| {
+        if (err == error.Canceled) return error.Canceled;
+        return false;
+    };
+    socket.close(io);
+    return true;
 }
 
 fn port_unavailable(err: anyerror) bool {
