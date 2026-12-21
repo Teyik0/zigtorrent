@@ -1,0 +1,19 @@
+sdk/tests/tls_profile_fixture.ts
+  s_83c8e8eccad2bb::t_c648da37e848f7 6,8-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "102be9a51f92d0d99e8346a76ded7161e7ec2a79",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
