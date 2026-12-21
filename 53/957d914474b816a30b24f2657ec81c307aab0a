@@ -1,0 +1,21 @@
+src/session/incoming_listener.zig
+  s_83c8e8eccad2bb::t_900c5769d7672e 621,650,685
+src/session/engine_udp_dial_test.zig
+  s_83c8e8eccad2bb::t_c36fc0babc9e6e 122-132,179
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "53957d914474b816a30b24f2657ec81c307aab0a",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
