@@ -136,6 +136,27 @@ test "TCP listener: address reuse keeps exclusive ownership without reuseport" {
     }));
 }
 
+test "TCP listener: connections queued before accept are all admitted" {
+    const io = testing_io;
+    var server = try listen(io, .{ .address = .{ .ip4 = .loopback(0) } });
+    defer server.deinit(io);
+    const timeout: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(2) } };
+    var dialed: [8]Io.net.Stream = undefined;
+    var dialed_len: usize = 0;
+    defer for (dialed[0..dialed_len]) |stream| stream.close(io);
+    while (dialed_len < dialed.len) : (dialed_len += 1) {
+        dialed[dialed_len] = try @import("tcp_deadline.zig").connect(
+            io,
+            server.socket.address,
+            timeout,
+        );
+    }
+    for (0..dialed.len) |_| {
+        const accepted = try server.accept(io);
+        accepted.close(io);
+    }
+}
+
 fn close_first(io: Io, address: Io.net.IpAddress, server: *Io.net.Server) !void {
     const tcp = @import("tcp.zig");
     const timeout: Io.Timeout = .{ .duration = .{
