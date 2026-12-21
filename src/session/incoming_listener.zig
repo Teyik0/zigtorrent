@@ -618,6 +618,7 @@ test "incoming listener: incomplete handshakes expire without blocking another v
         &received,
         .none,
     ));
+    try wait_rejected(&listener, io, 1);
     try std.testing.expectEqual(@as(u64, 1), listener.snapshot(io).rejected);
 }
 
@@ -646,6 +647,7 @@ test "incoming listener: silent connections filling every reader cannot block a 
     const accepted = try wait_route(route, io);
     defer accepted.close(io);
     try expect_evicted(io, silent[0]);
+    try wait_rejected(&listener, io, 1);
     try std.testing.expectEqual(@as(u64, 1), listener.snapshot(io).rejected);
 }
 
@@ -680,6 +682,7 @@ test "incoming listener: denied remote is closed before any handshake prefix" {
         @as(usize, 0),
         try test_channel(io, client).read_some(&byte, .none),
     );
+    try wait_rejected(&listener, io, 1);
     try std.testing.expectEqual(@as(u64, 1), listener.snapshot(io).rejected);
     try std.testing.expect(listener.snapshot(io).failure == null);
     try std.testing.expectEqual(@as(u32, 0), controller.snapshot(io).tcp_connections);

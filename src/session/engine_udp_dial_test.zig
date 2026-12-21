@@ -119,6 +119,17 @@ fn wait_verified(engine: *Engine, handle: u32) !void {
     return error.Timeout;
 }
 
+fn wait_reannounced(engine: *Engine, handle: u32) !void {
+    for (0..polls_max) |_| {
+        if (engine.reannounce(handle)) |_| return else |err| switch (err) {
+            error.InvalidTrackerStatus => {},
+            else => return err,
+        }
+        try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
 const Mode = enum { plain, dynamic };
 
 fn dial_case(mode: Mode) !void {
@@ -165,7 +176,7 @@ fn dial_case(mode: Mode) !void {
     var read_buffer: [payload.len]u8 = undefined;
     const written = try fixture.temporary.dir.readFile(io, "out", &read_buffer);
     try std.testing.expectEqualStrings(payload, written);
-    if (dynamic) _ = try fixture.engine.reannounce(handle);
+    if (dynamic) try wait_reannounced(fixture.engine, handle);
     try fixture.engine.remove(handle);
     try fixture.engine.remove(seed_handle);
 }
