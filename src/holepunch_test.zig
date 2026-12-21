@@ -1,5 +1,6 @@
 const std = @import("std");
 const in_place = @import("io/in_place.zig");
+const testing_io = @import("io/testing.zig").io();
 const bencode = @import("bencode.zig");
 const holepunch = @import("peer/holepunch/root.zig");
 const utp_mux = @import("net/utp/multiplexer.zig");
@@ -233,7 +234,7 @@ fn signal_rendezvous(io: Io, peers: Peers, target_ep: Endpoint) !void {
 }
 
 test "three party BEP55 rendezvous opens filtered uTP path with crossed SYN on shared binds" {
-    const io = testing.io;
+    const io = testing_io;
     const nat = try Nat.init(io);
     defer nat.deinit(io);
     const initiator_ep = try nat.initiator.address(io);
@@ -838,7 +839,7 @@ fn run_initiator(e2e: *E2e, io: Io, torrent: torrent_module.Torrent, file: Io.Fi
 }
 
 test "BEP55 end to end: Zig swarm holepunches a NAT-filtered Zig peer through a Zig relay" {
-    const io = testing.io;
+    const io = testing_io;
     var e2e: E2e = undefined;
     try e2e.init(io);
     defer e2e.deinit(io);
@@ -936,7 +937,7 @@ fn read_v2_output(io: Io, directory: Io.Dir, output: []u8) ![]const u8 {
 }
 
 test "BEP55 end to end: Zig v2 download holepunches a NAT-filtered Zig peer through a Zig relay" {
-    const io = testing.io;
+    const io = testing_io;
     var e2e: E2e = undefined;
     try e2e.init(io);
     defer e2e.deinit(io);
