@@ -1,0 +1,33 @@
+.github/workflows/probe.yaml
+  s_83c8e8eccad2bb::t_0865958a132251 1-36
+src/afd_probe_test.zig
+  s_83c8e8eccad2bb::t_386b952ee83878 1-164
+src/holepunch_test.zig
+  s_83c8e8eccad2bb::t_48fc86d3e4dc1f 206-213
+src/io/datagram_batch.zig
+  s_83c8e8eccad2bb::t_5f68f3ad3a1648 15
+src/root.zig
+  s_83c8e8eccad2bb::t_565cf77bc81c70 264
+src/session/engine.zig
+  s_83c8e8eccad2bb::t_bdb5e67379e0fd 9171-9174
+src/session/incoming_listener.zig
+  s_83c8e8eccad2bb::t_7287ba57477d30 345
+src/session/v2_download.zig
+  s_83c8e8eccad2bb::t_ab1c8244aac1d6 5200-5203
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6d9835a619cd364b31354f6d42f79103cf0c9535",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
