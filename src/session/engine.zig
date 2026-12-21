@@ -8281,6 +8281,7 @@ fn torrent_state(slot: *const Slot, value: Snapshot, context: StateContext) aler
     if (slot.mode == .seed or phase == .seeding) return .seeding;
     if (value.state == .complete or phase == .completed) return .finished;
     if (!ready) return .downloading_metadata;
+    if (phase == .discovering and slot.state == .running) return .checking_files;
     return .downloading;
 }
 
@@ -11097,6 +11098,8 @@ test "storage admission: v2 static and dynamic removal cancels before creating s
             .defer_storage = true,
         });
         try wait_storage_admission(fixture.engine, handle);
+        const waiting = try fixture.engine.torrent_status(handle);
+        try std.testing.expectEqual(alerts.TorrentState.checking_files, waiting.state);
         try std.testing.expectError(
             error.FileNotFound,
             fixture.temporary.dir.access(io, "not-admitted", .{}),
