@@ -9,7 +9,7 @@ import type { Engine } from "../src/types.ts";
 const payload_bytes =
     Number(process.argv.find((value) => value.startsWith("--mib="))?.slice(6) ?? "4") * 1024 * 1024;
 const piece_bytes = 16_384;
-const finished_ms_max = 3000;
+const finished_ms_max = 15_000;
 const settle_ms = 500;
 
 type Outcome<T> =

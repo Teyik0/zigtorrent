@@ -37,6 +37,7 @@ const info = Buffer.concat([
 ]);
 const hash = createHash("sha1").update(info).digest("hex");
 const torrent = Buffer.concat([Buffer.from("d4:info"), info, Buffer.from("e")]);
+const paced_packet_ms = 10;
 const ready_pattern = /^ready\n/u;
 
 type Flow = { socket: Socket; client_port: number; bytes: number };
@@ -60,6 +61,7 @@ class Relay {
     blocked = Boolean(false);
     gate = Boolean(true);
     paced = Boolean(false);
+    release_ms = Number(0);
     timer?: ReturnType<typeof setInterval>;
 
     async start(upstream_port: number): Promise<void> {
@@ -88,9 +90,9 @@ class Relay {
         });
         this.timer = setInterval(() => {
             if (this.paced) {
-                this.flush_one();
+                this.flush_due();
             }
-        }, 10);
+        }, paced_packet_ms);
     }
 
     private admit(bytes: Buffer): boolean {
@@ -125,6 +127,17 @@ class Relay {
         const packet = this.queue.shift();
         if (packet) {
             this.socket.send(packet.bytes, packet.port, "127.0.0.1");
+        }
+    }
+
+    private flush_due(): void {
+        const now_ms = performance.now();
+        if (this.queue.length === 0) {
+            this.release_ms = now_ms;
+        }
+        while (this.queue.length > 0 && this.release_ms <= now_ms) {
+            this.flush_one();
+            this.release_ms += paced_packet_ms;
         }
     }
 
