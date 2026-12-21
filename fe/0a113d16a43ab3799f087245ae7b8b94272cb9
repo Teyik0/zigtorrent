@@ -1,0 +1,25 @@
+sdk/tests/tofu_transport_network.ts
+  s_83c8e8eccad2bb::t_ca5d34b682e42a 209-214
+src/net/tcp_listener.zig
+  s_83c8e8eccad2bb::t_f8f38c9a6a5ec7 7,16-20
+src/net/tcp_listener_windows.zig
+  s_83c8e8eccad2bb::t_4508b4cae75e4e 1-2,3,4-5,9-11,23,25-29
+  s_83c8e8eccad2bb::t_f8f38c9a6a5ec7 8,12
+  s_83c8e8eccad2bb::t_9c2f52ac4c3825 6-7,13-22,24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fe0a113d16a43ab3799f087245ae7b8b94272cb9",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}

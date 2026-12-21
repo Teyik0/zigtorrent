@@ -1,0 +1,32 @@
+tests/integration/magnet_tracker.zig
+  s_83c8e8eccad2bb::t_d9f393fe42aaaa 2,390-391
+src/natpmp/client.zig
+  s_83c8e8eccad2bb::t_d9f393fe42aaaa 160,162
+sdk/tests/lsd_network.ts
+  s_83c8e8eccad2bb::t_b45532636ad9d1 87-97,278-280
+sdk/tests/lsd_auto_network.ts
+  s_83c8e8eccad2bb::t_b45532636ad9d1 37-41
+tests/integration/tracker_udp.zig
+  s_83c8e8eccad2bb::t_d9f393fe42aaaa 2,178-179
+src/session/port_mapping_test.zig
+  s_83c8e8eccad2bb::t_d9f393fe42aaaa 33
+src/net/ssl_peer.zig
+  s_83c8e8eccad2bb::t_9ba932d122ab35 2,456,461-462,464-467,475
+  s_83c8e8eccad2bb::t_167f81b3fbac82 463
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0363ac970a5c013d5ac8c2770f2cf74e7f640d70",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
