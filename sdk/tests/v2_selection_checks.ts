@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
@@ -139,7 +139,8 @@ export async function files(remote: Peer, selected: readonly number[]): Promise<
             expected.push(name);
         }
     }
-    assert.deepEqual([...entries].sort(), expected.sort());
+    const portable = entries.map((entry) => entry.split(sep).join("/"));
+    assert.deepEqual(portable.sort(), expected.sort());
 }
 
 export async function excluded(engine: Engine, handle: number): Promise<void> {

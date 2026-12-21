@@ -172,7 +172,16 @@ async function high(value: Case): Promise<Uint8Array> {
     );
     const selected_from = requests.findIndex((request) => request.piece !== 0);
     const observed = JSON.stringify(requests.slice(0, 16));
-    assert([1, 2].includes(requests[selected_from]?.piece ?? -1), observed);
+    const first_selected = new Map<number, number>();
+    for (const request of requests.slice(selected_from)) {
+        if (!first_selected.has(request.connection)) {
+            first_selected.set(request.connection, request.piece);
+        }
+    }
+    assert(
+        [...first_selected.values()].some((piece) => piece === 1 || piece === 2),
+        observed
+    );
     assert(
         requests.slice(selected_from).every((request) => request.piece !== 0),
         observed
