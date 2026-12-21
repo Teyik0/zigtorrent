@@ -1328,11 +1328,15 @@ pub const Multiplexer = struct {
         }
     }
 
-    pub fn stop(self: *Multiplexer, io: Io) !void {
+    pub fn request_stop(self: *Multiplexer, io: Io) void {
         self.stop_requested.store(true, .release);
         self.mutex.lockUncancelable(io);
         self.wake(io);
         self.mutex.unlock(io);
+    }
+
+    pub fn stop(self: *Multiplexer, io: Io) !void {
+        self.request_stop(io);
         if (self.task) |*task| task.cancel(io);
         self.task = null;
         self.mutex.lockUncancelable(io);

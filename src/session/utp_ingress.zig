@@ -147,6 +147,7 @@ pub const Service = struct {
     pub fn stop(self: *Service, io: Io) void {
         if (!self.running) return;
         self.stopping.store(true, .release);
+        self.multiplexer.request_stop(io);
         self.group.cancel(io);
         self.multiplexer.stop(io) catch |err| self.record_failure(io, err);
         self.running = false;
@@ -195,6 +196,7 @@ pub const Service = struct {
                 error.Timeout => continue,
                 error.Canceled => return,
                 else => {
+                    if (self.stopping.load(.acquire)) return;
                     self.record_failure(io, err);
                     return;
                 },
