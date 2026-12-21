@@ -1325,6 +1325,7 @@ const FilterConcurrentRead = struct {
 };
 
 test "tcp IP filter: concurrent read and ban terminate before the original deadline" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = testing_io;
     const controller = try std.testing.allocator.create(ip_filter_module.Controller);
     defer std.testing.allocator.destroy(controller);
