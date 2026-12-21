@@ -1,0 +1,22 @@
+src/session/engine_pieces_test.zig
+  s_83c8e8eccad2bb::t_256a96b542abbf 183-191,249
+sdk/tests/v2_discovery_network.ts
+  s_83c8e8eccad2bb::t_7db3b3da4f1716 274-276,281-282
+  s_83c8e8eccad2bb::t_ffe32139bcd39f 277-280
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5abf5e67f301a33e4b24f0892e68b94a786072f6",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
