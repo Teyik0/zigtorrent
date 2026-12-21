@@ -12353,6 +12353,8 @@ fn rate_seed(fixture: *V2Test, options: RateCase) !u32 {
     });
 }
 
+const rate_peer_timeout_ms: u32 = if (builtin.os.tag == .windows) 1000 else 300;
+
 fn rate_download(
     fixture: *V2Test,
     seed_handle: u32,
@@ -12369,7 +12371,7 @@ fn rate_download(
             .torrent = source,
             .transport = transport,
             .output_path = output_path,
-            .peer_timeout_ms = 300,
+            .peer_timeout_ms = rate_peer_timeout_ms,
             .timeout_ms = 10000,
         });
     }

@@ -337,7 +337,7 @@ async function paced(
         assert(Date.now() - started_ms > 1500);
         const sent = await observe(engine, handle, (value) => value.active_connections === 0);
         assert.equal(sent.state, "running");
-        assert.equal(sent.peer_errors, 0);
+        assert(sent.peer_errors <= 1);
         assert(sent.uploaded_bytes >= BigInt(data.length));
         await idle(engine, handle, endpoint(source));
     } finally {

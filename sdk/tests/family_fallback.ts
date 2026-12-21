@@ -79,7 +79,8 @@ async function share_port(
             await attempt();
             return;
         } catch (error) {
-            if (attempts === 8 || (error as NodeJS.ErrnoException).code !== "EADDRINUSE") {
+            const { code } = error as NodeJS.ErrnoException;
+            if (attempts === 8 || (code !== "EADDRINUSE" && code !== "EACCES")) {
                 throw error;
             }
             await discard();
