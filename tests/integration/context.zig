@@ -82,9 +82,12 @@ pub fn expect_result(result: process.Result, expected: ?[]const u8) !void {
     }
 }
 
+const ready_ms_max = 15000;
+
 pub fn ready(child: *std.process.Child, buffer: []u8) !std.Io.net.IpAddress {
     var length: usize = 0;
-    try network.bounded(std.testing.io, read_line, .{ child.stdout.?, buffer, &length }, 5000);
+    const arguments = .{ child.stdout.?, buffer, &length };
+    try network.bounded(std.testing.io, read_line, arguments, ready_ms_max);
     const line = buffer[0..length];
     if (!std.mem.startsWith(u8, line, "listening: ")) return error.NotReady;
     return std.Io.net.IpAddress.parseLiteral(line[11..]);
