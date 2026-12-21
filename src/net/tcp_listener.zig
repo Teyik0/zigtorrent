@@ -13,7 +13,8 @@ pub fn listen(io: Io, options: Options) !Io.net.Server {
     const native = io.vtable.netListenIp == Threaded.global_single_threaded.io().vtable.netListenIp;
     if (native and (builtin.os.tag == .macos or builtin.os.tag == .linux))
         return listen_native(io, options);
-    if (native and builtin.os.tag == .windows) return windows_listener.listen(
+    const explicit_port = options.address.getPort() != 0;
+    if (native and builtin.os.tag == .windows and explicit_port) return windows_listener.listen(
         io,
         options.address,
         options.kernel_backlog,
