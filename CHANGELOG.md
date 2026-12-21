@@ -5,6 +5,36 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21
+
+Windows support: the full Zig and SDK test suites now pass on Windows, Linux and macOS in CI.
+
+### Fixed
+
+- Windows datagram receives survive stale ICMP errors, and an oversized datagram is
+  reported as truncated
+- Windows TCP listeners refuse a second listener on the same address, and listeners on
+  port 0 pick a random dynamic port that both TCP and UDP can bind
+- TCP seed listeners queue concurrent dials instead of refusing them when Windows
+  answers a full backlog with a reset
+- Banned and evicted TCP streams are aborted so pending Windows reads end
+- uTP drains queued datagrams before sending a FIN, and the incoming uTP listener
+  stops promptly on engine close
+- Windows symlink rereads accept native separators, and the DHT lock rejects a
+  symlink to a directory
+- The SDK reads the native addon header without `Bun.mmap` and resolves paths with
+  `fileURLToPath`, so it loads on Windows
+- `metadata_received` is posted before the first `piece_finished`, and
+  `torrent_finished` after the last piece and file alerts
+
+### Known limitations
+
+- On Windows, banning a peer does not interrupt a read already in progress; that read
+  ends only at its timeout
+- macOS x64 and Linux arm64 binaries are cross-compiled and not tested
+- The SDK is distributed as a tarball on the GitHub release, not on npm
+- The API can change before 1.0
+
 ## [0.1.0] - 2026-12-20
 
 First public release: a BitTorrent engine in Zig with a command line client and a
@@ -68,5 +98,6 @@ TypeScript SDK for Bun, Node and the browser.
 - Peer sockets disable Nagle coalescing, so small protocol messages are sent immediately
 - The DHT routing cache is synced to disk on Linux through a readable directory handle
 
-[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Teyik0/zigtorrent/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Teyik0/zigtorrent/releases/tag/v0.1.0
