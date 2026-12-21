@@ -629,6 +629,7 @@ pub const Observation = struct {
     tracker: TrackerCounters = .{},
     tracker_direct: bool = false,
     pieces_direct: bool = false,
+    direct_alerts_pending: bool = false,
     failure_direct: bool = false,
     uploaded_bytes: u64 = 0,
     downloaded_bytes: u64 = 0,
@@ -716,8 +717,9 @@ pub const Watch = struct {
             } });
             self.state = current.state;
         }
-        if (current.finished and !self.finished) sink.post(io, .torrent_finished, .none);
-        self.finished = current.finished;
+        const finish_settled = current.finished and !current.direct_alerts_pending;
+        if (finish_settled and !self.finished) sink.post(io, .torrent_finished, .none);
+        if (finish_settled or !current.finished) self.finished = current.finished;
         const report_failure = current.failed and !self.failed and !current.failure_direct;
         if (report_failure) if (sink.queue) |queue| {
             if (!current.metadata_ready) queue.post(io, .{
@@ -1409,6 +1411,43 @@ test "alerts watch: direct pieces and failures are tracked without duplicate pos
     var kinds: [32]Kind = undefined;
     try std.testing.expectEqualSlices(Kind, &.{.state_changed}, drain_kinds(queue, &kinds));
     try std.testing.expect(watch.files_done[0] & 0x80 != 0);
+}
+
+test "alerts watch: torrent_finished waits for direct piece alerts in flight" {
+    const io = testing_io;
+    const queue = try std.testing.allocator.create(Queue);
+    defer std.testing.allocator.destroy(queue);
+    queue.reset();
+    try queue.configure(io, 64, mask_all);
+    const watch = try std.testing.allocator.create(Watch);
+    defer std.testing.allocator.destroy(watch);
+    var seen_bits: SeenBits = undefined;
+    watch.seen_bits = &seen_bits;
+    watch.seen_dirty = true;
+    watch.reset(0, true);
+    const sink: Sink = .{ .queue = queue, .handle = 1 };
+    const files = [_]FileSpan{.{ .first_piece = 0, .end_piece = 1 }};
+    var bits = verified_bits(1, .{0x80});
+    var observation: Observation = .{
+        .now_ms = 10,
+        .state = .downloading,
+        .finished = true,
+        .failed = false,
+        .metadata_ready = true,
+        .announce_pieces = true,
+        .pieces_direct = true,
+        .direct_alerts_pending = true,
+        .verified = &bits,
+        .piece_count = 1,
+    };
+    watch.observe(io, &sink, observation, &files);
+    var kinds: [32]Kind = undefined;
+    try std.testing.expectEqualSlices(Kind, &.{.state_changed}, drain_kinds(queue, &kinds));
+    observation.direct_alerts_pending = false;
+    watch.observe(io, &sink, observation, &files);
+    try std.testing.expectEqualSlices(Kind, &.{.torrent_finished}, drain_kinds(queue, &kinds));
+    watch.observe(io, &sink, observation, &files);
+    try std.testing.expectEqualSlices(Kind, &.{}, drain_kinds(queue, &kinds));
 }
 
 test "alerts: kinds above 63 keep their categories and appear in the dropped mask" {

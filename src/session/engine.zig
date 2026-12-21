@@ -7717,6 +7717,7 @@ pub const Engine = struct {
             .tracker = tracker_counters(value.network),
             .tracker_direct = slot.seed_monitor.tracker.alert_sink != null,
             .pieces_direct = slot.live.alert_sink != null,
+            .direct_alerts_pending = slot.live.direct_alerts_in_flight.load(.acquire) != 0,
             .failure_direct = slot.failure_alerted.load(.acquire),
             .uploaded_bytes = value.network.uploaded_bytes,
             .downloaded_bytes = value.network.received_bytes,

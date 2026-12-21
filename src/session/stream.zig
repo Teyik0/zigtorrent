@@ -51,6 +51,7 @@ pub const Live = struct {
     files_alerted: [alerts.files_tracked_max / 8]std.atomic.Value(u8) =
         @splat(std.atomic.Value(u8).init(0)),
     verified_publications: std.atomic.Value(u32) = .init(0),
+    direct_alerts_in_flight: std.atomic.Value(u32) = .init(0),
     verified_bytes_used: std.atomic.Value(u32) = .init(0),
     files_alerted_bytes_used: std.atomic.Value(u32) = .init(0),
     limits: @import("torrent_limits.zig").Limits = .{},
@@ -216,6 +217,8 @@ pub const Live = struct {
     pub fn mark_downloaded(self: *Live, io: Io, index: u32) error{InvalidPieceIndex}!void {
         if (index >= pieces_max) return error.InvalidPieceIndex;
         const mask = @as(u8, 0x80) >> @intCast(index % 8);
+        _ = self.direct_alerts_in_flight.fetchAdd(1, .acq_rel);
+        defer _ = self.direct_alerts_in_flight.fetchSub(1, .release);
         _ = self.verified_bytes_used.fetchMax(index / 8 + 1, .acq_rel);
         const previous = self.verified[index / 8].fetchOr(mask, .acq_rel);
         if (previous & mask != 0) return;
