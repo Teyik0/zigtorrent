@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { createConnection, createServer, type Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { is_data_handshake } from "./data_handshake.ts";
+import { settle_ms } from "./deadlines.ts";
 
 export const piece_bytes = 32_768;
 export const data = Buffer.from(Array.from({ length: 40_001 }, (_, index) => index % 251));
@@ -36,7 +37,7 @@ export async function until<T>(
     read: () => T | Promise<T>,
     accepts: (value: T) => boolean | Promise<boolean>
 ): Promise<T> {
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + settle_ms;
     while (Date.now() < deadline) {
         const value = await read();
         if (await accepts(value)) {

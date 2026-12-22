@@ -109,7 +109,7 @@ test "integration seed: test_zigtorrent_to_zigtorrent" {
     var endpoint: [64]u8 = undefined;
     const address = try std.fmt.bufPrint(&endpoint, "{f}", .{seeder.address});
     try context.expect_result(try test_context.invoke(&.{
-        "fetch", "data.torrent", address, "download", "3000",
+        "fetch", "data.torrent", address, "download", context.transfer_ms,
     }), null);
     try test_context.expect_file("download", &test_context.data.data);
     try seeder.finish(&test_context, null);

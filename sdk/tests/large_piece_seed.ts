@@ -4,6 +4,7 @@ import { createConnection, type Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine } from "../src/types.ts";
+import { settle_ms } from "./deadlines.ts";
 import { fill_chunk } from "./large_piece_fixture.ts";
 import type { Remote } from "./large_piece_remote.ts";
 import { unwrap } from "./unwrap.ts";
@@ -104,7 +105,7 @@ function expected(bytes: Buffer, offset: number): void {
     assert.deepEqual(bytes, reference);
 }
 async function ready(engine: Engine, handle: number): Promise<string> {
-    for (const end = performance.now() + 8000; performance.now() < end; ) {
+    for (const end = performance.now() + settle_ms; performance.now() < end; ) {
         const snapshot = unwrap(await engine.snapshot(handle));
         assert.notEqual(snapshot.state, "failed", snapshot.error?.code ?? "LargeSeedFailed");
         if (snapshot.listening && snapshot.bound_address) {

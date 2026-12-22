@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Result } from "../src/result.ts";
 import type { DownloadOptions, Engine, StartV2Options, TransferSnapshot } from "../src/types.ts";
+import { settle_ms } from "./deadlines.ts";
 import { exact_files } from "./hybrid_checks.ts";
 import { hybrid_padding_client, hybrid_v1_client } from "./hybrid_process.ts";
 import { plaintext } from "./plaintext_engine.ts";
@@ -37,7 +38,7 @@ async function observe(
     failed = false
 ): Promise<TransferSnapshot> {
     const state: { latest?: TransferSnapshot } = {};
-    for (const deadline = Date.now() + 8000; Date.now() < deadline; ) {
+    for (const deadline = Date.now() + settle_ms; Date.now() < deadline; ) {
         const value = unwrap(await engine.snapshot(handle));
         state.latest = value;
         assert.equal(value.handle, handle);

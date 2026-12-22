@@ -104,7 +104,7 @@ fn v1_transfer(state: *context.Context, resume_existing: bool) !void {
     try context.expect_result(try state.invoke(&.{
         if (resume_existing) "resume-utp" else "fetch-utp", "data.torrent",
         try endpoint(&server, &peer),                       "download",
-        "3000",
+        context.transfer_ms,
     }), null);
     try state.expect_file("download", &state.data.data);
     try finish(state, &server);
@@ -131,7 +131,7 @@ fn v2_transfer(state: *context.Context, resume_existing: bool) !void {
     try context.expect_result(try state.invoke(&.{
         if (resume_existing) "resume-v2" else "fetch-v2", "v2.torrent",
         try endpoint(&server, &peer),                     "download",
-        "3000",                                           "--transport=utp",
+        context.transfer_ms,                              "--transport=utp",
     }), null);
     try compare(state);
     try finish(state, &server);
@@ -201,7 +201,12 @@ fn metadata_and_magnet(topic: Topic) !void {
     else
         &legacy_hash;
     try context.expect_result(try state.invoke(&.{
-        if (v2) "metadata-v2" else "metadata", hash, text, "info", "3000", "--transport=utp",
+        if (v2) "metadata-v2" else "metadata",
+        hash,
+        text,
+        "info",
+        context.transfer_ms,
+        "--transport=utp",
     }), null);
     if (v2) try compare_file(
         &state,
@@ -279,8 +284,8 @@ test "integration utp IPv6: wrong source RESET cannot close a held peer beside h
     try std.testing.expectEqual(sequence, try state_reply(held, address, 1000));
     var peer: [96]u8 = undefined;
     try context.expect_result(try state.invoke(&.{
-        "fetch-utp", "data.torrent", try std.fmt.bufPrint(&peer, "{f}", .{address}),
-        "download",  "3000",
+        "fetch-utp", "data.torrent",      try std.fmt.bufPrint(&peer, "{f}", .{address}),
+        "download",  context.transfer_ms,
     }), null);
     try state.expect_file("download", &state.data.data);
     try control(held, address, .{ .kind = 0x31, .id = 1001, .ack = sequence });

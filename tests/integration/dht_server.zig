@@ -453,9 +453,9 @@ test "integration DHT server: seed-dht registry discovery magnet-dht and disk fl
     const hash = std.fmt.bytesToHex(session.state.data.info_hash, .lower);
     var uri: [128]u8 = undefined;
     const result = try session.state.invoke(&.{
-        "magnet-dht", try std.fmt.bufPrint(&uri, "magnet:?xt=urn:btih:{s}", .{hash}),
-        endpoint,     "download",
-        "3000",
+        "magnet-dht",        try std.fmt.bufPrint(&uri, "magnet:?xt=urn:btih:{s}", .{hash}),
+        endpoint,            "download",
+        context.transfer_ms,
     });
     try context.expect_result(result, null);
     try session.state.expect_file("download", &session.state.data.data);

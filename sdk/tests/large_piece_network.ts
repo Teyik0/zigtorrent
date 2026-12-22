@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
+import { settle_ms } from "./deadlines.ts";
 import { chunk_bytes_max, fill_chunk } from "./large_piece_fixture.ts";
 import { finish, type Remote, remote, untouched, verify_file } from "./large_piece_remote.ts";
 import { seed } from "./large_piece_seed.ts";
@@ -17,7 +18,7 @@ async function observe(
     handle: number,
     accepts: (snapshot: TransferSnapshot) => boolean
 ): Promise<TransferSnapshot> {
-    for (const end = performance.now() + 8000; performance.now() < end; ) {
+    for (const end = performance.now() + settle_ms; performance.now() < end; ) {
         const value = unwrap(await engine.snapshot(handle));
         if (value.state === "failed" || accepts(value)) {
             return value;

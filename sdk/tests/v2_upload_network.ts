@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
+import { settle_ms } from "./deadlines.ts";
 import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded, type Peer, stop } from "./v2_peer_fixture.ts";
@@ -62,7 +63,7 @@ async function resumed(peer: Peer): Promise<void> {
 }
 
 async function final(engine: Engine, handle: number): Promise<TransferSnapshot> {
-    for (const deadline = Date.now() + 8000; Date.now() < deadline; ) {
+    for (const deadline = Date.now() + settle_ms; Date.now() < deadline; ) {
         const value = unwrap(await engine.snapshot(handle));
         if (value.state === "failed" || value.state === "complete") {
             return value;

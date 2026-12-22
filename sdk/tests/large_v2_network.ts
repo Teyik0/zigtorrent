@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
+import { settle_ms } from "./deadlines.ts";
 import { before_data, capture, pause, untouched } from "./large_v2_controls.ts";
 import { block_bytes, fill } from "./large_v2_fixture.ts";
 import { finish, type Remote, remote, verify } from "./large_v2_remote.ts";
@@ -20,7 +21,7 @@ async function terminal(
     const started_ms = performance.now();
     const history: unknown[] = [];
     let last_progress = "";
-    for (const end = started_ms + 8000; performance.now() < end; ) {
+    for (const end = started_ms + settle_ms; performance.now() < end; ) {
         const value = unwrap(await engine.snapshot(handle));
         assert(value.received_bytes !== null, "NativeReceivedBytesMissing");
         const progress = [

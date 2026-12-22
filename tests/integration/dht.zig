@@ -496,7 +496,9 @@ fn exhaust(nodes: bool) !void {
     const address = try std.fmt.bufPrint(&endpoint, "{f}", .{node.socket.address});
     const hash = std.fmt.bytesToHex(test_context.data.info_hash, .lower);
     if (nodes) {
-        const result = try test_context.invoke(&.{ "dht-peers", &hash, address, "3000" });
+        const result = try test_context.invoke(&.{
+            "dht-peers", &hash, address, context.transfer_ms,
+        });
         try context.expect_result(result, "NoPeers");
         try std.testing.expect(std.mem.indexOf(u8, result.stderr, "TooManyDhtNodes") == null);
         try std.testing.expectEqual(@as(usize, 0), result.stdout.len);
@@ -506,7 +508,7 @@ fn exhaust(nodes: bool) !void {
         var uri: [128]u8 = undefined;
         const text = try std.fmt.bufPrint(&uri, "magnet:?xt=urn:btih:{s}", .{hash});
         const result = try test_context.invoke(&.{
-            "magnet-dht", text, address, "download", "3000",
+            "magnet-dht", text, address, "download", context.transfer_ms,
         });
         try context.expect_result(result, "");
         try std.testing.expect(std.mem.indexOf(u8, result.stderr, "TooManyDhtPeers") == null);

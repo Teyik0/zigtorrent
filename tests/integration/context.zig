@@ -71,7 +71,10 @@ pub const Context = struct {
 
 pub fn expect_result(result: process.Result, expected: ?[]const u8) !void {
     switch (result.term) {
-        .exited => |code| try std.testing.expect((code == 0) == (expected == null)),
+        .exited => |code| if ((code == 0) != (expected == null)) {
+            std.debug.print("exit code {d}, stderr: {s}\n", .{ code, result.stderr });
+            return error.TestUnexpectedResult;
+        },
         else => return error.UnexpectedTermination,
     }
     if (expected) |text| {
@@ -81,6 +84,8 @@ pub fn expect_result(result: process.Result, expected: ?[]const u8) !void {
         }
     }
 }
+
+pub const transfer_ms = if (@import("builtin").os.tag == .windows) "9000" else "3000";
 
 const ready_ms_max = 15000;
 

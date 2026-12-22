@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { data, Origin } from "./auto_seed_fixture.ts";
+import { settle_ms } from "./deadlines.ts";
 import { plaintext } from "./plaintext_engine.ts";
 import { fixture, names, verify_manifest } from "./tls_profile_fixture.ts";
 import { finish, type Tracker, tracker } from "./tls_profile_remote.ts";
@@ -29,7 +30,7 @@ function settled(snapshot: TransferSnapshot, mode: string): boolean {
 }
 
 async function terminal(engine: Engine, handle: number, mode: string): Promise<TransferSnapshot> {
-    for (const end = performance.now() + 8000; performance.now() < end; ) {
+    for (const end = performance.now() + settle_ms; performance.now() < end; ) {
         const snapshot = unwrap(await engine.snapshot(handle));
         if (settled(snapshot, mode)) {
             return snapshot;

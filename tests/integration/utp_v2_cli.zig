@@ -115,7 +115,7 @@ fn transfer(state: *context.Context, resume_existing: bool, path: []const u8) !v
     try context.expect_result(try state.invoke(&.{
         if (resume_existing) "resume-v2" else "fetch-v2", "v2.torrent",
         try endpoint(address, &peer),                     path,
-        "3000",                                           "--transport=utp",
+        context.transfer_ms,                              "--transport=utp",
     }), null);
     try compare(state, path);
     try finish(state, &server);
@@ -165,7 +165,7 @@ fn metadata(
 ) !void {
     try context.expect_result(try state.invoke(&.{
         if (legacy) "metadata" else "metadata-v2", hash,              address, path,
-        "3000",                                    "--transport=utp",
+        context.transfer_ms,                       "--transport=utp",
     }), expected);
 }
 
@@ -537,7 +537,7 @@ test "integration utp v2 cli: explicit TCP suffix preserves native TCP transfer"
         "v2.torrent",
         address,
         "download",
-        "3000",
+        context.transfer_ms,
         "--transport=tcp",
     }), null);
     try compare(&state, "download");

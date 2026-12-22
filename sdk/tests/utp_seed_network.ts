@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { until } from "./auto_seed_fixture.ts";
+import { settle_ms } from "./deadlines.ts";
 import { check_utp_dht_seed } from "./dht_seed.ts";
 import { create_tracker, torrent_with_tracker } from "./seed_tracker.ts";
 import { report_socket_errors } from "./udp_errors.ts";
@@ -225,7 +226,7 @@ async function observe(
     handle: number,
     matches: (snapshot: TransferSnapshot) => boolean
 ): Promise<TransferSnapshot> {
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + settle_ms;
     while (Date.now() < deadline) {
         const value = unwrap(await engine.snapshot(handle));
         assert.notEqual(value.state, "failed", value.error?.message ?? "SeedFailed");

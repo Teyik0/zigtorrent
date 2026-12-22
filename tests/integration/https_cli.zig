@@ -225,7 +225,7 @@ test "integration HTTPS CLI: seed advertises listener uploads and sends stopped 
     var address_buffer: [128]u8 = undefined;
     const address_text = try std.fmt.bufPrint(&address_buffer, "{f}", .{address});
     const result = try test_context.invoke(&.{
-        "fetch", "source.torrent", address_text, "download", "3000",
+        "fetch", "source.torrent", address_text, "download", context.transfer_ms,
     });
     try context.expect_result(result, null);
     try network.bounded(io, wait_tracker, .{&seeding}, 3000);

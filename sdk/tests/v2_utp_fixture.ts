@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
+import { settle_ms } from "./deadlines.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
@@ -95,7 +96,7 @@ export async function observe(
     engine: Engine,
     handle: number,
     accepts: (value: TransferSnapshot) => boolean,
-    timeout_ms = 8000
+    timeout_ms = settle_ms
 ): Promise<TransferSnapshot> {
     let latest: TransferSnapshot | undefined;
     for (const finish = Date.now() + timeout_ms; Date.now() < finish; ) {

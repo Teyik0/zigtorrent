@@ -282,7 +282,7 @@ fn magnet_transfer(resume_existing: bool) !void {
     );
     if (resume_existing) try session.context.write("download", session.context.data.data[0..32768]);
     try context.expect_result(try session.context.invoke(&.{
-        if (resume_existing) "magnet-resume" else "magnet", uri, "download", "3000",
+        if (resume_existing) "magnet-resume" else "magnet", uri, "download", context.transfer_ms,
     }), null);
     try session.context.expect_file("download", &session.context.data.data);
     try session.finish(null);

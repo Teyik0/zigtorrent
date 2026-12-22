@@ -245,7 +245,9 @@ test "integration DHT routing: B follows referrals to announced peers and flushe
     const uri = try std.fmt.bufPrint(&uri_buffer, "magnet:?xt=urn:btih:{s}", .{hash});
     var lookup_buffer: [128]u8 = undefined;
     const lookup = try std.fmt.bufPrint(&lookup_buffer, "{f}", .{b.address});
-    const downloaded = try state.invoke(&.{ "magnet-dht", uri, lookup, "download", "3000" });
+    const downloaded = try state.invoke(&.{
+        "magnet-dht", uri, lookup, "download", context.transfer_ms,
+    });
     try context.expect_result(downloaded, null);
     try state.expect_file("download", &state.data.data);
     const seeded = try process.finish(io, &seeder, 8000, &state.stdout, &state.stderr);

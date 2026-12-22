@@ -27,7 +27,7 @@ pub fn repair(test_context: *context.Context, expected_mask: u8) !void {
     var endpoint: [64]u8 = undefined;
     const text = try std.fmt.bufPrint(&endpoint, "{f}", .{listener.socket.address});
     try context.expect_result(try test_context.invoke(&.{
-        "resume", "data.torrent", text, "download", "3000",
+        "resume", "data.torrent", text, "download", context.transfer_ms,
     }), null);
     try worker.await(io);
     try test_context.expect_file("download", &test_context.data.data);
@@ -136,7 +136,7 @@ test "integration resume: test_killed_download_resumes_same_file" {
     var endpoint: [64]u8 = undefined;
     const text = try std.fmt.bufPrint(&endpoint, "{f}", .{listener.socket.address});
     var child = try test_context.spawn(&.{
-        "fetch", "data.torrent", text, "download", "3000",
+        "fetch", "data.torrent", text, "download", context.transfer_ms,
     });
     defer child.kill(io);
     try observed.ready.waitTimeout(io, network.deadline(io, 5000));

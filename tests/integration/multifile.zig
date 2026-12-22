@@ -83,7 +83,11 @@ fn transfer(state: *context.Context, resume_existing: bool, mask: u8) !void {
     var endpoint: [64]u8 = undefined;
     const text = try std.fmt.bufPrint(&endpoint, "{f}", .{listener.socket.address});
     try context.expect_result(try state.invoke(&.{
-        if (resume_existing) "resume" else "fetch", "data.torrent", text, "download", "3000",
+        if (resume_existing) "resume" else "fetch",
+        "data.torrent",
+        text,
+        "download",
+        context.transfer_ms,
     }), null);
     try worker.await(io);
     try std.testing.expectEqual(mask, record.pieces);
@@ -302,7 +306,7 @@ test "integration multifile: test_seed_to_fetch_between_zig_processes" {
     var endpoint: [64]u8 = undefined;
     const text = try std.fmt.bufPrint(&endpoint, "{f}", .{seeder.address});
     try context.expect_result(
-        try state.invoke(&.{ "fetch", "data.torrent", text, "download", "3000" }),
+        try state.invoke(&.{ "fetch", "data.torrent", text, "download", context.transfer_ms }),
         null,
     );
     try seeder.finish(&state, null);
@@ -324,7 +328,9 @@ test "integration multifile: test_killed_transfer_resumes_after_cross_file_piece
     defer _ = worker.cancel(io) catch {};
     var endpoint: [64]u8 = undefined;
     const text = try std.fmt.bufPrint(&endpoint, "{f}", .{listener.socket.address});
-    var child = try state.spawn(&.{ "fetch", "data.torrent", text, "download", "3000" });
+    var child = try state.spawn(&.{
+        "fetch", "data.torrent", text, "download", context.transfer_ms,
+    });
     defer child.kill(io);
     try record.ready.waitTimeout(io, network.deadline(io, 5000));
     child.kill(io);

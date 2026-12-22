@@ -3,13 +3,14 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine } from "../src/types.ts";
+import { settle_ms } from "./deadlines.ts";
 import { Client, hashes } from "./large_v2_client.ts";
 import { block_bytes, fill } from "./large_v2_fixture.ts";
 import type { Remote } from "./large_v2_remote.ts";
 import { unwrap } from "./unwrap.ts";
 
 async function ready(engine: Engine, handle: number): Promise<string> {
-    for (const end = performance.now() + 8000; performance.now() < end; ) {
+    for (const end = performance.now() + settle_ms; performance.now() < end; ) {
         const snapshot = unwrap(await engine.snapshot(handle));
         assert.notEqual(snapshot.state, "failed", snapshot.error?.code ?? "LargeV2SeedFailed");
         if (snapshot.listening && snapshot.bound_address) {
