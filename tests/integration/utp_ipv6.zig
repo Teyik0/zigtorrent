@@ -218,7 +218,7 @@ fn metadata_and_magnet(topic: Topic) !void {
         if (topic == .btmh or topic == .dual) "magnet-v2" else "magnet",
         try magnet_uri(&state, topic, address.getPort(), &uri),
         "download",
-        "5000",
+        context.transfer_ms,
         "--transport=utp",
     }), null);
     if (v2) try compare(&state) else try state.expect_file("download", &state.data.data);
@@ -431,14 +431,16 @@ fn from_reference(format: Format) !void {
     var peer: [96]u8 = undefined;
     const address = try endpoint(&server, &peer);
     const result = if (format == .v1)
-        try state.invoke(&.{ "fetch-utp", "data.torrent", address, "download", "5000" })
+        try state.invoke(&.{
+            "fetch-utp", "data.torrent", address, "download", context.transfer_ms,
+        })
     else
         try state.invoke(&.{
             "fetch-v2",
             "v2.torrent",
             address,
             "download",
-            "5000",
+            context.transfer_ms,
             "--transport=utp",
         });
     try context.expect_result(result, null);

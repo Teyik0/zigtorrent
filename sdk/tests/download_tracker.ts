@@ -9,11 +9,11 @@ import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { is_data_handshake } from "./data_handshake.ts";
 import { unwrap } from "./unwrap.ts";
 
-function wanted_peers(event: number): number {
+function wanted_peers(event: number, left_bytes: bigint): number {
     if (event === 2) {
         return 64;
     }
-    return event === 0 ? 200 : 0;
+    return event === 0 && left_bytes !== 0n ? 200 : 0;
 }
 const data = Buffer.from("download-tracker-payload");
 const info = Buffer.concat([
@@ -156,14 +156,15 @@ class Network {
         const event = bytes.readUInt32BE(80);
         assert(session.events.length < 8);
         session.events.push(event);
-        assert.equal(bytes.readInt32BE(92), wanted_peers(event));
+        assert.equal(bytes.readInt32BE(92), wanted_peers(event, bytes.readBigUInt64BE(64)));
         if (event === 2) {
             assert.equal(session.events.length, 1);
             assert.equal(bytes.readBigUInt64BE(56), 0n);
             assert.equal(bytes.readBigUInt64BE(64), this.started_left_bytes);
         } else if (event === 0) {
-            assert.equal(bytes.readBigUInt64BE(56), 0n);
-            assert.equal(bytes.readBigUInt64BE(64), BigInt(data.length));
+            const left = bytes.readBigUInt64BE(64);
+            assert(left === 0n || left === BigInt(data.length));
+            assert.equal(bytes.readBigUInt64BE(56), BigInt(data.length) - left);
         } else if (event === 1 || event === 3) {
             const completed = session.events.includes(1);
             assert.equal(bytes.readBigUInt64BE(56), completed ? BigInt(data.length) : 0n);

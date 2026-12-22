@@ -241,7 +241,7 @@ fn magnet_transfer(hybrid: bool, topic: Topic) !void {
         command,
         magnet,
         "download",
-        "5000",
+        context.transfer_ms,
         "--transport=utp",
     }), null);
     try compare(&state, "download");
@@ -259,7 +259,7 @@ fn magnet_resume(state: *context.Context, topic: Topic) !void {
     const magnet = try uri(state, address, topic, &text);
     try context.expect_result(try state.invoke(&.{
         if (topic == .btih) "magnet-resume" else "magnet-v2-resume", magnet,
-        "download",                                                  "5000",
+        "download",                                                  context.transfer_ms,
         "--transport=utp",
     }), null);
     try compare(state, "download");
@@ -501,7 +501,7 @@ fn from_reference(hybrid: bool) !void {
         "v2.torrent",
         address,
         "download",
-        "5000",
+        context.transfer_ms,
         "--transport=utp",
     }), null);
     try compare(&state, "download");
