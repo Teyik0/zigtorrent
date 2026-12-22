@@ -1,0 +1,72 @@
+tests/integration/dht_routing.zig
+  s_83c8e8eccad2bb::t_5a828e595eb6f8 248
+  s_83c8e8eccad2bb::t_192c53bae2ba8d 249-250
+tests/integration/multifile.zig
+  s_83c8e8eccad2bb::t_5a828e595eb6f8 86
+  s_83c8e8eccad2bb::t_49fdc2b40355a3 87-90,309,331-333
+tests/integration/utp_ipv6.zig
+  s_83c8e8eccad2bb::t_5a828e595eb6f8 107,134,204
+  s_83c8e8eccad2bb::t_44d25f503c1dfe 205-209,287-288
+tests/integration/dht.zig
+  s_83c8e8eccad2bb::t_5a828e595eb6f8 499
+  s_83c8e8eccad2bb::t_0348439235d091 500-501,511
+tests/integration/dht_server.zig
+  s_83c8e8eccad2bb::t_5a828e595eb6f8 458
+  s_83c8e8eccad2bb::t_833404ae44142d 456-457
+tests/integration/https_cli.zig
+  s_83c8e8eccad2bb::t_5a828e595eb6f8 228
+tests/integration/resume.zig
+  s_83c8e8eccad2bb::t_5a828e595eb6f8 30,139
+tests/integration/utp_v2_cli.zig
+  s_83c8e8eccad2bb::t_5a828e595eb6f8 118,168,540
+tests/integration/metadata_seed.zig
+  s_83c8e8eccad2bb::t_5a828e595eb6f8 285
+tests/integration/seed.zig
+  s_83c8e8eccad2bb::t_5a828e595eb6f8 112
+tests/integration/context.zig
+  s_83c8e8eccad2bb::t_5a828e595eb6f8 88
+  s_83c8e8eccad2bb::t_833404ae44142d 89
+  s_83c8e8eccad2bb::t_bb8c07c8beb14b 74-77
+sdk/tests/auto_seed_fixture.ts
+  s_83c8e8eccad2bb::t_3b6e05a310de95 6,40
+sdk/tests/deadlines.ts
+  s_83c8e8eccad2bb::t_2ebcc152c0163f 1
+sdk/tests/large_piece_network.ts
+  s_83c8e8eccad2bb::t_58d11e35fa6362 7,21
+sdk/tests/large_piece_seed.ts
+  s_83c8e8eccad2bb::t_4f7c56e39a0679 7,108
+sdk/tests/large_v2_network.ts
+  s_83c8e8eccad2bb::t_74035de3e2b890 7,24
+sdk/tests/large_v2_seed.ts
+  s_83c8e8eccad2bb::t_a7cd1ab35469d1 6,13
+sdk/tests/tls_profile_network.ts
+  s_83c8e8eccad2bb::t_c79e7f1f1e604b 9,33
+sdk/tests/utp_seed_network.ts
+  s_83c8e8eccad2bb::t_81dc8746257bbe 12,229
+sdk/tests/v2_auto_seed_network.ts
+  s_83c8e8eccad2bb::t_c98629b16e4612 8,41
+sdk/tests/v2_upload_network.ts
+  s_83c8e8eccad2bb::t_7f5047fead4dd6 9,66
+sdk/tests/v2_utp_fixture.ts
+  s_83c8e8eccad2bb::t_3e189af6e944e2 9,99
+src/natpmp/client.zig
+  s_83c8e8eccad2bb::t_e853000e062dde 307-308
+src/session/engine.zig
+  s_83c8e8eccad2bb::t_e67d10abc0b127 12508-12512
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "910db313ac0a81ade77b17b0eac158e40ed2a186",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
