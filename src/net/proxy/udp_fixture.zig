@@ -145,7 +145,10 @@ pub const Server = struct {
     fn accept_loop(self: *Server, io: Io) void {
         while (true) {
             const stream = self.control.accept(io) catch return;
-            self.handle(io, stream) catch stream.close(io);
+            self.handle(io, stream) catch |err| {
+                stream.close(io);
+                if (err == error.Canceled) return;
+            };
         }
     }
 
@@ -200,7 +203,10 @@ pub const Server = struct {
                     else => return,
                 };
             if (slot.closed.load(.acquire)) return;
-            self.inbound(io, slot, message, &wrapped) catch Counters.add(&self.counters.dropped);
+            self.inbound(io, slot, message, &wrapped) catch |err| {
+                if (err == error.Canceled) return;
+                Counters.add(&self.counters.dropped);
+            };
         }
     }
 
@@ -216,11 +222,16 @@ pub const Server = struct {
                 };
             if (slot.closed.load(.acquire)) return;
             if (from_client(slot, message.from, message.data, self.options.client_learning)) {
-                self.outbound(io, slot, message.data) catch Counters.add(&self.counters.dropped);
+                self.outbound(io, slot, message.data) catch |err| {
+                    if (err == error.Canceled) return;
+                    Counters.add(&self.counters.dropped);
+                };
             } else {
                 slot.called(message.from);
-                self.inbound(io, slot, message, &wrapped) catch
+                self.inbound(io, slot, message, &wrapped) catch |err| {
+                    if (err == error.Canceled) return;
                     Counters.add(&self.counters.dropped);
+                };
             }
         }
     }
