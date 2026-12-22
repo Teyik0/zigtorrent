@@ -1217,7 +1217,7 @@ fn metadata_stalled_case(ipv6: bool) !void {
     const address: Io.net.IpAddress = if (ipv6) .{ .ip6 = .loopback(0) } else .{
         .ip4 = .loopback(0),
     };
-    var server = try address.listen(io, .{});
+    var server = try @import("../net/tcp_listener.zig").listen(io, .{ .address = address });
     defer server.deinit(io);
     var listener = try utp.Listener.init(io, .{
         .address = server.socket.address,

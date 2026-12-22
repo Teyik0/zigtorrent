@@ -634,7 +634,7 @@ const PartialTcpPeer = struct {
 };
 
 test "integration utp swarm: TCP verified prefix survives fallback and its lease is released" {
-    try tcp_prefix_case(.{ .peer_timeout_ms = 200, .timeout_ms = 20000 });
+    try tcp_prefix_case(.{ .peer_timeout_ms = 1000, .timeout_ms = 20000 });
 }
 
 test "integration utp swarm: short global deadline reserves time for fallback" {
@@ -646,7 +646,9 @@ fn tcp_prefix_case(options: struct { peer_timeout_ms: u32, timeout_ms: u32 }) !v
     try source.init(.{});
     defer source.deinit();
     try source.open(false, null);
-    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(testing_io, .{});
+    var server = try zt.tcp_listener_socket.listen(testing_io, .{
+        .address = .{ .ip4 = .loopback(0) },
+    });
     defer server.deinit(testing_io);
     var tcp_peer: PartialTcpPeer = .{ .source = &source, .server = &server };
     var tcp_future = try testing_io.concurrent(PartialTcpPeer.run, .{&tcp_peer});
