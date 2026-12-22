@@ -1,0 +1,19 @@
+ready.mjs
+  s_a07bdfcae88139::t_45e5e3878a88aa 1-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "eb6bb4137b9ad43cfb9b97244977d57e31dcbe74",
+  "prompts": {},
+  "sessions": {
+    "s_a07bdfcae88139": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "185a8ae7-66e6-4c52-8f2c-f79426bc4425",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
