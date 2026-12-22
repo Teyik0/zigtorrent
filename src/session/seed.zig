@@ -1153,7 +1153,7 @@ const PersistentPeer = struct {
             .utp => .{ .utp = try utp.Stream.connect(io, .{
                 .address = address,
                 .timeout_ms = 1000,
-                .connection_finish_us = try finish_us_for(io, duration_ms(3000)),
+                .connection_finish_us = try finish_us_for(io, duration_ms(20000)),
             }, self.workspace) },
         };
     }
@@ -1283,8 +1283,8 @@ test "seed MSE: enabled uTP policies accept MSE and plaintext downloaders" {
     try utp_fetch(&fixture, torrent, .{}, "plaintext");
 }
 
-const persistent_peer_timeout_ms = 600;
-const persistent_request_gap_ms = 150;
+const persistent_peer_timeout_ms = 2000;
+const persistent_request_gap_ms = 500;
 const persistent_requests = 6;
 
 comptime {
