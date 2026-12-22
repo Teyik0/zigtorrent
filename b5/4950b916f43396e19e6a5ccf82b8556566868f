@@ -1,0 +1,23 @@
+sdk/tests/download_tracker.ts
+  s_83c8e8eccad2bb::t_196daedbe9917a 12,16,159,165-167
+tests/integration/utp_ipv6.zig
+  s_83c8e8eccad2bb::t_6f84d73062f19d 221,434-436,443
+tests/integration/utp_v2_cli.zig
+  s_83c8e8eccad2bb::t_2ab45290fa3c6c 244,262,504
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b54950b916f43396e19e6a5ccf82b8556566868f",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
