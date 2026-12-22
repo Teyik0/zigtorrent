@@ -1,0 +1,20 @@
+src/session/seed.zig
+  s_83c8e8eccad2bb::t_30773439ec33e3 1286-1287
+  s_83c8e8eccad2bb::t_74af3032143540 1156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8cf4d9c493a4b27831d642aa30928b737c6118a5",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
