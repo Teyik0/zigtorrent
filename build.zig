@@ -1127,6 +1127,7 @@ pub fn build(b: *std.Build) void {
         "sdk/tests/bun_ffi.test.ts",
         "sdk/tests/bun_library_lifetime.test.ts",
         "sdk/tests/bun_slow_command.test.ts",
+        "sdk/tests/bun_failed_close.test.ts",
         "sdk/tests/bun_inline_busy.test.ts",
         "--",
     });

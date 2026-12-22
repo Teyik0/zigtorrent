@@ -29,6 +29,15 @@ type CommandWatch = {
     reported: boolean;
 };
 
+function is_engine_busy(cause: unknown): boolean {
+    return (
+        typeof cause === "object" &&
+        cause !== null &&
+        "code" in cause &&
+        cause.code === "EngineBusy"
+    );
+}
+
 function operation_of(source: Uint8Array): number {
     return source.byteLength >= 8
         ? new DataView(source.buffer, source.byteOffset, source.byteLength).getUint32(4, true)
@@ -316,7 +325,11 @@ class Actor {
             }
             settle = pending.prepare(new Uint8Array(toArrayBuffer(pointer, 0, length)).slice());
         } catch (cause) {
-            pending.reject(cause);
+            if (is_engine_busy(cause)) {
+                pending.reject(cause);
+            } else {
+                settle = () => pending.reject(cause);
+            }
         } finally {
             const released = ffi.zt_async_release(this.token, id);
             if (released === 0) {
@@ -325,7 +338,7 @@ class Actor {
                 }
                 settle?.();
             } else {
-                this.cleanup = { closes: pending.closes, id, settle };
+                this.cleanup = { closes: pending.closes, id, reject: pending.reject, settle };
             }
         }
     }
