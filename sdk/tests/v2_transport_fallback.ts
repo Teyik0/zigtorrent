@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { fixture } from "./large_v2_fixture.ts";
 import { plaintext } from "./plaintext_engine.ts";
+import { shared_port } from "./shared_port.ts";
 import { unwrap } from "./unwrap.ts";
 import { complete, exact, materialize } from "./v2_transport_fixture.ts";
 import { observe } from "./v2_utp_fixture.ts";
@@ -67,9 +68,10 @@ async function run(
     let source: number | undefined;
     let receiver: number | undefined;
     try {
+        const port = await shared_port();
         await new Promise<void>((done, reject) => {
             trap.server.once("error", reject);
-            trap.server.listen({ host: ipv6 ? "::1" : "127.0.0.1", ipv6Only: ipv6, port: 0 }, done);
+            trap.server.listen({ host: ipv6 ? "::1" : "127.0.0.1", ipv6Only: ipv6, port }, done);
         });
         const address = trap.server.address();
         assert(address && typeof address === "object");

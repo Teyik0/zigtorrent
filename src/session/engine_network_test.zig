@@ -580,7 +580,10 @@ test "engine network: SOCKS5 UDP associate carries magnet uTP dials through the 
     try std.testing.expect(slot.options.utp_relay.? == shared);
     _ = try fixture.peer.accept(io, relay_now_us(io) + 5_000_000);
     const relayed = fixture.server.relay_address(0) orelse return error.TestUnexpectedResult;
-    try std.testing.expect(fixture.server.counters.outbound.load(.acquire) >= 1);
+    for (0..5000) |_| {
+        if (fixture.server.counters.outbound.load(.acquire) >= 1) break;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    } else return error.Timeout;
     const snapshot = try engine.utp_relay_snapshot();
     try std.testing.expect(snapshot.running and snapshot.opened == 1);
     try std.testing.expect(relayed.getPort() != port);

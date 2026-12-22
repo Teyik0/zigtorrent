@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer, type Socket } from "node:net";
 import { is_data_handshake } from "./data_handshake.ts";
+import { shared_port } from "./shared_port.ts";
 
 function frame(payload: Buffer): Buffer {
     const output = Buffer.alloc(4 + payload.length);
@@ -23,12 +24,10 @@ export class HashRejectPeer {
     }
 
     async listen(ipv6: boolean): Promise<void> {
+        const port = await shared_port();
         await new Promise<void>((ready, reject) => {
             this.server.once("error", reject);
-            this.server.listen(
-                { host: ipv6 ? "::1" : "127.0.0.1", ipv6Only: ipv6, port: 0 },
-                ready
-            );
+            this.server.listen({ host: ipv6 ? "::1" : "127.0.0.1", ipv6Only: ipv6, port }, ready);
         });
         const address = this.server.address();
         assert(address && typeof address === "object");

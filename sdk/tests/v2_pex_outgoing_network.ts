@@ -90,6 +90,10 @@ async function scenario(runtime: Runtime, options: Case, path: string): Promise<
                 relay_uploaded: forwarded.uploaded_bytes,
             })}\n`
         );
+    } catch (error) {
+        const errors = peers.map((peer) => peer.errors.slice(0, 2000)).join("\n");
+        process.stderr.write(`OutgoingPexFailure ${label(options)}\n${errors}\n`);
+        throw error;
     } finally {
         for (const [index, peer] of peers.entries()) {
             await writeFile(join(path, `peer-${index}.stdout.log`), peer.output);

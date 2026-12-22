@@ -27,13 +27,28 @@ const api = await engine(config.runtime, config.addon);
 let handle = 0;
 const report_path = join(config.path, `${config.role}-report.json`);
 
+async function replace_report(): Promise<void> {
+    for (let attempts = 1; ; attempts += 1) {
+        try {
+            await rename(`${report_path}.tmp`, report_path);
+            return;
+        } catch (error) {
+            const { code } = error as NodeJS.ErrnoException;
+            if (attempts === 200 || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) {
+                throw error;
+            }
+            await delay(5);
+        }
+    }
+}
+
 async function report() {
     const value = unwrap(await api.snapshot(handle));
     await writeFile(
         `${report_path}.tmp`,
         JSON.stringify(value, (_key, item) => (typeof item === "bigint" ? item.toString() : item))
     );
-    await rename(`${report_path}.tmp`, report_path);
+    await replace_report();
     return value;
 }
 
