@@ -13,6 +13,8 @@ const utp_cli = @import("cli/utp.zig");
 const transport_cli = @import("cli/transport.zig");
 const create_cli = @import("cli/create.zig");
 
+pub const std_options: std.Options = .{ .unexpected_error_tracing = false };
+
 const source_bytes_max: usize = 1 << 20;
 const nodes_len_max: usize = 64 * 1024;
 const read_buffer_len: usize = 4096;

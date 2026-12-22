@@ -82,7 +82,7 @@ pub fn expect_result(result: process.Result, expected: ?[]const u8) !void {
     }
 }
 
-const ready_ms_max = 15000;
+const ready_ms_max = 5000;
 
 pub fn ready(child: *std.process.Child, buffer: []u8) !std.Io.net.IpAddress {
     var length: usize = 0;
