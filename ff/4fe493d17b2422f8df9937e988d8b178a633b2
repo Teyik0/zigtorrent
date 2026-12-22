@@ -1,0 +1,21 @@
+sdk/tests/family_fallback.ts
+  s_83c8e8eccad2bb::t_ad6c2f5fa0d1f2 245,307-308,330,332
+tests/integration/download.zig
+  s_83c8e8eccad2bb::t_ad6c2f5fa0d1f2 32,52-58,127-128,135,137-138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ff4fe493d17b2422f8df9937e988d8b178a633b2",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
