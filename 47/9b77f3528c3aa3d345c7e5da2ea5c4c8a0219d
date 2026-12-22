@@ -1,0 +1,19 @@
+.github/workflows/stress.yaml
+  s_83c8e8eccad2bb::t_0ee89e20728dd6 1,4-6,10-11,17-24,31,33,35-36,39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "479b77f3528c3aa3d345c7e5da2ea5c4c8a0219d",
+  "prompts": {},
+  "sessions": {
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
