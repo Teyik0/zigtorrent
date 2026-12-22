@@ -12,6 +12,7 @@ const Io = std.Io;
 pub const close_linger_us_max: u32 = 1500000;
 pub const abandon_reset_us_max: u32 = 5000;
 pub const receive_batch_max = 8;
+const drain_wait_us: u64 = if (builtin.os.tag == .windows) 5000 else 0;
 
 pub const Workspace = struct {
     connection: connection_module.Workspace,
@@ -516,8 +517,8 @@ pub const Stream = struct {
     fn drain_queued(self: *Stream, finish_us: u64) !void {
         var batches: u32 = 0;
         while (batches < receive_batch_max) : (batches += 1) {
-            const wake_us = try self.operation_time(finish_us);
-            if (try self.receive_batch(wake_us, finish_us) == 0) return;
+            const wake_us = try self.operation_time(finish_us) + drain_wait_us;
+            if (try self.receive_batch(@min(wake_us, finish_us), finish_us) == 0) return;
         }
     }
 
