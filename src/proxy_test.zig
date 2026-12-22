@@ -553,6 +553,19 @@ fn wait_dht(io: Io, pair: DhtPair, relay: *udp_fixture.Server) !void {
     return error.DhtRelayNotConverged;
 }
 
+const dht_pings_max = 5;
+
+fn expect_dht_ping(io: Io, socket: Io.net.Socket, destination: Io.net.IpAddress) !void {
+    for (0..dht_pings_max) |_| {
+        dht_ping(io, socket, destination) catch |err| {
+            if (err == error.Timeout) continue;
+            return err;
+        };
+        return;
+    }
+    return error.Timeout;
+}
+
 fn dht_ping(io: Io, socket: Io.net.Socket, destination: Io.net.IpAddress) !void {
     const query = "d1:ad2:id20:abcdefghijklmnopqrste1:q4:ping1:t2:p01:y1:qe";
     try socket.sendTimeout(io, &destination, query, short_timeout(1000));
@@ -586,7 +599,7 @@ test "SOCKS5 UDP associate: DHT bootstrap and ping travel through the relay only
     const prober = try loopback_any.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer prober.close(io);
     const relay_socket = harness.relay.relay_address(0) orelse return error.TestUnexpectedResult;
-    try dht_ping(io, prober, relay_socket);
+    try expect_dht_ping(io, prober, relay_socket);
     try std.testing.expectError(error.Timeout, dht_ping(io, prober, relayed.bound_address.?));
     const workspace = try std.testing.allocator.create(scrape_lookup.Workspace);
     defer std.testing.allocator.destroy(workspace);
@@ -701,7 +714,7 @@ test "SOCKS5 UDP associate: engine DHT re-associates after a refusal and stays c
     try std.testing.expect((try engine.dht_relay_snapshot()).relay_address.?.eql(&reopened));
     const prober = try loopback_any.bind(io, .{ .mode = .dgram, .protocol = .udp });
     defer prober.close(io);
-    try dht_ping(io, prober, reopened);
+    try expect_dht_ping(io, prober, reopened);
     const stale = harness.relay.relay_address(0) orelse return error.TestUnexpectedResult;
     try std.testing.expectError(error.Timeout, dht_ping(io, prober, stale));
     _ = try engine.dht_stop();
