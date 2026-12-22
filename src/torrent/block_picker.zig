@@ -242,6 +242,12 @@ pub fn Picker(comptime capacity: Capacity) type {
             return !settling and active.count(.requested) == 0 and active.count(.writing) == 0;
         }
 
+        pub fn written_elsewhere(self: *const Self, block: Block) bool {
+            const active = self.entry(block.piece_index) orelse return false;
+            const own = self.block_state(block) == .writing;
+            return active.count(.writing) > @intFromBool(own);
+        }
+
         pub fn write_failed(self: *Self, block: Block) Error!void {
             const active = try self.mutable_block(block);
             if (active.states[block.block_index] != .writing) return error.InvalidBlockState;

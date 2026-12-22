@@ -1695,6 +1695,10 @@ const Shared = struct {
         defer self.mutex.unlock(self.io);
         const index = writing.block.piece_index;
         if (resume_module.has_piece(self.scheduler.verified, index)) return;
+        if (self.workspace.picker.written_elsewhere(writing.block)) {
+            self.workspace.picker.write_failed(writing.block) catch {};
+            return;
+        }
         self.discard_slot(writing.slot, index) catch |err| {
             if (self.failure == null) self.failure = err;
         };
@@ -4299,7 +4303,13 @@ const Worker = struct {
 
     fn accept(self: *Worker, block: wire.Piece) !bool {
         const writing = try self.shared.begin_block(self.index, block) orelse return false;
-        errdefer self.shared.abandon_piece(writing);
+        return self.store(writing, block) catch |err| {
+            if (err != error.HashMismatch) self.shared.abandon_piece(writing);
+            return err;
+        };
+    }
+
+    fn store(self: *Worker, writing: Writing, block: wire.Piece) !bool {
         try self.shared.write_block(writing, block);
         self.post_block(.block_finished, block.piece_index, block.begin_bytes);
         self.refresh_deadline();
@@ -6577,6 +6587,38 @@ test "swarm block picker: two peers fill distinct blocks of one piece and write 
     try std.testing.expectEqualSlices(u8, source.pieces[0], written);
     const written_bytes = fixture.progress.snapshot().written_bytes;
     try std.testing.expectEqual(@as(u64, shared_piece_bytes_len), written_bytes);
+}
+
+test "swarm smart ban: excluding a corrupt peer keeps a block another peer is writing" {
+    var source = try SharedPieces.init();
+    defer source.deinit();
+    const peers = [_]Io.net.IpAddress{
+        try Io.net.IpAddress.parseLiteral("10.0.0.1:6881"),
+        try Io.net.IpAddress.parseLiteral("10.0.0.2:6881"),
+    };
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init_sized(&source.pieces, &peers, shared_piece_bytes_len);
+    defer fixture.deinit();
+    fixture.shared.options.max_out_request_queue = request_window.requests_max;
+    var messages: [64]wire.Message = undefined;
+    var owner = try fixture.worker(0, false);
+    var helper = try fixture.worker(1, false);
+    _ = try owner.handle(.{ .bitfield = &.{0xf0} });
+    _ = try owner.handle(.unchoke);
+    _ = try fixture.sent(&messages);
+    try request_owner_and_helper(&fixture, &owner, &helper, &messages);
+    const shared = &fixture.shared;
+    const first = (try shared.begin_block(0, shared_block(source.pieces[0], 0))).?;
+    const second = (try shared.begin_block(1, shared_block(source.pieces[0], 8))).?;
+    shared.abandon_piece(first);
+    try std.testing.expectEqual(null, shared.failure);
+    const picker = &fixture.workspace.picker;
+    try std.testing.expectEqual(block_picker.BlockState.none, picker.block_state(first.block));
+    try std.testing.expect(!try shared.finish_block(second));
+    try std.testing.expectEqual(second.slot, picker.slot_index(0).?);
+    const last = (try shared.begin_block(1, shared_block(source.pieces[0], 9))).?;
+    shared.abandon_piece(last);
+    try std.testing.expect(picker.slot_index(0) == null);
 }
 
 test "swarm smart ban: two contributors to one piece ban only the corrupt block owner" {
