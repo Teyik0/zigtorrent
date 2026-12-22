@@ -28,7 +28,7 @@ C++ reference tests do not run against Zig.
 
 ## Status
 
-> **0.1.1 is the current release.** Native v1, v2 and hybrid transfers and the Bun/Node SDK work.
+> **0.1.2 is the current release.** Native v1, v2 and hybrid transfers and the Bun/Node SDK work.
 > Full BitTorrent/WebTorrent coverage is incomplete and the API can change before 1.0.
 
 | Platform | SDK binary | Support |
@@ -65,6 +65,16 @@ C++ reference tests do not run against Zig.
 | WebRTC DataChannels | Browser direct channel or bounded WebTorrent tracker signaling; native WebRTC pending |
 | Tofu integration | ⏳ Planned |
 | Benchmarks vs libtorrent | ⏳ Planned |
+
+## Install the SDK
+
+```sh
+bun add @zigtorrent/sdk
+npm install @zigtorrent/sdk
+```
+
+The package includes the native addon for every platform above. See the
+[SDK guide](sdk/README.md) and the [examples](sdk/examples).
 
 ## Requirements
 

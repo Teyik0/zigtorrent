@@ -1,5 +1,36 @@
 # @zigtorrent/sdk
 
+BitTorrent engine written in Zig, with a typed API for Bun and Node.js.
+
+```sh
+bun add @zigtorrent/sdk
+npm install @zigtorrent/sdk
+```
+
+```ts
+import { create_engine } from "@zigtorrent/sdk";
+
+const { data: engine, error } = await create_engine();
+if (error) {
+    throw new Error(error.code);
+}
+const { data: handle, error: start_error } = await engine.start({
+    magnet: "magnet:?xt=urn:btih:...",
+    output_path: "/absolute/path/to/output",
+});
+if (start_error) {
+    throw new Error(start_error.code);
+}
+const { data: snapshot } = await engine.snapshot(handle);
+console.log(snapshot?.state, snapshot?.verified_bytes, snapshot?.total_bytes);
+await engine.close();
+```
+
+Every call returns `{ data, error }` instead of throwing. The full download loop is in
+[examples/download.ts](examples/download.ts). The package includes the native addon for
+macOS, Linux and Windows on x64, and macOS and Linux on arm64. CI tests macOS arm64,
+Linux x64 and Windows x64 with Bun 1.4.5 and Node.js 24. The API can change before 1.0.
+
 One typed package selects direct `bun:ffi` on Bun and Node-API on Node.js.
 Explicit entry points are `@zigtorrent/sdk/bun`, `@zigtorrent/sdk/node` and
 `@zigtorrent/sdk/wasm`. Browser WASM uses its own network/storage adapters and

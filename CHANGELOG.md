@@ -5,9 +5,51 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-22
+
+Fixes a v1 download that one corrupt peer could stop, and packet loss on Windows.
+Every CI job passes on Windows, Linux and macOS.
+
+### Fixed
+
+- A v1 download no longer ends with `PieceNotDownloading` when a peer sends corrupt data
+  while another peer is writing into the same piece
+- Windows keeps a datagram that arrives as a receive deadline expires, so uTP, DHT and
+  UDP trackers no longer lose packets there
+- A uTP seed no longer reports `ConnectionReset` when the peer resets after both sides
+  have finished
+- A seed keeps a uTP peer that is still acknowledging uploaded data
+- A started download reads `checking_files` until its existing files are scanned
+- On Bun, a close that reports a gateway error releases the engine first, so a new engine
+  can open right after it
+- Debug builds of the command line client no longer write a stack trace for system errors
+  they handle
+
+### Added
+
+- The SDK is published on npm as `@zigtorrent/sdk`
+
+### Known limitations
+
+- On Windows, the SDK can write a long trace to stderr when it picks a port that the
+  system reserves, before it tries another one. A parent process that pipes stderr must
+  read it, or the pipe can fill and block
+- A peer is dropped and dialed again when verifying and writing one piece takes longer
+  than its timeout, for example 64 MiB pieces on a very slow disk. No verified data is lost
+- On Windows, banning a peer does not interrupt a read already in progress; that read
+  ends only at its timeout
+- macOS x64 and Linux arm64 binaries are cross-compiled and not tested
+- The API can change before 1.0
+
 ## [0.1.1] - 2026-12-21
 
-Windows support: the full Zig and SDK test suites now pass on Windows, Linux and macOS in CI.
+Windows support. Some Zig and SDK tests still failed in CI on Windows, and one on Linux.
+
+### Known issues, fixed in 0.1.2
+
+- One peer sending corrupt data can end a whole v1 download with `PieceNotDownloading`
+- Windows can lose a datagram that arrives as a receive deadline expires, which affects
+  uTP, DHT and UDP trackers
 
 ### Fixed
 
@@ -29,6 +71,8 @@ Windows support: the full Zig and SDK test suites now pass on Windows, Linux and
 
 ### Known limitations
 
+- On Windows, the SDK can write a long trace to stderr when it picks a port that the
+  system reserves; a parent process that pipes stderr must read it
 - On Windows, banning a peer does not interrupt a read already in progress; that read
   ends only at its timeout
 - macOS x64 and Linux arm64 binaries are cross-compiled and not tested
@@ -98,6 +142,7 @@ TypeScript SDK for Bun, Node and the browser.
 - Peer sockets disable Nagle coalescing, so small protocol messages are sent immediately
 - The DHT routing cache is synced to disk on Linux through a readable directory handle
 
-[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/Teyik0/zigtorrent/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Teyik0/zigtorrent/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Teyik0/zigtorrent/releases/tag/v0.1.0

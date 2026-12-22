@@ -1,7 +1,25 @@
 {
   "name": "@zigtorrent/sdk",
-  "version": "0.1.1",
-  "private": true,
+  "version": "0.1.2",
+  "description": "Typed BitTorrent engine written in Zig for Bun and Node.js, with v1, v2 and hybrid torrents",
+  "keywords": [
+    "bittorrent",
+    "torrent",
+    "magnet",
+    "dht",
+    "utp",
+    "webtorrent",
+    "zig",
+    "bun",
+    "node"
+  ],
+  "homepage": "https://github.com/Teyik0/zigtorrent#readme",
+  "bugs": "https://github.com/Teyik0/zigtorrent/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Teyik0/zigtorrent.git",
+    "directory": "sdk"
+  },
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -55,5 +73,8 @@
   },
   "engines": {
     "bun": ">=1.4.4"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
