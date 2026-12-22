@@ -128,7 +128,8 @@ fn serve_requests(
         if (mode == .corrupt) response[13] ^= 1;
         if (mode == .truncate or (mode == .partial and index == 1)) {
             try connection.write_all(response[0..12]);
-            return;
+            try connection.stream.shutdown(connection.io, .send);
+            while (true) _ = connection.read_frame(&buffer) catch return;
         }
         write_fragmented(connection, response[0 .. 13 + length]) catch |err| {
             if (mode != .corrupt) return err;

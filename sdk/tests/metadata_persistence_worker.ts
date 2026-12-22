@@ -3,6 +3,7 @@ import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
+import { until } from "./auto_seed_fixture.ts";
 import { data, files, hash } from "./file_policy_fixture.ts";
 import {
     type Config,
@@ -17,8 +18,10 @@ import { bounded } from "./v2_peer_fixture.ts";
 import { Process } from "./v2_utp_fixture.ts";
 
 async function uploaded(api: Engine, handle: number, config: Config): Promise<void> {
-    const snapshot = unwrap(await api.snapshot(handle));
-    assert(snapshot.listening);
+    const snapshot = await until(
+        async () => unwrap(await api.snapshot(handle)),
+        (value) => value.listening
+    );
     assert(snapshot.bound_address);
     if (config.transport === "tcp") {
         const probe = await Probe.connect(

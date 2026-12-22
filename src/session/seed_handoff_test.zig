@@ -665,7 +665,15 @@ test "seed handoff engine: a leecher keeps its connection across the Engine auto
     leecher.stash = try case.stash(handle);
     var leecher_task = try io.concurrent(Leecher.run, .{ &leecher, io });
     defer _ = leecher_task.cancel(io) catch {};
-    try leecher_task.await(io);
+    leecher_task.await(io) catch |err| {
+        std.debug.print("leecher {s}, available {b}, received {b}, adopted {d}\n", .{
+            @errorName(err),
+            leecher.available,
+            leecher.received,
+            leecher.stash.counts(io).adopted,
+        });
+        return err;
+    };
     try case.wait_seeding(handle);
     try leecher.expect_no_reconnect(io);
     try std.testing.expectEqual(@as(u32, 1), leecher.accepts);

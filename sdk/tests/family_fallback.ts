@@ -11,6 +11,7 @@ import type { Engine } from "../src/types.ts";
 import { data, piece_bytes } from "./auto_seed_fixture.ts";
 import { type StalledCounts, StalledPeer } from "./family_stalled_peer.ts";
 import { plaintext } from "./plaintext_engine.ts";
+import { shared_port } from "./shared_port.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 import { exact, fixture, observe } from "./v2_utp_fixture.ts";
@@ -288,9 +289,10 @@ async function start_source(
             })
         );
     }
+    const port = await shared_port();
     const handle = unwrap(
         await engine.start_seed({
-            listen_address: reverse ? "127.0.0.1:0" : "[::1]:0",
+            listen_address: `${reverse ? "127.0.0.1" : "[::1]"}:${port}`,
             source_path: value.source_path,
             torrent: value.torrent,
             transport: process.argv.includes("--source-utp") ? "utp" : "tcp",
