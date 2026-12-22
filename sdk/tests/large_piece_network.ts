@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { settle_ms } from "./deadlines.ts";
-import { chunk_bytes_max, fill_chunk } from "./large_piece_fixture.ts";
+import { chunk_bytes_max, fill_chunk, request_queue_max } from "./large_piece_fixture.ts";
 import { finish, type Remote, remote, untouched, verify_file } from "./large_piece_remote.ts";
 import { seed } from "./large_piece_seed.ts";
 import { plaintext } from "./plaintext_engine.ts";
@@ -121,7 +121,7 @@ async function stats(
 ): Promise<void> {
     const stats = JSON.parse(await readFile(join(peer.directory, "peer.stats"), "utf8"));
     assert.equal(stats.metadata_count, 1);
-    assert(stats.queue_max > 0 && stats.queue_max <= 8);
+    assert(stats.queue_max > 0 && stats.queue_max <= request_queue_max);
     const full_bytes = options.mode === "selected" ? peer.data.piece_bytes : peer.data.total_bytes;
     if (options.mode === "corrupt") {
         corrupt_traffic(stats, peer);

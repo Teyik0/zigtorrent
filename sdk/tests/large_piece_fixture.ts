@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
 export const chunk_bytes_max = 16_384;
+export const request_batch = 8;
+export const request_queue_max = 64;
 export const piece_sizes_mib = [4, 16, 64] as const;
 
 export function fill_chunk(destination: Uint8Array, offset_bytes: number): void {

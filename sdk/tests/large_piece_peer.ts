@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { renameSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { is_data_handshake } from "./data_handshake.ts";
-import { chunk_bytes_max, fill_chunk, fixture } from "./large_piece_fixture.ts";
+import {
+    chunk_bytes_max,
+    fill_chunk,
+    fixture,
+    request_batch,
+    request_queue_max,
+} from "./large_piece_fixture.ts";
 
 const [, , size, mode = "exact", layout = "single"] = process.argv;
 assert(["exact", "corrupt", "pause", "streaming", "selected"].includes(mode));
@@ -131,12 +137,12 @@ function request(socket: Socket, connection: Connection, payload: Buffer): void 
     assert(piece < 2 && length > 0 && length <= chunk_bytes_max);
     const end = Math.min(data.total_bytes, (piece + 1) * data.piece_bytes);
     assert(piece * data.piece_bytes + begin + length <= end);
-    assert(connection.queue.length < 8);
+    assert(connection.queue.length < request_queue_max);
     assert(++requests <= 5000);
     connection.counts[piece === 0 ? 0 : 1] += 1;
     connection.queue.push({ begin, length, piece });
     queue_max = Math.max(queue_max, connection.queue.length);
-    if (connection.queue.length === 8) {
+    if (connection.queue.length >= request_batch) {
         flush(socket, connection);
     } else if (!connection.timer) {
         connection.timer = setTimeout(() => {
