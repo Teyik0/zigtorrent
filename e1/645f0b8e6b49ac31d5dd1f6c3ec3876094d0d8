@@ -1,0 +1,14 @@
+.github/workflows/stress.yaml
+  h_a2cbd1b0e3ae6e 1,4-6,10-11,17-25,32,34,36-37,40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e1645f0b8e6b49ac31d5dd1f6c3ec3876094d0d8",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
