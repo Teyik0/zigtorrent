@@ -242,7 +242,7 @@ async function check_transfer(
         engine,
         handle,
         (snapshot) => snapshot.state === "complete",
-        progressing ? 15_000 : 8000
+        progressing ? 15_000 : fallback_ms + 5500
     );
     assert.equal(completed.verified_bytes, completed.total_bytes);
     assert(completed.verified_bytes > 0n);
@@ -304,6 +304,8 @@ async function start_source(
 }
 
 const refused_dial_ms = process.platform === "win32" ? 2000 : 0;
+const slow_sync_ms = process.platform === "win32" ? 6000 : 0;
+const fallback_ms = 2500 + refused_dial_ms * 2 + slow_sync_ms;
 
 async function start_download(
     engine: Engine,
@@ -325,9 +327,9 @@ async function start_download(
         await engine.start({
             magnet,
             output_path: output,
-            peer_timeout_ms: 5000,
+            peer_timeout_ms: progressing ? 5000 : fallback_ms + 2500,
             source_timeout_ms: 5000,
-            timeout_ms: progressing ? 12_000 : 2500 + refused_dial_ms * 2,
+            timeout_ms: progressing ? 12_000 : fallback_ms,
             torrent: imported ? value.torrent : undefined,
             transport: auto ? "auto" : undefined,
         })

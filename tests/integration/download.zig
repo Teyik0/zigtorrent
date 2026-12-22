@@ -29,6 +29,7 @@ fn transfer(options: Options) ![2]u8 {
         _ = worker.cancel(io) catch {};
     };
     var records: [2]peer.Observations = .{ .{}, .{} };
+    var finished: [2]Io.Event = @splat(.unset);
     var ports: [3]u16 = undefined;
     var ports_len: usize = 0;
     if (options.refused) {
@@ -48,7 +49,13 @@ fn transfer(options: Options) ![2]u8 {
         }
         records[index].require_identity = true;
         workers[index] = try io.concurrent(serve_peer, .{
-            io, &listeners[index], mode, &test_context.data, &records[index],
+            io,              &listeners[index],
+            mode,            &test_context.data,
+            &records[index],
+            PeerOrder{
+                .previous = if (index == 0) null else &finished[index - 1],
+                .finished = &finished[index],
+            },
         });
         workers_len += 1;
     }
@@ -117,13 +124,18 @@ test "integration download: test_existing_output_is_preserved_before_discovery" 
     try test_context.expect_file("download", "preserve");
 }
 
+const PeerOrder = struct { previous: ?*Io.Event, finished: *Io.Event };
+
 fn serve_peer(
     io: Io,
     listener: *Io.net.Server,
     mode: peer.Mode,
     data: *const fixture.Fixture,
     observed: *peer.Observations,
+    order: PeerOrder,
 ) anyerror!void {
+    defer order.finished.set(io);
+    if (order.previous) |event| try event.wait(io);
     peer.serve_observed(io, listener, mode, data, observed) catch |err| {
         std.debug.print("download peer {s}: {s}, requests={d}, pieces={d}\n", .{
             @tagName(mode), @errorName(err), observed.count, observed.pieces,
