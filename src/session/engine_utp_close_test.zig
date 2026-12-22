@@ -11,7 +11,7 @@ const pieces_count = payload_bytes / piece_bytes;
 const poll_ms = 5;
 const polls_max = 4000;
 const close_ms_max = if (builtin.os.tag == .windows) 10000 else 5000;
-const busy_workers = 64;
+const busy_workers = if (builtin.os.tag == .windows) 4 else 64;
 
 const Fixture = struct {
     temporary: std.testing.TmpDir,

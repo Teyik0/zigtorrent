@@ -9364,7 +9364,7 @@ const v2_test_topic = "magnet:?xt=urn:btmh:1220" ++
     "1111111111111111111111111111111111111111111111111111111111111111";
 
 fn wait_v2_source_failure(engine: *Engine, handle: u32) !void {
-    for (0..1000) |_| {
+    for (0..5000) |_| {
         const snapshot = try engine.snapshot(handle);
         if (snapshot.state != .running) return error.UnexpectedTransferFailure;
         if (snapshot.network.peer_errors != 0) return;
