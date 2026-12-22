@@ -217,7 +217,11 @@ pub const Connection = struct {
         if (incoming.connection_id != self.receive_id) return error.WrongConnectionId;
         if (incoming.kind == .reset) {
             if (!self.reset_acknowledges_sent(incoming.ack_nr)) return;
-            return self.poison(error.ConnectionReset);
+            if (!self.only_fin_unconfirmed()) return self.poison(error.ConnectionReset);
+            self.send_base +%= 1;
+            self.send_count = 0;
+            self.fin_acknowledged = true;
+            return self.update_state();
         }
         if (self.state == .syn_sent) return self.establish(incoming, now_us);
         self.synack_sequence = null;
@@ -430,6 +434,12 @@ pub const Connection = struct {
     pub fn syn_transmitted(self: *const Connection) bool {
         const syn = &self.workspace.outgoing[self.send_base % send_slots_max];
         return syn.kind == .syn and syn.transmissions != 0;
+    }
+
+    fn only_fin_unconfirmed(self: *Connection) bool {
+        if (!self.remote_fin or self.send_count != 1) return false;
+        const entry = self.outgoing(0);
+        return entry.kind == .fin and entry.transmissions != 0;
     }
 
     pub fn close_confirmed(self: *const Connection) bool {
@@ -1181,6 +1191,31 @@ test "uTP connection: resets outside the sent window are ignored and in-window r
     const reset = try test_control(.reset, receive_id, pair.client.send_next, &bytes);
     try std.testing.expectError(error.ConnectionReset, pair.client.ingest(reset, pair.now_us));
     try std.testing.expectEqual(State.failed, pair.client.state);
+}
+
+test "uTP connection: a reset that only leaves our FIN unconfirmed closes cleanly" {
+    for ([_]bool{ false, true }) |data_pending| {
+        var pair = try TestPair.init();
+        defer pair.deinit();
+        try pair.client.finish(pair.now_us);
+        try std.testing.expect(try pair.move(&pair.client, &pair.server));
+        try std.testing.expect(pair.server.remote_fin);
+        if (data_pending) _ = try pair.server.write("tail", pair.now_us);
+        try pair.server.finish(pair.now_us);
+        while (try pair.server.poll(pair.now_us)) |_| try pair.server.sent(pair.now_us);
+        try std.testing.expectEqual(State.closing, pair.server.state);
+        var bytes: [packet.header_bytes]u8 = undefined;
+        const acknowledged = pair.server.send_base -% 1;
+        const reset = try test_control(.reset, pair.server.receive_id, acknowledged, &bytes);
+        if (data_pending) {
+            const outcome = pair.server.ingest(reset, pair.now_us);
+            try std.testing.expectError(error.ConnectionReset, outcome);
+            continue;
+        }
+        try pair.server.ingest(reset, pair.now_us);
+        try std.testing.expectEqual(State.closed, pair.server.state);
+        try std.testing.expectEqual(@as(u16, 0), pair.server.send_count);
+    }
 }
 
 test "uTP connection: a stale handshake ACK is ignored until the SYN is acknowledged" {
