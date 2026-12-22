@@ -1,0 +1,18 @@
+.github/workflows/stress.yaml
+  h_a2cbd1b0e3ae6e 19,24-25,43-61
+build.zig
+  h_a2cbd1b0e3ae6e 404
+tests/integration/context.zig
+  h_a2cbd1b0e3ae6e 44-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "73cf2d2d8f205b6d1c47c6a0dc05226178acc91a",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
