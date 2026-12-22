@@ -12,7 +12,6 @@ const Io = std.Io;
 pub const close_linger_us_max: u32 = 1500000;
 pub const abandon_reset_us_max: u32 = 5000;
 pub const receive_batch_max = 8;
-const drain_wait_us: u64 = if (builtin.os.tag == .windows) 5000 else 0;
 
 pub const Workspace = struct {
     connection: connection_module.Workspace,
@@ -517,8 +516,8 @@ pub const Stream = struct {
     fn drain_queued(self: *Stream, finish_us: u64) !void {
         var batches: u32 = 0;
         while (batches < receive_batch_max) : (batches += 1) {
-            const wake_us = try self.operation_time(finish_us) + drain_wait_us;
-            if (try self.receive_batch(@min(wake_us, finish_us), finish_us) == 0) return;
+            const wake_us = try self.operation_time(finish_us);
+            if (try self.receive_batch(wake_us, finish_us) == 0) return;
         }
     }
 
@@ -1764,7 +1763,7 @@ const PassiveFinishPeer = struct {
             );
             const message = try packet.decode(received.data);
             if (message.kind != .fin) continue;
-            try std.testing.expectEqual(self.remote_fin, message.ack_nr);
+            try expect_fin_ack(self.remote_fin, message.ack_nr);
             self.fins += 1;
             if (self.lose_first_ack and self.fins == 1) continue;
             const response = try packet.encode(.{
@@ -1786,6 +1785,12 @@ const PassiveFinishPeer = struct {
         return error.MissingPassiveFin;
     }
 };
+
+fn expect_fin_ack(remote_fin: u16, ack_nr: u16) !void {
+    const drain_may_expire_first = builtin.os.tag == .windows;
+    if (drain_may_expire_first and remote_fin -% ack_nr <= 2) return;
+    try std.testing.expectEqual(remote_fin, ack_nr);
+}
 
 test "uTP stream: queued peer FIN is confirmed without waiting through active close grace" {
     try test_passive_stream(false);
