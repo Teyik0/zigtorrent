@@ -4302,11 +4302,21 @@ const Worker = struct {
     }
 
     fn accept(self: *Worker, block: wire.Piece) !bool {
+        const started_ms = now_ms(self.shared.io);
         const writing = try self.shared.begin_block(self.index, block) orelse return false;
-        return self.store(writing, block) catch |err| {
+        const finished = self.store(writing, block) catch |err| {
             if (err != error.HashMismatch) self.shared.abandon_piece(writing);
             return err;
         };
+        self.exclude_local_work(started_ms);
+        return finished;
+    }
+
+    fn exclude_local_work(self: *Worker, started_ms: i64) void {
+        const elapsed_ms = now_ms(self.shared.io) -| started_ms;
+        if (elapsed_ms <= 0) return;
+        self.peer.extend_deadlines(@intCast(elapsed_ms));
+        self.refresh_deadline();
     }
 
     fn store(self: *Worker, writing: Writing, block: wire.Piece) !bool {
@@ -6530,6 +6540,61 @@ test "swarm: a piece finished during a policy interrupt is requested again" {
         const verified: u8 = if (interrupted) 0 else 0x80;
         try std.testing.expectEqual(verified, fixture.workspace.verified[0]);
     }
+}
+
+const SlowDisk = struct {
+    const write_ms = 5000;
+    var elapsed_ms: i64 = 0;
+
+    fn now(userdata: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
+        const actual = testing_io.vtable.now(userdata, clock);
+        return .{ .nanoseconds = actual.nanoseconds + elapsed_ms * std.time.ns_per_ms };
+    }
+
+    fn write(
+        userdata: ?*anyopaque,
+        file: Io.File,
+        header: []const u8,
+        data: []const []const u8,
+        splat: usize,
+        offset: u64,
+    ) Io.File.WritePositionalError!usize {
+        elapsed_ms += write_ms;
+        return testing_io.vtable.fileWritePositional(userdata, file, header, data, splat, offset);
+    }
+};
+
+test "swarm: a slow piece write does not expire the requests still in flight" {
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&test_pieces, &.{});
+    defer fixture.deinit();
+    try fixture.with_storage();
+    SlowDisk.elapsed_ms = 0;
+    var vtable = testing_io.vtable.*;
+    vtable.now = SlowDisk.now;
+    vtable.fileWritePositional = SlowDisk.write;
+    fixture.shared.io = .{ .userdata = testing_io.userdata, .vtable = &vtable };
+    fixture.shared.options.deadline_ms = now_ms(testing_io) + 60000;
+    var messages: [64]wire.Message = undefined;
+    var worker = try fixture.worker(0, false);
+    _ = try worker.handle(.{ .bitfield = &.{0xf0} });
+    _ = try worker.handle(.unchoke);
+    try worker.prepare_request();
+    const requested = free_pending(worker.peer.pending);
+    const first = (try fixture.sent(&messages))[1].request;
+    try std.testing.expect(requested + 2 <= worker.peer.pending.len);
+    try std.testing.expect(!try worker.handle(.{ .piece = .{
+        .piece_index = first.piece_index,
+        .begin_bytes = 0,
+        .block = test_pieces[first.piece_index],
+    } }));
+    try std.testing.expectEqual(@as(i64, SlowDisk.write_ms), SlowDisk.elapsed_ms);
+    const current_ms = now_ms(fixture.shared.io);
+    try std.testing.expect(worker.pending_finish_ms() > current_ms);
+    try std.testing.expectEqual(requested + 1, free_pending(worker.peer.pending));
+    try worker.prepare_request();
+    SlowDisk.elapsed_ms += SlowDisk.write_ms;
+    try std.testing.expectError(error.Timeout, worker.prepare_request());
 }
 
 test "swarm: a piece whose storage write fails is abandoned and ends the transfer" {

@@ -2872,7 +2872,17 @@ const Transfer = struct {
     }
 
     fn accept(self: *Transfer, block: wire.Piece) !void {
-        return self.accept_at(block, now_ms(self.io));
+        const started_ms = now_ms(self.io);
+        try self.accept_at(block, started_ms);
+        self.exclude_local_work(now_ms(self.io) -| started_ms);
+    }
+
+    fn exclude_local_work(self: *Transfer, elapsed_ms: i64) void {
+        if (elapsed_ms <= 0) return;
+        self.peer.extend_deadlines(@intCast(elapsed_ms));
+        if (self.useful_finish_ms) |*useful|
+            useful.* = @min(useful.* +| elapsed_ms, self.finish_ms);
+        self.update_channel_timeout();
     }
 
     fn accept_at(self: *Transfer, block: wire.Piece, accepted_ms: i64) !void {
@@ -4839,6 +4849,50 @@ test "v2 download: oldest pending expires despite another requested block making
         picker.block_state(.{ .piece_index = 0, .block_index = 0 }),
     );
     try std.testing.expectEqual(@as(usize, requests_max), transfer.free_pending());
+}
+
+const SlowClock = struct {
+    const step_ms = 5000;
+    var elapsed_ms: i64 = 0;
+
+    fn now(userdata: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
+        const actual = testing_io.vtable.now(userdata, clock);
+        defer elapsed_ms += step_ms;
+        return .{ .nanoseconds = actual.nanoseconds + elapsed_ms * std.time.ns_per_ms };
+    }
+};
+
+test "v2 download: slow local work does not expire the requests still in flight" {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var output: [32]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    const start_ms = now_ms(testing_io);
+    var transfer = try activity_transfer(scratch, &writer, .{
+        .now_ms = start_ms,
+        .global_finish_ms = start_ms + 60000,
+    });
+    try test_reserve_blocks(2);
+    for (0..2) |index| try transfer.peer.start_request(.{
+        .piece_index = 0,
+        .begin_bytes = @intCast(index * wire.block_bytes_max),
+        .length_bytes = wire.block_bytes_max,
+    }, .{ .now_ms = @intCast(start_ms), .timeout_ms = 3000 });
+    const block: [wire.block_bytes_max]u8 = @splat(0x31);
+    SlowClock.elapsed_ms = 0;
+    var vtable = testing_io.vtable.*;
+    vtable.now = SlowClock.now;
+    transfer.io = .{ .userdata = testing_io.userdata, .vtable = &vtable };
+    try transfer.accept(.{ .piece_index = 0, .begin_bytes = 0, .block = &block });
+    transfer.io = testing_io;
+    try std.testing.expect(SlowClock.elapsed_ms >= 2 * SlowClock.step_ms);
+    try transfer.check_activity(start_ms + SlowClock.step_ms + 2999);
+    try std.testing.expectError(
+        error.PeerTimeout,
+        transfer.check_activity(start_ms + SlowClock.elapsed_ms + 3000),
+    );
+    transfer.exclude_local_work(std.math.maxInt(i64));
+    try std.testing.expectEqual(transfer.finish_ms, transfer.useful_finish_ms.?);
 }
 
 test "v2 download: keepalive availability and choke never renew useful data deadline" {

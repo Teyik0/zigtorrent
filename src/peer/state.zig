@@ -305,6 +305,12 @@ pub const Peer = struct {
         self.clock_ms = now_ms;
         return count;
     }
+
+    pub fn extend_deadlines(self: *Peer, elapsed_ms: u64) void {
+        for (self.pending) |*slot| {
+            if (slot.*) |*entry| entry.deadline_ms +|= elapsed_ms;
+        }
+    }
 };
 
 fn same_request(a: wire.Request, b: wire.Request) bool {
@@ -499,6 +505,21 @@ test "peer state: deterministic timeouts, clock boundaries and choke" {
         .now_ms = 30,
         .timeout_ms = 0,
     }));
+}
+
+test "peer state: extended deadlines exclude local work and saturate" {
+    var bits: [1]u8 = undefined;
+    var pending: [2]?Pending = undefined;
+    var peer = try Peer.init(test_layout, &bits, &pending);
+    try prepare(&peer);
+    try peer.start_request(test_request, test_timing);
+    peer.extend_deadlines(100);
+    try std.testing.expect(pending[1] == null);
+    try std.testing.expectEqual(@as(usize, 0), try peer.expire(129));
+    try std.testing.expectEqual(@as(usize, 1), try peer.expire(130));
+    try peer.start_request(test_request, .{ .now_ms = 130, .timeout_ms = 1 });
+    peer.extend_deadlines(std.math.maxInt(u64));
+    try std.testing.expectEqual(std.math.maxInt(u64), pending[0].?.deadline_ms);
 }
 
 test "peer state: seeding requests respect choking and interest" {

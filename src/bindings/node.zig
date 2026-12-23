@@ -10,7 +10,7 @@ comptime {
 
 pub const std_options: std.Options = .{
     .signal_stack_size = null,
-    .unexpected_error_tracing = @import("builtin").os.tag == .windows,
+    .unexpected_error_tracing = false,
 };
 
 const api = @import("zigtorrent").node_api;

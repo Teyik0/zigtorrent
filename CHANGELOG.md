@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A peer is no longer dropped when verifying and writing one piece takes longer than its
+  timeout: time spent on local work does not count against the peer, in v1 and v2
+- On Windows, the SDK no longer writes a stack trace to stderr when it picks a port that
+  the system reserves, so a parent process that pipes stderr cannot block on it
+
 ## [0.1.2] - 2026-12-22
 
 Fixes a v1 download that one corrupt peer could stop, and packet loss on Windows.
