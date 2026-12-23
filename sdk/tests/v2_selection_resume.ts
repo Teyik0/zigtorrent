@@ -39,10 +39,12 @@ function cycle(session: Session, resumed: boolean, finished: boolean): void {
         assert((session.events[0]?.left ?? 0n) > 0n);
     }
     assert.equal(session.events.at(-1)?.event, 3);
+    let previous_left = 105_538n;
     for (const event of session.events.slice(1, -1)) {
         assert.equal(event.event, 0);
-        assert.equal(event.left, 105_538n);
-        assert.equal(event.downloaded, 0n);
+        assert(event.left === previous_left || (finished && event.left === 65_537n));
+        assert.equal(event.downloaded, 105_538n - event.left);
+        previous_left = event.left;
     }
     assert.equal(session.events.at(-1)?.left, finished ? 65_537n : 105_538n);
     assert.equal(session.events.at(-1)?.downloaded, finished ? 40_001n : 0n);

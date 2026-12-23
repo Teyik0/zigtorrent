@@ -140,12 +140,14 @@ function tracker_cycle(
     );
     const repeats = entries.slice(1, -2);
     if (options.periodic) {
-        assert(repeats.length >= 1);
+        assert.equal(repeats[0]?.left, 72_770n);
     }
+    let previous_left = 72_770n;
     for (const entry of repeats) {
         assert.equal(entry.event, 0);
-        assert.equal(entry.downloaded, 0n);
-        assert.equal(entry.left, 72_770n);
+        assert(entry.left === previous_left || entry.left === 0n);
+        assert.equal(entry.downloaded, 72_770n - entry.left);
+        previous_left = entry.left;
     }
     for (const entry of entries.slice(-2)) {
         assert.equal(entry.downloaded, 72_770n);
