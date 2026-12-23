@@ -5,12 +5,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-23
+
+Fixes two issues listed as known limitations of 0.1.2. The SDK API does not change.
+
 ### Fixed
 
 - A peer is no longer dropped when verifying and writing one piece takes longer than its
   timeout: time spent on local work does not count against the peer, in v1 and v2
 - On Windows, the SDK no longer writes a stack trace to stderr when it picks a port that
   the system reserves, so a parent process that pipes stderr cannot block on it
+
+### Known limitations
+
+- On Windows, banning a peer does not interrupt a read already in progress; that read
+  ends only at its timeout
+- macOS x64 and Linux arm64 binaries are cross-compiled and not tested
+- The API can change before 1.0
 
 ## [0.1.2] - 2026-12-22
 
@@ -149,7 +160,8 @@ TypeScript SDK for Bun, Node and the browser.
 - Peer sockets disable Nagle coalescing, so small protocol messages are sent immediately
 - The DHT routing cache is synced to disk on Linux through a readable directory handle
 
-[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/Teyik0/zigtorrent/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Teyik0/zigtorrent/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Teyik0/zigtorrent/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Teyik0/zigtorrent/releases/tag/v0.1.0

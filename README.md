@@ -28,7 +28,7 @@ C++ reference tests do not run against Zig.
 
 ## Status
 
-> **0.1.2 is the current release.** Native v1, v2 and hybrid transfers and the Bun/Node SDK work.
+> **0.1.3 is the current release.** Native v1, v2 and hybrid transfers and the Bun/Node SDK work.
 > Full BitTorrent/WebTorrent coverage is incomplete and the API can change before 1.0.
 
 | Platform | SDK binary | Support |
