@@ -9,7 +9,6 @@ const seed_peers = @import("seed_peers.zig");
 const seed_monitor = @import("seed_monitor.zig");
 const piece_controls = @import("piece_controls.zig");
 const tracker_tiers = @import("../tracker/tiers.zig");
-const tracker_url = @import("../tracker/url.zig");
 const peer_stats = @import("peer_stats.zig");
 const download_peers = @import("download_peers.zig");
 const SeenBits = @import("alerts.zig").SeenBits;
@@ -23,7 +22,7 @@ pub const inline_files_max = 4096;
 pub const resume_bytes_base = 512 * 1024;
 pub const resume_bytes_per_file = 128;
 pub const hybrid_paths_max = @import("hybrid_magnet.zig").catalogue_paths_max;
-pub const catalog_bytes_max = tracker_tiers.trackers_max * tracker_url.url_bytes_max;
+pub const catalog_bytes_max = tracker_tiers.urls_bytes_max;
 
 pub fn torrent_capacity(options: Options) usize {
     return @import("torrent_envelope.zig").bytes_for(options.metadata_bytes_max);

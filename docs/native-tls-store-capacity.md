@@ -14,7 +14,7 @@ when a later certificate fails. The verifier can select anchor index255.
 
 The bound is shared by Engine-owned root storage, discovery, direct v2 discovery,
 seeding, tracker lifecycle, announce clients and CLI DER loaders. Native request
-layout stays unchanged; its maximum grows to1415649 bytes. SDK serializers and
+layout stays unchanged; its maximum grows to 1415985 bytes. SDK serializers and
 their maximum-size tests use that bound, including v2 auto-seeding. The separate
 PEM decoder retains its existing64-certificate and per-certificate limits.
 

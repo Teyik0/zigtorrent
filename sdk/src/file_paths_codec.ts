@@ -1,6 +1,6 @@
 import type { FilePathMapping } from "./types";
 
-export const file_paths_inner_bytes_max = 1_415_649;
+export const file_paths_inner_bytes_max = 1_415_985;
 export const file_paths_extension_bytes_max = 40 + 65_536 + 8 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });

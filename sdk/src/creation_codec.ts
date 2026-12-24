@@ -1,8 +1,9 @@
 import { validate_bytes } from "./codec";
 import { bounded_text } from "./engine_codec";
+import { torrent_bytes_max } from "./torrent_codec";
+import { trackers_max } from "./trackers_codec";
 import type { CreateTorrentOptions } from "./types";
 
-const torrent_bytes_max = 1_083_545;
 const versions: readonly (string | undefined)[] = ["v1", "v2", "hybrid"];
 
 export type CreationStatus = Readonly<{
@@ -55,7 +56,7 @@ function fields(options: CreateTorrentOptions | null | undefined) {
         throw new TypeError("InvalidTrackerList");
     }
     const count = trackers.length;
-    if (count > 16) {
+    if (count > trackers_max) {
         throw new RangeError("TooManyTrackers");
     }
     const urls: Uint8Array[] = [];

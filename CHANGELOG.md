@@ -5,6 +5,29 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A `.torrent` with more than 16 trackers starts. Downloads and seeds returned
+  `TooManyTrackerTiers` or `TooManyTrackers` for such a file, while a magnet with the same
+  list worked
+- Resume data with more trackers than the limit, and a magnet whose trackers add to a full
+  metainfo list, no longer prevent a transfer from starting. A private torrent past the limit
+  accepts a magnet that lists its trackers
+- A magnet started with its `torrent` announces to the metainfo trackers first, then to the
+  magnet's, as `trackers()` lists them. The magnet's trackers could push metainfo trackers out
+- A resumed v1 download looks for peers through its saved tracker list only, not through the
+  metainfo trackers that `replace_trackers` removed
+- `replace_trackers` no longer lists removed trackers until the next announce
+
+### Changed
+
+- A torrent keeps up to 64 trackers instead of 16, with 32 KB of URLs in total. Longer
+  lists keep their first trackers in tier order; malformed lists are still rejected.
+  `replace_trackers` does the same instead of returning `TooManyTrackers`. `add_tracker` and
+  `create_torrent` return an error beyond 64
+- `replace_trackers` orders entries by `tier` and keeps entries that share a tier together
+- A UDP tracker that never answered no longer keeps a socket open between attempts
+
 ## [0.1.3] - 2026-12-23
 
 Fixes two issues listed as known limitations of 0.1.2. The SDK API does not change.

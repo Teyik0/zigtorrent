@@ -129,7 +129,7 @@ are not included in this measurement.
 | Magnet workspace within each slot | 10,190,704 bytes |
 | Global optional DHT listener reservation, already included even when disabled | Additional271552 bytes, including173040-byte service Workspace and98072-byte cache; control/options/alignment account for the rest |
 | DHT lookup workspace, already included per slot | 114,488 bytes, 64 nodes/64 peers/three active queries |
-| Download tracker workspace, already included per slot | 515,376 bytes, at most 16 shared UDP/HTTP records |
+| Download tracker workspace, already included per slot | 763,280 bytes, at most 64 shared UDP/HTTP records |
 | Shared transfer workspace within each magnet workspace | 4,619,056 bytes, two data peers |
 | Observed availability inventory, already included | 81,952 bytes, two peer bitmaps and bounded per-piece counts |
 | PEX candidate pool, already included in transfer storage | 5124 bytes, 128 records/64 PEX/16 per source |

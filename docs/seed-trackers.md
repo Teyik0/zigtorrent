@@ -22,9 +22,10 @@ stable across tracker failover. Resume creates a new execution and identity.
 The default SDK listener remains loopback: public reachability/NAT mapping is
 not inferred from a successful announce.
 
-The BEP 12 catalogue borrows URLs from retained metainfo. It has at most 16 URLs
-in 16 nonempty tiers, URL lengths at most 2048 bytes. An announce-list overrides
-announce. Invalid lists and exhaustion return explicit errors. URL order is
+The BEP 12 catalogue borrows URLs from retained metainfo. It has at most 64 URLs
+in 64 nonempty tiers, URL lengths at most 2048 bytes and 32768 bytes in total. An
+announce-list overrides announce. Invalid lists return explicit errors; entries past
+the capacity are validated and dropped, keeping the first ones in tier order. URL order is
 shuffled once per execution inside each tier; the first successful candidate
 is promoted within its tier. Each round begins at the highest tier and tries
 candidates until one succeeds. Unsupported schemes are visible failures, never
@@ -71,8 +72,8 @@ snapshot formats decode with disabled trackers where those fields are absent.
 Two native slots share the existing fixed I/O worker/task pool. DNS resolution
 and the following UDP exchange reuse the same packet/peer scratch sequentially;
 no operation retains it across the next phase. Each seeding
-slot reserves a 521,232-byte tracker workspace inside its startup workspace and
-at most 16 UDP sockets; at most one tracker task runs per seed. No allocator
+slot reserves a 771,296-byte tracker workspace inside its startup workspace and
+at most 64 UDP sockets, opened only for trackers that answered; at most one tracker task runs per seed. No allocator
 fallback, recursion or unbounded request queue was introduced. A saturation test
 fills all prewarmed workers, verifies ConcurrencyUnavailable and stopped status,
 then checks that every task slot is released without pool denial. The recorded

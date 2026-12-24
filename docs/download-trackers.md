@@ -8,7 +8,7 @@ This remains partial protocol support, not a claim of full interoperability.
 
 ## Ownership and timing
 
-`tracker/download_lifecycle.zig` owns at most 16 fixed records keyed by resolved
+`tracker/download_lifecycle.zig` owns at most 64 fixed records keyed by resolved
 address, URLData and advertised TCP port. A record retains its UDP socket, source
 port, execution peer ID/key and connection ID. The shared client renews an expired
 connection ID rather than reusing it after 60 seconds. All URLData slices borrow
@@ -77,8 +77,8 @@ resume creates a fresh identity, counters and tracker sessions.
 
 | Resource | Bound on macOS aarch64 / Zig 0.17.0 |
 | --- | --- |
-| Download tracker workspace per Engine slot | 515,240 bytes |
-| Tracker records / UDP sockets per download | 16 |
+| Download tracker workspace per Engine slot | 763,280 bytes, records touched only when used |
+| Tracker records / UDP sockets per download | 64, sockets kept only for trackers that answered |
 | Periodic tasks per active download | 1 |
 | Final cleanup network budget | 1000 ms across all records/events |
 | Entire Engine structure | 29,764,800 bytes |

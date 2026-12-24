@@ -7,7 +7,7 @@ const creator = @import("../torrent/create.zig");
 pub const header_bytes = 24;
 pub const request_bytes_max = 40 + files.path_bytes_max + creator.comment_bytes_max +
     creator.created_by_bytes_max +
-    tiers.trackers_max * (8 + tracker_url.url_bytes_max);
+    tiers.trackers_max * 8 + tiers.urls_bytes_max;
 pub const output_bytes_max = header_bytes + files.output_bytes_max;
 pub const flags_max = 5;
 pub const Phase = enum(u32) { running, complete, released };

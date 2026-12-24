@@ -608,6 +608,7 @@ const ColdSlot = struct {
     inboxes: stream_module.InboxRecords = .{},
     webseeds: webseed_sources.Sources align(slot_page_alignment) = undefined,
     file_paths: file_paths.Mapping = undefined,
+    start_catalog: tracker_tiers.Catalog = undefined,
     parameters: [magnet_module.parameters_max]magnet_module.Parameter = undefined,
     verified_bits: [stream_module.pieces_max / 8]u8 = undefined,
     peer_list: peer_candidates.Pool = undefined,
@@ -1669,20 +1670,11 @@ const Slot = struct {
         var known = catalog;
         if (!torrent.private_torrent) {
             const extra = try tracker_tiers.Catalog.from_magnet(magnet);
-            for (extra.entries[0..extra.len]) |entry| {
-                var duplicate = false;
-                for (known.entries[0..known.len]) |existing|
-                    if (std.mem.eql(u8, existing.url, entry.url)) {
-                        duplicate = true;
-                    };
-                if (!duplicate) try known.append(entry.url, if (known.len == 0)
-                    0
-                else
-                    known.entries[known.len - 1].tier);
-            }
+            try append_catalog(&known, &extra);
         }
         self.options.cached_torrent = torrent;
-        self.options.cached_catalog = known;
+        self.cold.start_catalog = known;
+        self.options.cached_catalog = &self.cold.start_catalog;
         self.export_catalog = known;
         var published = selected;
         if (self.dynamic_selection) {
@@ -1728,8 +1720,7 @@ const Slot = struct {
         });
         if (!torrent.private_torrent) {
             const extra = try tracker_tiers.Catalog.from_magnet(magnet);
-            for (extra.entries[0..extra.len]) |entry|
-                try append_catalog(&self.export_catalog, entry);
+            try append_catalog(&self.export_catalog, &extra);
         }
         self.v2_torrent = torrent;
         self.v2_magnet.?.info_hash = torrent.info_hash;
@@ -4608,24 +4599,21 @@ pub const Engine = struct {
         _ = self;
         if (data.trackers.len == 0) return;
         var restored: tracker_tiers.Catalog = .{};
-        for (data.trackers) |tracker| try append_tiered(&restored, tracker.url, tracker.tier);
+        for (data.trackers) |tracker|
+            if (!try restored.append_new_fitting(tracker.url, tracker.tier)) break;
         slot.export_catalog = restored;
         slot.resume_trackers = true;
         if (slot.mode == .seed) return;
-        if (slot.options.cached_catalog != null) slot.options.cached_catalog = restored;
-        slot.options.tracker_override = restored;
+        slot.cold.start_catalog = restored;
+        slot.options.tracker_override = &slot.cold.start_catalog;
     }
 
     fn replay_resume_trackers(self: *Engine, slot: *Slot) !void {
         if (!slot.resume_trackers or slot.mode != .seed) return;
-        const catalog = &slot.export_catalog;
-        var entries: [tracker_tiers.trackers_max]TrackerEdit = undefined;
-        const count = @min(catalog.len, tracker_status.records_max);
-        for (catalog.entries[0..count], entries[0..count]) |entry, *edit|
-            edit.* = .{ .url = entry.url, .tier = entry.tier };
+        const entries = slot.export_catalog.entries[0..slot.export_catalog.len];
         var stored: [tracker_status.records_max]TrackerEdit = undefined;
-        _ = try slot.tracker_board.replace(self.runtime.io(), entries[0..count], &stored);
-        _ = slot.mirror_board.replace(self.runtime.io(), entries[0..count], &stored) catch {};
+        _ = try slot.tracker_board.replace(self.runtime.io(), entries, &stored);
+        _ = slot.mirror_board.replace(self.runtime.io(), entries, &stored) catch {};
     }
 
     fn restore_after_launch(self: *Engine, slot: *Slot, data: resume_data.ResumeData) void {
@@ -7450,9 +7438,8 @@ pub const Engine = struct {
         const slot = try self.find(handle);
         if (self.owns(url)) return error.OverlappingBuffers;
         const catalog = &slot.export_catalog;
-        for (catalog.entries[0..catalog.len]) |entry|
-            if (std.mem.eql(u8, entry.url, url)) return false;
-        if (catalog.len == tracker_tiers.trackers_max) return error.TooManyTrackers;
+        if (catalog.contains(url)) return false;
+        if (!catalog.fits(url)) return error.TooManyTrackers;
         const placed = catalog_tier(catalog, tier);
         const stored = try slot.tracker_board.add(self.runtime.io(), url, placed);
         _ = slot.mirror_board.add(self.runtime.io(), url, placed) catch {};
@@ -7463,29 +7450,13 @@ pub const Engine = struct {
 
     pub fn replace_trackers(self: *Engine, handle: u32, entries: []const TrackerEdit) !void {
         const slot = try self.find(handle);
-        if (entries.len > tracker_tiers.trackers_max) return error.TooManyTrackers;
-        var ordered: tracker_tiers.Catalog = .{};
-        for (entries) |entry| {
-            if (self.owns(entry.url)) return error.OverlappingBuffers;
-            if (catalog_contains(&ordered, entry.url)) continue;
-            const placed = catalog_tier(&ordered, entry.tier);
-            insert_catalog(&ordered, entry.url, placed);
-        }
-        var placed_entries: [tracker_tiers.trackers_max]TrackerEdit = undefined;
-        for (ordered.entries[0..ordered.len], 0..) |entry, index|
-            placed_entries[index] = .{ .url = entry.url, .tier = entry.tier };
+        for (entries) |entry| if (self.owns(entry.url)) return error.OverlappingBuffers;
+        const ordered = try tracker_tiers.Catalog.from_requested(entries);
+        const placed = ordered.entries[0..ordered.len];
         var stored: [tracker_status.records_max]TrackerEdit = undefined;
-        const kept = try slot.tracker_board.replace(
-            self.runtime.io(),
-            placed_entries[0..ordered.len],
-            &stored,
-        );
+        const kept = try slot.tracker_board.replace(self.runtime.io(), placed, &stored);
         var mirrored: [tracker_status.records_max]TrackerEdit = undefined;
-        _ = slot.mirror_board.replace(
-            self.runtime.io(),
-            placed_entries[0..ordered.len],
-            &mirrored,
-        ) catch {};
+        _ = slot.mirror_board.replace(self.runtime.io(), placed, &mirrored) catch {};
         slot.export_catalog = .{};
         for (kept) |entry| insert_catalog(&slot.export_catalog, entry.url, entry.tier);
         slot.seed_monitor.tracker.notify_board(self.runtime.io());
@@ -8504,12 +8475,6 @@ fn imported_v2(slot: *Slot, source: []const u8) !bool {
     return tree.get(tree.root_index, "meta version") != null;
 }
 
-fn append_tiered(catalog: *tracker_tiers.Catalog, url: []const u8, tier: u8) !void {
-    for (catalog.entries[0..catalog.len]) |existing|
-        if (std.mem.eql(u8, existing.url, url)) return;
-    try catalog.append(url, tier);
-}
-
 fn known_metadata(slot: *const Slot) !torrent_module.Torrent {
     return slot.v1_torrent() catch slot.live.metadata();
 }
@@ -8545,11 +8510,6 @@ fn unannounced_tracker(entry: tracker_tiers.Entry) TrackerEntry {
     return result;
 }
 
-fn catalog_contains(catalog: *const tracker_tiers.Catalog, url: []const u8) bool {
-    for (catalog.entries[0..catalog.len]) |entry| if (std.mem.eql(u8, entry.url, url)) return true;
-    return false;
-}
-
 fn catalog_tier(catalog: *const tracker_tiers.Catalog, requested: u8) u8 {
     if (catalog.len == 0) return 0;
     return @min(requested, catalog.entries[catalog.len - 1].tier +| 1);
@@ -8571,11 +8531,10 @@ fn next_announce_s(io: Io, slot: *Slot) i32 {
     return @intCast(@min(remaining_s, std.math.maxInt(i32)));
 }
 
-fn append_catalog(catalog: *tracker_tiers.Catalog, entry: tracker_tiers.Entry) !void {
-    for (catalog.entries[0..catalog.len]) |existing|
-        if (std.mem.eql(u8, existing.url, entry.url)) return;
+fn append_catalog(catalog: *tracker_tiers.Catalog, extra: *const tracker_tiers.Catalog) !void {
     const tier = if (catalog.len == 0) 0 else catalog.entries[catalog.len - 1].tier;
-    try catalog.append(entry.url, tier);
+    for (extra.entries[0..extra.len]) |entry|
+        if (!try catalog.append_new_fitting(entry.url, tier)) return;
 }
 
 fn validate_v2_export(torrent: v2_metainfo.Torrent) !void {
@@ -9536,7 +9495,7 @@ test "engine: v2 admission accepts DNS tracker and DHT routes without network I/
             .dht_bootstrap = if (index == 3) .{ .ip4 = .loopback(6881) } else null,
         }, workspace);
         try std.testing.expect(!source.cache.resolved);
-        try std.testing.expectEqual(@as(u16, 0), source.cache.tracker_mask);
+        try std.testing.expectEqual(0, source.cache.tracker_mask);
         try std.testing.expectEqual(index == 3, source.dht_bootstrap != null);
     }
 }
@@ -13442,6 +13401,66 @@ test "engine controls: seed resume data round trips and skips rehash when stamps
         rejected = true;
     }
     try std.testing.expect(rejected);
+}
+
+test "engine controls: tracker lists past the capacity keep their first entries" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try fixture.temporary.dir.writeFile(testing_io, .{ .sub_path = "a", .data = "abc" });
+    var torrent: [256]u8 = undefined;
+    var path: [path_bytes_max]u8 = undefined;
+    var options: StartSeed = .{
+        .torrent = try v1_seed_source(&torrent),
+        .source_path = try fixture.path("a", &path),
+        .announce_trackers = false,
+    };
+    const handle = try fixture.engine.start_seed(options);
+    _ = try wait_seed_ready(fixture.engine, handle);
+    const requested_len = tracker_tiers.trackers_max + 6;
+    var url_bytes: [requested_len][40]u8 = undefined;
+    var requested: [requested_len]TrackerEdit = undefined;
+    for (&requested, &url_bytes, 0..) |*edit, *bytes, index| edit.* = .{
+        .url = try std.fmt.bufPrint(bytes, "http://127.0.0.1:1/announce?{d}", .{index}),
+        .tier = @intCast(requested_len - 1 - index),
+    };
+    try fixture.engine.replace_trackers(handle, &requested);
+    std.mem.reverse(TrackerEdit, &requested);
+    const catalog = &fixture.engine.slots[0].export_catalog;
+    try expect_first_trackers(catalog, &requested);
+    const output = try std.testing.allocator.alloc(u8, resume_bytes_max);
+    defer std.testing.allocator.free(output);
+    const workspace = try std.testing.allocator.create(resume_data.Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const saved = try fixture.engine.save_resume_data(handle, output);
+    const decoded = try resume_data.decode(saved, workspace);
+    try std.testing.expectEqual(tracker_tiers.trackers_max, decoded.trackers.len);
+    const last = decoded.trackers[decoded.trackers.len - 1].url;
+    const split = std.mem.lastIndexOf(u8, saved, last).? + last.len + 1;
+    const longer = try std.testing.allocator.alloc(u8, resume_bytes_max);
+    defer std.testing.allocator.free(longer);
+    var writer: Io.Writer = .fixed(longer);
+    try writer.writeAll(saved[0..split]);
+    for (requested[tracker_tiers.trackers_max..]) |edit|
+        try writer.print("l{d}:{s}e", .{ edit.url.len, edit.url });
+    try writer.writeAll(saved[split..]);
+    options.resume_data = writer.buffered();
+    try fixture.engine.remove(handle);
+    const resumed = try fixture.engine.start_seed(options);
+    _ = try wait_seed_ready(fixture.engine, resumed);
+    try expect_first_trackers(catalog, &requested);
+    try fixture.engine.remove(resumed);
+}
+
+fn expect_first_trackers(
+    catalog: *const tracker_tiers.Catalog,
+    expected: []const TrackerEdit,
+) !void {
+    try std.testing.expectEqual(tracker_tiers.trackers_max, catalog.len);
+    for (catalog.entries[0..catalog.len], expected[0..catalog.len], 0..) |entry, edit, index| {
+        try std.testing.expectEqualStrings(edit.url, entry.url);
+        try std.testing.expectEqual(index, entry.tier);
+    }
 }
 
 const partial_piece_bytes = 16384;

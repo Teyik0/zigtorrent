@@ -16,8 +16,9 @@ const record_bytes = 96;
 const entry_header_bytes = 8;
 const url_bytes_max = 2048;
 const message_bytes_max = 1024;
-const trackers_max = 16;
-const listed_max = 32;
+export const trackers_max = 64;
+const urls_bytes_max = 16 * url_bytes_max;
+const listed_max = 2 * trackers_max;
 const tier_max = 0xff;
 const output_bytes_max =
     output_header_bytes + listed_max * (record_bytes + url_bytes_max + message_bytes_max);
@@ -117,6 +118,24 @@ export function encode_add_tracker(
     );
 }
 
+type EncodedTracker = Readonly<{ key: string; tier: number; url: Uint8Array }>;
+
+function first_fitting(entries: readonly EncodedTracker[]): readonly EncodedTracker[] {
+    const kept = new Map<string, EncodedTracker>();
+    let urls_bytes = 0;
+    for (const entry of [...entries].sort((left, right) => left.tier - right.tier)) {
+        if (kept.has(entry.key)) {
+            continue;
+        }
+        urls_bytes += entry.url.length;
+        if (kept.size === trackers_max || urls_bytes > urls_bytes_max) {
+            break;
+        }
+        kept.set(entry.key, entry);
+    }
+    return [...kept.values()];
+}
+
 export function encode_replace_trackers(
     session: number,
     handle: number,
@@ -125,15 +144,14 @@ export function encode_replace_trackers(
     if (!Array.isArray(trackers)) {
         throw new TypeError("InvalidTrackerList");
     }
-    if (trackers.length > trackers_max) {
-        throw new RangeError("TooManyTrackers");
-    }
-    const entries = trackers.map((entry) => {
-        if (entry === null || typeof entry !== "object") {
-            throw new TypeError("InvalidTrackerList");
-        }
-        return { tier: validate_tier(entry.tier), url: url_bytes(entry.url) };
-    });
+    const entries = first_fitting(
+        trackers.map((entry) => {
+            if (entry === null || typeof entry !== "object") {
+                throw new TypeError("InvalidTrackerList");
+            }
+            return { key: entry.url, tier: validate_tier(entry.tier), url: url_bytes(entry.url) };
+        })
+    );
     const length = entries.reduce((sum, entry) => sum + entry_header_bytes + entry.url.length, 0);
     const payload = new Uint8Array(length);
     const view = new DataView(payload.buffer);

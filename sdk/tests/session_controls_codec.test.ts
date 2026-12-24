@@ -737,8 +737,26 @@ test("tracker codec frames requests and decodes announce entries", async () => {
     expect(replaced_view.getUint32(12, true)).toBe(2);
     expect(replaced_view.getUint32(16, true)).toBe(8 + 9 + 8 + 17);
     expect(replaced_view.getUint32(48 + 9 + 4, true)).toBe(1);
-    const too_many = Array.from({ length: 17 }, (_, index) => ({ url: `udp://a:${index + 1}` }));
-    expect(() => codec.encode_replace_trackers(7, 3, too_many)).toThrow("TooManyTrackers");
+    const first_url = (bytes: Uint8Array) =>
+        new TextDecoder().decode(
+            bytes.subarray(48, 48 + new DataView(bytes.buffer).getUint32(40, true))
+        );
+    const long_list = Array.from({ length: 70 }, (_, index) => ({
+        tier: 69 - index,
+        url: `udp://a:${index + 1}`,
+    }));
+    const cut_list = codec.encode_replace_trackers(7, 3, [...long_list, ...long_list]);
+    expect(new DataView(cut_list.buffer).getUint32(12, true)).toBe(64);
+    expect(first_url(cut_list)).toBe("udp://a:70");
+    const large = Array.from({ length: 20 }, (_, index) => ({
+        url: `udp://a:${index + 10}/`.padEnd(2048, "x"),
+    }));
+    const budgeted = codec.encode_replace_trackers(7, 3, large);
+    expect(new DataView(budgeted.buffer).getUint32(12, true)).toBe(16);
+    expect(budgeted.length).toBe(40 + 16 * (8 + 2048));
+    expect(() => codec.encode_replace_trackers(7, 3, [...long_list, { url: "" }])).toThrow(
+        "InvalidTrackerUrl"
+    );
     const timeout = error_code_names().indexOf("Timeout") + 1;
     const decoded = codec.decode_trackers(
         tracker_listing([

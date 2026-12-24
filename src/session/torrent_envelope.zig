@@ -4,7 +4,11 @@ const metainfo = @import("../torrent/metainfo.zig");
 const tiers = @import("../tracker/tiers.zig");
 
 pub const info_bytes_max = @import("../peer/metadata.zig").metadata_bytes_limit;
-pub const overhead_bytes = 34969;
+const url_bytes_max = @import("../tracker/url.zig").url_bytes_max;
+const entry_overhead_bytes = 7;
+const fields_overhead_bytes = 41;
+pub const overhead_bytes = fields_overhead_bytes + url_bytes_max + tiers.urls_bytes_max +
+    tiers.trackers_max * entry_overhead_bytes;
 pub const layers_bytes_max = @import("../torrent/metainfo_v2.zig").pieces_max * 32 + 4096;
 pub const bytes_max = info_bytes_max + overhead_bytes + layers_bytes_max;
 pub const inline_bytes_max = @import("../peer/metadata.zig").metadata_bytes_max + overhead_bytes;
@@ -85,7 +89,7 @@ pub fn copy_catalog(source: tiers.Catalog, output: []u8) !tiers.Catalog {
     if (output.len < length) return error.BufferTooSmall;
     for (source.entries[0..source.len]) |entry|
         if (overlaps(output[0..length], entry.url)) return error.OverlappingBuffers;
-    var result: tiers.Catalog = .{};
+    var result: tiers.Catalog = .{ .truncated = source.truncated };
     var offset: usize = 0;
     for (source.entries[0..source.len]) |entry| {
         @memmove(output[offset..][0..entry.url.len], entry.url);
@@ -234,7 +238,8 @@ test "torrent envelope: 32 MiB info plus 16 complete tiers fits the declared env
     var catalog: tiers.Catalog = .{};
     for (0..16) |tier| try catalog.append(&address, @intCast(tier));
     const bytes = try encode(torrent, catalog, output);
-    try std.testing.expectEqual(info_bytes_max + overhead_bytes, bytes.len);
+    try std.testing.expectEqual(@as(usize, info_bytes_max + 34969), bytes.len);
+    try std.testing.expect(bytes.len <= info_bytes_max + overhead_bytes);
     const restored = try decode(bytes, &nodes);
     try std.testing.expectEqualSlices(u8, info, restored.info);
     const layers = try allocator.alloc(u8, layers_bytes_max + 1);

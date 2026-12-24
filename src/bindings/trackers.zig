@@ -22,7 +22,7 @@ pub const entry_header_bytes = 8;
 pub const url_bytes_max = tracker_status.url_bytes_max;
 pub const message_bytes_max = tracker_status.message_bytes_max;
 pub const request_bytes_max = header_bytes +
-    tracker_tiers.trackers_max * (entry_header_bytes + url_bytes_max);
+    tracker_tiers.trackers_max * entry_header_bytes + tracker_tiers.urls_bytes_max;
 pub const output_bytes_max = output_header_bytes +
     engine_module.tracker_list_max * (record_bytes + url_bytes_max + message_bytes_max);
 
@@ -320,7 +320,13 @@ test "tracker ABI: replacement entries are exact and bounded" {
     )).len);
     try std.testing.expectError(
         error.InvalidEngineRequest,
-        decode(request(operation_replace_trackers, 17, 0, "", &buffer)),
+        decode(request(
+            operation_replace_trackers,
+            tracker_tiers.trackers_max + 1,
+            0,
+            "",
+            &buffer,
+        )),
     );
 }
 

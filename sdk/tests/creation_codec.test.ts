@@ -79,7 +79,7 @@ test("creation codec rejects hostile geometry and text before native submission"
     expect(() =>
         encode_creation_start(7, {
             path: "/tmp/a",
-            trackers: Array.from({ length: 17 }, () => "https://example/a"),
+            trackers: Array.from({ length: 65 }, () => "https://example/a"),
         })
     ).toThrow("TooManyTrackers");
     expect(() => encode_creation_start(7, { comment: "漢".repeat(4097), path: "/tmp/a" })).toThrow(

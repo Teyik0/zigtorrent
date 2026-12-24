@@ -93,7 +93,7 @@ pub const Options = struct {
     global_progress: ?*progress_module.Progress = null,
     policy_timeout_ms: ?u32 = null,
     cached_torrent: ?torrent_module.Torrent = null,
-    cached_catalog: ?tracker_tiers.Catalog = null,
+    cached_catalog: ?*const tracker_tiers.Catalog = null,
     output_path: []const u8,
     tls_root_der: []const u8 = &.{},
     timeout_ms: u32 = 30000,
@@ -138,7 +138,7 @@ pub const Options = struct {
     peer_memory: ?@import("download_peers.zig").Arena = null,
     bans: ?*@import("resume_controls.zig").Bans = null,
     seed_peers_max: u8 = 0,
-    tracker_override: ?tracker_tiers.Catalog = null,
+    tracker_override: ?*const tracker_tiers.Catalog = null,
     selection_scratch: []u64 = &.{},
     apply_ip_filter_to_trackers: bool = true,
     tracker_entropy: ?[32]u8 = null,
@@ -153,6 +153,14 @@ pub fn ssl_upgrade(io: Io, torrent: torrent_module.Torrent, options: Options) !O
     if (options.ssl_service == null) return options;
     const identity = try ssl_torrents.v1_identity(try torrent.info_bytes(), torrent.info_hash);
     return ssl_torrents.secure_options(io, options, identity);
+}
+
+fn known_catalog(
+    magnet: magnet_module.Magnet,
+    known: ?*const tracker_tiers.Catalog,
+) !tracker_tiers.Catalog {
+    if (known) |catalog| return catalog.*;
+    return tracker_tiers.Catalog.from_magnet_tiered(magnet);
 }
 
 pub fn shuffled_catalog(
@@ -386,8 +394,11 @@ fn create_source(
         .{
             .dht = dht_source,
             .tls_root_der = options.tls_root_der,
-            .catalog = shuffled_catalog(io, options.cached_catalog orelse
-                try tracker_tiers.Catalog.from_magnet_tiered(magnet), options.tracker_entropy),
+            .catalog = shuffled_catalog(
+                io,
+                try known_catalog(magnet, options.cached_catalog),
+                options.tracker_entropy,
+            ),
             .private_torrent = torrent.private_torrent,
             .replace_magnet_trackers = options.tracker_override != null,
         },
@@ -398,7 +409,7 @@ fn create_source(
         .{
             .dht = dht_source,
             .tls_root_der = options.tls_root_der,
-            .catalog = shuffled_catalog(io, catalog, options.tracker_entropy),
+            .catalog = shuffled_catalog(io, catalog.*, options.tracker_entropy),
             .private_torrent = false,
             .replace_magnet_trackers = true,
         },
@@ -802,9 +813,11 @@ fn seed_existing(
         },
         .peer_id = identity.peer_id,
         .key = identity.key,
-        .catalog = shuffled_catalog(io, options.tracker_override orelse
-            options.cached_catalog orelse
-            try tracker_tiers.Catalog.from_magnet_tiered(magnet), options.tracker_entropy),
+        .catalog = shuffled_catalog(
+            io,
+            try known_catalog(magnet, options.tracker_override orelse options.cached_catalog),
+            options.tracker_entropy,
+        ),
         .downloaded_bytes = &options.network.?.received_bytes,
         .verify_existing = verify_existing,
         .available = available,

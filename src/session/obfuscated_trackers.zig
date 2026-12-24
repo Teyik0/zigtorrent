@@ -15,19 +15,42 @@ pub const Table = struct {
         var tiers: [obfuscation.trackers_max]u8 = undefined;
         const trackers = try obfuscation.parse_trackers(torrent, nodes, &parsed_urls, &tiers);
         var used: usize = 0;
-        for (trackers.urls, 0..) |url, index| {
-            if (used + url.len > bytes_max) return error.TooManyTrackers;
+        for (trackers.urls) |url| {
+            if (used + url.len > bytes_max) break;
             @memcpy(self.bytes[used..][0..url.len], url);
-            self.urls[index] = self.bytes[used..][0..url.len];
+            self.urls[self.len] = self.bytes[used..][0..url.len];
             used += url.len;
+            self.len += 1;
         }
-        self.len = @intCast(trackers.urls.len);
     }
 
     pub fn slice(self: *const Table) []const []const u8 {
         return self.urls[0..self.len];
     }
 };
+
+test "obfuscated trackers: a list past the capacity keeps its first entries" {
+    var nodes: [1024]bencode.Node = undefined;
+    var source: [16384]u8 = undefined;
+    var bytes: [bytes_max]u8 = undefined;
+    var table: Table = .{ .bytes = &bytes };
+    for ([_]struct { padding: usize, len: usize }{
+        .{ .padding = 1, .len = obfuscation.trackers_max },
+        .{ .padding = 130, .len = 54 },
+    }) |case| {
+        var writer: std.Io.Writer = .fixed(&source);
+        try writer.writeAll("d23:obfuscate-announce-listl");
+        for (0..obfuscation.trackers_max + 6) |index| {
+            try writer.print("l{d}:http://t.test:80/{d:0>3}", .{ 20 + case.padding, index });
+            try writer.splatByteAll('x', case.padding);
+            try writer.writeByte('e');
+        }
+        try writer.writeAll("ee");
+        try table.load(writer.buffered(), &nodes);
+        try std.testing.expectEqual(case.len, table.slice().len);
+        try std.testing.expect(std.mem.startsWith(u8, table.slice()[21], "http://t.test:80/021"));
+    }
+}
 
 test "obfuscated trackers: root list is copied into owned storage" {
     var nodes: [64]bencode.Node = undefined;

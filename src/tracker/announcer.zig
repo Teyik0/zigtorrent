@@ -32,6 +32,7 @@ const Record = struct {
     url: []const u8 = &.{},
     session: ?client.Session = null,
     http_address: ?Io.net.IpAddress = null,
+    udp_address: ?Io.net.IpAddress = null,
     started: bool = false,
     started_attempted: bool = false,
     retired: bool = false,
@@ -356,7 +357,7 @@ pub const Task = struct {
             const found = self.find_record(entry.url);
             const value = found orelse &blank;
             const zero: Io.net.IpAddress = .{ .ip4 = .{ .bytes = @splat(0), .port = 0 } };
-            const address = if (value.session) |session| session.address else value.http_address;
+            const address = value.udp_address orelse value.http_address;
             self.workspace.published[index] = .{
                 .url = entry.url,
                 .tier = entry.tier,
@@ -511,6 +512,7 @@ pub const Task = struct {
                 .config = self.network.proxy,
                 .finish = timestamp_ms(finish_ms),
             });
+            value.udp_address = value.session.?.address;
         }
         try self.admit_tracker(value.session.?.address);
         return self.announce_udp(value, parsed, finish_ms);
@@ -535,7 +537,7 @@ pub const Task = struct {
             finish_ms,
         ), self.buffers()) catch |err| {
             value.started_attempted = attempted_before or value.session.?.announce_attempted;
-            if (value.session.?.relay != null) {
+            if (value.session.?.relay != null or !value.started_attempted) {
                 value.session.?.deinit(self.io);
                 value.session = null;
             }

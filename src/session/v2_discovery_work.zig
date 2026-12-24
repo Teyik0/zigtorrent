@@ -108,7 +108,7 @@ fn primary_catalog(primary: *const discovery.Source) !tiers.Catalog {
     for (0..primary.trackers_len) |index| {
         const url = primary.tracker_url_at(index) orelse return error.InvalidDiscoveryState;
         const tier = primary.tracker_tier_at(index) orelse return error.InvalidDiscoveryState;
-        try catalog.append(url, tier);
+        if (!try catalog.append_new_fitting(url, tier)) break;
     }
     return catalog;
 }
@@ -116,7 +116,7 @@ fn primary_catalog(primary: *const discovery.Source) !tiers.Catalog {
 pub const Work = struct {
     source: *discovery.Source,
     context: discovery.Context,
-    tracker_mask: u16,
+    tracker_mask: discovery.TrackerMask,
     replay_required: bool,
     announce_initial: bool = false,
     started: bool = false,
@@ -272,23 +272,51 @@ pub const Work = struct {
     }
 };
 
-fn pending_trackers(count: usize, queried: u16, replay: u16) !u16 {
+fn pending_trackers(
+    count: usize,
+    queried: discovery.TrackerMask,
+    replay: discovery.TrackerMask,
+) !discovery.TrackerMask {
     if (count > discovery.trackers_max) return error.InvalidDiscoveryState;
-    const allowed: u16 = @intCast((@as(u32, 1) << @intCast(count)) - 1);
+    const allowed = discovery.trackers_below(count);
     if ((queried | replay) & ~allowed != 0) return error.InvalidDiscoveryState;
     return replay | (allowed & ~queried);
 }
 
 test "v2 discovery work: explicit peer still activates trackers without replaying active records" {
-    try std.testing.expectEqual(@as(u16, 7), try pending_trackers(3, 0, 0));
-    try std.testing.expectEqual(@as(u16, 6), try pending_trackers(3, 1, 0));
-    try std.testing.expectEqual(@as(u16, 0), try pending_trackers(3, 7, 0));
-    try std.testing.expectEqual(@as(u16, 2), try pending_trackers(3, 7, 2));
-    try std.testing.expectEqual(@as(u16, 0), try pending_trackers(0, 0, 0));
-    try std.testing.expectEqual(@as(u16, 0x8000), try pending_trackers(16, 0x7fff, 0));
-    try std.testing.expectError(error.InvalidDiscoveryState, pending_trackers(17, 0, 0));
+    try std.testing.expectEqual(@as(discovery.TrackerMask, 7), try pending_trackers(3, 0, 0));
+    try std.testing.expectEqual(@as(discovery.TrackerMask, 6), try pending_trackers(3, 1, 0));
+    try std.testing.expectEqual(@as(discovery.TrackerMask, 0), try pending_trackers(3, 7, 0));
+    try std.testing.expectEqual(@as(discovery.TrackerMask, 2), try pending_trackers(3, 7, 2));
+    try std.testing.expectEqual(@as(discovery.TrackerMask, 0), try pending_trackers(0, 0, 0));
+    const count = discovery.trackers_max;
+    const queried = discovery.trackers_below(count - 1);
+    const last = discovery.trackers_below(count) & ~queried;
+    try std.testing.expectEqual(last, try pending_trackers(count, queried, 0));
+    try std.testing.expectError(error.InvalidDiscoveryState, pending_trackers(count + 1, 0, 0));
     try std.testing.expectError(error.InvalidDiscoveryState, pending_trackers(0, 1, 0));
     try std.testing.expectError(error.InvalidDiscoveryState, pending_trackers(1, 0, 2));
+}
+
+test "v2 discovery work: a hybrid mirror keeps the first trackers within the URL budget" {
+    const url_bytes_max = @import("../tracker/url.zig").url_bytes_max;
+    const workspace = try std.testing.allocator.create(discovery.Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const urls = try std.testing.allocator.create([20][url_bytes_max]u8);
+    defer std.testing.allocator.destroy(urls);
+    for (urls, 0..) |*url, index| {
+        @memset(url, 'a');
+        url[0] = 'a' + @as(u8, @intCast(index));
+        workspace.tracker_urls[index] = url;
+        workspace.tracker_tiers[index] = @intCast(index);
+    }
+    const primary: discovery.Source = .{ .workspace = workspace, .trackers_len = urls.len };
+    const catalog = try primary_catalog(&primary);
+    try std.testing.expectEqual(tiers.urls_bytes_max / url_bytes_max, catalog.len);
+    for (catalog.entries[0..catalog.len], 0..) |entry, index| {
+        try std.testing.expectEqualStrings(&urls[index], entry.url);
+        try std.testing.expectEqual(index, entry.tier);
+    }
 }
 
 test "v2 discovery work: absent tracker service stays offline during local completion" {
