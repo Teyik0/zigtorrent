@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createSocket, type RemoteInfo } from "node:dgram";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -36,10 +38,11 @@ const scenarios: readonly Scenario[] = [
     { name: "private with 70 tiers", per_tier: 1, private_torrent: true, tiers: 70, working: 20 },
 ];
 
-const magnet_urls = Array.from(
-    { length: 50 },
-    (_, index) => `http://127.0.0.1:1/announce?magnet=${index}`
-);
+const dead_tracker = createServer((_, response) => response.writeHead(404).end());
+await new Promise<void>((done) => dead_tracker.listen(0, "127.0.0.1", done));
+const dead_url = `http://127.0.0.1:${(dead_tracker.address() as AddressInfo).port}/announce`;
+
+const magnet_urls = Array.from({ length: 50 }, (_, index) => `${dead_url}?magnet=${index}`);
 
 class UdpTracker {
     readonly socket = createSocket("udp4");
@@ -112,7 +115,7 @@ function fixture(scenario: Scenario, url: string) {
         Buffer.from(scenario.private_torrent ? "7:privatei1ee" : "e"),
     ]);
     const urls = Array.from({ length: scenario.tiers * scenario.per_tier }, (_, index) =>
-        index === scenario.working ? url : `http://127.0.0.1:1/announce?dead=${index}`
+        index === scenario.working ? url : `${dead_url}?dead=${index}`
     );
     const tiers = Array.from({ length: scenario.tiers }, (_, tier) =>
         Buffer.concat([
@@ -201,10 +204,10 @@ async function replace_when_ready(
 async function check_replace(api: Engine, handle: number): Promise<void> {
     const full = Array.from({ length: trackers_max }, (_, tier) => ({
         tier,
-        url: `http://127.0.0.1:1/announce?replaced=${tier}`,
+        url: `${dead_url}?replaced=${tier}`,
     }));
     assert.deepEqual(unique(unwrap(await api.replace_trackers(handle, full))), unique(full));
-    const added = await api.add_tracker(handle, "http://127.0.0.1:1/announce?extra");
+    const added = await api.add_tracker(handle, `${dead_url}?extra`);
     assert.equal(added.error?.code, "TooManyTrackers");
     const first = { url: "udp://127.0.0.1:1" };
     const over = [...full.map((entry) => ({ ...entry, tier: entry.tier + 1 })), first];
@@ -216,7 +219,22 @@ async function run(api: Engine, base: string, scenario: Scenario): Promise<void>
     const directory = join(base, String(scenarios.indexOf(scenario)));
     await mkdir(directory);
     const tracker = new UdpTracker();
-    const base_value = fixture(scenario, await tracker.listen());
+    const address = await tracker.listen();
+    try {
+        await run_transfer(api, directory, scenario, tracker, address);
+    } finally {
+        tracker.socket.close();
+    }
+}
+
+async function run_transfer(
+    api: Engine,
+    directory: string,
+    scenario: Scenario,
+    tracker: UdpTracker,
+    address: string
+): Promise<void> {
+    const base_value = fixture(scenario, address);
     const source_path = join(directory, "source");
     const output_path = join(directory, "output");
     const downloaded_path = scenario.hybrid ? join(output_path, "tr.bin") : output_path;
@@ -268,7 +286,6 @@ async function run(api: Engine, base: string, scenario: Scenario): Promise<void>
         console.log(`SDK long tracker list: ${scenario.name} passed`);
     } finally {
         unwrap(await api.remove(seed));
-        tracker.socket.close();
     }
 }
 
@@ -290,6 +307,10 @@ try {
         await run(api, directory, scenario);
     }
 } finally {
-    unwrap(await api.close());
-    await rm(directory, { force: true, recursive: true });
+    dead_tracker.close();
+    try {
+        unwrap(await api.close());
+    } finally {
+        await rm(directory, { force: true, recursive: true });
+    }
 }

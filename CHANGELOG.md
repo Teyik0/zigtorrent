@@ -25,6 +25,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   lists keep their first trackers in tier order; malformed lists are still rejected.
   `replace_trackers` does the same instead of returning `TooManyTrackers`. `add_tracker` and
   `create_torrent` return an error beyond 64
+- Resume data and exported metainfo saved with more than 16 trackers do not start on 0.1.3 or
+  earlier. Keep a copy from before the update if you may need to go back
 - `replace_trackers` orders entries by `tier` and keeps entries that share a tier together
 - A UDP tracker that never answered no longer keeps a socket open between attempts
 

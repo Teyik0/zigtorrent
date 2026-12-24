@@ -789,6 +789,9 @@ A malformed `announce-list` is still rejected with `InvalidTrackerList`,
 `trackers(handle)` and `replace_trackers` return the trackers that were kept, so a caller can
 pass a full list without cutting it.
 
+The SDK cuts the `replace_trackers` list before the native call. A program that calls the C ABI
+directly must cut the list itself: a request over a limit can return `InvalidEngineRequest`.
+
 Start options also accept `tracker` (`scrape_interval_ms`, `announce_to_all_tiers`,
 `announce_to_all_trackers`, `dns_policy`, `dns_policy_server`); v1 downloads accept
 `swarm` (`choking`, `request_queue_time_ms`, `max_out_request_queue`,

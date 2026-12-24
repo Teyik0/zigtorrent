@@ -1013,6 +1013,15 @@ test "v2 seed: startup scratch and peers reuse fixed memory with valid metadata 
     try std.testing.expectEqual(@as(usize, 2), active_connections_max);
 }
 
+fn await_peer_errors(monitor: *monitor_module.Monitor, count: u32) !void {
+    const io = testing_io;
+    const end = Io.Clock.awake.now(io).nanoseconds + 3000000000;
+    while (monitor.snapshot().peer_errors < count) {
+        if (Io.Clock.awake.now(io).nanoseconds >= end) return error.TestPeerErrorTimeout;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+}
+
 fn await_seed(monitor: *monitor_module.Monitor) !Io.net.IpAddress {
     const io = testing_io;
     const finish = Io.Clock.awake.now(io).toMilliseconds() + 2000;
@@ -1411,6 +1420,7 @@ test "v2 seed: persistent hybrid rejects unknown hash and silent handshake then 
     const address = try await_seed(&monitor);
     try test_rejected_client(address, torrent, false);
     try test_rejected_client(address, torrent, true);
+    try await_peer_errors(&monitor, 2);
     try std.testing.expectEqual(@as(u32, 2), monitor.snapshot().peer_errors);
     {
         var frame: [peer_frame_bytes_max]u8 = undefined;

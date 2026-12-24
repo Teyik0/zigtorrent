@@ -663,7 +663,8 @@ pub const Source = struct {
 
     fn add_tracker(self: *Source, value: Tracker, url: []const u8, tier: u8) !void {
         if (self.has_tracker(value)) return;
-        if (self.trackers_len == trackers_max) return error.TooManyTrackers;
+        if (!urls_fit(self.workspace.tracker_urls[0..self.trackers_len], url))
+            return error.TooManyTrackers;
         self.workspace.trackers[self.trackers_len] = value;
         self.workspace.tracker_urls[self.trackers_len] = url;
         self.workspace.tracker_tiers[self.trackers_len] = tier;
@@ -671,8 +672,12 @@ pub const Source = struct {
     }
 
     fn add_tracker_fitting(self: *Source, value: Tracker, url: []const u8, tier: u8) void {
+        if (self.trackers_dropped != 0) {
+            if (!self.has_tracker(value)) self.trackers_dropped +|= 1;
+            return;
+        }
         self.add_tracker(value, url, tier) catch |err| switch (err) {
-            error.TooManyTrackers => self.trackers_dropped +|= 1,
+            error.TooManyTrackers => self.trackers_dropped = 1,
         };
     }
 
@@ -750,7 +755,9 @@ pub const Source = struct {
             const url = book.list.url(index);
             const parsed = parse_tracker(url, self.tls_root_der) catch continue;
             if (self.has_tracker(parsed)) continue;
-            try self.add_tracker(parsed, url, self.next_tier());
+            self.add_tracker(parsed, url, self.next_tier()) catch |err| switch (err) {
+                error.TooManyTrackers => break,
+            };
             adopted += 1;
         }
         return adopted;
@@ -1120,7 +1127,7 @@ const Ordered = struct {
 
     fn insert(self: *Ordered, value: Tracker, url: []const u8, tier: u8) void {
         for (self.trackers[0..self.count]) |previous| if (previous.eql(value)) return;
-        if (self.count == trackers_max) {
+        if (self.dropped != 0 or !urls_fit(self.urls[0..self.count], url)) {
             self.dropped += 1;
             return;
         }
@@ -1130,6 +1137,13 @@ const Ordered = struct {
         self.count += 1;
     }
 };
+
+fn urls_fit(urls: []const []const u8, url: []const u8) bool {
+    if (urls.len == trackers_max) return false;
+    var urls_bytes = url.len;
+    for (urls) |kept| urls_bytes += kept.len;
+    return urls_bytes <= tracker_tiers.urls_bytes_max;
+}
 
 fn tracker_bit(index: usize) TrackerMask {
     std.debug.assert(index < trackers_max);
@@ -1392,6 +1406,39 @@ test "discovery: magnet trackers added to a full metainfo catalog are dropped, n
     try std.testing.expectEqual(@as(usize, trackers_max), result.trackers_len);
     try std.testing.expectEqualStrings("http://127.0.0.1/hidden", result.tracker_url_at(0).?);
     try std.testing.expectEqual(@as(u32, 41), result.trackers_dropped);
+}
+
+test "discovery: magnet and obfuscated trackers share the URL budget of the catalog" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var parameters: [magnet_module.parameters_max]magnet_module.Parameter = undefined;
+    const url_bytes = 1024;
+    const fitting = tracker_tiers.urls_bytes_max / url_bytes;
+    var urls: [fitting + 1][url_bytes]u8 = @splat(@splat('x'));
+    for (&urls, 0..) |*url, index|
+        _ = try std.fmt.bufPrint(url, "http://127.0.0.1:{d}/", .{1000 + index});
+    const decoded = try std.testing.allocator.alloc(u8, 2 * tracker_tiers.urls_bytes_max);
+    defer std.testing.allocator.free(decoded);
+    const source = try std.testing.allocator.alloc(u8, 2 * tracker_tiers.urls_bytes_max);
+    defer std.testing.allocator.free(source);
+    var writer: Io.Writer = .fixed(source);
+    try writer.writeAll("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567");
+    for (&urls) |*url| try writer.print("&tr={s}", .{url});
+    try writer.writeAll("&tr=udp://127.0.0.1:1");
+    const magnet = try magnet_module.parse(writer.buffered(), .{
+        .parameters = &parameters,
+        .decoded = decoded,
+    });
+    var result = try Source.init(magnet, workspace);
+    const catalog = try tracker_tiers.Catalog.from_magnet(magnet);
+    try std.testing.expectEqual(@as(usize, fitting), catalog.len);
+    try std.testing.expectEqual(catalog.len, result.trackers_len);
+    try std.testing.expectEqual(@as(u32, 2), result.trackers_dropped);
+    try std.testing.expectEqualStrings(&urls[fitting - 1], result.tracker_url_at(fitting - 1).?);
+    try result.set_network(.{ .obfuscated_urls = &.{"http://127.0.0.1/hidden"} });
+    try std.testing.expectEqual(@as(usize, fitting), result.trackers_len);
+    try std.testing.expectEqualStrings("http://127.0.0.1/hidden", result.tracker_url_at(0).?);
+    try std.testing.expectEqualStrings(&urls[fitting - 2], result.tracker_url_at(fitting - 1).?);
 }
 
 test "discovery: HTTPS admission requires explicit bounded borrowed trust" {
@@ -2228,7 +2275,7 @@ fn family_tracker_query(io: Io, source: *Source, options: FamilyCaseOptions) !vo
     const workspace = try std.testing.allocator.create(lifecycle.Workspace);
     defer std.testing.allocator.destroy(workspace);
     in_place.assign_defaults(@TypeOf(workspace.*), workspace);
-    defer for (&workspace.records) |*record| {
+    defer for (workspace.live_records()) |*record| {
         if (record.session) |*session| session.deinit(io);
     };
     var context = v2_context(io);

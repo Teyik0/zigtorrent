@@ -1,8 +1,9 @@
 const std = @import("std");
 const bencode = @import("../bencode.zig");
 const obfuscation = @import("../tracker/obfuscation.zig");
+const tracker_tiers = @import("../tracker/tiers.zig");
 
-pub const bytes_max = 8192;
+pub const bytes_max = tracker_tiers.urls_bytes_max;
 
 pub const Table = struct {
     bytes: *[bytes_max]u8 = undefined,
@@ -31,12 +32,13 @@ pub const Table = struct {
 
 test "obfuscated trackers: a list past the capacity keeps its first entries" {
     var nodes: [1024]bencode.Node = undefined;
-    var source: [16384]u8 = undefined;
+    var source: [3 * bytes_max]u8 = undefined;
     var bytes: [bytes_max]u8 = undefined;
     var table: Table = .{ .bytes = &bytes };
     for ([_]struct { padding: usize, len: usize }{
         .{ .padding = 1, .len = obfuscation.trackers_max },
-        .{ .padding = 130, .len = 54 },
+        .{ .padding = 130, .len = obfuscation.trackers_max },
+        .{ .padding = 1004, .len = bytes_max / 1024 },
     }) |case| {
         var writer: std.Io.Writer = .fixed(&source);
         try writer.writeAll("d23:obfuscate-announce-listl");

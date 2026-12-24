@@ -355,16 +355,24 @@ pub const Board = struct {
         var count: usize = 0;
         var urls_bytes: usize = 0;
         for (statuses) |*status| {
-            const length = @min(status.url.len, url_bytes_max);
-            if (length > urls_bytes_max - urls_bytes) break;
-            const url = storage.published_urls[urls_bytes..][0..length];
-            @memcpy(url, status.url[0..length]);
+            const source = status.url[0..@min(status.url.len, url_bytes_max)];
+            const url = published_url(storage.published[0..count], source) orelse stored: {
+                if (source.len > urls_bytes_max - urls_bytes) break;
+                const copy = storage.published_urls[urls_bytes..][0..source.len];
+                @memcpy(copy, source);
+                urls_bytes += source.len;
+                break :stored copy;
+            };
             storage.published[count] = status.*;
             storage.published[count].url = url;
-            urls_bytes += length;
             count += 1;
         }
         self.published_len = @intCast(count);
+    }
+
+    fn published_url(published: []const Status, url: []const u8) ?[]const u8 {
+        for (published) |*status| if (std.mem.eql(u8, status.url, url)) return status.url;
+        return null;
     }
 
     pub fn read(self: *Board, io: Io, output: *[records_max]Published) []Published {
@@ -606,6 +614,44 @@ test "tracker board: the URL budget rejects a replacement without dropping the c
     try std.testing.expectEqual(@as(usize, filled), appended.added.len);
     try std.testing.expectEqualStrings("udp://b:1", appended.added[filled - 1].url);
     try std.testing.expectEqual(@as(u8, 7), appended.added[filled - 1].tier);
+}
+
+test "tracker board: addresses of one tracker share its published URL bytes" {
+    const io = testing_io;
+    const board = try std.testing.allocator.create(Board);
+    defer std.testing.allocator.destroy(board);
+    const storage = try std.testing.allocator.create(Board.Storage);
+    defer std.testing.allocator.destroy(storage);
+    board.attach(storage);
+    board.reset();
+    const distinct = urls_bytes_max / url_bytes_max;
+    var urls: [distinct][url_bytes_max]u8 = @splat(@splat('u'));
+    var statuses: [2 * distinct]Status = undefined;
+    for (&urls, 0..) |*url, index| {
+        url[0] = 'a' + @as(u8, @intCast(index));
+        for (0..2) |address| statuses[2 * index + address] = .{
+            .url = url,
+            .tier = @intCast(index),
+            .tracker_index = @intCast(2 * index + address),
+            .address = .{ .ip4 = .loopback(1) },
+            .next_announce_ms = 0,
+            .min_announce_ms = 0,
+            .failed_rounds = 0,
+            .retired = false,
+            .started = true,
+            .completed_sent = false,
+            .working = true,
+            .updating = false,
+            .entry = .{},
+        };
+    }
+    board.publish(io, &statuses);
+    const output = try std.testing.allocator.create([records_max]Published);
+    defer std.testing.allocator.destroy(output);
+    const read = board.read(io, output);
+    try std.testing.expectEqual(statuses.len, read.len);
+    for (read, 0..) |*entry, index|
+        try std.testing.expectEqualStrings(&urls[index / 2], entry.status.url);
 }
 
 test "tracker status: a tracker id in the response posts trackerid after tracker_reply" {
