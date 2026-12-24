@@ -1,0 +1,23 @@
+docs/native-metadata-persistence.md
+  s_054b03c1e4cc46::t_ff5256fb2dd58d 73,88,106
+docs/native-sdk-engine.md
+  s_054b03c1e4cc46::t_0593b3d86e4b1e 144
+docs/native-v2-metadata-persistence.md
+  s_054b03c1e4cc46::t_99e50c84aad1f3 63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7f74f48d315a036523bc180171b2a12fbd30b0f2",
+  "prompts": {},
+  "sessions": {
+    "s_054b03c1e4cc46": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "379b77dd-b17d-45ff-91da-6ff5e89c26ee",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
