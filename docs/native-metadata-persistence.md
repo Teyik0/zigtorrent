@@ -70,7 +70,7 @@ both native backends, including a second process without the original source.
 ## Bounds and ownership
 
 Raw info remains limited to1,048,576bytes. The largest canonical v1 envelope is
-1,083,545bytes: info plus16URLs of up to2048bytes in16tiers. The metadata client
+1,083,881bytes: info plus64URLs in64tiers, at most32,768URL bytes in total. The metadata client
 workspace stores only info in its existing bytes array; the imported path, which
 never runs BEP9, reuses its32,774-byte frame for at most32,768URL bytes. The Slot
 keeps a small flat catalogue. No full-envelope buffer is added per transfer.
@@ -85,7 +85,7 @@ borrowed URI/catalogue strings are not reparsed concurrently while workers use t
 Opcode30 uses a strict40-byte ZTE1 request, zero reserved words and the existing
 session/handle positions. ZTT1 output has24bytes: magic, session, handle, format,
 payload length and zero reserved word, then the .torrent bytes. Format0 means v1,
-format1 the existing native v2/hybrid bundle. Maximum export payload is1,083,545.
+format1 the existing native v2/hybrid bundle. Maximum export payload is1,083,881.
 
 Opcode31 has a72-byte request header: the existing operation/handle/timeouts/flags/
 URI length/path length/session prefix, followed by torrent/listen/bootstrap/root
@@ -103,7 +103,7 @@ not process RSS, JavaScript heap usage or browser transport allocation. The
 it does not establish the peak of two complete simultaneous downloads.
 
 On the JS side, an encoded request is at most1,169,889bytes and one exported
-owned result at most1,083,545bytes. The actor admits seven ordinary commands plus
+owned result at most1,083,881bytes. The actor admits seven ordinary commands plus
 one close command; a submitted native input is copied synchronously before the
 caller can detach it. Encoding allocates a JS request before queue admission,
 and decoded results belong to callers. Consequently the queue bound is not a

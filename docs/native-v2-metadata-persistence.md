@@ -60,7 +60,7 @@ to its own storage contract. These tests restart after graceful flush, not power
 Normalization reuses the existing resolver source buffer; the imported path reuses
 its metadata frame for at most 32,768 URL bytes. A complete native v2 bundle,
 excluding the separately retained catalogue, is capped at 1,048,576 bytes. The
-exported envelope remains capped at 1,083,545 bytes, and requests at 1,169,889 bytes.
+exported envelope remains capped at 1,083,881 bytes, and requests at 1,169,889 bytes.
 No new large buffer, runtime allocation, recursive traversal or worker-pool growth
 was introduced.
 

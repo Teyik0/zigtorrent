@@ -141,7 +141,7 @@ are not included in this measurement.
 | I/O task storage, already included in runtime | 32 slots of 4096 bytes |
 | Prewarmed worker stacks, separate from Engine | 24 requested stacks of 262,144 bytes |
 | Input per slot | 65,536-byte magnet or 1 MiB seed metainfo in reused workspace; 4096-byte UTF-8 path |
-| Imported document | Envelope at most1,083,545bytes; complete native v2 bundle at most1MiB and a separately bounded16-URL catalogue |
+| Imported document | Envelope at most1,083,881bytes; complete native v2 bundle at most1MiB and a separately bounded64-URL catalogue |
 | One command | At most 1,169,889 bytes, including bounded metainfo/path/addresses/TLS trust root |
 | Live metadata/bitmap/priority state, included per slot | 13,720 bytes, including the128-record peer inbox |
 | Native read-piece scratch, included in Engine | 1,048,576 bytes |
