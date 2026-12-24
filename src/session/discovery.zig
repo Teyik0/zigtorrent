@@ -25,7 +25,12 @@ const peer_failure = @import("../net/peer_failure.zig");
 const tracker_tiers = @import("../tracker/tiers.zig");
 
 pub const peers_max = 64;
-pub const trackers_max = 16;
+pub const trackers_max = tracker_tiers.trackers_max;
+pub const TrackerMask = u64;
+
+comptime {
+    std.debug.assert(trackers_max <= @bitSizeOf(TrackerMask));
+}
 
 pub const Tracker = union(enum) {
     udp: tracker_url.Udp,
@@ -141,7 +146,7 @@ pub const Source = struct {
     known_retry_due_ms: i64 = 0,
     known_retries: u8 = 0,
     replayed_peers: ?Batch = null,
-    replayed_trackers: u16 = 0,
+    replayed_trackers: TrackerMask = 0,
     selection: selection.Files = .{},
     tracking: ?*lifecycle.Service = null,
     tracker_exchange: ?*swarm.TrackerExchange = null,
@@ -149,7 +154,7 @@ pub const Source = struct {
     tls_root_der: []const u8 = &.{},
     network: announce_network.Network = .{},
     network_admitted: bool = false,
-    obfuscated_failures: u16 = 0,
+    obfuscated_failures: TrackerMask = 0,
     fanout: ?tracker_tiers.Fanout = null,
     walk: tracker_tiers.Walk = .{},
     dht: ?Dht = null,
@@ -161,7 +166,7 @@ pub const Source = struct {
     endpoint_next: usize = 0,
     tracker_next: usize = 0,
     active_tracker: ?usize = null,
-    queried_trackers: u16 = 0,
+    queried_trackers: TrackerMask = 0,
     addresses_len: usize = 0,
     address_next: usize = 0,
     resolvers_len: usize = 0,
@@ -226,7 +231,7 @@ pub const Source = struct {
             .files = try selection.from_magnet(magnet),
             .tls_root_der = options.tls_root_der,
             .allow_empty = true,
-            .skip_trackers = options.replace_magnet_trackers,
+            .skip_trackers = true,
         });
         for (options.catalog.entries[0..options.catalog.len]) |entry| {
             const parsed = parse_tracker(entry.url, options.tls_root_der) catch |err| switch (err) {
@@ -236,8 +241,10 @@ pub const Source = struct {
                 },
                 else => return err,
             };
-            try result.add_tracker(parsed, entry.url, entry.tier);
+            result.add_tracker_fitting(parsed, entry.url, entry.tier);
         }
+        if (!options.replace_magnet_trackers and !options.private_torrent)
+            _ = try result.add_magnet_trackers(magnet);
         result.private_torrent = options.private_torrent;
         const websocket_len = websocket_trackers_len(options.catalog);
         if (options.catalog.len != websocket_len and result.trackers_len == 0 and
@@ -248,17 +255,13 @@ pub const Source = struct {
     fn validate_private(magnet: magnet_module.Magnet, options: Cached) !void {
         if (options.dht != null) return error.PrivateTorrentDhtForbidden;
         if (options.catalog.len == 0) return error.PrivateTorrentUnsupported;
+        const ignores_magnet = options.replace_magnet_trackers or options.catalog.truncated;
         for (magnet.parameters) |parameter| {
             const key = magnet.text(parameter.key);
             if (std.mem.eql(u8, key, "x.pe")) return error.PrivateTorrentUnsupported;
-            if (!std.mem.eql(u8, key, "tr")) continue;
-            var found = false;
-            for (options.catalog.entries[0..options.catalog.len]) |entry|
-                if (std.mem.eql(u8, entry.url, magnet.text(parameter.value))) {
-                    found = true;
-                    break;
-                };
-            if (!found) return error.PrivateTorrentUnsupported;
+            if (!std.mem.eql(u8, key, "tr") or ignores_magnet) continue;
+            if (!options.catalog.contains(magnet.text(parameter.value)))
+                return error.PrivateTorrentUnsupported;
         }
     }
 
@@ -336,7 +339,6 @@ pub const Source = struct {
             .selection = options.files,
             .tls_root_der = options.tls_root_der,
         };
-        var unsupported_tracker = false;
         for (magnet.parameters) |parameter| {
             const key = magnet.text(parameter.key);
             const value = magnet.text(parameter.value);
@@ -348,28 +350,38 @@ pub const Source = struct {
                 result.add_endpoint(peer) catch |err| switch (err) {
                     error.TooManyPeers => result.endpoints_dropped +|= 1,
                 };
-            } else if (std.mem.eql(u8, key, "tr")) {
-                if (options.skip_trackers) continue;
-                const parsed = parse_tracker(value, options.tls_root_der) catch |err| switch (err) {
-                    error.UnsupportedTrackerScheme => {
-                        unsupported_tracker = true;
-                        continue;
-                    },
-                    else => return err,
-                };
-                const tier: u8 = @intCast(result.trackers_len);
-                result.add_tracker(parsed, value, tier) catch |err| switch (err) {
-                    error.TooManyTrackers => result.trackers_dropped +|= 1,
-                };
             }
         }
+        const skipped = if (options.skip_trackers) 0 else try result.add_magnet_trackers(magnet);
         if (!options.allow_empty and result.endpoints_len == 0 and
             result.trackers_len == 0 and options.dht == null)
         {
-            if (unsupported_tracker) return error.UnsupportedTrackerScheme;
+            if (skipped != 0) return error.UnsupportedTrackerScheme;
             return error.PeerDiscoveryUnsupported;
         }
         return result;
+    }
+
+    fn add_magnet_trackers(self: *Source, magnet: magnet_module.Magnet) !usize {
+        var skipped: usize = 0;
+        for (magnet.parameters) |parameter| {
+            if (!std.mem.eql(u8, magnet.text(parameter.key), "tr")) continue;
+            const url = magnet.text(parameter.value);
+            const parsed = parse_tracker(url, self.tls_root_der) catch |err| switch (err) {
+                error.UnsupportedTrackerScheme => {
+                    skipped += 1;
+                    continue;
+                },
+                else => return err,
+            };
+            self.add_tracker_fitting(parsed, url, self.next_tier());
+        }
+        return skipped;
+    }
+
+    fn next_tier(self: *const Source) u8 {
+        if (self.trackers_len == 0) return 0;
+        return self.workspace.tracker_tiers[self.trackers_len - 1] +| 1;
     }
 
     pub fn attach_shared_dht(self: *Source, io: Io, options: SharedDhtOptions) !void {
@@ -524,7 +536,7 @@ pub const Source = struct {
         while (try self.next_tracker_address(io, context)) |address| {
             const index = self.active_tracker orelse return error.InvalidDiscoveryState;
             const start = self.peers_len;
-            self.queried_trackers |= @as(u16, 1) << @as(u4, @intCast(index));
+            self.queried_trackers |= tracker_bit(index);
             const candidate = try candidate_context(
                 io,
                 context,
@@ -569,15 +581,14 @@ pub const Source = struct {
         return retry;
     }
 
-    pub fn replay_trackers(self: *Source, io: Io, context: Context, mask: u16) !void {
+    pub fn replay_trackers(self: *Source, io: Io, context: Context, mask: TrackerMask) !void {
         if (self.trackers_len > trackers_max) return error.InvalidDiscoveryState;
-        const allowed: u16 = @intCast((@as(u32, 1) << @intCast(self.trackers_len)) - 1);
-        if (mask & ~allowed != 0) return error.InvalidDiscoveryState;
+        if (mask & ~trackers_below(self.trackers_len) != 0) return error.InvalidDiscoveryState;
         try self.admit_network();
         const start = self.peers_len;
         defer self.remember_replayed(start);
         for (0..self.trackers_len) |index| {
-            if (mask & (@as(u16, 1) << @as(u4, @intCast(index))) == 0) continue;
+            if (mask & tracker_bit(index) == 0) continue;
             _ = try operation_time(io, context);
             const addresses = self.tracker_addresses(io, index, context) catch |err| {
                 if (scope(err) == .transfer) return err;
@@ -585,7 +596,7 @@ pub const Source = struct {
                 continue;
             };
             for (addresses, 0..) |address, address_index| {
-                self.queried_trackers |= @as(u16, 1) << @as(u4, @intCast(index));
+                self.queried_trackers |= tracker_bit(index);
                 const candidate = try candidate_context(
                     io,
                     context,
@@ -597,7 +608,7 @@ pub const Source = struct {
                     continue;
                 };
                 try self.tracker_succeeded(io, index);
-                self.replayed_trackers |= @as(u16, 1) << @as(u4, @intCast(index));
+                self.replayed_trackers |= tracker_bit(index);
                 break;
             }
         }
@@ -657,6 +668,12 @@ pub const Source = struct {
         self.workspace.tracker_urls[self.trackers_len] = url;
         self.workspace.tracker_tiers[self.trackers_len] = tier;
         self.trackers_len += 1;
+    }
+
+    fn add_tracker_fitting(self: *Source, value: Tracker, url: []const u8, tier: u8) void {
+        self.add_tracker(value, url, tier) catch |err| switch (err) {
+            error.TooManyTrackers => self.trackers_dropped +|= 1,
+        };
     }
 
     pub fn shuffle_tiers(self: *Source, entropy: [32]u8) void {
@@ -733,11 +750,7 @@ pub const Source = struct {
             const url = book.list.url(index);
             const parsed = parse_tracker(url, self.tls_root_der) catch continue;
             if (self.has_tracker(parsed)) continue;
-            const tier = if (self.trackers_len == 0)
-                0
-            else
-                self.workspace.tracker_tiers[self.trackers_len - 1] +| 1;
-            try self.add_tracker(parsed, url, tier);
+            try self.add_tracker(parsed, url, self.next_tier());
             adopted += 1;
         }
         return adopted;
@@ -767,7 +780,7 @@ pub const Source = struct {
             if (self.tracker_next == self.trackers_len) return null;
             const index = self.tracker_next;
             self.tracker_next += 1;
-            if (self.replayed_trackers & (@as(u16, 1) << @as(u4, @intCast(index))) != 0) continue;
+            if (self.replayed_trackers & tracker_bit(index) != 0) continue;
             switch (self.tier_step(index)) {
                 .attempt => {},
                 .skip => continue,
@@ -808,10 +821,10 @@ pub const Source = struct {
                 continue;
             };
             if (parsed != .http) continue;
-            try ordered.insert(parsed, url, 0);
+            ordered.insert(parsed, url, 0);
         }
         const len = self.trackers_len;
-        for (0..len) |index| try ordered.insert(
+        for (0..len) |index| ordered.insert(
             self.workspace.trackers[index],
             self.workspace.tracker_urls[index],
             self.workspace.tracker_tiers[index],
@@ -821,6 +834,7 @@ pub const Source = struct {
         @memcpy(self.workspace.tracker_urls[0..count], ordered.urls[0..count]);
         @memcpy(self.workspace.tracker_tiers[0..count], ordered.tiers[0..count]);
         self.trackers_len = count;
+        self.trackers_dropped +|= ordered.dropped;
     }
 
     fn tracker_obfuscated(self: *const Source, index: usize) bool {
@@ -831,14 +845,14 @@ pub const Source = struct {
     fn tracker_failed(self: *Source, index: usize, err: anyerror) void {
         self.last_error = err;
         if (err == error.TrackerDeferred or !self.tracker_obfuscated(index)) return;
-        self.obfuscated_failures |= @as(u16, 1) << @as(u4, @intCast(index));
+        self.obfuscated_failures |= tracker_bit(index);
     }
 
     fn legacy_deferred(self: *const Source, index: usize) bool {
         if (self.obfuscated_failures == 0 or self.tracker_obfuscated(index)) return false;
         const legacy = self.workspace.tracker_urls[index];
         for (self.workspace.tracker_urls[0..self.trackers_len], 0..) |url, failed| {
-            const bit = @as(u16, 1) << @as(u4, @intCast(failed));
+            const bit = tracker_bit(failed);
             if (self.obfuscated_failures & bit == 0) continue;
             if (obfuscation.defer_legacy(url, legacy)) return true;
         }
@@ -1102,10 +1116,14 @@ const Ordered = struct {
     urls: [trackers_max][]const u8 = undefined,
     tiers: [trackers_max]u8 = undefined,
     count: usize = 0,
+    dropped: u32 = 0,
 
-    fn insert(self: *Ordered, value: Tracker, url: []const u8, tier: u8) !void {
+    fn insert(self: *Ordered, value: Tracker, url: []const u8, tier: u8) void {
         for (self.trackers[0..self.count]) |previous| if (previous.eql(value)) return;
-        if (self.count == trackers_max) return error.TooManyTrackers;
+        if (self.count == trackers_max) {
+            self.dropped += 1;
+            return;
+        }
         self.trackers[self.count] = value;
         self.urls[self.count] = url;
         self.tiers[self.count] = tier;
@@ -1113,9 +1131,29 @@ const Ordered = struct {
     }
 };
 
-fn remaining_trackers(mask: u16, index: usize) usize {
-    const consumed = (@as(u32, 1) << @as(u5, @intCast(index + 1))) - 1;
-    return @popCount(@as(u32, mask) & ~consumed);
+fn tracker_bit(index: usize) TrackerMask {
+    std.debug.assert(index < trackers_max);
+    return @as(TrackerMask, 1) << @intCast(index);
+}
+
+pub fn trackers_below(count: usize) TrackerMask {
+    std.debug.assert(count <= trackers_max);
+    if (count == @bitSizeOf(TrackerMask)) return std.math.maxInt(TrackerMask);
+    return (@as(TrackerMask, 1) << @intCast(count)) - 1;
+}
+
+fn remaining_trackers(mask: TrackerMask, index: usize) usize {
+    return @popCount(mask & ~trackers_below(index + 1));
+}
+
+test "discovery: tracker masks cover the first and the last admitted tracker" {
+    try std.testing.expectEqual(@as(TrackerMask, 0), trackers_below(0));
+    try std.testing.expectEqual(@as(TrackerMask, 7), trackers_below(3));
+    const all = trackers_below(trackers_max);
+    try std.testing.expectEqual(@as(usize, trackers_max), @popCount(all));
+    try std.testing.expectEqual(@as(usize, trackers_max - 1), remaining_trackers(all, 0));
+    try std.testing.expectEqual(@as(usize, 0), remaining_trackers(all, trackers_max - 1));
+    try std.testing.expect(all & tracker_bit(trackers_max - 1) != 0);
 }
 
 fn candidate_context(io: Io, context: Context, alternatives: usize) !Context {
@@ -1239,7 +1277,7 @@ test "discovery: invalid sources and finite admission capacities fail before I/O
     try std.testing.expectEqual(@as(usize, trackers_max), trackers_kept.trackers_len);
     try std.testing.expectEqual(@as(u32, 4), trackers_kept.trackers_dropped);
     try std.testing.expectEqualStrings(
-        "udp://127.0.0.1:16",
+        "udp://127.0.0.1:64",
         trackers_kept.tracker_url_at(trackers_max - 1).?,
     );
 }
@@ -1310,6 +1348,50 @@ test "discovery: uncached magnet trackers keep one tier each through the load sh
     try std.testing.expectEqualStrings("http://localhost/b", source.tracker_url_at(1).?);
     try std.testing.expectEqualStrings("udp://localhost:80/c", source.tracker_url_at(2).?);
     try std.testing.expectEqual(@as(?u8, 2), source.tracker_tier_at(2));
+}
+
+test "discovery: magnet trackers added to a full metainfo catalog are dropped, not fatal" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var parameters: [magnet_module.parameters_max]magnet_module.Parameter = undefined;
+    var decoded: [4096]u8 = undefined;
+    var source: [4096]u8 = undefined;
+    var writer: Io.Writer = .fixed(&source);
+    try writer.writeAll("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567");
+    for (0..40) |index| try writer.print("&tr=udp://127.0.0.1:{d}", .{1000 + index});
+    const magnet = try magnet_module.parse(writer.buffered(), .{
+        .parameters = &parameters,
+        .decoded = &decoded,
+    });
+    var catalog: tracker_tiers.Catalog = .{};
+    var urls: [trackers_max][32]u8 = undefined;
+    for (&urls, 0..) |*url, index| try catalog.append(
+        try std.fmt.bufPrint(url, "udp://127.0.0.1:{d}", .{2000 + index}),
+        @intCast(index),
+    );
+    var result = try Source.init_cached(magnet, workspace, .{
+        .catalog = catalog,
+        .private_torrent = false,
+    });
+    try std.testing.expectEqual(@as(usize, trackers_max), result.trackers_len);
+    try std.testing.expectEqual(@as(u32, 40), result.trackers_dropped);
+    try std.testing.expectEqualStrings("udp://127.0.0.1:2063", result.tracker_url_at(63).?);
+    var private: Source.Cached = .{ .catalog = catalog, .private_torrent = true };
+    try std.testing.expectError(
+        error.PrivateTorrentUnsupported,
+        Source.init_cached(magnet, workspace, private),
+    );
+    private.replace_magnet_trackers = true;
+    _ = try Source.init_cached(magnet, workspace, private);
+    private.replace_magnet_trackers = false;
+    _ = try private.catalog.append_new_fitting("udp://127.0.0.1:1000", trackers_max);
+    const truncated = try Source.init_cached(magnet, workspace, private);
+    try std.testing.expectEqual(@as(u32, 0), truncated.trackers_dropped);
+    try std.testing.expectEqualStrings("udp://127.0.0.1:2063", truncated.tracker_url_at(63).?);
+    try result.set_network(.{ .obfuscated_urls = &.{"http://127.0.0.1/hidden"} });
+    try std.testing.expectEqual(@as(usize, trackers_max), result.trackers_len);
+    try std.testing.expectEqualStrings("http://127.0.0.1/hidden", result.tracker_url_at(0).?);
+    try std.testing.expectEqual(@as(u32, 41), result.trackers_dropped);
 }
 
 test "discovery: HTTPS admission requires explicit bounded borrowed trust" {
@@ -2171,7 +2253,7 @@ fn family_tracker_query(io: Io, source: *Source, options: FamilyCaseOptions) !vo
     source.tracking = if (options.tracking) &service else null;
     defer source.tracking = null;
     if (options.replay) {
-        const mask: u16 = if (options.reverse) 3 else 1;
+        const mask: TrackerMask = if (options.reverse) 3 else 1;
         try source.replay_trackers(io, context, mask);
     } else {
         const batch = (try source.next_batch(io, context)) orelse return error.NoPeers;
@@ -2209,7 +2291,10 @@ test "discovery family fallback: bounded alternatives retain masks and reject ex
     try std.testing.expectEqual(@as(usize, 1), remaining_trackers(0x8001, 0));
     try std.testing.expectEqual(@as(usize, 0), remaining_trackers(0xffff, 15));
     try std.testing.expectEqual(@as(usize, 1), remaining_trackers(0x0015, 2));
-    try std.testing.expectError(error.InvalidDiscoveryState, candidate_context(io, context, 32));
+    try std.testing.expectError(
+        error.InvalidDiscoveryState,
+        candidate_context(io, context, dns.addresses_max + trackers_max),
+    );
     var expired = context;
     expired.deadline_ms = 0;
     try std.testing.expectError(error.Timeout, candidate_context(io, expired, 1));

@@ -244,9 +244,9 @@ fn tier_case(case: TierCase) !void {
     const primary_url = try primary.url(&primary_bytes);
     _ = try service.query(try http_query(&backup, backup_url, 1));
     _ = try service.query(try http_query(&primary, primary_url, 0));
-    for (&harness.workspace.records) |*record| record.schedule.next_ms = 0;
+    for (harness.workspace.live_records()) |*record| record.schedule.next_ms = 0;
     try service.refresh_waiting(now_ms(io) + 5000);
-    for (&harness.workspace.records) |*record| {
+    for (harness.workspace.live_records()) |*record| {
         if (record.query != null and record.working) record.schedule.next_ms = 0;
     }
     try service.refresh_waiting(now_ms(io) + 5000);
@@ -255,7 +255,7 @@ fn tier_case(case: TierCase) !void {
     try std.testing.expectEqualStrings(primary_url, ordered[0].url);
     try std.testing.expectEqual(case.second_served, backup.served);
     try std.testing.expectEqual(case.first.len, primary.served);
-    for (&harness.workspace.records) |*record| record.started_attempted = false;
+    for (harness.workspace.live_records()) |*record| record.started_attempted = false;
     service.stop();
 }
 

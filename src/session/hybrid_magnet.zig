@@ -46,7 +46,7 @@ pub const CatalogueMemory = struct {
 pub const Cache = struct {
     catalogue: ?metainfo.Torrent = null,
     address: ?Io.net.IpAddress = null,
-    tracker_mask: u16 = 0,
+    tracker_mask: discovery.TrackerMask = 0,
 };
 
 pub const Options = struct {

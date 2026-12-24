@@ -2673,6 +2673,7 @@ fn add_session_feature_sdk_tests(b: *std.Build, options: SessionFeatureSdkTests)
             "sdk/tests/v2_seed_lifecycle_network.ts",
             "sdk/tests/rtc_transfer_network.ts",
             "sdk/tests/seed_tracker_replace_network.ts",
+            "sdk/tests/long_tracker_list_network.ts",
             "sdk/tests/super_seed_swarm_network.ts",
             "sdk/tests/dht_hostname_bootstrap_network.ts",
             "sdk/tests/proxy_seed_network.ts",

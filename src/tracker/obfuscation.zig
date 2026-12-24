@@ -9,7 +9,6 @@ pub const iv_bytes_max = 256;
 pub const pairs_max: u32 = 1 << 16;
 pub const peers_bytes_max: usize = 1 << 20;
 pub const trackers_max = 64;
-pub const tiers_max = 16;
 
 pub const Family = enum {
     ip4,
@@ -283,7 +282,7 @@ pub fn parse_trackers(
     const list_index = tree.get(tree.root_index, "obfuscate-announce-list") orelse
         return .{ .urls = urls[0..0], .tiers = tiers[0..0] };
     const list = tree.get_node(list_index) orelse return error.InvalidAnnounceList;
-    if (list.data != .list or list.child_count > tiers_max) return error.InvalidAnnounceList;
+    if (list.data != .list) return error.InvalidAnnounceList;
     var count: usize = 0;
     var tier_index = list.first_child;
     for (0..list.child_count) |tier| {
@@ -293,12 +292,13 @@ pub fn parse_trackers(
         for (0..tier_node.child_count) |_| {
             const node = tree.get_node(url_index) orelse return error.InvalidAnnounceList;
             if (node.data != .string) return error.InvalidAnnounceList;
-            if (count == trackers_max) return error.TooManyTrackers;
-            if (count == urls.len) return error.BufferTooSmall;
-            urls[count] = try tracker_url(tree.bytes(node.data.string) orelse "");
-            tiers[count] = @intCast(tier);
-            count += 1;
             url_index = node.next_sibling;
+            const url = try tracker_url(tree.bytes(node.data.string) orelse "");
+            if (count == trackers_max) continue;
+            if (count == urls.len) return error.BufferTooSmall;
+            urls[count] = url;
+            tiers[count] = std.math.lossyCast(u8, tier);
+            count += 1;
         }
         tier_index = tier_node.next_sibling;
     }

@@ -11,8 +11,9 @@ import {
 import { tls_root_bytes } from "./tls_codec";
 import type { DownloadOptions } from "./types";
 
-export const torrent_bytes_max = 1_083_545;
-export const torrent_staged_bytes_max = 33_554_432 + 34_969 + 65_536 * 32 + 4096;
+const envelope_overhead_bytes = 35_305;
+export const torrent_bytes_max = 1_048_576 + envelope_overhead_bytes;
+export const torrent_staged_bytes_max = 33_554_432 + envelope_overhead_bytes + 65_536 * 32 + 4096;
 export const stage_chunk_bytes = 1_048_576;
 const operation_stage = 120;
 const operation_export_chunk = 121;

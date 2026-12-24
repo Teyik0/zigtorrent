@@ -153,7 +153,7 @@ test "torrent envelope: binary import header validates each optional field befor
         write(&bytes, 24, flags);
         try std.testing.expectError(error.InvalidEngineRequest, decode(&bytes));
     }
-    try std.testing.expectEqual(@as(usize, 1415649), request_bytes_max);
+    try std.testing.expectEqual(@as(usize, 1415985), request_bytes_max);
 }
 
 test "torrent envelope: binary export lease format preserves borrowed bytes in place" {

@@ -182,12 +182,12 @@ test("torrent import reaches the declared request bound with every field at capa
         output_path: "p".repeat(4096),
         seed_after_download: { listen_address: "l".repeat(128) },
         tls_root_der: new Uint8Array(262_144),
-        torrent: new Uint8Array(1_083_545),
+        torrent: new Uint8Array(1_083_881),
     });
-    expect(bytes.byteLength).toBe(1_415_649);
+    expect(bytes.byteLength).toBe(1_415_985);
     expect(bytes.byteLength).toBe(engine_legacy_request_bytes_max);
     expect(bytes.byteLength).toBeLessThanOrEqual(engine_request_bytes_max);
-    expect(new DataView(bytes.buffer).getUint32(40, true)).toBe(1_083_545);
+    expect(new DataView(bytes.buffer).getUint32(40, true)).toBe(1_083_881);
     expect(new DataView(bytes.buffer).getUint32(52, true)).toBe(262_144);
 });
 
@@ -204,7 +204,7 @@ test("torrent export rejects malformed headers lengths truncation and unshared v
         [12, 2],
         [16, 0],
         [16, 3],
-        [16, 1_083_546],
+        [16, 1_083_882],
         [20, 1],
     ] as const) {
         const changed = exported();
@@ -212,7 +212,7 @@ test("torrent export rejects malformed headers lengths truncation and unshared v
         expect(() => decode_exported_torrent(changed)).toThrow();
     }
     expect(() => decode_exported_torrent(new Uint8Array([...bytes, 0]))).toThrow();
-    expect(() => decode_exported_torrent(new Uint8Array(1_083_570))).toThrow("InputTooLarge");
+    expect(() => decode_exported_torrent(new Uint8Array(1_083_906))).toThrow("InputTooLarge");
     const shared = new Uint8Array(new SharedArrayBuffer(bytes.length));
     shared.set(bytes);
     expect(() => decode_exported_torrent(shared)).toThrow("ExpectedUnsharedUint8Array");
@@ -221,15 +221,15 @@ test("torrent export rejects malformed headers lengths truncation and unshared v
 });
 
 test("torrent export accepts the maximum envelope and v2 format with an offset view", () => {
-    const payload = new Uint8Array(1_083_545);
+    const payload = new Uint8Array(1_083_881);
     payload[0] = 100;
     payload[payload.length - 1] = 101;
     const bytes = exported(payload, 1);
     const outer = new Uint8Array(bytes.length + 13);
     outer.set(bytes, 7);
     const value = decode_exported_torrent(outer.subarray(7, 7 + bytes.length));
-    expect(value.torrent.byteLength).toBe(1_083_545);
-    expect(value.torrent.buffer.byteLength).toBe(1_083_545);
+    expect(value.torrent.byteLength).toBe(1_083_881);
+    expect(value.torrent.buffer.byteLength).toBe(1_083_881);
     expect(value.torrent[0]).toBe(100);
     expect(value.torrent.at(-1)).toBe(101);
     value.torrent[0] = 0;
@@ -476,7 +476,7 @@ test("torrent export chunks decode totals offsets and reject inconsistent header
 
 test("torrent facade stages large imports and falls back to chunked export", async () => {
     const operations: number[] = [];
-    const payload = new Uint8Array(1_083_548).map((_, index) => index % 251);
+    const payload = new Uint8Array(1_083_884).map((_, index) => index % 251);
     const api = wrap_engine(
         await create_engine_with((source, decode) => {
             const view = new DataView(source.buffer, source.byteOffset, source.byteLength);
@@ -535,8 +535,8 @@ function export_from(region: StagingRegion, view: DataView, payload: Uint8Array)
 test("torrent facade serializes concurrent staged starts and chunked exports", async () => {
     const region: StagingRegion = { exporting: false, length: 0, total: 0 };
     const operations: number[] = [];
-    const first = new Uint8Array(1_083_546).fill(1);
-    const second = new Uint8Array(1_083_600).fill(2);
+    const first = new Uint8Array(1_083_882).fill(1);
+    const second = new Uint8Array(1_083_900).fill(2);
     const exported_payload = new Uint8Array(stage_chunk_bytes + 3).fill(3);
     const api = wrap_engine(
         await create_engine_with(async (source, decode) => {

@@ -76,7 +76,7 @@ own combined qualification.
 
 The current storage/API limit is64 files,1024 discovered directories and64
 path components. Path/metadata buffers are fixed. The info dictionary remains
-limited to1MiB and the envelope to1083545 bytes, below Tofu's8MiB product cap.
+limited to1MiB and the envelope to 1083881 bytes, below Tofu's8MiB product cap.
 Files with more entries, larger metadata, v2/hybrid creation and browser
 creation are not delivered here. The CLI keeps its separate single-file path.
 Production Tofu remains owned by its other thread and is not changed by this

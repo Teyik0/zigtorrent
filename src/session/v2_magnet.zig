@@ -41,7 +41,7 @@ pub const Workspace = struct {
 
 pub const Cache = struct {
     resolved: bool = false,
-    tracker_mask: u16 = 0,
+    tracker_mask: discovery.TrackerMask = 0,
     proof_verdict: ?peer_wait.ProofVerdict = null,
 
     pub fn record_proof_verdict(self: *Cache, err: anyerror) void {

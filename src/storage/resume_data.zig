@@ -10,7 +10,6 @@ pub const nodes_per_file = 8;
 pub const unfinished_max = 256;
 pub const peers_max = 200;
 pub const nodes_max = 32768;
-pub const tiers_max = 256;
 pub const priority_max = 7;
 pub const file_format = "libtorrent resume file";
 pub const libtorrent_version = "2.0.0.0";
@@ -379,7 +378,6 @@ fn decode_priorities(tree: bencode.Tree, node: bencode.Node, output: []u8) ![]co
 
 fn decode_trackers(tree: bencode.Tree, node: bencode.Node, output: []Tracker) ![]const Tracker {
     try list_of(node, .list);
-    if (node.child_count > tiers_max) return error.InvalidResumeData;
     var tiers = Children.init(tree, node);
     var count: usize = 0;
     var tier: usize = 0;
@@ -389,8 +387,8 @@ fn decode_trackers(tree: bencode.Tree, node: bencode.Node, output: []Tracker) ![
         while (try members.next()) |member| {
             const url = try string_of(tree, member);
             if (url.len == 0) return error.InvalidResumeData;
-            if (count == output.len) return error.TooManyResumeEntries;
-            output[count] = .{ .url = url, .tier = @intCast(tier) };
+            if (count == output.len) continue;
+            output[count] = .{ .url = url, .tier = std.math.lossyCast(u8, tier) };
             count += 1;
         }
     }
@@ -1144,6 +1142,19 @@ test "resume data: invalid format hash lengths priorities and peers are rejected
     inline for (cases) |case|
         try testing.expectError(case[1], decode(case[0], workspace));
     try testing.expectError(error.InvalidResumeData, decode("le", workspace));
+}
+
+test "resume data: trackers past the capacity are validated and dropped" {
+    @setEvalBranchQuota(20_000);
+    const workspace = try testing.allocator.create(Workspace);
+    defer testing.allocator.destroy(workspace);
+    const tier = "l28:udp://t1.example:80/announcee";
+    const listed = comptime replaced(tier, "" ++ repeat(tier, 100));
+    const kept = try decode(listed, workspace);
+    try testing.expectEqual(@as(usize, trackers_max), kept.trackers.len);
+    try testing.expectEqual(@as(u8, trackers_max - 1), kept.trackers[trackers_max - 1].tier);
+    const damaged = comptime replaced(tier, repeat(tier, 100) ++ "li1ee");
+    try testing.expectError(error.InvalidResumeData, decode(damaged, workspace));
 }
 
 test "resume data: fixed capacities reject excess entries on decode and encode" {

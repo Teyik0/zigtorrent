@@ -6,6 +6,7 @@ const http_response = @import("http_response.zig");
 const monitor_module = @import("monitor.zig");
 const alerts = @import("../session/alerts.zig");
 const tracker_url = @import("url.zig");
+const tiers = @import("tiers.zig");
 
 pub const message_bytes_max = http_response.message_bytes_max;
 pub const tracker_id_bytes_max = http_response.tracker_id_bytes_max;
@@ -175,7 +176,8 @@ pub const Alerting = struct {
     }
 };
 
-pub const records_max = 16;
+pub const records_max = tiers.trackers_max;
+pub const urls_bytes_max = tiers.urls_bytes_max;
 pub const url_bytes_max = tracker_url.url_bytes_max;
 
 pub const Published = struct {
@@ -189,7 +191,7 @@ pub const Published = struct {
     }
 };
 
-pub const Added = struct { url: []const u8, tier: u8 };
+pub const Added = tiers.Entry;
 
 pub const Taken = struct { replace: bool, added: []const Added };
 
@@ -198,27 +200,40 @@ pub const Text = struct { url: []const u8, message: []const u8 };
 pub const Board = struct {
     mutex: Io.Mutex = .init,
     pending_flag: std.atomic.Value(bool) = .init(false),
-    published: *[records_max]Published = undefined,
     published_len: u8 = 0,
-    stored_len: [2 * records_max]u16 = undefined,
-    stored_tier: [2 * records_max]u8 = undefined,
     replaced: bool = false,
     bank: u1 = 0,
     bank_used: u8 = 0,
-    pending: [records_max]Added = undefined,
     pending_len: u8 = 0,
     replace_pending: bool = false,
     consumers: std.atomic.Value(u32) = .init(0),
-    stored: *[2 * records_max][url_bytes_max]u8 = undefined,
+    storage: *Storage = undefined,
+
+    const Bank = struct {
+        tiers: [records_max]u8 = undefined,
+        ends: [records_max]u16 = undefined,
+        urls: [urls_bytes_max]u8 = undefined,
+
+        fn start(self: *const Bank, index: usize) usize {
+            return if (index == 0) 0 else self.ends[index - 1];
+        }
+
+        fn entry(self: *const Bank, index: usize) Added {
+            return .{
+                .url = self.urls[self.start(index)..self.ends[index]],
+                .tier = self.tiers[index],
+            };
+        }
+    };
 
     pub const Storage = struct {
-        published: [records_max]Published = undefined,
-        stored: [2 * records_max][url_bytes_max]u8 = undefined,
+        published: [records_max]Status = undefined,
+        published_urls: [urls_bytes_max]u8 = undefined,
+        banks: [2]Bank = undefined,
     };
 
     pub fn attach(self: *Board, storage: *Storage) void {
-        self.published = &storage.published;
-        self.stored = &storage.stored;
+        self.storage = storage;
     }
 
     pub fn enter_consumer(self: *Board) void {
@@ -248,14 +263,6 @@ pub const Board = struct {
     pub fn requeue(self: *Board, io: Io) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const base = @as(usize, self.bank) * records_max;
-        for (0..self.bank_used) |offset| {
-            const slot = base + offset;
-            self.pending[offset] = .{
-                .url = self.stored[slot][0..self.stored_len[slot]],
-                .tier = self.stored_tier[slot],
-            };
-        }
         self.pending_len = self.bank_used;
         self.replace_pending = self.replaced;
         self.pending_flag.store(self.pending_len != 0 or self.replaced, .release);
@@ -278,83 +285,103 @@ pub const Board = struct {
         stored: *[records_max]Added,
     ) ![]const Added {
         if (entries.len > records_max) return error.TooManyTrackers;
-        for (entries) |entry| try validate_url(entry.url);
+        var urls_bytes: usize = 0;
+        for (entries) |entry| {
+            try validate_url(entry.url);
+            urls_bytes += entry.url.len;
+        }
+        if (urls_bytes > urls_bytes_max) return error.TooManyTrackers;
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         if (self.replace_pending) return error.TrackerUpdatePending;
         self.bank +%= 1;
         self.bank_used = 0;
         self.pending_len = 0;
+        self.published_len = 0;
         self.replace_pending = true;
         self.replaced = true;
         self.pending_flag.store(true, .release);
         for (entries) |entry| _ = try self.add_locked(entry.url, entry.tier);
-        @memcpy(stored[0..self.pending_len], self.pending[0..self.pending_len]);
-        return stored[0..self.pending_len];
+        return self.copy_pending(stored);
     }
 
     fn add_locked(self: *Board, url: []const u8, tier: u8) ![]const u8 {
         try validate_url(url);
-        const base = @as(usize, self.bank) * records_max;
-        for (base..base + self.bank_used) |slot| {
-            const known = self.stored[slot][0..self.stored_len[slot]];
+        const bank = &self.storage.banks[self.bank];
+        for (0..self.bank_used) |index| {
+            const known = bank.entry(index).url;
             if (std.mem.eql(u8, known, url)) return known;
         }
-        if (self.bank_used == records_max or self.pending_len == records_max)
-            return error.TooManyTrackers;
-        const slot = @as(usize, self.bank) * records_max + self.bank_used;
-        @memcpy(self.stored[slot][0..url.len], url);
-        self.stored_len[slot] = @intCast(url.len);
-        self.stored_tier[slot] = tier;
+        if (self.bank_used == records_max) return error.TooManyTrackers;
+        const start = bank.start(self.bank_used);
+        if (url.len > urls_bytes_max - start) return error.TooManyTrackers;
+        const stored = bank.urls[start..][0..url.len];
+        @memcpy(stored, url);
+        bank.ends[self.bank_used] = @intCast(start + url.len);
+        bank.tiers[self.bank_used] = tier;
         self.bank_used += 1;
-        self.pending[self.pending_len] = .{ .url = self.stored[slot][0..url.len], .tier = tier };
         self.pending_len += 1;
         self.pending_flag.store(true, .release);
-        return self.stored[slot][0..url.len];
+        return stored;
+    }
+
+    fn copy_pending(self: *const Board, output: *[records_max]Added) []const Added {
+        std.debug.assert(self.pending_len <= self.bank_used);
+        const bank = &self.storage.banks[self.bank];
+        const first = self.bank_used - self.pending_len;
+        for (output[0..self.pending_len], first..) |*added, index| added.* = bank.entry(index);
+        return output[0..self.pending_len];
     }
 
     pub fn take(self: *Board, io: Io, output: *[records_max]Added) Taken {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const count = self.pending_len;
-        @memcpy(output[0..count], self.pending[0..count]);
-        const replaced = self.replace_pending;
+        const taken: Taken = .{
+            .replace = self.replace_pending,
+            .added = self.copy_pending(output),
+        };
         self.pending_len = 0;
         self.replace_pending = false;
         self.pending_flag.store(false, .release);
-        return .{ .replace = replaced, .added = output[0..count] };
+        return taken;
     }
 
     pub fn publish(self: *Board, io: Io, statuses: []const Status) void {
         std.debug.assert(statuses.len <= records_max);
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        for (statuses, self.published[0..statuses.len]) |status, *entry| {
+        if (self.replace_pending) return;
+        const storage = self.storage;
+        var count: usize = 0;
+        var urls_bytes: usize = 0;
+        for (statuses) |*status| {
             const length = @min(status.url.len, url_bytes_max);
-            @memcpy(entry.url[0..length], status.url[0..length]);
-            entry.url_len = @intCast(length);
-            entry.info_hash_v2 = false;
-            entry.status = status;
-            entry.status.url = &.{};
+            if (length > urls_bytes_max - urls_bytes) break;
+            const url = storage.published_urls[urls_bytes..][0..length];
+            @memcpy(url, status.url[0..length]);
+            storage.published[count] = status.*;
+            storage.published[count].url = url;
+            urls_bytes += length;
+            count += 1;
         }
-        self.published_len = @intCast(statuses.len);
+        self.published_len = @intCast(count);
     }
 
     pub fn read(self: *Board, io: Io, output: *[records_max]Published) []Published {
-        self.mutex.lockUncancelable(io);
-        defer self.mutex.unlock(io);
-        const count = self.published_len;
-        @memcpy(output[0..count], self.published[0..count]);
-        for (output[0..count]) |*entry| entry.status.url = entry.url[0..entry.url_len];
-        return output[0..count];
+        return self.read_bounded(io, output);
     }
 
     pub fn read_bounded(self: *Board, io: Io, output: []Published) []Published {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         const count = @min(self.published_len, output.len);
-        @memcpy(output[0..count], self.published[0..count]);
-        for (output[0..count]) |*entry| entry.status.url = entry.url[0..entry.url_len];
+        for (self.storage.published[0..count], output[0..count]) |*status, *entry| {
+            @memcpy(entry.url[0..status.url.len], status.url);
+            entry.url_len = @intCast(status.url.len);
+            entry.info_hash_v2 = false;
+            entry.status = status.*;
+            entry.status.url = entry.url_text();
+        }
         return output[0..count];
     }
 
@@ -362,8 +389,7 @@ pub const Board = struct {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         var earliest_ms: ?i64 = null;
-        for (self.published[0..self.published_len]) |*entry| {
-            const status = &entry.status;
+        for (self.storage.published[0..self.published_len]) |*status| {
             if (status.retired or !status.started) continue;
             if (status.next_announce_ms == std.math.maxInt(i64)) continue;
             earliest_ms = @min(earliest_ms orelse status.next_announce_ms, status.next_announce_ms);
@@ -380,11 +406,11 @@ pub const Board = struct {
     ) ?Text {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        for (self.published[0..self.published_len]) |*entry| {
-            if (entry.status.tracker_index != tracker_index) continue;
-            const url_len = @min(entry.url_len, url_output.len);
-            @memcpy(url_output[0..url_len], entry.url[0..url_len]);
-            const message = entry.status.entry.message_bytes();
+        for (self.storage.published[0..self.published_len]) |*status| {
+            if (status.tracker_index != tracker_index) continue;
+            const url_len = @min(status.url.len, url_output.len);
+            @memcpy(url_output[0..url_len], status.url[0..url_len]);
+            const message = status.entry.message_bytes();
             const message_len = @min(message.len, message_output.len);
             @memcpy(message_output[0..message_len], message[0..message_len]);
             return .{ .url = url_output[0..url_len], .message = message_output[0..message_len] };
@@ -547,6 +573,39 @@ test "tracker board: runtime additions replacement banks and published copies ar
     try std.testing.expectError(error.TooManyTrackers, board.add(io, "udp://127.0.0.1:99", 0));
     const oversized: [records_max + 1]Added = @splat(.{ .url = "udp://a:1", .tier = 0 });
     try std.testing.expectError(error.TooManyTrackers, board.replace(io, &oversized, &kept));
+}
+
+test "tracker board: the URL budget rejects a replacement without dropping the current list" {
+    const io = testing_io;
+    const board = try std.testing.allocator.create(Board);
+    defer std.testing.allocator.destroy(board);
+    const storage = try std.testing.allocator.create(Board.Storage);
+    defer std.testing.allocator.destroy(storage);
+    board.attach(storage);
+    board.reset();
+    _ = try board.add(io, "udp://a:1", 0);
+    const long: [url_bytes_max]u8 = @splat('u');
+    var kept: [records_max]Added = undefined;
+    const filled = urls_bytes_max / url_bytes_max;
+    const oversized: [filled + 1]Added = @splat(.{ .url = &long, .tier = 0 });
+    try std.testing.expectError(error.TooManyTrackers, board.replace(io, &oversized, &kept));
+    var added: [records_max]Added = undefined;
+    const taken = board.take(io, &added);
+    try std.testing.expect(!taken.replace);
+    try std.testing.expectEqualStrings("udp://a:1", taken.added[0].url);
+    var urls: [filled][url_bytes_max]u8 = undefined;
+    for (&urls, 0..) |*url, index| {
+        url.* = long;
+        url[0] = 'a' + @as(u8, @intCast(index));
+        if (index + 1 == filled) break;
+        _ = try board.add(io, url, @intCast(index));
+    }
+    try std.testing.expectError(error.TooManyTrackers, board.add(io, &urls[filled - 1], 0));
+    _ = try board.add(io, "udp://b:1", 7);
+    const appended = board.take(io, &added);
+    try std.testing.expectEqual(@as(usize, filled), appended.added.len);
+    try std.testing.expectEqualStrings("udp://b:1", appended.added[filled - 1].url);
+    try std.testing.expectEqual(@as(u8, 7), appended.added[filled - 1].tier);
 }
 
 test "tracker status: a tracker id in the response posts trackerid after tracker_reply" {

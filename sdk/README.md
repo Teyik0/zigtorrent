@@ -65,7 +65,8 @@ Native `create_torrent({path, piece_length_bytes?, comment?, created_by?, tracke
 private_torrent?})` returns owned v1 metainfo for an absolute regular file or a
 directory. Hashing uses one task from the warmed pool; other Engine commands
 remain available and `close()` cancels the job. One creation may be outstanding;
-another returns `CreationBusy`. Tracker strings become ordered tiers. The
+another returns `CreationBusy`. Tracker strings become ordered tiers, at most 64
+(see [tracker limits](#tracker-limits)). The
 source is read-only, paths are sorted, symbolic links are rejected and changed
 files fail validation. The64-file/1024-directory/depth64 limits and smaller
 native metadata admission bound still apply. See
@@ -767,6 +768,26 @@ The cause is a guard in `seed.zig`/`v2_download.zig`, which the swarm owner is r
 recorded file sizes and mtimes match skips the full hash check (seed mode). A partial
 resume whose `pieces` count and `file sizes`/mtimes match is passed to the swarm, seed
 and v2 download as a trusted bitfield, so restarted partial downloads skip the rehash.
+
+### Tracker limits
+
+A torrent keeps at most 64 trackers whose URLs total at most 32,768 bytes; one URL has at
+most 2,048 bytes. The limits are the same for downloads, seeds, magnets and resume data.
+
+| Input | Above a limit |
+| --- | --- |
+| `torrent` in `start`, `start_v2` and `start_seed` | Starts with the first trackers in tier order |
+| Magnet `tr=` parameters | Starts with the first trackers |
+| `torrent` with magnet `tr=` parameters | Metainfo trackers first, then the magnet's |
+| `resume_data` | Starts with the first trackers in tier order |
+| `replace_trackers` | Keeps the first trackers in tier order |
+| `add_tracker` | Returns `TooManyTrackers` and keeps the current list |
+| `create_torrent` | Returns an error |
+
+A malformed `announce-list` is still rejected with `InvalidTrackerList`,
+`InvalidTrackerUrl` or `TrackerUrlTooLarge`, even when the bad entry is past the limit.
+`trackers(handle)` and `replace_trackers` return the trackers that were kept, so a caller can
+pass a full list without cutting it.
 
 Start options also accept `tracker` (`scrape_interval_ms`, `announce_to_all_tiers`,
 `announce_to_all_trackers`, `dns_policy`, `dns_policy_server`); v1 downloads accept

@@ -106,7 +106,7 @@ test("file mapping reaches the exact mapped inner bound with full entries and im
         output_path: "p".repeat(4096),
         seed_after_download: { listen_address: "l".repeat(128) },
         tls_root_der: new Uint8Array(262_144),
-        torrent: new Uint8Array(1_083_545),
+        torrent: new Uint8Array(1_083_881),
     });
     expect(encode_file_paths(source, entries).byteLength).toBe(webseed_inner_bytes_max);
     entries[15] = { file_index: 15, path: long_path(15).slice(0, 1073) };

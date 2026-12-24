@@ -174,7 +174,7 @@ const State = struct {
     alert_records: [engine_module.alerts.pop_max]engine_module.alerts.Alert = undefined,
     peer_records: [peer_records_max]engine_module.peer_stats.Info = undefined,
     tracker_entries: [engine_module.tracker_list_max]engine_module.TrackerEntry = undefined,
-    tracker_edits: [16]engine_module.TrackerEdit = undefined,
+    tracker_edits: [engine_module.tracker_status.records_max]engine_module.TrackerEdit = undefined,
     similar_entries: [engine_module.transfers_capacity_max]engine_module.SimilarTorrent = undefined,
     piece_scratch: piece_abi.Scratch = .{},
 

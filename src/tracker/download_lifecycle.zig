@@ -23,7 +23,7 @@ const alerts = @import("../session/alerts.zig");
 const runtime_admission = @import("runtime_admission.zig");
 const ip_filter_module = @import("../net/ip_filter_controller.zig");
 
-pub const records_max = 16;
+pub const records_max = tiers.trackers_max;
 pub const stop_budget_ms = 1000;
 pub const num_want_default: i32 = 200;
 pub const scrape_interval_ms_min: u32 = 60000;
@@ -66,7 +66,8 @@ pub const Workspace = struct {
     root_cache: trust_bundle.Cache = .{},
     mutex: Io.Mutex = .init,
     service_active: std.atomic.Value(bool) = .init(false),
-    records: [records_max]Record = @splat(.{}),
+    records: [records_max]Record = undefined,
+    records_used: u8 = 0,
     order: [records_max]u8 = undefined,
     order_len: u8 = 0,
     packet: [4096]u8 = undefined,
@@ -79,22 +80,33 @@ pub const Workspace = struct {
     resolved: [16]Io.net.IpAddress = undefined,
     resolvers: [3]Io.net.IpAddress = undefined,
 
+    pub fn live_records(self: *Workspace) []Record {
+        return self.records[0..self.records_used];
+    }
+
     fn admit(self: *Workspace, query: Query) !*Record {
-        for (&self.records) |*record| {
+        for (self.live_records()) |*record| {
             const previous = record.query orelse continue;
             if (same_query(previous, query)) return record;
         }
-        for (&self.records) |*record| {
-            if (record.query == null) {
-                record.query = query;
-                return record;
-            }
+        if (self.records_used == records_max) return error.TooManyTrackers;
+        const record = &self.records[self.records_used];
+        in_place.assign_defaults(Record, record);
+        record.query = query;
+        self.records_used += 1;
+        return record;
+    }
+
+    fn clear_records(self: *Workspace, io: Io) void {
+        for (self.live_records()) |*record| {
+            if (record.session) |*session| session.deinit(io);
         }
-        return error.TooManyTrackers;
+        self.records_used = 0;
+        self.order_len = 0;
     }
 
     fn sync_order(self: *Workspace) void {
-        for (self.records, 0..) |record, slot| {
+        for (self.live_records(), 0..) |*record, slot| {
             const query = record.query orelse continue;
             const ordered = self.order[0..self.order_len];
             if (std.mem.indexOfScalar(u8, ordered, @intCast(slot)) != null) continue;
@@ -231,7 +243,7 @@ pub const Service = struct {
         defer self.workspace.mutex.unlock(self.io);
         try self.validate();
         var active = false;
-        for (self.workspace.records) |record| active = active or record.query != null;
+        for (self.workspace.live_records()) |*record| active = active or record.query != null;
         if (self.monitor.board) |board| active = active or board.has_pending();
         if (!active) return null;
         if (self.workspace.service_active.swap(true, .acq_rel)) return error.EngineBusy;
@@ -248,7 +260,7 @@ pub const Service = struct {
         defer self.workspace.mutex.unlock(self.io);
         if (self.workspace.service_active.load(.acquire)) return;
         if (!self.monitor.take_reannounce()) return;
-        for (&self.workspace.records) |*record| {
+        for (self.workspace.live_records()) |*record| {
             if (record.query == null or record.schedule.retired) continue;
             record.schedule.request(now_ms(self.io));
             const finish_ms = @min(deadline_ms, self.work_deadline());
@@ -321,7 +333,7 @@ pub const Service = struct {
         try self.workspace.mutex.lock(self.io);
         defer self.workspace.mutex.unlock(self.io);
         var earliest: ?i64 = null;
-        for (&self.workspace.records) |*record| {
+        for (self.workspace.live_records()) |*record| {
             if (record.query == null or record.schedule.retired or record.idle) continue;
             earliest = @min(earliest orelse record.schedule.next_ms, record.schedule.next_ms);
         }
@@ -338,7 +350,7 @@ pub const Service = struct {
     fn scrape_locked(self: Service, tracker_index: ?u8) !u32 {
         defer self.publish_locked();
         var scraped: u32 = 0;
-        for (&self.workspace.records) |*record| {
+        for (self.workspace.live_records()) |*record| {
             const query_options = record.query orelse continue;
             if (tracker_index) |index| if (query_options.tracker_index != index) continue;
             if (!record.scrape_candidate()) continue;
@@ -350,7 +362,7 @@ pub const Service = struct {
     fn scrape_wake_ms(self: Service) i64 {
         var wake_ms: i64 = std.math.maxInt(i64);
         if (self.scrape_interval_ms == 0) return wake_ms;
-        for (&self.workspace.records) |*record| {
+        for (self.workspace.live_records()) |*record| {
             if (record.scrape_candidate()) wake_ms = @min(wake_ms, record.status.scrape_next_ms);
         }
         return wake_ms;
@@ -358,7 +370,7 @@ pub const Service = struct {
 
     fn scrape_due(self: Service, finish_ms: i64) !void {
         if (self.scrape_interval_ms == 0) return;
-        for (&self.workspace.records) |*record| {
+        for (self.workspace.live_records()) |*record| {
             if (now_ms(self.io) >= finish_ms) return;
             if (!record.scrape_candidate()) continue;
             if (now_ms(self.io) < record.status.scrape_next_ms) continue;
@@ -464,20 +476,16 @@ pub const Service = struct {
         defer _ = self.io.swapCancelProtection(protection);
         self.workspace.mutex.lockUncancelable(self.io);
         defer self.workspace.mutex.unlock(self.io);
-        defer self.workspace.order_len = 0;
-        defer for (&self.workspace.records) |*record| {
-            if (record.session) |*session| session.deinit(self.io);
-            record.* = .{};
-        };
+        defer self.workspace.clear_records(self.io);
         const finish_ms = now_ms(self.io) + self.stop_timeout_ms;
         if (accounting.completed(self.accounting, self.progress.snapshot())) {
-            for (&self.workspace.records) |*record| {
+            for (self.workspace.live_records()) |*record| {
                 if (record.started and !record.completed_confirmed)
                     self.final_event(record, .completed, finish_ms);
             }
         }
         for ([_]bool{ true, false }) |confirmed| {
-            for (&self.workspace.records) |*record| {
+            for (self.workspace.live_records()) |*record| {
                 if (record.started == confirmed and record.started_attempted) {
                     self.final_event(record, .stopped, finish_ms);
                 }
@@ -612,7 +620,7 @@ pub const Service = struct {
         if (!board.has_pending()) return;
         const taken = board.take(self.io, &self.workspace.added);
         const template = self.template_query();
-        if (taken.replace) self.clear_records_locked();
+        if (taken.replace) self.workspace.clear_records(self.io);
         for (taken.added) |added| self.admit_added_locked(added, template, finish_ms) catch |err| {
             if (err == error.Canceled) return err;
             self.alerting().failed(self.io, &tracker_status.Entry{}, self.next_index(), err);
@@ -621,17 +629,9 @@ pub const Service = struct {
         self.publish_locked();
     }
 
-    fn clear_records_locked(self: Service) void {
-        for (&self.workspace.records) |*record| {
-            if (record.session) |*session| session.deinit(self.io);
-            record.* = .{};
-        }
-        self.workspace.order_len = 0;
-    }
-
     fn next_index(self: Service) u8 {
         var next: u8 = 0;
-        for (&self.workspace.records) |*record| {
+        for (self.workspace.live_records()) |*record| {
             const value = record.query orelse continue;
             next = @max(next, value.tracker_index +| 1);
         }
@@ -639,7 +639,7 @@ pub const Service = struct {
     }
 
     fn template_query(self: Service) ?Query {
-        for (&self.workspace.records) |*record| if (record.query) |value| return value;
+        for (self.workspace.live_records()) |*record| if (record.query) |value| return value;
         return null;
     }
 
@@ -846,7 +846,7 @@ pub const Service = struct {
             .peers = &self.workspace.peers,
         }) catch |err| {
             if (event == .started and session.announce_attempted) record.started_attempted = true;
-            if (session.relay != null) {
+            if (session.relay != null or !record.started_attempted) {
                 session.deinit(self.io);
                 record.session = null;
             }
@@ -1199,10 +1199,7 @@ test "download tracker: invalid requests and empty task admission perform no soc
     service.timeout_ms = 0;
     try std.testing.expectError(error.InvalidTimeout, service.query(query_options));
     try std.testing.expectError(error.InvalidTimeout, service.start());
-    for (workspace.records) |record| {
-        try std.testing.expect(record.query == null);
-        try std.testing.expect(record.session == null);
-    }
+    try std.testing.expectEqual(@as(usize, 0), workspace.live_records().len);
     service.stop();
     try std.testing.expectEqual(monitor_module.Phase.disabled, monitor.snapshot().phase);
 }
@@ -1223,7 +1220,11 @@ test "download tracker: failed attempts retain bounded retry schedule and diagno
         .deadline_ms = now_ms(testing_io) + 1000,
         .timeout_ms = 1000,
     };
-    const record = &workspace.records[0];
+    const record = try workspace.admit(.{
+        .address = .{ .ip4 = .loopback(1) },
+        .port = 6881,
+        .left_bytes = 1,
+    });
     for (0..12) |_| try service.failed(record, error.Timeout);
     try std.testing.expectEqual(@as(u8, 8), record.schedule.failed_rounds);
     try std.testing.expectEqual(@as(u32, 12), monitor.snapshot().failures);
@@ -1486,7 +1487,7 @@ test "download tracker: mismatched HTTP destination and mixed UDP fields fail be
     query_options.address = .{ .ip4 = .loopback(80) };
     query_options.url_data = "/udp-only";
     try std.testing.expectError(error.InvalidTrackerUrl, service.query(query_options));
-    for (workspace.records) |record| try std.testing.expect(record.query == null);
+    try std.testing.expectEqual(@as(usize, 0), workspace.live_records().len);
     try std.testing.expect((try service.start()) == null);
     try std.testing.expectEqual(monitor_module.Phase.disabled, monitor.snapshot().phase);
 }
@@ -1517,7 +1518,7 @@ test "download tracker: network proxy denies UDP before sockets and shapes HTTP 
         .port = 6881,
         .left_bytes = 1,
     }));
-    for (workspace.records) |record| try std.testing.expect(record.session == null);
+    for (workspace.live_records()) |record| try std.testing.expect(record.session == null);
     const url = try http_url_module.parse("http://127.0.0.1:80/a");
     const options = service.http_options(.{
         .address = .{ .ip4 = .loopback(80) },
@@ -1662,7 +1663,7 @@ test "download tracker: HTTPS trust rejection precedes admission or network I/O"
         .port = 6881,
         .left_bytes = 1,
     }));
-    for (workspace.records) |record| try std.testing.expect(record.query == null);
+    try std.testing.expectEqual(@as(usize, 0), workspace.live_records().len);
     const oversized: [trust_bundle.bytes_max + 1]u8 = @splat(0);
     var invalid = service;
     invalid.tls_root_der = &oversized;
@@ -1813,6 +1814,7 @@ test "download tracker: virtual UDP idle refresh preserves global bytes and expi
     in_place.assign_defaults(Workspace, &workspace);
     var monitor: monitor_module.Monitor = .{};
     const address = Io.net.IpAddress{ .ip4 = .loopback(80) };
+    workspace.records_used = 1;
     workspace.records[0] = .{
         .query = .{ .address = address, .port = 6881, .left_bytes = 10 },
         .session = .{
@@ -2142,11 +2144,11 @@ test "download tracker: synchronous refresh never steals an active worker reques
     try service.refresh_pending(-1);
     try std.testing.expect(monitor.reannounce_requested.isSet());
     workspace.service_active.store(false, .release);
-    workspace.records[0].query = .{
+    _ = try workspace.admit(.{
         .address = .{ .ip4 = .loopback(1) },
         .port = 6881,
         .left_bytes = 1,
-    };
+    });
     try std.testing.expectError(error.Timeout, service.refresh_pending(-1));
     try std.testing.expect(!monitor.reannounce_requested.isSet());
     try std.testing.expectEqual(@as(u32, 0), monitor.snapshot().announces);
@@ -2171,11 +2173,11 @@ test "download tracker: completed workers release synchronous ownership before r
         .deadline_ms = -1,
         .timeout_ms = 1000,
     };
-    workspace.records[0].query = .{
+    _ = try workspace.admit(.{
         .address = .{ .ip4 = .loopback(1) },
         .port = 6881,
         .left_bytes = 1,
-    };
+    });
     for (0..2) |_| {
         var future = (try service.start()).?;
         future.await(io);
@@ -2238,7 +2240,7 @@ test "download tracker: copied discovery response survives reuse of periodic pee
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     in_place.assign_defaults(@TypeOf(workspace.*), workspace);
-    defer for (&workspace.records) |*record| {
+    defer for (workspace.live_records()) |*record| {
         if (record.session) |*session| session.deinit(io);
     };
     var monitor: monitor_module.Monitor = .{};
@@ -2287,7 +2289,7 @@ test "download tracker: a refreshed peer with port zero is skipped without faili
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     in_place.assign_defaults(@TypeOf(workspace.*), workspace);
-    defer for (&workspace.records) |*record| {
+    defer for (workspace.live_records()) |*record| {
         if (record.session) |*session| session.deinit(io);
     };
     var inbox_records: peer_inbox_module.Records = undefined;
@@ -2306,11 +2308,11 @@ test "download tracker: a refreshed peer with port zero is skipped without faili
         .timeout_ms = 1000,
         .peer_inbox = &inbox,
     };
-    workspace.records[0].query = .{
+    _ = try workspace.admit(.{
         .address = remote.socket.address,
         .port = 6881,
         .left_bytes = 1,
-    };
+    });
     try service.refresh(&workspace.records[0], now_ms(io) + 3000);
     var revision: u64 = 0;
     const delivered = (try inbox.next_since(io, &revision)) orelse return error.TestExpectedPeer;
@@ -2324,7 +2326,7 @@ test "download tracker: copied query deadline intersects policy without retainin
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     in_place.assign_defaults(@TypeOf(workspace.*), workspace);
-    defer for (&workspace.records) |*record| {
+    defer for (workspace.live_records()) |*record| {
         if (record.session) |*session| session.deinit(io);
     };
     var monitor: monitor_module.Monitor = .{};
@@ -2394,7 +2396,7 @@ test "download tracker: HTTP external ip answers vote for the shared BEP 24 addr
     const leader = (try shared.leader(io, .ipv4)).?;
     try std.testing.expectEqualSlices(u8, &.{ 192, 0, 2, 5 }, &leader.address.ipv4);
     try std.testing.expectEqual(@as(u32, 1), leader.voters);
-    for (&workspace.records) |*record| record.started_attempted = false;
+    for (workspace.live_records()) |*record| record.started_attempted = false;
     service.stop();
 }
 
@@ -2441,7 +2443,7 @@ test "download tracker: opt-in BEP 34 policy gates admission and moves UDP ports
     excluded.address = .{ .ip4 = .loopback(80) };
     excluded.http_url = http;
     try std.testing.expectError(error.TrackerPolicyExcluded, service.query(excluded));
-    for (workspace.records) |record| try std.testing.expect(record.query == null);
+    try std.testing.expectEqual(@as(usize, 0), workspace.live_records().len);
     service.dns_policy = null;
     try std.testing.expectEqual(@as(u16, 80), try service.policy_port(denied));
 }

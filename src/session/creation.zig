@@ -5,12 +5,11 @@ const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
 const files = @import("../torrent/create_files.zig");
 const tiers = @import("../tracker/tiers.zig");
-const tracker_url = @import("../tracker/url.zig");
 const creator = @import("../torrent/create.zig");
 
 pub const input_bytes_max = files.path_bytes_max + creator.comment_bytes_max +
     creator.created_by_bytes_max +
-    tiers.trackers_max * tracker_url.url_bytes_max;
+    tiers.urls_bytes_max;
 
 pub const Job = struct {
     generation: u32 = 0,
