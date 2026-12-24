@@ -3,6 +3,7 @@ const lazy_memory = @import("../io/lazy_memory.zig");
 const bencode = @import("../bencode.zig");
 
 pub const trackers_max = 64;
+pub const tracker_url_bytes_max = 2048;
 pub const url_seeds_max = 32;
 pub const files_max = 4096;
 pub const files_scaled_max = 65536;
@@ -386,13 +387,18 @@ fn decode_trackers(tree: bencode.Tree, node: bencode.Node, output: []Tracker) ![
         var members = Children.init(tree, tier_node);
         while (try members.next()) |member| {
             const url = try string_of(tree, member);
-            if (url.len == 0) return error.InvalidResumeData;
+            if (!tracker_url_valid(url)) return error.InvalidResumeData;
             if (count == output.len) continue;
             output[count] = .{ .url = url, .tier = std.math.lossyCast(u8, tier) };
             count += 1;
         }
     }
     return output[0..count];
+}
+
+fn tracker_url_valid(url: []const u8) bool {
+    return url.len != 0 and url.len <= tracker_url_bytes_max and
+        std.mem.indexOfScalar(u8, url, 0) == null and std.unicode.utf8ValidateSlice(url);
 }
 
 fn decode_url_seeds(
@@ -1153,8 +1159,14 @@ test "resume data: trackers past the capacity are validated and dropped" {
     const kept = try decode(listed, workspace);
     try testing.expectEqual(@as(usize, trackers_max), kept.trackers.len);
     try testing.expectEqual(@as(u8, trackers_max - 1), kept.trackers[trackers_max - 1].tier);
-    const damaged = comptime replaced(tier, repeat(tier, 100) ++ "li1ee");
-    try testing.expectError(error.InvalidResumeData, decode(damaged, workspace));
+    const oversized = std.fmt.comptimePrint("l{d}:", .{tracker_url_bytes_max + 1}) ++
+        comptime repeat("u", tracker_url_bytes_max + 1) ++ "e";
+    inline for (.{ "li1ee", "l3:a\x00be", "l1:\xffe", oversized }) |malformed| {
+        inline for (.{ 1, 100 }) |listed_before| {
+            const damaged = comptime replaced(tier, repeat(tier, listed_before) ++ malformed);
+            try testing.expectError(error.InvalidResumeData, decode(damaged, workspace));
+        }
+    }
 }
 
 test "resume data: fixed capacities reject excess entries on decode and encode" {
