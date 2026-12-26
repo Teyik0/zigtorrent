@@ -18,6 +18,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A resumed v1 download looks for peers through its saved tracker list only, not through the
   metainfo trackers that `replace_trackers` removed
 - `replace_trackers` no longer lists removed trackers until the next announce
+- `peer_info()` returns a UTF-8 client name such as `μTorrent 3.6` as sent, instead of
+  `Î¼Torrent 3.6`, and no longer cuts a long name in the middle of a character
 
 ### Changed
 

@@ -66,7 +66,7 @@ pub const State = struct {
         }
         if (try integer_field(tree, "upload_only")) |value| next.upload_only = value != 0;
         if (string_field(tree, "v")) |value| {
-            const length = @min(value.len, client_version_bytes_max);
+            const length = version_prefix_len(value);
             @memcpy(next.version[0..length], value[0..length]);
             next.version_len = @intCast(length);
         }
@@ -117,6 +117,16 @@ pub const State = struct {
         self.holepunch_id = next[4];
     }
 };
+
+fn version_prefix_len(version: []const u8) usize {
+    if (version.len <= client_version_bytes_max) return version.len;
+    const split_bytes_max = 3;
+    for (0..split_bytes_max + 1) |dropped| {
+        const length = client_version_bytes_max - dropped;
+        if (std.unicode.utf8ValidateSlice(version[0..length])) return length;
+    }
+    return client_version_bytes_max;
+}
 
 fn integer_field(tree: bencode.Tree, key: []const u8) Error!?i64 {
     const index = tree.get(tree.root_index, key) orelse return null;
@@ -597,4 +607,30 @@ test "extension: client version is copied with a bounded length and ignored when
     var long: State = .{};
     try long.apply("d1:v40:0123456789012345678901234567890123456789e", &nodes);
     try std.testing.expectEqual(@as(usize, client_version_bytes_max), long.client_version().len);
+}
+
+test "extension: a cut client version ends on a whole UTF-8 character" {
+    const ascii: [client_version_bytes_max]u8 = @splat('x');
+    const cases = [_]struct { version: []const u8, expected: []const u8 }{
+        .{ .version = "\u{3bc}Torrent 3.6", .expected = "\u{3bc}Torrent 3.6" },
+        .{ .version = ascii[0..30] ++ "\u{3bc}", .expected = ascii[0..30] ++ "\u{3bc}" },
+        .{ .version = ascii[0..30] ++ "\u{3bc}x", .expected = ascii[0..30] ++ "\u{3bc}" },
+        .{ .version = ascii[0..31] ++ "\u{3bc}", .expected = ascii[0..31] },
+        .{ .version = ascii[0..30] ++ "\u{20ac}", .expected = ascii[0..30] },
+        .{ .version = ascii[0..29] ++ "\u{1f600}", .expected = ascii[0..29] },
+        .{ .version = "\xb5Torrent 3.6", .expected = "\xb5Torrent 3.6" },
+        .{ .version = "\xb5" ++ ascii, .expected = "\xb5" ++ ascii[0..31] },
+    };
+    for (cases) |case| {
+        var nodes: [16]bencode.Node = undefined;
+        var source: [64]u8 = undefined;
+        const handshake = try std.fmt.bufPrint(
+            &source,
+            "d1:v{d}:{s}e",
+            .{ case.version.len, case.version },
+        );
+        var state: State = .{};
+        try state.apply(handshake, &nodes);
+        try std.testing.expectEqualStrings(case.expected, state.client_version());
+    }
 }
