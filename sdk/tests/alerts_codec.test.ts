@@ -182,6 +182,27 @@ test("peer codec decodes client flags sources rates and progress", () => {
     expect(() => decode_peers(bytes)).toThrow("InvalidPeerInfo");
 });
 
+test("peer codec decodes UTF-8 client names and falls back to Latin-1", () => {
+    const names = [
+        Uint8Array.of(0xb5, ...encoder.encode("Torrent 3.6")),
+        encoder.encode("\u03BCTorrent 3.6"),
+        encoder.encode("qBittorrent 4.6.5"),
+    ];
+    const bytes = new Uint8Array(16 + names.length * 128);
+    bytes.set(encoder.encode("ZTP1"));
+    new DataView(bytes.buffer).setUint32(12, names.length, true);
+    for (const [index, name] of names.entries()) {
+        const start = 16 + index * 128;
+        bytes[start + 21] = name.length;
+        bytes.set(name, start + 88);
+    }
+    expect(decode_peers(bytes).peers.map((peer) => peer.client)).toEqual([
+        "\u00B5Torrent 3.6",
+        "\u03BCTorrent 3.6",
+        "qBittorrent 4.6.5",
+    ]);
+});
+
 test("peer codec lists more than 64 peers up to the connection ceiling", () => {
     expect(peers_max).toBe(510);
     const count = 300;

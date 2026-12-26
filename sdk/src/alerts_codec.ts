@@ -760,6 +760,14 @@ function bit_names<T>(mask: number, names: readonly (T | null)[]): readonly T[] 
     return Object.freeze(result);
 }
 
+function client_text(bytes: Uint8Array): string {
+    try {
+        return decoder.decode(bytes);
+    } catch {
+        return latin.decode(bytes);
+    }
+}
+
 function decode_peer(record: Uint8Array): PeerInfo {
     const view = view_of(record);
     const flags = view.getUint32(44, true);
@@ -771,7 +779,7 @@ function decode_peer(record: Uint8Array): PeerInfo {
     const has = (name: PeerFlag) => names.includes(name);
     return Object.freeze({
         choked: has("choked"),
-        client: latin.decode(record.subarray(88, 88 + client_len)),
+        client: client_text(record.subarray(88, 88 + client_len)),
         connected_ms: Number(view.getBigInt64(80, true)),
         connection_type: lookup(connection_types, record[20] ?? 0),
         download_rate_bytes_s: view.getUint32(52, true),
