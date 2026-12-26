@@ -1,6 +1,6 @@
 {
   "name": "@zigtorrent/sdk",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Typed BitTorrent engine written in Zig for Bun and Node.js, with v1, v2 and hybrid torrents",
   "keywords": [
     "bittorrent",

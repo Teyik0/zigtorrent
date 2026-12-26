@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-26
+
+Fixes torrents with long tracker lists and garbled peer client names. The SDK types do not
+change, but resume data with more than 16 trackers does not start on earlier versions.
+
 ### Fixed
 
 - A `.torrent` with more than 16 trackers starts. Downloads and seeds returned
@@ -31,6 +36,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   earlier. Keep a copy from before the update if you may need to go back
 - `replace_trackers` orders entries by `tier` and keeps entries that share a tier together
 - A UDP tracker that never answered no longer keeps a socket open between attempts
+
+### Known limitations
+
+- On Windows, banning a peer does not interrupt a read already in progress; that read
+  ends only at its timeout
+- macOS x64 and Linux arm64 binaries are cross-compiled and not tested
+- The API can change before 1.0
 
 ## [0.1.3] - 2026-12-23
 
@@ -187,7 +199,8 @@ TypeScript SDK for Bun, Node and the browser.
 - Peer sockets disable Nagle coalescing, so small protocol messages are sent immediately
 - The DHT routing cache is synced to disk on Linux through a readable directory handle
 
-[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/Teyik0/zigtorrent/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Teyik0/zigtorrent/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Teyik0/zigtorrent/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Teyik0/zigtorrent/compare/v0.1.0...v0.1.1
