@@ -1,0 +1,18 @@
+.github/workflows/windows-memory.yaml
+  h_a2cbd1b0e3ae6e 1-27
+src/session/engine.zig
+  h_a2cbd1b0e3ae6e 13674
+src/session/windows_probe_test.zig
+  h_a2cbd1b0e3ae6e 1-152
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9906b49f4535933b2b6ee4aa77737835fd01a32b",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
