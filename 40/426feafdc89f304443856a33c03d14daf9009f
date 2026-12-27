@@ -1,0 +1,19 @@
+src/session/engine_commit_limit_test.zig
+  s_09181b50159fe6::t_0298b1fa75d426 103-105,125,128-129,135,169,172-177,188,195,202-221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "40426feafdc89f304443856a33c03d14daf9009f",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
