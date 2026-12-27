@@ -1649,7 +1649,10 @@ const Shared = struct {
 
     fn commit_finished(self: *Shared, finished: piece_stream.Finished) !bool {
         const info = try piece_module.info(self.torrent, finished.piece_index);
-        if (!try self.batch_required(finished.slot, info.index)) return self.complete();
+        if (!try self.commit_required(finished.slot, info.index)) {
+            self.abort_stream(finished.slot);
+            return self.complete();
+        }
         try self.store_chunk(finished.slot, info, finished.chunk);
         return self.publish_commit(finished.slot, info);
     }
@@ -2128,7 +2131,7 @@ const Shared = struct {
         const refused = swarm_core.commit_refused(.{
             .verified = resume_module.has_piece(self.scheduler.verified, index),
             .wanted = if (wanted) |mask| resume_module.has_piece(mask, index) else true,
-            .interrupted = self.policy_interrupt.load(.acquire),
+            .interrupted = self.staged and self.policy_interrupt.load(.acquire),
         });
         if (refused) {
             try self.discard_slot(slot, index);
@@ -6321,6 +6324,7 @@ test "webseed scheduler commit gate rejects policy interruption before storage" 
             .peer_timeout_ms = 1000,
         },
         .scheduler = try Scheduler.init(1, &workspace.verified),
+        .staged = true,
     };
     _ = try shared.scheduler.claim(0, &.{0x80}, 0);
     shared.policy_interrupt.store(true, .release);
