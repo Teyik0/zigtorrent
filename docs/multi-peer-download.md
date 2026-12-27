@@ -44,17 +44,19 @@ starts at 32 and follows the measured round trip, as on v1. A peer less than 5 m
 queues at most 128 blocks and opens no new piece while 5 MiB of pieces are held.
 
 Up to three on-demand helpers hash 16 blocks at a time while a piece is still
-arriving; the last chunk completes the Merkle root, and the piece is written only once
-that root (and SHA-1 for hybrid) matches. Pieces are kept in memory up to half of the
+arriving. In a pure v2 torrent a hashed chunk is written to the file at once and leaves
+memory, one write at a time. The last chunk completes the Merkle root, and the piece counts, is announced and is served only once that
+root matches. Until then its place in the file can hold unverified bytes. A hybrid piece
+stays in memory until its root and its SHA-1 match. Pieces are kept in memory up to half of the
 piece region (32 MiB pieces with the default engine) and use an anonymous stage file
 beyond that. In pieces above 1 MiB a mixed failure strikes every contributor instead of
 asking for leaf hashes.
 
 | v2 resource | Bound |
 | --- | --- |
-| v2 workspace | 92,922,224 bytes, committed only where used |
+| v2 workspace | 92,923,488 bytes, committed only where used |
 | v2 peer workspace | 408,736 bytes x 32 |
-| v2 shared picker/arena workspace | 44,925,200 bytes, committed only where used |
+| v2 shared picker/arena workspace | 44,926,464 bytes, committed only where used |
 | uTP transports | 8 x 5,526,992 bytes, committed only where used |
 | Pending smart-ban hash queries | 4 |
 

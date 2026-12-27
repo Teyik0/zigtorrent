@@ -982,10 +982,62 @@ pub const Shared = struct {
         if (writing.chunk) |chunk| {
             const view = self.slot_view(writing.slot, writing.piece.length_bytes);
             self.workspace.leaves.hash(writing.slot, chunk, view);
+            self.store_early(writing, chunk) catch |err| return self.local_failure(err);
             if (!self.chunk_hashed(writing.slot, chunk)) return .stored;
         }
         defer self.end_verifying(writing);
         return self.finish_piece(writing.worker, writing);
+    }
+
+    fn store_early(self: *Shared, writing: Writing, chunk: v2_leaves.Chunk) !void {
+        if (self.torrent.hybrid != null) return;
+        self.commit_mutex.lockUncancelable(self.io);
+        defer self.commit_mutex.unlock(self.io);
+        if (!self.early_allowed(writing, chunk)) return;
+        const previous = self.io.swapCancelProtection(.blocked);
+        defer _ = self.io.swapCancelProtection(previous);
+        try self.store_chunk(writing.slot, writing.piece, chunk);
+        self.lock_uncancelable();
+        defer self.unlock();
+        self.workspace.leaves.chunk_stored(writing.slot, chunk);
+        self.workspace.blocks.release_range(writing.slot, chunk.first_block, chunk.blocks_len);
+    }
+
+    fn early_allowed(self: *Shared, writing: Writing, chunk: v2_leaves.Chunk) bool {
+        self.lock_uncancelable();
+        defer self.unlock();
+        const index = writing.piece.index;
+        if (self.failure != null or has(self.verified, index)) return false;
+        if (!self.piece_wanted(index)) return false;
+        return !self.workspace.leaves.completes(writing.slot, chunk);
+    }
+
+    fn store_chunk(
+        self: *Shared,
+        slot: u8,
+        piece: layout_module.Piece,
+        chunk: v2_leaves.Chunk,
+    ) !void {
+        const view = self.slot_view(slot, piece.length_bytes);
+        const bytes = view.section(chunk.first_block, chunk.blocks_len);
+        const begin_bytes = @as(u64, chunk.first_block) * wire.block_bytes_max;
+        try self.storage.write_view(self.io, bytes, piece.storage_offset_bytes + begin_bytes);
+    }
+
+    fn store_piece(
+        self: *Shared,
+        slot: u8,
+        piece: layout_module.Piece,
+        view: piece_view.View,
+    ) !void {
+        const leaves = &self.workspace.leaves;
+        if (!leaves.streamed(slot))
+            return self.storage.write_view(self.io, view, piece.storage_offset_bytes);
+        var next_block: u32 = 0;
+        while (leaves.next_unstored(slot, next_block)) |chunk| {
+            try self.store_chunk(slot, piece, chunk);
+            next_block = chunk.first_block + chunk.blocks_len;
+        }
     }
 
     fn chunk_hashed(self: *Shared, slot: u8, chunk: v2_leaves.Chunk) bool {
@@ -1144,7 +1196,7 @@ pub const Shared = struct {
         defer self.commit_mutex.unlock(self.io);
         if (!try self.commit_required(slot, piece.index)) return .stored;
         if (view) |data| {
-            try self.storage.write_view(self.io, data, piece.storage_offset_bytes);
+            try self.store_piece(slot, piece, data);
         } else {
             const stage = try self.slot_stage(slot);
             try stage.commit(self.storage, piece.storage_offset_bytes, self.finish_ms);
@@ -1199,7 +1251,7 @@ pub const Shared = struct {
             try self.lock();
             defer self.unlock();
             try self.workspace.picker.piece_failed(piece.index);
-            self.open_leaves(slot, piece);
+            defer self.open_leaves(slot, piece);
             if (self.core.slot_mixed[slot]) {
                 if (view == null or !traced(piece)) {
                     self.strike_staged(slot, &bans);
@@ -1238,6 +1290,9 @@ pub const Shared = struct {
             .opened_ms = time_ms,
         };
         const query = &target.*.?;
+        const leaves = &self.workspace.leaves;
+        if (leaves.streamed(slot))
+            return @memcpy(query.leaves[0..block_count], leaves.leaves(slot));
         for (0..block_count) |index| {
             Sha256.hash(view.block(index), &query.leaves[index], .{});
         }

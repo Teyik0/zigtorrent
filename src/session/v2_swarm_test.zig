@@ -16,6 +16,7 @@ const candidates_module = @import("peer_candidates.zig");
 const stream_module = @import("stream.zig");
 const download = @import("v2_download.zig");
 const v2_swarm = @import("v2_swarm.zig");
+const v2_leaves = @import("v2_leaves.zig");
 const incoming_tcp = @import("incoming_tcp.zig");
 const incoming_routes = @import("incoming_routes.zig");
 const class_rates = @import("class_rates.zig");
@@ -867,81 +868,93 @@ test "v2 swarm verification: helpers store every piece and signal the end of the
     try std.testing.expect(bench.shared.settled.isSet());
 }
 
-const LargePiece = struct {
-    const length_bytes = 4 * 1024 * 1024 - 5;
-    const block_count = length_bytes / wire.block_bytes_max + 1;
+fn PieceOf(comptime piece_length_bytes: u32) type {
+    return struct {
+        const Self = @This();
+        const length_bytes = piece_length_bytes - 5;
+        const poisoned_index = @min(100, block_count / 2);
+        const block_count = length_bytes / wire.block_bytes_max + 1;
 
-    content: [length_bytes]u8,
-    source: [512]u8,
-    nodes: [64]bencode.Node,
-    files: [1]torrent_module.File,
-    paths: [2]bencode.Span,
-    torrent: torrent_module.Torrent,
-    workspace: v2_swarm.Workspace,
-    verified: [1]u8,
-    priorities: [1]u8,
-    candidates: candidates_module.Pool,
-    shared: v2_swarm.Shared,
+        content: [length_bytes]u8,
+        source: [512]u8,
+        nodes: [64]bencode.Node,
+        files: [1]torrent_module.File,
+        paths: [2]bencode.Span,
+        torrent: torrent_module.Torrent,
+        workspace: v2_swarm.Workspace,
+        verified: [1]u8,
+        priorities: [1]u8,
+        candidates: candidates_module.Pool,
+        shared: v2_swarm.Shared,
 
-    fn init(self: *LargePiece, output: Io.File, pool: *job_pool.Pool) !void {
-        for (&self.content, 0..) |*byte, index| byte.* = @truncate(index / 251);
-        const root = try merkle.root(&self.content);
-        var writer: Io.Writer = .fixed(&self.source);
-        try writer.print("d4:infod9:file treed1:ad0:d6:lengthi{d}e11:pieces root32:", .{
-            length_bytes,
-        });
-        try writer.writeAll(&root);
-        try writer.writeAll("eee12:meta versioni2e4:name1:t12:piece lengthi4194304ee");
-        try writer.writeAll("12:piece layersdee");
-        self.torrent = try torrent_module.parse(writer.buffered(), .{
-            .nodes = &self.nodes,
-            .files = &self.files,
-            .path_components = &self.paths,
-        });
-        self.verified = .{0};
-        self.priorities = .{block_picker.priority_default};
-        self.candidates = .{};
-        for (1..3) |port| {
-            const address: Io.net.IpAddress = .{ .ip4 = .loopback(@intCast(port)) };
-            try self.candidates.activate(try self.candidates.admit_direct(address));
-        }
-        self.shared = try v2_swarm.Shared.init(.{
-            .io = testing_io,
-            .torrent = self.torrent,
-            .storage = .{ .single = output },
-            .workspace = &self.workspace,
-            .candidates = &self.candidates,
-            .verified = &self.verified,
-            .priorities = &self.priorities,
-            .finish_ms = Io.Clock.awake.now(testing_io).toMilliseconds() + 10000,
-            .seed = 1,
-        });
-        for (0..2) |worker| try self.shared.connect_worker(@intCast(worker), @intCast(worker));
-        self.shared.open_verifying(pool);
-    }
-
-    fn deliver_piece(self: *LargePiece, poisoned: bool) !void {
-        var blocks: [block_count]block_picker.Block = undefined;
-        const picked = try self.shared.pick(0, "\x80", &blocks);
-        try std.testing.expectEqual(@as(usize, block_count), picked.len);
-        for (picked, 0..) |block, index| {
-            const begin = block.block_index * wire.block_bytes_max;
-            const end = @min(begin + wire.block_bytes_max, length_bytes);
-            var bytes: [wire.block_bytes_max]u8 = undefined;
-            const payload = bytes[0 .. end - begin];
-            @memcpy(payload, self.content[begin..end]);
-            const worker: u8 = @intFromBool(poisoned and index == 100);
-            if (worker == 1) payload[3] ^= 0x10;
-            const received = try self.shared.accept(worker, .{
-                .piece_index = 0,
-                .begin_bytes = begin,
-                .block = payload,
+        fn init(self: *Self, output: Io.File, pool: *job_pool.Pool) !void {
+            for (&self.content, 0..) |*byte, index| byte.* = @truncate(index / 251);
+            const root = try merkle.root(&self.content);
+            var writer: Io.Writer = .fixed(&self.source);
+            try writer.print("d4:infod9:file treed1:ad0:d6:lengthi{d}e11:pieces root32:", .{
+                length_bytes,
             });
-            try std.testing.expect(received != .ignored);
+            try writer.writeAll(&root);
+            try writer.print("eee12:meta versioni2e4:name1:t12:piece lengthi{d}ee", .{
+                piece_length_bytes,
+            });
+            try writer.writeAll("12:piece layersdee");
+            self.torrent = try torrent_module.parse(writer.buffered(), .{
+                .nodes = &self.nodes,
+                .files = &self.files,
+                .path_components = &self.paths,
+            });
+            self.verified = .{0};
+            self.priorities = .{block_picker.priority_default};
+            self.candidates = .{};
+            for (1..3) |port| {
+                const address: Io.net.IpAddress = .{ .ip4 = .loopback(@intCast(port)) };
+                try self.candidates.activate(try self.candidates.admit_direct(address));
+            }
+            self.shared = try v2_swarm.Shared.init(.{
+                .io = testing_io,
+                .torrent = self.torrent,
+                .storage = .{ .single = output },
+                .workspace = &self.workspace,
+                .candidates = &self.candidates,
+                .verified = &self.verified,
+                .priorities = &self.priorities,
+                .finish_ms = Io.Clock.awake.now(testing_io).toMilliseconds() + 10000,
+                .seed = 1,
+            });
+            for (0..2) |worker| try self.shared.connect_worker(@intCast(worker), @intCast(worker));
+            self.shared.open_verifying(pool);
         }
-        while (self.shared.verify_jobs.assist(testing_io)) {}
-    }
-};
+
+        fn deliver_piece(self: *Self, poisoned: bool) !void {
+            return self.deliver_blocks(block_count, poisoned);
+        }
+
+        fn deliver_blocks(self: *Self, count: usize, poisoned: bool) !void {
+            var blocks: [block_count]block_picker.Block = undefined;
+            const picked = try self.shared.pick(0, "\x80", blocks[0..count]);
+            try std.testing.expectEqual(count, picked.len);
+            for (picked, 0..) |block, index| {
+                const begin = block.block_index * wire.block_bytes_max;
+                const end = @min(begin + wire.block_bytes_max, length_bytes);
+                var bytes: [wire.block_bytes_max]u8 = undefined;
+                const payload = bytes[0 .. end - begin];
+                @memcpy(payload, self.content[begin..end]);
+                const worker: u8 = @intFromBool(poisoned and index == poisoned_index);
+                if (worker == 1) payload[3] ^= 0x10;
+                const received = try self.shared.accept(worker, .{
+                    .piece_index = 0,
+                    .begin_bytes = begin,
+                    .block = payload,
+                });
+                try std.testing.expect(received != .ignored);
+            }
+            while (self.shared.verify_jobs.assist(testing_io)) {}
+        }
+    };
+}
+
+const LargePiece = PieceOf(4 * 1024 * 1024);
 
 test "v2 swarm verification: a large piece stays in memory and its repeat poisoner is banned" {
     const io = testing_io;
@@ -971,6 +984,66 @@ test "v2 swarm verification: a large piece stays in memory and its repeat poison
     defer std.testing.allocator.free(stored);
     try std.testing.expectEqual(stored.len, try output.readPositionalAll(io, stored, 0));
     try std.testing.expectEqualSlices(u8, &large.content, stored);
+}
+
+test "v2 swarm verification: hashed chunks reach the file and free their memory early" {
+    const io = testing_io;
+    const pool = try std.testing.allocator.create(job_pool.Pool);
+    defer std.testing.allocator.destroy(pool);
+    pool.* = .{};
+    defer pool.close(io);
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const output = try temporary.dir.createFile(io, "early", .{ .read = true });
+    defer output.close(io);
+    const large = try std.testing.allocator.create(LargePiece);
+    defer std.testing.allocator.destroy(large);
+    try large.init(output, pool);
+    defer large.shared.close_verifying();
+    const early = LargePiece.block_count - 1;
+    try large.deliver_blocks(early, false);
+    const held = &large.workspace.blocks;
+    try std.testing.expectEqual(@as(u32, v2_leaves.chunk_blocks_max - 1), held.held());
+    try std.testing.expect((try output.stat(io)).size != 0);
+    try std.testing.expectEqual(@as(u8, 0), large.verified[0]);
+    try large.deliver_blocks(1, false);
+    try std.testing.expect(try large.shared.complete());
+    try std.testing.expectEqual(@as(u32, 0), held.held());
+    const stored = try std.testing.allocator.alloc(u8, LargePiece.length_bytes);
+    defer std.testing.allocator.free(stored);
+    try std.testing.expectEqual(stored.len, try output.readPositionalAll(io, stored, 0));
+    try std.testing.expectEqualSlices(u8, &large.content, stored);
+}
+
+test "v2 swarm smart ban: a corrupt block is traced after its bytes left memory" {
+    const io = testing_io;
+    const Traced = PieceOf(1024 * 1024);
+    const pool = try std.testing.allocator.create(job_pool.Pool);
+    defer std.testing.allocator.destroy(pool);
+    pool.* = .{};
+    defer pool.close(io);
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const output = try temporary.dir.createFile(io, "traced", .{ .read = true });
+    defer output.close(io);
+    const traced = try std.testing.allocator.create(Traced);
+    defer std.testing.allocator.destroy(traced);
+    try traced.init(output, pool);
+    defer traced.shared.close_verifying();
+    try traced.deliver_piece(true);
+    try std.testing.expect((try output.stat(io)).size != 0);
+    try std.testing.expectEqual(@as(u8, 0), traced.verified[0]);
+    const query = &traced.workspace.queries[0].?;
+    try std.testing.expectEqual(@as(u32, Traced.block_count), query.block_count);
+    for (query.leaves[0..Traced.block_count], 0..) |leaf, index| {
+        const begin = index * wire.block_bytes_max;
+        const end = @min(begin + wire.block_bytes_max, Traced.length_bytes);
+        const honest = try merkle.root(traced.content[begin..end]);
+        const matches = std.mem.eql(u8, &honest, &leaf);
+        try std.testing.expectEqual(index != Traced.poisoned_index, matches);
+    }
+    try traced.deliver_piece(false);
+    try std.testing.expect(try traced.shared.complete());
 }
 
 test "v2 swarm picker: deadlines precede stream urgency which precedes partial pieces" {

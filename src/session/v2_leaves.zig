@@ -20,6 +20,7 @@ pub fn Streams(comptime slots_max: usize, comptime cells_max: usize) type {
 
         slots: [slots_max]Slot,
         finished: [chunks_max]u8,
+        stored: [chunks_max]bool,
         hashes: [cells_max]merkle.Hash,
         row_blocks: u32,
 
@@ -31,7 +32,14 @@ pub fn Streams(comptime slots_max: usize, comptime cells_max: usize) type {
             const fits = blocks_len <= self.row_blocks and
                 (slot + 1) * self.row_blocks <= cells_max;
             self.slots[slot] = .{ .blocks_len = if (fits) blocks_len else 0 };
-            if (fits) @memset(self.chunks(slot), 0);
+            if (!fits) return;
+            @memset(self.chunks(slot), 0);
+            @memset(self.stored_chunks(slot), false);
+        }
+
+        fn stored_chunks(self: *Self, slot: usize) []bool {
+            const row_chunks = chunks_of(self.row_blocks);
+            return self.stored[slot * row_chunks ..][0..row_chunks];
         }
 
         fn chunks(self: *Self, slot: usize) []u8 {
@@ -87,6 +95,31 @@ pub fn Streams(comptime slots_max: usize, comptime cells_max: usize) type {
             return state.hashed_blocks == state.blocks_len;
         }
 
+        pub fn completes(self: *const Self, slot: usize, chunk: Chunk) bool {
+            const state = self.slots[slot];
+            return state.hashed_blocks + chunk.blocks_len == state.blocks_len;
+        }
+
+        pub fn chunk_stored(self: *Self, slot: usize, chunk: Chunk) void {
+            self.stored_chunks(slot)[chunk.first_block / chunk_blocks_max] = true;
+        }
+
+        pub fn next_unstored(self: *Self, slot: usize, first_block: u32) ?Chunk {
+            const blocks_len = self.slots[slot].blocks_len;
+            const stored = self.stored_chunks(slot)[0..chunks_of(blocks_len)];
+            var first = chunks_of(first_block);
+            while (first < stored.len and stored[first]) first += 1;
+            if (first >= stored.len) return null;
+            var end = first + 1;
+            while (end < stored.len and !stored[end]) end += 1;
+            const begin: u32 = @intCast(first * chunk_blocks_max);
+            const limit: u32 = @intCast(@min(end * chunk_blocks_max, blocks_len));
+            return .{
+                .first_block = begin,
+                .blocks_len = limit - begin,
+            };
+        }
+
         pub fn leaves(self: *Self, slot: usize) []const merkle.Hash {
             return self.row(slot);
         }
@@ -140,4 +173,26 @@ test "v2 leaves: a closed or oversized slot is never streamed" {
     streams.open(0, 1);
     try std.testing.expect(!streams.streamed(0));
     try std.testing.expectEqual(@as(?Chunk, null), streams.block_finished(0, 0));
+}
+
+test "v2 leaves: chunks stored early leave only the others to write" {
+    const Leaves = Streams(2, 8 * chunk_blocks_max);
+    const streams = try std.testing.allocator.create(Leaves);
+    defer std.testing.allocator.destroy(streams);
+    const blocks_len = 3 * chunk_blocks_max + 2;
+    streams.configure(4 * chunk_blocks_max);
+    streams.open(1, blocks_len);
+    const whole: Chunk = .{ .first_block = 0, .blocks_len = blocks_len };
+    try std.testing.expectEqual(whole, streams.next_unstored(1, 0).?);
+    const second: Chunk = .{ .first_block = chunk_blocks_max, .blocks_len = chunk_blocks_max };
+    try std.testing.expect(!streams.completes(1, second));
+    streams.chunk_stored(1, second);
+    const first = streams.next_unstored(1, 0).?;
+    try std.testing.expectEqual(Chunk{ .first_block = 0, .blocks_len = chunk_blocks_max }, first);
+    const tail = streams.next_unstored(1, first.first_block + first.blocks_len).?;
+    try std.testing.expectEqual(@as(u32, 2 * chunk_blocks_max), tail.first_block);
+    try std.testing.expectEqual(@as(u32, chunk_blocks_max + 2), tail.blocks_len);
+    try std.testing.expect(streams.next_unstored(1, blocks_len) == null);
+    streams.open(1, blocks_len);
+    try std.testing.expectEqual(whole, streams.next_unstored(1, 0).?);
 }

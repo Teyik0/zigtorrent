@@ -90,7 +90,7 @@ export async function capture(engine: Engine, handle: number, peer: Remote): Pro
     }
     assert.deepEqual(Buffer.from(unwrap(await engine.read(handle, range))), expected);
 }
-export async function rejected(peer: Remote): Promise<void> {
+export async function rejected(peer: Remote, hybrid: boolean): Promise<void> {
     for (const [index, name] of ["a", "nested/c"].entries()) {
         const source = peer.data.trees[index];
         assert(source);
@@ -109,6 +109,8 @@ export async function rejected(peer: Remote): Promise<void> {
             const { size } = await file.stat();
             assert(Number.isSafeInteger(size) && size >= 0 && size <= source.length);
             const bytes = Buffer.alloc(block_bytes);
+            const early = index === 0 && !hybrid;
+            let corrupt_blocks = 0;
             for (let offset = 0; offset < size; offset += block_bytes) {
                 const length = Math.min(block_bytes, size - offset);
                 const result: { bytesRead: number } = await file.read(bytes, 0, length, offset);
@@ -117,8 +119,10 @@ export async function rejected(peer: Remote): Promise<void> {
                 const expected = Buffer.alloc(length);
                 fill(expected, source.offset + offset);
                 const empty = read.every((value) => value === 0);
-                assert(empty || (index === 1 && read.equals(expected)));
+                const exact = (index === 1 || early) && read.equals(expected);
+                corrupt_blocks += Number(!(empty || exact));
             }
+            assert(corrupt_blocks <= Number(early));
             assert.equal((await file.stat()).size, size);
         } finally {
             await file.close();

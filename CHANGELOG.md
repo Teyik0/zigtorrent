@@ -23,6 +23,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   blocks received take memory. A hybrid torrent
   whose v1 and v2 hashes disagree reports `HybridInconsistent` at every piece size, where it
   reported `HashMismatch` above 1 MiB
+- Pure v2 pieces above 256 KiB are written while they arrive, as v1 pieces are. A piece still
+  counts, and is announced, only once its hash matches; until then its place in the file can
+  hold unverified bytes. Memory with 4 peers and 4 MiB pieces went from about 15 to 11 MiB.
+  Hybrid pieces are still written once both hashes match
 - The uTP receive window grows with the measured path up to 2 MiB (512 KiB on Windows)
   instead of a fixed 128 KiB. 128 MiB from one peer 50 ms away went from 65 to 5 seconds in
   a local relay test
