@@ -1,0 +1,21 @@
+.github/workflows/review-tests.yaml
+  s_7be80827c127fe::t_9314287107e7cf 1,4-6,8-9,11,15,18,20-25
+review-tests.patch
+  s_7be80827c127fe::t_d46d770aa1c735 1-236
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3e75a69664a197fbad87f5869f9815fb7192d539",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
