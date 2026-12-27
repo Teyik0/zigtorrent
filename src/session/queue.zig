@@ -183,7 +183,7 @@ pub fn plan_with_order(settings: *const Settings, input: Plan, now_s: i64) Count
         const candidate = candidates[index];
         decisions[index] = .keep;
         if (!candidate.auto_managed) continue;
-        if (candidate.failed or (candidate.finished and candidate.seed_limit_reached)) {
+        if (candidate.failed) {
             decisions[index] = if (candidate.running) .stop else .keep;
             continue;
         }
@@ -226,6 +226,7 @@ fn ranks_before(ranking: Ranking, left_index: Index, right_index: Index) bool {
             return position_key(left.queue_position) < position_key(right.queue_position);
         return left.handle < right.handle;
     }
+    if (left.seed_limit_reached != right.seed_limit_reached) return right.seed_limit_reached;
     if (left.running != right.running) return left.running;
     return left.handle < right.handle;
 }
@@ -310,6 +311,16 @@ fn test_download(handle: u32, running: bool, position: i32) Candidate {
         .running = running,
         .finished = false,
         .queue_position = position,
+    };
+}
+
+fn test_seed(handle: u32, running: bool, seed_limit_reached_before: bool) Candidate {
+    return .{
+        .handle = handle,
+        .auto_managed = true,
+        .running = running,
+        .finished = true,
+        .seed_limit_reached = seed_limit_reached_before,
     };
 }
 
@@ -445,11 +456,39 @@ test "queue: seed limits use libtorrent ratio and time semantics" {
     };
     var decisions: [candidates.len]Decision = undefined;
     _ = plan(&settings, &candidates, 0, &decisions);
-    try std.testing.expectEqualSlices(Decision, &.{ .stop, .stop }, &decisions);
+    try std.testing.expectEqualSlices(Decision, &.{ .keep, .stop }, &decisions);
     const negative_seeds: Settings = .{ .active_seeds = -2 };
     try std.testing.expectError(error.InvalidQueueSettings, negative_seeds.validate());
     const negative_rate: Settings = .{ .inactive_up_rate = -1 };
     try std.testing.expectError(error.InvalidQueueSettings, negative_rate.validate());
+}
+
+test "queue: a seed past its limits keeps a free slot and yields it to a seed below them" {
+    var settings: Settings = .{ .active_seeds = 2, .dont_count_slow_torrents = false };
+    var candidates = [_]Candidate{
+        test_seed(1, true, true),
+        test_seed(2, true, false),
+        test_seed(3, false, false),
+    };
+    var decisions: [candidates.len]Decision = undefined;
+    _ = plan(&settings, &candidates, 0, &decisions);
+    try std.testing.expectEqualSlices(Decision, &.{ .stop, .keep, .start }, &decisions);
+    settings.active_seeds = 3;
+    _ = plan(&settings, &candidates, 0, &decisions);
+    try std.testing.expectEqualSlices(Decision, &.{ .keep, .keep, .start }, &decisions);
+    candidates[0].running = false;
+    _ = plan(&settings, &candidates, 0, &decisions);
+    try std.testing.expectEqualSlices(Decision, &.{ .start, .keep, .start }, &decisions);
+    settings.active_seeds = 1;
+    candidates = .{
+        test_seed(1, false, true),
+        test_seed(2, true, true),
+        test_seed(3, false, true),
+    };
+    const counts = plan(&settings, &candidates, 0, &decisions);
+    try std.testing.expectEqualSlices(Decision, &.{ .keep, .keep, .keep }, &decisions);
+    try std.testing.expectEqual(@as(u32, 1), counts.seeding);
+    try std.testing.expectEqual(@as(u32, 2), counts.queued_seeds);
 }
 
 test "queue: seed limits stay defined for extreme resumed time totals" {

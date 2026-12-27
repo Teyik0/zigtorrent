@@ -42,6 +42,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- An auto-managed seed that reaches `share_ratio_limit`, `seed_time_limit` or
+  `seed_time_ratio_limit` keeps seeding, as in libtorrent. It was paused and never started
+  again, 200 % being the default ratio: peers still downloading were dropped and new ones
+  refused. A seed past a limit now gives its `active_seeds` slot to seeds below their limits,
+  and one paused by an earlier version starts again. `seed_limit_reached` follows the current
+  settings and totals instead of staying set until `set_auto_managed`
 - uTP datagrams already received are no longer discarded when a short read deadline expires
   just after they arrive. The sender saw a loss each time and halved its rate
 - Closing a uTP download drops blocks that arrive late instead of keeping up to 2 MiB per peer
