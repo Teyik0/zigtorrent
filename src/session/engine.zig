@@ -13650,6 +13650,7 @@ test {
     _ = @import("trust_store.zig");
     _ = @import("engine_capacity_test.zig");
     _ = @import("engine_scale_test.zig");
+    _ = @import("windows_probe_test.zig");
     _ = @import("engine_memory.zig");
     _ = @import("magnet_peers.zig");
     _ = @import("engine_session_test.zig");

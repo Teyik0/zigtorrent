@@ -1,0 +1,34 @@
+
+test "workspace sizes" {
+    comptime {
+        @setEvalBranchQuota(100_000);
+        const seed_peers = @import("seed_peers.zig");
+        const swarm = @import("swarm.zig");
+        const utp = @import("../net/utp/stream.zig");
+        size_log("entry", ActivePool.Entry, 1);
+        size_log("v2_magnet", V2Workspace, 2);
+        size_log("download", download.Workspace, 2);
+        size_log("seed", seed.Workspace, 1);
+        size_log("v2_seed", v2_seed.Workspace, 1);
+        size_log("peer_v1", swarm.PeerSlot, 2);
+        size_log("peer_v2", v2_download.PeerSlot, 2);
+        size_log("seedpeer_v1", seed.PeerWorkspace, 1);
+        size_log("seedpeer_v2", v2_seed.PeerWorkspace, 1);
+        size_log("utp", utp.Workspace, 1);
+        for (.{ 32, 64 }) |count|
+            @compileLog("SIZE download_arena", count, download_peers.Arena.bytes_required(count));
+        for (.{ 32, 128 }) |count|
+            @compileLog("SIZE seed_arena", count, seed_peers.Arena.bytes_required(count));
+    }
+}
+
+fn size_log(comptime name: []const u8, comptime T: type, comptime depth: u8) void {
+    @compileLog("SIZE", name, @sizeOf(T));
+    if (depth == 0) return;
+    const info = @typeInfo(T);
+    if (info != .@"struct") return;
+    for (info.@"struct".field_names, info.@"struct".field_types) |field, Field| {
+        if (@sizeOf(Field) < 128 * 1024) continue;
+        size_log(name ++ "." ++ field, Field, depth - 1);
+    }
+}
