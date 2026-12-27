@@ -134,7 +134,6 @@ pub const tick_interval_ms_max = 60_000;
 const tick_parked_interval_ms = tick_interval_ms_max;
 const pool_trim_interval_ticks = 60;
 const idle_ticks_before_trim = 2;
-const check_poll_interval_ms = 25;
 const magnet_peers_grace_ms = 5000;
 pub const InitOptions = struct {
     transfers_limit: u16 = transfers_max,
@@ -1160,6 +1159,7 @@ const Slot = struct {
             }
         }
         self.done.store(true, .release);
+        self.progress.signal_check_ended();
     }
 
     fn expired_failure(self: *const Slot, err: anyerror) anyerror {
@@ -2425,11 +2425,6 @@ pub const Engine = struct {
         if (!self.ticker_parked.load(.acquire)) return;
         if (self.tick_idle()) return;
         self.ticker_parked.store(false, .release);
-        self.wake_ticker();
-    }
-
-    fn wake_ticker(self: *Engine) void {
-        if (self.ticker == null) return;
         _ = self.tick_signal.fetchAdd(1, .acq_rel);
         self.runtime.io().futexWake(u32, &self.tick_signal.raw, 1);
     }
@@ -2467,14 +2462,12 @@ pub const Engine = struct {
 
     fn run_ticker(self: *Engine) void {
         const io = self.runtime.io();
-        var turn: TickTurn = .{ .signal = self.tick_signal.load(.acquire), .checking = true };
+        var turn: TickTurn = .{ .signal = self.tick_signal.load(.acquire) };
         var due_ms = Io.Clock.awake.now(io).toMilliseconds() + self.tick_interval_ms;
         while (true) {
             const left_ms = due_ms - Io.Clock.awake.now(io).toMilliseconds();
             const interval_ms = if (turn.parked)
                 tick_parked_interval_ms
-            else if (turn.checking)
-                std.math.clamp(left_ms, 1, check_poll_interval_ms)
             else
                 @max(left_ms, 1);
             io.futexWaitTimeout(u32, &self.tick_signal.raw, turn.signal, .{ .duration = .{
@@ -2494,26 +2487,20 @@ pub const Engine = struct {
     fn locked_checks(self: *Engine, io: Io) Io.Cancelable!TickTurn {
         try self.call_mutex.lock(io);
         defer self.call_mutex.unlock(io);
+        const signal = self.tick_signal.load(.acquire);
         self.pump_checks();
-        return self.tick_turn(false);
+        return .{ .signal = signal };
     }
 
     fn locked_tick(self: *Engine, io: Io) Io.Cancelable!TickTurn {
         try self.call_mutex.lock(io);
         defer self.call_mutex.unlock(io);
+        const signal = self.tick_signal.load(.acquire);
         self.tick();
         const parked = self.tick_idle();
         self.trim_runtime_pool(parked);
         self.ticker_parked.store(parked, .release);
-        return self.tick_turn(parked);
-    }
-
-    fn tick_turn(self: *const Engine, parked: bool) TickTurn {
-        return .{
-            .signal = self.tick_signal.load(.acquire),
-            .parked = parked,
-            .checking = self.check_queue.checking_count() != 0,
-        };
+        return .{ .signal = signal, .parked = parked };
     }
 
     fn trim_runtime_pool(self: *Engine, parked: bool) void {
@@ -4977,7 +4964,6 @@ pub const Engine = struct {
                 continue;
             };
             if (!started) return self.check_queue.requeue(handle);
-            self.wake_ticker();
         }
     }
 
@@ -5994,6 +5980,7 @@ pub const Engine = struct {
         self.set_connection_budget(self.network.swarm.connections_limit);
         slot.seed_monitor.session = &self.connection_budget;
         slot.failure = null;
+        slot.progress.check_ended = &self.tick_signal;
         slot.check_seen_verifying = false;
         slot.done.store(false, .release);
         try self.apply_piece_controls(slot);
@@ -8574,7 +8561,6 @@ fn memory_overlaps(memory: files_module.Memory, bytes: []const u8) bool {
 const TickTurn = struct {
     signal: u32,
     parked: bool = false,
-    checking: bool = false,
 };
 
 fn slot_idle(slot: *const Slot) bool {

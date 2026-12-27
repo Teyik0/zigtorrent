@@ -421,28 +421,32 @@ test "engine check: a cancelled check leaves a paused torrent paused and unverif
     try std.testing.expect(checked.finished and checked.paused);
 }
 
-test "engine check: the background tick runs waiting checks without one tick per check" {
+test "engine check: twenty queued checks run one after the other without waiting for a tick" {
+    const queued_count = 20;
     var fixture: Fixture = undefined;
-    try fixture.init();
+    try fixture.open(.{ .transfers_limit = queued_count, .active_transfers_max = queued_count });
     defer fixture.deinit();
     const engine = fixture.engine;
-    var handles: [checks_count]u32 = undefined;
+    var handles: [queued_count]u32 = undefined;
     for (&handles, 0..) |*handle, index| handle.* = try fixture.add_paused_seed(index);
     const io = engine.runtime.io();
-    try engine.start_ticker(engine_module.tick_interval_ms_max);
+    try engine.start_ticker(engine_module.tick_interval_ms_default);
+    const start = Io.Clock.awake.now(io);
     {
         engine.lock_calls();
         defer engine.unlock_calls();
-        for (handles) |handle| try engine.check_queue.enqueue(handle, 0);
-        engine.tick();
+        _ = try engine.force_recheck(handles[0], 0);
+        for (handles[1..]) |handle| try engine.check_queue.enqueue(handle, 0);
     }
-    for (0..polls_max) |_| {
+    for (0..30_000 / poll_ms) |_| {
         engine.lock_calls();
         const left = engine.check_queue.len;
         engine.unlock_calls();
         if (left == 0) break;
         try io.sleep(.fromMilliseconds(poll_ms), .awake);
     } else return error.Timeout;
+    const elapsed_ms = start.durationTo(Io.Clock.awake.now(io)).toMilliseconds();
+    try std.testing.expect(elapsed_ms < 5 * engine_module.tick_interval_ms_default);
     engine.lock_calls();
     defer engine.unlock_calls();
     for (handles) |handle| {

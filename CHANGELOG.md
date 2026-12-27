@@ -58,7 +58,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A forced recheck of a torrent that never had a slot no longer trusts its resume data
 - Resume data saved while a check waits or runs claims no verified piece and keeps the paused
   flag, and the files are checked again on reload
-- Queued checks follow each other at once instead of one per second
+- The end of a file check posts `torrent_checked` and starts the next one at once instead of
+  up to a second later: 20 small checks took about 20 s
 - uTP datagrams already received are no longer discarded when a short read deadline expires
   just after they arrive. The sender saw a loss each time and halved its rate
 - Closing a uTP download drops blocks that arrive late instead of keeping up to 2 MiB per peer
