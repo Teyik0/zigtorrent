@@ -1,0 +1,22 @@
+name: v2 seed on the base
+on:
+  push:
+    branches: ["ci/v2-seed-base"]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        burners: [0, 8, 24]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - run: lscpu | grep -iE "model name|sha_ni" | cut -c1-120; lscpu | grep -c sha_ni || true
+      - run: zig build test-unit --summary all -Dunit-filter="nothing matches this" || true
+      - run: |
+          for i in $(seq 1 ${{ matrix.burners }}); do (while :; do :; done) & done
+          zig build test-unit --summary all --test-timeout 300s -Dunit-filter="v2 seed"
