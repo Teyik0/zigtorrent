@@ -1,0 +1,23 @@
+.github/workflows/check-slots.yaml
+  s_3b525c4215e90f::t_bb03c213b49ac7 1-21
+src/session/discard_timing_test.zig
+  s_3b525c4215e90f::t_0ad43999c31dbc 1-50
+src/session/engine.zig
+  s_3b525c4215e90f::t_67c9932dfe48d9 13674
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "da22b0f1d9ba38e767a6ae14bcfb14877b41114f",
+  "prompts": {},
+  "sessions": {
+    "s_3b525c4215e90f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9aa89c76-aa2f-407c-a0e3-df0e5f322c13",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
