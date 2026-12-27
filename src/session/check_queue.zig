@@ -87,6 +87,16 @@ pub const Queue = struct {
         self.table()[index].paused = paused;
     }
 
+    pub fn requeue(self: *Queue, handle: u32) void {
+        const index = self.index_of(handle) orelse return;
+        self.table()[index].state = .queued;
+    }
+
+    pub fn find(self: *const Queue, handle: u32) ?Entry {
+        const index = self.index_of(handle) orelse return null;
+        return self.view()[index];
+    }
+
     pub fn position(self: *const Queue, handle: u32) ?Position {
         const index = self.index_of(handle) orelse return null;
         const entry = self.view()[index];
@@ -179,6 +189,18 @@ test "check queue: paused entries are skipped and requeue updates priority" {
     try std.testing.expectEqual(@as(?u32, 7), queue.next_ready());
     try std.testing.expectError(error.CheckNotQueued, queue.set_paused(99, true));
     try std.testing.expect(!queue.cancel(99));
+}
+
+test "check queue: a requeued check keeps its place ahead of later requests" {
+    var queue: Queue = .{};
+    try queue.enqueue(1, 0);
+    try queue.enqueue(2, 0);
+    try std.testing.expectEqual(@as(?u32, 1), queue.next_ready());
+    queue.requeue(1);
+    queue.requeue(99);
+    try std.testing.expectEqual(State.queued, queue.find(1).?.state);
+    try std.testing.expect(queue.find(99) == null);
+    try std.testing.expectEqual(@as(?u32, 1), queue.next_ready());
 }
 
 test "check queue: capacity and limit errors are explicit" {

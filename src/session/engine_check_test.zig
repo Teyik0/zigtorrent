@@ -2,6 +2,9 @@ const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
+const alerts = @import("alerts.zig");
+const check_queue = @import("check_queue.zig");
+const resume_data = @import("../storage/resume_data.zig");
 
 const Engine = engine_module.Engine;
 const Format = enum { v1, v2, hybrid };
@@ -51,6 +54,7 @@ const Fixture = struct {
         format: Format,
         intact: bool = true,
         check_full: bool = false,
+        resume_existing: bool = true,
         resume_data: []const u8 = &.{},
     };
 
@@ -92,13 +96,23 @@ const Fixture = struct {
             .magnet = try magnet_for(case.format, torrent, &uri),
             .torrent = torrent,
             .output_path = try self.write_content(case, &path),
-            .resume_existing = true,
+            .resume_existing = case.resume_existing,
             .defer_storage = true,
             .dynamic_selection = true,
             .keep_discovering = true,
             .timeout_ms = std.math.maxInt(u32),
             .resume_data = case.resume_data,
         });
+    }
+
+    fn add_paused_seed(self: *Fixture, index: usize) !u32 {
+        const handle = try self.add_seed(.{ .index = index, .format = formats[index % 3] });
+        _ = try self.engine.request_pause(handle);
+        return handle;
+    }
+
+    fn saved(self: *Fixture, handle: u32, output: []u8) ![]const u8 {
+        return self.engine.save_resume_data(handle, output);
     }
 
     fn holders_running(self: *Fixture) !void {
@@ -225,8 +239,7 @@ test "engine check: a forced recheck of paused torrents runs beside busy slots" 
     const engine = fixture.engine;
     var handles: [checks_count]u32 = undefined;
     for (&handles, 0..) |*handle, index| {
-        handle.* = try fixture.add_seed(.{ .index = index, .format = formats[index % formats.len] });
-        _ = try engine.request_pause(handle.*);
+        handle.* = try fixture.add_paused_seed(index);
         var path: [engine_module.path_bytes_max]u8 = undefined;
         _ = try fixture.write_content(.{
             .index = index,
@@ -243,4 +256,207 @@ test "engine check: a forced recheck of paused torrents runs beside busy slots" 
         try std.testing.expect(status.paused);
     }
     try fixture.holders_running();
+}
+
+fn expect_queued(engine: *Engine, handle: u32) !void {
+    const status = try engine.torrent_status(handle);
+    try std.testing.expectEqual(alerts.TorrentState.checking_files, status.state);
+    try std.testing.expect(!status.finished);
+    const position = (try engine.check_position(handle)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(check_queue.State.queued, position.state);
+}
+
+fn count_alerts(engine: *Engine, handle: u32, kind: alerts.Kind) !u32 {
+    var buffer: [alerts.pop_max]alerts.Alert = undefined;
+    var total: u32 = 0;
+    while (true) {
+        const popped = try engine.pop_alerts(&buffer);
+        for (popped.alerts) |alert| {
+            if (alert.handle == handle and alert.kind == kind) total += 1;
+        }
+        if (popped.pending == 0) return total;
+    }
+}
+
+test "engine check: a waiting check survives pause and resume and is cancelled by removal" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    var settings = engine.session_settings();
+    settings.alert_mask = alerts.mask_all;
+    try engine.apply_settings(settings);
+    var handles: [4]u32 = undefined;
+    for (&handles, 0..) |*handle, index| handle.* = try fixture.add_paused_seed(index);
+    const blocker = try engine.force_recheck(handles[0], 0);
+    try std.testing.expectEqual(check_queue.State.checking, blocker.state);
+    for (handles[1..]) |handle| {
+        try engine.check_queue.enqueue(handle, 0);
+        try engine.check_queue.set_paused(handle, true);
+    }
+    for (handles[1..]) |handle| try expect_queued(engine, handle);
+    _ = try engine.request_pause(handles[1]);
+    _ = try engine.set_check_paused(handles[2], false);
+    _ = try engine.request_resume(handles[2]);
+    try engine.remove(handles[3]);
+    try std.testing.expectError(error.InvalidTransferHandle, engine.check_position(handles[3]));
+    _ = try engine.set_check_paused(handles[1], false);
+    const paused = try wait_checked(engine, handles[1]);
+    try std.testing.expectEqual(@as(u32, 1), paused.pieces_verified);
+    try std.testing.expect(paused.paused);
+    const waiting = try wait_checked(engine, handles[2]);
+    try std.testing.expectEqual(@as(u32, 1), waiting.pieces_verified);
+    const alerted = try count_alerts(engine, handles[1], .torrent_checked);
+    try std.testing.expectEqual(@as(u32, 1), alerted);
+    try std.testing.expect(engine.active_pool.used <= active_count);
+    try fixture.holders_running();
+    try engine.remove(fixture.holders[0]);
+    fixture.holders[0] = handles[2];
+    for (0..polls_max) |_| {
+        engine.tick();
+        if ((try engine.snapshot(handles[2])).state == .running) break;
+        try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    try wait_seeding(engine, handles[2]);
+    try std.testing.expectEqual(
+        engine_module.State.paused,
+        (try engine.snapshot(handles[1])).state,
+    );
+}
+
+test "engine check: resume data saved before a check claims no piece and is checked on reload" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    const bytes = try std.testing.allocator.alloc(u8, 64 * 1024);
+    defer std.testing.allocator.free(bytes);
+    const workspace = try std.testing.allocator.create(resume_data.Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    for (formats, 0..) |format, index| {
+        const case: Fixture.Case = .{ .index = index, .format = format };
+        const handle = try fixture.add_download(case);
+        _ = try engine.request_pause(handle);
+        _ = try engine.admit_storage(handle);
+        const checked = try wait_checked(engine, handle);
+        try std.testing.expectEqual(@as(u32, 1), checked.pieces_verified);
+        const before = try resume_data.decode(try fixture.saved(handle, bytes), workspace);
+        try std.testing.expect(resume_data.any_piece(before));
+        try engine.check_queue.enqueue(handle, 0);
+        try engine.check_queue.set_paused(handle, true);
+        const queued = try fixture.saved(handle, bytes);
+        const decoded = try resume_data.decode(queued, workspace);
+        try std.testing.expect(!resume_data.any_piece(decoded));
+        try std.testing.expect(!decoded.seed_mode);
+        try std.testing.expect(decoded.paused);
+        try engine.remove(handle);
+        var reloaded = case;
+        reloaded.resume_data = queued;
+        reloaded.resume_existing = false;
+        const restored = try fixture.add_download(reloaded);
+        _ = try engine.admit_storage(restored);
+        const result = try wait_checked(engine, restored);
+        try std.testing.expectEqual(@as(u32, 1), result.pieces_verified);
+        try std.testing.expect(result.paused);
+        try engine.remove(restored);
+    }
+}
+
+test "engine check: the automatic queue never stops a running check" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    var settings = engine.session_settings();
+    settings.queue.active_seeds = active_count;
+    settings.queue.active_downloads = 0;
+    settings.queue.active_limit = active_count;
+    settings.queue.dont_count_slow_torrents = false;
+    try engine.apply_settings(settings);
+    for (fixture.holders) |holder|
+        _ = try engine.queue_control(holder, .{ .set_auto_managed = true });
+    var handles: [checks_count]u32 = undefined;
+    for (&handles, 0..) |*handle, index| {
+        const case: Fixture.Case = .{
+            .index = index,
+            .format = formats[index % formats.len],
+            .check_full = true,
+        };
+        handle.* = if (index % 2 == 0)
+            try fixture.add_seed(case)
+        else
+            try fixture.add_download(case);
+        _ = try engine.queue_control(handle.*, .{ .set_auto_managed = true });
+        if (index % 2 != 0) _ = try engine.admit_storage(handle.*);
+    }
+    for (handles) |handle| {
+        const status = try wait_checked(engine, handle);
+        try std.testing.expectEqual(@as(u32, 1), status.pieces_verified);
+        try std.testing.expect(status.auto_managed);
+    }
+    try std.testing.expectEqual(@as(u32, 0), engine.active_pool.checks_used);
+    try std.testing.expect(engine.active_pool.used <= active_count);
+}
+
+test "engine check: a cancelled check leaves a paused torrent paused and unverified" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    const handle = try fixture.add_seed(.{ .index = 0, .format = .v2, .check_full = true });
+    _ = try engine.request_pause(handle);
+    try std.testing.expect(try engine.cancel_check(handle));
+    try std.testing.expect(!try engine.cancel_check(handle));
+    const status = try engine.torrent_status(handle);
+    try std.testing.expect(status.paused);
+    try std.testing.expect(!status.finished);
+    try std.testing.expectEqual(alerts.TorrentState.downloading, status.state);
+    try std.testing.expectEqual(@as(u32, 0), engine.active_pool.checks_used);
+    _ = try engine.force_recheck(handle, 0);
+    const checked = try wait_checked(engine, handle);
+    try std.testing.expect(checked.finished and checked.paused);
+}
+
+test "engine check: the background tick runs waiting checks without one tick per check" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    var handles: [checks_count]u32 = undefined;
+    for (&handles, 0..) |*handle, index| handle.* = try fixture.add_paused_seed(index);
+    const io = engine.runtime.io();
+    try engine.start_ticker(engine_module.tick_interval_ms_max);
+    {
+        engine.lock_calls();
+        defer engine.unlock_calls();
+        for (handles) |handle| try engine.check_queue.enqueue(handle, 0);
+        engine.tick();
+    }
+    for (0..polls_max) |_| {
+        engine.lock_calls();
+        const left = engine.check_queue.len;
+        engine.unlock_calls();
+        if (left == 0) break;
+        try io.sleep(.fromMilliseconds(poll_ms), .awake);
+    } else return error.Timeout;
+    engine.lock_calls();
+    defer engine.unlock_calls();
+    for (handles) |handle| {
+        const status = try engine.torrent_status(handle);
+        try std.testing.expectEqual(@as(u32, 1), status.pieces_verified);
+        try std.testing.expect(status.paused);
+    }
+}
+
+test "engine check: closing with checks waiting returns every workspace" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    for (0..checks_count) |index| {
+        const handle = try fixture.add_paused_seed(index);
+        _ = try engine.force_recheck(handle, 0);
+    }
+    try std.testing.expect(engine.check_queue.len > 1);
+    try engine.close();
 }

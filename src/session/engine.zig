@@ -134,6 +134,8 @@ pub const tick_interval_ms_max = 60_000;
 const tick_parked_interval_ms = tick_interval_ms_max;
 const pool_trim_interval_ticks = 60;
 const idle_ticks_before_trim = 2;
+const active_checks_reserved = 1;
+const check_poll_interval_ms = 25;
 const magnet_peers_grace_ms = 5000;
 pub const InitOptions = struct {
     transfers_limit: u16 = transfers_max,
@@ -198,6 +200,7 @@ pub const InitOptions = struct {
     fn active_memory(self: InitOptions) active_pool.Options {
         return .{
             .count = self.active_count(),
+            .checks = active_checks_reserved,
             .seed_peers_max = self.seed_connections_max,
             .download_peers_max = self.download_peers_max,
         };
@@ -2418,6 +2421,11 @@ pub const Engine = struct {
         if (!self.ticker_parked.load(.acquire)) return;
         if (self.tick_idle()) return;
         self.ticker_parked.store(false, .release);
+        self.wake_ticker();
+    }
+
+    fn wake_ticker(self: *Engine) void {
+        if (self.ticker == null) return;
         _ = self.tick_signal.fetchAdd(1, .acq_rel);
         self.runtime.io().futexWake(u32, &self.tick_signal.raw, 1);
     }
@@ -2455,15 +2463,35 @@ pub const Engine = struct {
 
     fn run_ticker(self: *Engine) void {
         const io = self.runtime.io();
-        var turn: TickTurn = .{ .signal = self.tick_signal.load(.acquire), .parked = false };
+        var turn: TickTurn = .{ .signal = self.tick_signal.load(.acquire), .checking = true };
+        var due_ms = Io.Clock.awake.now(io).toMilliseconds() + self.tick_interval_ms;
         while (true) {
-            const interval_ms = if (turn.parked) tick_parked_interval_ms else self.tick_interval_ms;
+            const left_ms = due_ms - Io.Clock.awake.now(io).toMilliseconds();
+            const interval_ms = if (turn.parked)
+                tick_parked_interval_ms
+            else if (turn.checking)
+                std.math.clamp(left_ms, 1, check_poll_interval_ms)
+            else
+                @max(left_ms, 1);
             io.futexWaitTimeout(u32, &self.tick_signal.raw, turn.signal, .{ .duration = .{
                 .raw = .fromMilliseconds(interval_ms),
                 .clock = .awake,
             } }) catch return;
+            const now_ms = Io.Clock.awake.now(io).toMilliseconds();
+            if (!turn.parked and now_ms < due_ms) {
+                turn = self.locked_checks(io) catch return;
+                continue;
+            }
+            due_ms = now_ms + self.tick_interval_ms;
             turn = self.locked_tick(io) catch return;
         }
+    }
+
+    fn locked_checks(self: *Engine, io: Io) Io.Cancelable!TickTurn {
+        try self.call_mutex.lock(io);
+        defer self.call_mutex.unlock(io);
+        self.pump_checks();
+        return self.tick_turn(false);
     }
 
     fn locked_tick(self: *Engine, io: Io) Io.Cancelable!TickTurn {
@@ -2473,7 +2501,15 @@ pub const Engine = struct {
         const parked = self.tick_idle();
         self.trim_runtime_pool(parked);
         self.ticker_parked.store(parked, .release);
-        return .{ .signal = self.tick_signal.load(.acquire), .parked = parked };
+        return self.tick_turn(parked);
+    }
+
+    fn tick_turn(self: *const Engine, parked: bool) TickTurn {
+        return .{
+            .signal = self.tick_signal.load(.acquire),
+            .parked = parked,
+            .checking = self.check_queue.checking_count() != 0,
+        };
     }
 
     fn trim_runtime_pool(self: *Engine, parked: bool) void {
@@ -2776,7 +2812,7 @@ pub const Engine = struct {
             .resume_bytes = resume_bytes,
             .total_bytes = count * (@sizeOf(Slot) + per_storage + per_slot) + per_storage +
                 resume_bytes,
-            .active_slots = @intCast(self.active_pool.entries.len),
+            .active_slots = self.active_pool.transfers_max,
             .active_slots_used = self.active_pool.used,
             .active_entry_bytes = ActivePool.bytes_required(.{
                 .count = 1,
@@ -2786,7 +2822,7 @@ pub const Engine = struct {
             .download_peer_bytes = download_peers.Arena.bytes_required(self.download_peers_max),
             .tables_bytes = engine_tables.Tables.bytes_required(.{
                 .slots = @intCast(count),
-                .active = @intCast(self.active_pool.entries.len),
+                .active = self.active_pool.transfers_max,
             }),
         };
     }
@@ -4588,13 +4624,20 @@ pub const Engine = struct {
             slot.options.swarm_tuning.share_mode = self.session_share_mode(.{});
         if (data.upload_mode) slot.upload_mode.store(true, .release);
         try slot.live.pieces.restore_unfinished(self.runtime.io(), data.unfinished);
-        if (!resume_data.any_piece(data)) return;
+        const written = data.file_stamps.len != 0 and self.output_exists(slot);
+        if (!resume_data.any_piece(data) and !written) return;
         slot.options.resume_existing = true;
         if (slot.v2) slot.v2_options.resume_existing = true;
         const trusted = try self.trusted_resume_pieces(slot, data);
         if (slot.v2) {
             slot.v2_options.verified_pieces = trusted;
         } else slot.options.verified_pieces = trusted;
+    }
+
+    fn output_exists(self: *Engine, slot: *const Slot) bool {
+        const path = slot.path[0..slot.path_length];
+        Io.Dir.cwd().access(self.runtime.io(), path, .{}) catch return false;
+        return true;
     }
 
     fn restore_trackers(self: *Engine, slot: *Slot, data: resume_data.ResumeData) !void {
@@ -4673,9 +4716,9 @@ pub const Engine = struct {
         const previous = self.previous_resume(slot);
         if (slot.queued_at_add) if (previous) |loaded| {
             var unchanged = loaded;
-            unchanged.paused = slot.state == .paused and !slot.waiting_active;
+            unchanged.paused = self.saved_paused(slot);
             unchanged.auto_managed = slot.auto_managed;
-            return resume_data.encode(unchanged, output);
+            return resume_data.encode(self.without_unchecked(slot, unchanged), output);
         };
         const peers = slot.peers.compact(io, &workspace.peers, &workspace.peers6);
         const data = try resume_session.build(io, .{
@@ -4685,7 +4728,7 @@ pub const Engine = struct {
             .totals = slot.totals,
             .uploaded_bytes = network.uploaded_bytes,
             .downloaded_bytes = network.received_bytes,
-            .paused = slot.state == .paused and !slot.waiting_active,
+            .paused = self.saved_paused(slot),
             .seed_mode = slot.seed_mode,
             .super_seeding = slot.live.super_seed_mode.enabled(false),
             .auto_managed = slot.auto_managed,
@@ -4704,7 +4747,27 @@ pub const Engine = struct {
             .upload_mode = slot.upload_mode.load(.acquire),
             .controls = &slot.resume_controls,
         }, workspace);
-        return resume_data.encode(data, output);
+        return resume_data.encode(self.without_unchecked(slot, data), output);
+    }
+
+    fn saved_paused(self: *const Engine, slot: *const Slot) bool {
+        if (slot.state == .paused) return !slot.waiting_active;
+        return slot.check_then_pause and self.check_running(slot.handle);
+    }
+
+    fn without_unchecked(
+        self: *Engine,
+        slot: *const Slot,
+        data: resume_data.ResumeData,
+    ) resume_data.ResumeData {
+        if (self.check_queue.find(slot.handle) == null) return data;
+        const pieces = &self.resume_workspace.pieces;
+        const unchecked = pieces[0..if (data.pieces.len > pieces.len) 0 else data.pieces.len];
+        @memset(unchecked, 0);
+        var result = data;
+        result.pieces = unchecked;
+        result.seed_mode = false;
+        return result;
     }
 
     fn saved_piece_priorities(self: *Engine, slot: *Slot) ?[]const u8 {
@@ -4856,8 +4919,15 @@ pub const Engine = struct {
     }
 
     pub fn cancel_check(self: *Engine, handle: u32) !bool {
-        _ = try self.find(handle);
-        return self.check_queue.cancel(handle);
+        const slot = try self.find(handle);
+        const checking = self.check_running(handle);
+        if (!self.check_queue.cancel(handle)) return false;
+        if (checking) self.finish_check(slot);
+        const partial = pieces_verified(slot) != piece_total(slot);
+        if (slot.mode == .seed and slot.check_full and slot.state == .paused and partial)
+            slot.seed_partial.store(true, .release);
+        self.queue_dirty = true;
+        return true;
     }
 
     pub fn set_check_paused(self: *Engine, handle: u32, paused: bool) !check_queue.Position {
@@ -4879,7 +4949,7 @@ pub const Engine = struct {
             if (!self.check_finished(handle)) continue;
             _ = self.check_queue.cancel(handle);
             const slot = self.find(handle) catch continue;
-            self.restore_check_pause(slot);
+            self.finish_check(slot);
             slot.alert_sink.post(self.runtime.io(), .torrent_checked, .none);
         }
         self.start_checks();
@@ -4887,17 +4957,24 @@ pub const Engine = struct {
 
     fn start_checks(self: *Engine) void {
         while (self.check_queue.next_ready()) |handle| {
-            self.begin_check(handle) catch |err| {
+            const started = self.begin_check(handle) catch |err| {
                 _ = self.check_queue.cancel(handle);
                 const slot = self.find(handle) catch continue;
                 self.fail_slot(slot, err);
+                continue;
             };
+            if (!started) return self.check_queue.requeue(handle);
+            self.wake_ticker();
         }
     }
 
     fn check_finished(self: *Engine, handle: u32) bool {
         const slot = self.find(handle) catch return true;
         slot.reap(self.runtime.io());
+        if (slot.state == .paused and !slot.seed_partial.load(.acquire)) {
+            self.check_queue.requeue(handle);
+            return false;
+        }
         if (slot.state != .running) return true;
         const phase = slot.progress.phase.load(.acquire);
         if (phase == .verifying) {
@@ -4908,38 +4985,48 @@ pub const Engine = struct {
         return slot.check_seen_verifying or phase != .discovering;
     }
 
-    fn restore_check_pause(self: *Engine, slot: *Slot) void {
-        if (!slot.check_then_pause) return;
+    fn finish_check(self: *Engine, slot: *Slot) void {
+        self.queue_dirty = true;
+        const then_pause = slot.check_then_pause;
         slot.check_then_pause = false;
-        if (slot.state == .failed and slot.awaiting_peers.load(.acquire)) {
-            self.park_waiting(slot);
-            self.release_active(slot);
+        const kept = if (slot.active) |entry| self.active_pool.keep_as_transfer(entry) else true;
+        const transferring = slot.state == .running or
+            (slot.state == .failed and slot.awaiting_peers.load(.acquire));
+        if (!transferring) {
+            if (!kept) self.release_active(slot);
             return;
         }
-        if (slot.state != .running) return;
-        self.lifecycle_quiet = true;
+        if (kept and !then_pause) return;
+        self.lifecycle_quiet = then_pause;
         defer self.lifecycle_quiet = false;
         _ = self.pause(slot.handle) catch |err| {
             slot.alert_sink.post_error(self.runtime.io(), .torrent_error, err, .none);
         };
+        slot.waiting_active = !then_pause and !slot.auto_managed and slot.state == .paused;
     }
 
-    fn begin_check(self: *Engine, handle: u32) !void {
+    fn check_holds(self: *const Engine, slot: *const Slot) bool {
+        const entry = self.check_queue.find(slot.handle) orelse return false;
+        return entry.state == .checking or (slot.state == .paused and !entry.paused);
+    }
+
+    fn begin_check(self: *Engine, handle: u32) !bool {
         const slot = try self.find(handle);
-        slot.check_seen_verifying = false;
-        slot.check_then_pause = slot.check_then_pause or slot.state == .paused;
+        slot.check_then_pause = slot.state == .paused and !slot.waiting_active;
+        if (slot.state != .running and !self.reserve_active(slot)) return false;
         if (slot.mode == .seed) slot.check_full = true;
         self.lifecycle_quiet = slot.check_then_pause;
         defer self.lifecycle_quiet = false;
         if (slot.state == .running) _ = try self.pause(handle);
         if (slot.state == .complete or slot.state == .failed) slot.state = .paused;
-        slot.seed_mode = false;
+        forget_verified(slot);
         slot.done_after_flush.store(false, .release);
         if (slot.mode == .download) {
             slot.options.resume_existing = true;
             if (slot.v2) slot.v2_options.resume_existing = true;
         }
         _ = try self.resume_transfer(handle);
+        return true;
     }
 
     fn owns(self: *const Engine, bytes: []const u8) bool {
@@ -5713,17 +5800,29 @@ pub const Engine = struct {
         if (self.reserve_active(slot)) try self.launch(slot) else slot.queue_for_active();
         self.generation += 1;
         self.index_handle(slot, self.generation);
+        self.track_added_check(slot);
         if (slot.state != .running) return slot.handle;
         self.subscribe_lsd(slot) catch |err| {
             _ = slot.incoming.stop(self.runtime.io()) catch {};
             slot.live.close(self.runtime.io());
             slot.state = .empty;
+            _ = self.check_queue.cancel(slot.handle);
             self.unindex_handle(slot);
             return err;
         };
         self.attach_rtc(slot);
         self.refresh_dht(slot);
         return slot.handle;
+    }
+
+    fn track_added_check(self: *Engine, slot: *Slot) void {
+        if (slot.mode != .seed or !slot.check_full) return;
+        const tracked = if (slot.state == .running)
+            self.check_queue.adopt(slot.handle)
+        else
+            self.check_queue.enqueue(slot.handle, 0);
+        tracked catch |err|
+            slot.alert_sink.post_error(self.runtime.io(), .torrent_error, err, .none);
     }
 
     fn prepare_incoming(self: *Engine, slot: *Slot) !void {
@@ -5886,6 +5985,7 @@ pub const Engine = struct {
         self.set_connection_budget(self.network.swarm.connections_limit);
         slot.seed_monitor.session = &self.connection_budget;
         slot.failure = null;
+        slot.check_seen_verifying = false;
         slot.done.store(false, .release);
         try self.apply_piece_controls(slot);
         slot.attach_hooks(download.Options, &slot.options);
@@ -6068,6 +6168,10 @@ pub const Engine = struct {
 
     pub fn request_resume(self: *Engine, handle: u32) !Snapshot {
         const slot = try self.find(handle);
+        if (slot.state == .paused and self.check_holds(slot)) {
+            slot.waiting_active = !slot.auto_managed;
+            return self.read_snapshot(handle);
+        }
         if (slot.state != .running or !self.check_running(handle))
             return self.resume_transfer(handle);
         slot.check_then_pause = false;
@@ -6075,15 +6179,15 @@ pub const Engine = struct {
     }
 
     fn check_running(self: *const Engine, handle: u32) bool {
-        const position = self.check_queue.position(handle) orelse return false;
-        return position.state == .checking;
+        const entry = self.check_queue.find(handle) orelse return false;
+        return entry.state == .checking;
     }
 
     fn pause_after_check(self: *Engine, slot: *Slot) bool {
         slot.reap(self.runtime.io());
         if (slot.state != .running) return false;
-        if (self.check_queue.position(slot.handle)) |position| {
-            if (position.state != .checking) return false;
+        if (self.check_queue.find(slot.handle)) |entry| {
+            if (entry.state != .checking) return false;
         } else {
             if (slot.mode != .seed or !seed_checking(slot)) return false;
             self.check_queue.adopt(slot.handle) catch return false;
@@ -6141,8 +6245,7 @@ pub const Engine = struct {
     }
 
     fn check_while_paused(self: *Engine, slot: *Slot) !void {
-        if (self.check_queue.position(slot.handle) != null) return;
-        slot.check_then_pause = true;
+        if (self.check_queue.find(slot.handle) != null) return;
         self.pump_checks();
         try self.check_queue.enqueue(slot.handle, 0);
         self.start_checks();
@@ -7350,7 +7453,8 @@ pub const Engine = struct {
         const io = self.runtime.io();
         const ready = if (slot.live.metadata_format()) |_| true else |_| false;
         const seed_partial = slot.seed_partial.load(.acquire);
-        const finished = finished_with(slot, value, seed_partial);
+        const check_queued = self.check_queue.find(slot.handle) != null;
+        const finished = !check_queued and finished_with(slot, value, seed_partial);
         const counts = slot.peers.counts(io);
         const swarm = slot.peers.swarm_snapshot(io);
         const scrape = value.network.tracker.swarm;
@@ -7361,7 +7465,7 @@ pub const Engine = struct {
             .handle = slot.handle,
             .state = torrent_state(slot, value, .{
                 .ready = ready,
-                .check_queued = self.check_queue.position(slot.handle) != null,
+                .check_queued = check_queued,
                 .seed_partial = seed_partial,
             }),
             .paused = value.state == .paused,
@@ -7612,7 +7716,9 @@ pub const Engine = struct {
         const finished = slot_finished(slot, value);
         if (value.state == .failed) {
             stats.num_error_torrents += 1;
-        } else if (value.progress.phase == .verifying) {
+        } else if (value.progress.phase == .verifying or
+            self.check_queue.find(slot.handle) != null)
+        {
             stats.num_checking_torrents += 1;
         } else if (value.state == .paused and (slot.auto_managed or slot.waiting_active)) {
             if (finished) stats.num_queued_seeding_torrents += 1 else {
@@ -7663,7 +7769,8 @@ pub const Engine = struct {
         const io = self.runtime.io();
         const value = self.read_snapshot(slot.handle) catch return;
         const seed_partial = slot.seed_partial.load(.acquire);
-        const finished = finished_with(slot, value, seed_partial);
+        const check_queued = self.check_queue.find(slot.handle) != null;
+        const finished = !check_queued and finished_with(slot, value, seed_partial);
         account_time(slot, finished, now_ms);
         const ready = if (slot.live.metadata_format()) |_| true else |_| false;
         if (ready and slot.web_seeds_deferred) self.adopt_deferred_web_seeds(slot);
@@ -7678,7 +7785,7 @@ pub const Engine = struct {
             .now_ms = now_ms,
             .state = torrent_state(slot, value, .{
                 .ready = ready,
-                .check_queued = self.check_queue.position(slot.handle) != null,
+                .check_queued = check_queued,
                 .seed_partial = seed_partial,
             }),
             .finished = finished,
@@ -7803,6 +7910,7 @@ pub const Engine = struct {
         const positions = self.index_queue_positions();
         for (self.slots, 0..) |*slot, slot_index| {
             if (!slot.auto_managed or (slot.state != .running and slot.state != .paused)) continue;
+            if (self.check_holds(slot)) continue;
             const value = self.read_snapshot(slot.handle) catch continue;
             const finished = slot_finished(slot, value);
             if (finished and !slot.seed_limit_reached)
@@ -7951,6 +8059,7 @@ pub const Engine = struct {
     fn start_waiting(self: *Engine) void {
         for (self.slots) |*slot| {
             if (!slot.waiting_active or slot.state != .paused) continue;
+            if (self.check_holds(slot)) continue;
             if (slot.auto_managed) {
                 slot.waiting_active = false;
                 continue;
@@ -7972,13 +8081,20 @@ pub const Engine = struct {
             entry.head.idle_ticks = 0;
             return;
         }
-        const owner = self.slot_owner(slot);
-        const entry = self.active_pool.acquire(owner) orelse entry: {
+        const entry = self.acquire_active(slot) orelse entry: {
             self.release_idle_active();
-            break :entry self.active_pool.acquire(owner) orelse
+            break :entry self.acquire_active(slot) orelse
                 return error.ActiveTransfersExhausted;
         };
         slot.active = entry;
+    }
+
+    fn acquire_active(self: *Engine, slot: *const Slot) ?*ActivePool.Entry {
+        const pool = &self.active_pool;
+        const owner = self.slot_owner(slot);
+        if (!self.check_running(slot.handle)) return pool.acquire(owner);
+        if (slot.check_then_pause) return pool.acquire_check(owner) orelse pool.acquire(owner);
+        return pool.acquire(owner) orelse pool.acquire_check(owner);
     }
 
     fn trim_idle_active(self: *Engine) void {
@@ -8246,16 +8362,24 @@ const StateContext = struct {
 fn torrent_state(slot: *const Slot, value: Snapshot, context: StateContext) alerts.TorrentState {
     const phase = value.progress.phase;
     const ready = context.ready;
+    if (context.check_queued) return .checking_files;
     if (slot.mode == .seed and context.seed_partial) return .downloading;
-    const check_abandoned = slot.state == .paused and !context.check_queued;
-    if (phase == .verifying and !check_abandoned) return .checking_files;
+    if (phase == .verifying and slot.state != .paused) return .checking_files;
     if (slot.mode == .seed and phase == .discovering and slot.state == .running)
         return .checking_files;
     if (slot.mode == .seed or phase == .seeding) return .seeding;
     if (value.state == .complete or phase == .completed) return .finished;
     if (!ready) return .downloading_metadata;
     if (phase == .discovering and slot.state == .running) return .checking_files;
+    if (awaits_first_check(slot)) return .checking_files;
     return .downloading;
+}
+
+fn awaits_first_check(slot: *const Slot) bool {
+    if (!slot.queued_at_add or slot.mode != .download) return false;
+    if (slot.v2)
+        return slot.v2_options.resume_existing and slot.v2_options.verified_pieces == null;
+    return slot.options.resume_existing and slot.options.verified_pieces == null;
 }
 
 fn account_time(slot: *Slot, finished: bool, now_ms: i64) void {
@@ -8440,7 +8564,8 @@ fn memory_overlaps(memory: files_module.Memory, bytes: []const u8) bool {
 
 const TickTurn = struct {
     signal: u32,
-    parked: bool,
+    parked: bool = false,
+    checking: bool = false,
 };
 
 fn slot_idle(slot: *const Slot) bool {
