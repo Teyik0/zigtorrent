@@ -54,6 +54,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `admit_storage`, `force_recheck` and `start_seed({ check_mode: "full" })` reported the check
   as finished with no verified piece, although no file had been read
 - The automatic queue no longer stops a torrent during its check, which also ended the check early
+- Pausing a download at the moment it runs out of peers keeps it paused. It could start again
+  by itself
 - `cancel_check` pauses again a torrent that was paused before its check
 - A forced recheck of a torrent that never had a slot no longer trusts its resume data
 - Resume data saved while a check waits or runs claims no verified piece and keeps the paused

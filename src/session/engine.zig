@@ -6142,7 +6142,10 @@ pub const Engine = struct {
         self.park_waiting(slot);
         retain_seed_port(slot);
         const was_running = slot.state == .running;
-        if (was_running) slot.cancel(self.runtime.io());
+        if (was_running) {
+            slot.cancel(self.runtime.io());
+            self.park_waiting(slot);
+        }
         const paused_peers_max = self.network.dialing.max_paused_peerlist_size;
         if (slot.peer_list_ready) slot.cold.peer_list.trim(paused_peers_max);
         slot.waiting_active = false;
