@@ -1969,7 +1969,7 @@ const IpFilter = struct {
 const SwarmRun = struct {
     primary: *Connection,
     helpers: [peers_inline_max]Connection = undefined,
-    futures: [peers_capacity]?Io.Future(void) = @splat(null),
+    workers: Io.Group = .init,
     primary_done: Io.Event = .unset,
     primary_failure: ?anyerror = null,
     running: std.atomic.Value(u32) = .init(0),
@@ -1980,7 +1980,7 @@ const SwarmRun = struct {
         defer self.stop();
         try self.primary.claim_direct();
         _ = self.running.fetchAdd(1, .acq_rel);
-        self.futures[0] = io.concurrent(run_primary, .{ self, storage, selected }) catch |err| {
+        self.workers.concurrent(io, run_primary, .{ self, storage, selected }) catch |err| {
             _ = self.running.fetchSub(1, .acq_rel);
             return err;
         };
@@ -2002,7 +2002,8 @@ const SwarmRun = struct {
         const connection = self.helper_slot(index);
         connection.* = self.primary.helper(index);
         _ = self.running.fetchAdd(1, .acq_rel);
-        self.futures[index] = io.concurrent(
+        self.workers.concurrent(
+            io,
             run_helper,
             .{ self, connection, storage, selected },
         ) catch |err| {
@@ -2116,11 +2117,7 @@ const SwarmRun = struct {
     }
 
     fn stop(self: *SwarmRun) void {
-        const io = self.primary.io;
-        for (&self.futures) |*slot| {
-            if (slot.*) |*future| future.cancel(io);
-            slot.* = null;
-        }
+        self.workers.cancel(self.primary.io);
     }
 };
 
