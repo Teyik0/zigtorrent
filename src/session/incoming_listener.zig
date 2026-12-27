@@ -133,13 +133,19 @@ pub const Listener = struct {
     pub const Storage = struct {
         entries: []routes.Entry,
         queues: []incoming.Queue,
+        pending: []incoming.Accepted,
         encryption_slots: []mse.duplex.Slot,
     };
 
     pub fn attach(self: *Listener, storage: Storage) void {
         std.debug.assert(storage.entries.len == storage.queues.len);
         std.debug.assert(self.server == null and self.future == null);
-        for (storage.queues) |*queue| in_place.assign_defaults(incoming.Queue, queue);
+        std.debug.assert(storage.pending.len == storage.queues.len * incoming.burst_max);
+        for (storage.queues, 0..) |*queue, index| {
+            in_place.assign_defaults(incoming.Queue, queue);
+            const first = index * incoming.burst_max;
+            queue.pending_attached = storage.pending[first..][0..incoming.burst_max];
+        }
         self.registry.attach(storage.entries);
         self.queues_attached = storage.queues;
         self.encryption_slots_attached = storage.encryption_slots;
@@ -1047,7 +1053,13 @@ test "incoming listener: half-open encrypted connections cannot take the slots o
     var slots: [connections_limit + readers_max + 1]mse.duplex.Slot = @splat(.{});
     var listener: Listener = undefined;
     in_place.assign_defaults(Listener, &listener);
-    listener.attach(.{ .entries = &entries, .queues = &queues, .encryption_slots = &slots });
+    var pending: [queues.len * incoming.burst_max]incoming.Accepted = undefined;
+    listener.attach(.{
+        .entries = &entries,
+        .queues = &queues,
+        .pending = &pending,
+        .encryption_slots = &slots,
+    });
     listener.limit_encrypted(connections_limit);
     try std.testing.expectEqual(
         @as(usize, connections_limit + readers_max),

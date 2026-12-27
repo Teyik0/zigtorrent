@@ -2709,6 +2709,7 @@ pub const Engine = struct {
         self.incoming_tcp.attach(.{
             .entries = tables.route_entries,
             .queues = tables.route_queues,
+            .pending = tables.route_pending,
             .encryption_slots = tables.encryption_slots,
         });
         self.incoming_tcp.alert_queue = &self.alert_queue;

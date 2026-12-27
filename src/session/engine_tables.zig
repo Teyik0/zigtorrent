@@ -52,6 +52,7 @@ pub const Tables = struct {
     rate_buckets: [][2]transfer_rates.Bucket = &.{},
     route_entries: []incoming_routes.Entry = &.{},
     route_queues: []incoming_tcp.Queue = &.{},
+    route_pending: []incoming_tcp.Accepted = &.{},
     encryption_slots: []EncryptionSlot = &.{},
     dht_torrents: []dht_torrents.Slot = &.{},
     similar_known: []local_data.Known = &.{},
@@ -76,6 +77,11 @@ pub const Tables = struct {
         result.rate_buckets = try lazy_memory.alloc(allocator, [2]transfer_rates.Bucket, slots + 1);
         result.route_entries = try lazy_memory.alloc(allocator, incoming_routes.Entry, options.routes());
         result.route_queues = try lazy_memory.alloc(allocator, incoming_tcp.Queue, options.routes());
+        result.route_pending = try lazy_memory.alloc(
+            allocator,
+            incoming_tcp.Accepted,
+            options.routes() * incoming_tcp.burst_max,
+        );
         result.encryption_slots = try lazy_memory.alloc_zeroed(
             allocator,
             EncryptionSlot,
@@ -109,7 +115,8 @@ pub const Tables = struct {
             @sizeOf(check_queue.Entry) + @sizeOf([2]transfer_rates.Bucket) +
             @sizeOf(local_data.Known) + @sizeOf(local_data.Match) +
             dht_torrents_per_slot * @sizeOf(dht_torrents.Slot);
-        const per_route = @sizeOf(incoming_routes.Entry) + @sizeOf(incoming_tcp.Queue);
+        const per_route = @sizeOf(incoming_routes.Entry) + @sizeOf(incoming_tcp.Queue) +
+            incoming_tcp.burst_max * @sizeOf(incoming_tcp.Accepted);
         return slots * per_slot + @sizeOf([2]transfer_rates.Bucket) +
             encryption_slots_max * @sizeOf(EncryptionSlot) +
             options.routes() * per_route + options.handle_buckets() * @sizeOf(u32);
