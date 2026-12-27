@@ -1,0 +1,29 @@
+docs/capacity.md
+  s_09181b50159fe6::t_7f1aebe353f56e 26
+CHANGELOG.md
+  s_09181b50159fe6::t_7f1aebe353f56e 42-49,53-61
+docs/settings-coverage.md
+  s_09181b50159fe6::t_7f1aebe353f56e 145
+sdk/README.md
+  s_09181b50159fe6::t_7f1aebe353f56e 771-773
+docs/libtorrent-parity.md
+  s_09181b50159fe6::t_7f1aebe353f56e 118
+docs/sdk-session-guide.md
+  s_09181b50159fe6::t_7f1aebe353f56e 70-78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "00f4fa39bfda229046eeed9bcaedc86aae49d89f",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
