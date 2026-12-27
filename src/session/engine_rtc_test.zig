@@ -181,7 +181,7 @@ test "engine RTC: a relay origin published after the bridge connects still label
     try seeder.runtime.io().sleep(.fromMilliseconds(100), .awake);
     const remote: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 192, 0, 2, 7 }, .port = 6881 } };
     const publisher: relay_origins.Publisher = .{ .table = &seeder.origins };
-    const ticket = try publisher.publish(io, bridge, .{
+    const ticket = try publisher.publish(io, bridge, .{ .ip4 = .loopback(1) }, .{
         .address = remote,
         .transport = .rtc,
         .flags = .{ .encrypted = true },

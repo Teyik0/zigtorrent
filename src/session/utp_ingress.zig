@@ -245,7 +245,7 @@ pub const Service = struct {
         if (first_len == 0) return .dropped;
         const local = try tcp_deadline.connect(io, self.target, timeout_ms(handshake_timeout_ms));
         defer local.close(io);
-        const ticket = try self.publisher.publish(io, local, .{
+        const ticket = try self.publisher.publish(io, local, self.target, .{
             .address = stream.address,
             .transport = .utp,
         });
