@@ -100,12 +100,13 @@ pub fn Pool(comptime Work: type) type {
         entries: []Entry = &.{},
         leases: []Lease = &.{},
         entries_ready: u32 = 0,
+        reserved: bool = false,
         used: u32 = 0,
         used_max: u32 = 0,
 
         pub fn init(allocator: std.mem.Allocator, options: Options) !Self {
             if (options.count == 0) return error.InvalidEngineRequest;
-            var result: Self = .{};
+            var result: Self = .{ .reserved = lazy_memory.zeroed(allocator) };
             errdefer result.deinit(allocator);
             result.leases = try lazy_memory.alloc(allocator, Lease, options.count);
             for (result.leases) |*lease| lease.* = .{};
@@ -150,16 +151,31 @@ pub fn Pool(comptime Work: type) type {
 
         fn free_index(self: *Self) ?usize {
             for (self.leases[0..self.entries_ready], 0..) |lease, index| {
-                if (lease.owner == free_owner) return index;
+                if (lease.owner == free_owner) return self.committed(index);
             }
             if (self.entries_ready == self.entries.len) return null;
-            const entry = &self.entries[self.entries_ready];
-            const lease = self.leases[self.entries_ready];
-            lazy_memory.commit(std.mem.asBytes(entry)) catch return null;
-            if (lease.seed_arena) |arena| lazy_memory.commit(arena.bytes) catch return null;
-            if (lease.download_arena) |arena| lazy_memory.commit(arena.bytes) catch return null;
+            const index = self.committed(self.entries_ready) orelse return null;
             self.entries_ready += 1;
-            return self.entries_ready - 1;
+            return index;
+        }
+
+        fn committed(self: *Self, index: usize) ?usize {
+            self.commit(index) catch return null;
+            return index;
+        }
+
+        fn commit(self: *Self, index: usize) !void {
+            const entry = std.mem.asBytes(&self.entries[index]);
+            const lease = &self.leases[index];
+            try lazy_memory.commit(entry);
+            errdefer self.give_back(entry);
+            if (lease.seed_arena) |arena| try lazy_memory.commit(arena.bytes);
+            errdefer if (lease.seed_arena) |arena| self.give_back(arena.bytes);
+            if (lease.download_arena) |arena| try lazy_memory.commit(arena.bytes);
+        }
+
+        fn give_back(self: *const Self, bytes: []u8) void {
+            if (self.reserved) lazy_memory.decommit(bytes) else lazy_memory.discard(bytes);
         }
 
         fn index_of(self: *const Self, entry: *const Entry) usize {
@@ -171,14 +187,15 @@ pub fn Pool(comptime Work: type) type {
         }
 
         pub fn release(self: *Self, entry: *Entry) void {
-            const lease = &self.leases[self.index_of(entry)];
+            const index = self.index_of(entry);
+            const lease = &self.leases[index];
             std.debug.assert(lease.owner != free_owner);
             std.debug.assert(self.used > 0);
             lease.owner = free_owner;
             self.used -= 1;
-            if (lease.seed_arena) |arena| lazy_memory.discard(arena.bytes);
-            if (lease.download_arena) |arena| lazy_memory.discard(arena.bytes);
-            lazy_memory.discard(std.mem.asBytes(entry));
+            if (lease.seed_arena) |arena| self.give_back(arena.bytes);
+            if (lease.download_arena) |arena| self.give_back(arena.bytes);
+            self.give_back(std.mem.asBytes(entry));
         }
 
         pub fn available(self: *const Self) u32 {
@@ -299,4 +316,28 @@ test "active pool: peer arenas are writable from the first claim of their entry"
     try std.testing.expect(again == entry);
     try std.testing.expectEqual(@as(u8, 0), again.head.seed_arena.?.bytes[0]);
     pool.release(again);
+}
+
+test "active pool: a released entry is lent again with only zeroes" {
+    const allocator = std.heap.page_allocator;
+    const Large = Pool(struct { bytes: [4 << 20]u8 });
+    var pool = try Large.init(allocator, .{
+        .count = 1,
+        .seed_peers_max = seed_peers.peers_inline_max + 1,
+        .download_peers_max = 4,
+    });
+    defer pool.deinit(allocator);
+    for (0..3) |_| {
+        const entry = pool.acquire(1).?;
+        const regions = [_][]u8{
+            &entry.work.bytes,
+            entry.head.seed_arena.?.bytes,
+            entry.head.download_arena.?.bytes,
+        };
+        for (regions) |region| {
+            for (region) |byte| if (byte != 0) return error.TestUnexpectedResult;
+            @memset(region, 0xa5);
+        }
+        pool.release(entry);
+    }
 }
