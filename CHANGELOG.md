@@ -39,9 +39,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a v2 download takes about 8 % less time and 10 % less CPU
 - Peers with a deep queue fill their own pieces first, and extra hashing threads start only
   when the rate needs them, which lowers memory and CPU use
+- One extra workspace is reserved for file checks, beside `active_transfers_max`. Its memory
+  is charged only while a check uses it
+- `torrent_status` reports `checking_files` and `is_finished: false` from the moment a check is
+  requested until it ends. A `resume_existing` download without a free slot also reports it
+  until its files are read. A finished torrent posts `torrent_finished` again after a
+  recheck, like libtorrent
+- `resume` on a torrent whose check is waiting no longer skips the check: the transfer starts
+  once its files are checked
 
 ### Fixed
 
+- A file check requested while every active slot is taken now waits its turn and runs.
+  `admit_storage`, `force_recheck` and `start_seed({ check_mode: "full" })` reported the check
+  as finished with no verified piece, although no file had been read
+- The automatic queue no longer stops a torrent during its check, which also ended the check early
+- `cancel_check` pauses again a torrent that was paused before its check
+- A forced recheck of a torrent that never had a slot no longer trusts its resume data
+- Resume data saved while a check waits or runs claims no verified piece and keeps the paused
+  flag, and the files are checked again on reload
+- Queued checks follow each other at once instead of one per second
 - uTP datagrams already received are no longer discarded when a short read deadline expires
   just after they arrive. The sender saw a loss each time and halved its rate
 - Closing a uTP download drops blocks that arrive late instead of keeping up to 2 MiB per peer
