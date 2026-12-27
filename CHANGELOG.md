@@ -43,6 +43,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- On Windows, a running torrent reserves memory for a peer when that peer connects, and for
+  downloaded blocks as they arrive, instead of reserving its whole workspace when it starts.
+  When Windows refuses that memory, only the peer is dropped
 - On Windows, pausing or removing a torrent gives the memory of its workspace back instead of
   writing zeroes over all of it, which took about 0.1 s per torrent and made it all resident
 - Resume data and `download_queue` report a block as `finished` only once it is in the file. A

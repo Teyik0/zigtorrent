@@ -131,7 +131,7 @@ pub const Init = struct {
     storage: files.Storage,
     workspace: *Workspace,
     peer_bitmaps: ?[]availability.Bitmap = null,
-    piece_memory: []u8 = &.{},
+    piece_memory: piece_blocks.Memory = .{ .bytes = &.{} },
     piece_slots_target: usize = scheduler_module.swarm_slots_default,
     candidates: *candidates_module.Pool,
     verified: []u8,
@@ -177,7 +177,7 @@ pub const Shared = struct {
     remaining: u32 = 0,
     staged: bool = false,
     slots_active: u8 = 1,
-    piece_memory: []u8 = &.{},
+    piece_memory: piece_blocks.Memory = .{ .bytes = &.{} },
     piece_slots_target: usize = scheduler_module.swarm_slots_default,
     stages: [staged_slots_max]?piece_stage.Stage = @splat(null),
     stage_mutex: [staged_slots_max]Io.Mutex = @splat(.init),
@@ -347,7 +347,7 @@ pub const Shared = struct {
         const output = if (self.staged)
             self.workspace.scratch_piece()[0..length]
         else
-            self.claim_bytes(slot, begin_bytes)[0..length];
+            (self.claim_bytes(slot, begin_bytes) catch return false)[0..length];
         const offset = piece.storage_offset_bytes + begin_bytes;
         const read = self.storage.read(self.io, output, offset) catch return false;
         if (read != length) return false;
@@ -449,8 +449,16 @@ pub const Shared = struct {
     }
 
     fn pieces(self: *Shared) []u8 {
-        const external = self.piece_memory;
-        return if (external.len > self.workspace.arena.len) external else &self.workspace.arena;
+        return self.block_memory().bytes;
+    }
+
+    fn block_memory(self: *Shared) piece_blocks.Memory {
+        if (self.piece_memory.bytes.len > self.workspace.arena.len) return self.piece_memory;
+        return .{ .bytes = &self.workspace.arena };
+    }
+
+    fn claim_block(self: *Shared, slot: u8, block_index: u32) !u16 {
+        return self.workspace.blocks.claim_in(self.block_memory(), slot, block_index);
     }
 
     fn count_remaining(self: *const Shared) u32 {
@@ -954,9 +962,8 @@ pub const Shared = struct {
         return self.pieces()[offset..][0..wire.block_bytes_max];
     }
 
-    fn claim_bytes(self: *Shared, slot: u8, begin_bytes: u32) *[wire.block_bytes_max]u8 {
-        const block_index = begin_bytes / wire.block_bytes_max;
-        return self.block_bytes(self.workspace.blocks.claim(slot, block_index));
+    fn claim_bytes(self: *Shared, slot: u8, begin_bytes: u32) !*[wire.block_bytes_max]u8 {
+        return self.block_bytes(try self.claim_block(slot, begin_bytes / wire.block_bytes_max));
     }
 
     pub fn abort(self: *Shared, worker: u8, blocks: []const block_picker.Block) void {
@@ -1118,6 +1125,7 @@ pub const Shared = struct {
         self.core.hint_cancels(received.cancel_peers);
         const key = self.contributor_key(worker);
         self.record_contributor(@intCast(slot), target.block_index, key);
+        errdefer self.workspace.picker.write_failed(target) catch {};
         return .{
             .slot = @intCast(slot),
             .worker = worker,
@@ -1126,7 +1134,7 @@ pub const Shared = struct {
             .stored_block = if (self.staged)
                 0
             else
-                self.workspace.blocks.claim(@intCast(slot), target.block_index),
+                try self.claim_block(@intCast(slot), target.block_index),
         };
     }
 

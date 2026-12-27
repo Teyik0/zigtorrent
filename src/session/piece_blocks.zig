@@ -1,10 +1,14 @@
 const std = @import("std");
 const piece_view = @import("../torrent/piece_view.zig");
+const lazy_memory = @import("../io/lazy_memory.zig");
 
 pub const block_bytes_len = piece_view.block_bytes_len;
 pub const blocks_max = 8192;
 const unmapped = std.math.maxInt(u16);
 const words_max = blocks_max / 64;
+const commit_blocks = 64;
+
+pub const Memory = struct { bytes: []u8, region: ?lazy_memory.Region = null };
 
 pub const Blocks = struct {
     map: [blocks_max]u16,
@@ -13,6 +17,7 @@ pub const Blocks = struct {
     blocks_len: u32,
     peak_blocks: u32,
     held_blocks: u32,
+    committed_blocks: u32,
 
     pub fn reset(self: *Blocks, options: struct { piece_length_bytes: u64, slots_len: u32 }) void {
         const rounded = (options.piece_length_bytes + block_bytes_len - 1) / block_bytes_len;
@@ -21,6 +26,7 @@ pub const Blocks = struct {
         self.piece_blocks = @intCast(rounded);
         self.blocks_len = @intCast(total);
         self.peak_blocks = 0;
+        self.committed_blocks = 0;
         @atomicStore(u32, &self.held_blocks, 0, .monotonic);
         @memset(self.map[0..self.blocks_len], unmapped);
         @memset(&self.used, 0);
@@ -35,6 +41,25 @@ pub const Blocks = struct {
         self.peak_blocks = @max(self.peak_blocks, @as(u32, stored) + 1);
         row[block_index] = stored;
         @atomicStore(u32, &self.held_blocks, self.held_blocks + 1, .monotonic);
+        return stored;
+    }
+
+    pub fn claim_in(
+        self: *Blocks,
+        memory: Memory,
+        slot: u8,
+        block_index: u32,
+    ) error{PeerCapacity}!u16 {
+        const stored = self.claim(slot, block_index);
+        errdefer self.release_range(slot, block_index, 1);
+        const region = memory.region orelse return stored;
+        if (stored < self.committed_blocks) return stored;
+        const fitting: u32 = @intCast(memory.bytes.len / block_bytes_len);
+        const end = @min(std.mem.alignForward(u32, stored + 1, commit_blocks), fitting);
+        const first_bytes = @as(usize, self.committed_blocks) * block_bytes_len;
+        const last_bytes = @as(usize, end) * block_bytes_len;
+        region.claim(memory.bytes[first_bytes..last_bytes]) catch return error.PeerCapacity;
+        self.committed_blocks = end;
         return stored;
     }
 
@@ -106,6 +131,28 @@ test "piece blocks: only received blocks take memory and freed memory is reused 
     try std.testing.expectEqual(@as(u16, 2), blocks.claim(0, 1));
     try std.testing.expectEqual(@as(u16, 0), blocks.claim(1, 2));
     try std.testing.expectEqual(@as(u32, 3), blocks.peak_blocks);
+}
+
+test "piece blocks: memory is claimed as blocks arrive and again after a reset" {
+    const allocator = std.heap.page_allocator;
+    const bytes = try lazy_memory.reserve(allocator, u8, 3 * commit_blocks * block_bytes_len);
+    defer lazy_memory.free(allocator, bytes);
+    const region: lazy_memory.Region = .{ .bytes = bytes, .base_len = 0 };
+    const memory: Memory = .{ .bytes = bytes, .region = region };
+    const blocks = try std.testing.allocator.create(Blocks);
+    defer std.testing.allocator.destroy(blocks);
+    for (0..2) |_| {
+        blocks.reset(.{ .piece_length_bytes = commit_blocks * block_bytes_len, .slots_len = 3 });
+        for (0..commit_blocks + 1) |index| {
+            const slot: u8 = @intCast(index / commit_blocks);
+            const stored = try blocks.claim_in(memory, slot, @intCast(index % commit_blocks));
+            const block = bytes[@as(usize, stored) * block_bytes_len ..][0..block_bytes_len];
+            for (block) |byte| if (byte != 0) return error.TestUnexpectedResult;
+            @memset(block, 7);
+        }
+        try std.testing.expectEqual(@as(u32, 2 * commit_blocks), blocks.committed_blocks);
+        region.empty(bytes);
+    }
 }
 
 test "piece blocks: every block of a full window has its own memory" {

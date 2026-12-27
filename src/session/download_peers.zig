@@ -38,7 +38,7 @@ pub const Arena = struct {
             .bytes = bytes,
             .peers_count = peers_max,
             .base_len = if (lazy_memory.zeroed(allocator))
-                peers_offset(peers_max)
+                pieces_offset(peers_max)
             else
                 lazy_memory.Region.whole,
         };

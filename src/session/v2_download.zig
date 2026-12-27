@@ -12,6 +12,7 @@ const upload_rates = @import("upload_rates.zig");
 const seed_receive = @import("seed_receive.zig");
 const seed_handoff = @import("seed_handoff.zig");
 const download_peers = @import("download_peers.zig");
+const piece_blocks = @import("piece_blocks.zig");
 const bencode = @import("../bencode.zig");
 const pex_module = @import("v2_pex.zig");
 const pex_publish = @import("v2_pex_publish.zig");
@@ -821,9 +822,9 @@ const Connection = struct {
         return PeerLayout.bitmaps(arena);
     }
 
-    fn piece_memory(self: Connection) []u8 {
-        const arena = self.options.peer_memory orelse return &.{};
-        return PeerLayout.pieces(arena);
+    fn piece_memory(self: Connection) piece_blocks.Memory {
+        const arena = self.options.peer_memory orelse return .{ .bytes = &.{} };
+        return .{ .bytes = PeerLayout.pieces(arena), .region = arena.region() };
     }
 
     fn claim_transport(self: Connection) !*utp.Workspace {

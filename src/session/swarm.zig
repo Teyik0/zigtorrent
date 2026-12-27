@@ -1366,7 +1366,8 @@ const Shared = struct {
         const offset = @as(u64, info.index) * self.torrent.piece_length_bytes + begin_bytes;
         const output = if (self.staged) self.workspace.scratch_piece()[0..length] else output: {
             const index = begin_bytes / wire.block_bytes_max;
-            break :output self.block_bytes(self.workspace.blocks.claim(slot, index))[0..length];
+            const stored = self.claim_block(slot, index) catch return false;
+            break :output self.block_bytes(stored)[0..length];
         };
         const read = self.options.storage.read(self.io, output, offset) catch return false;
         if (read != length) return false;
@@ -1436,6 +1437,7 @@ const Shared = struct {
         self.core.hint_cancels(received.cancel_peers);
         self.record_contributor(@intCast(slot), target.block_index, self.assigned[worker]);
         const info = try piece_module.info(self.torrent, block.piece_index);
+        errdefer self.workspace.picker.write_failed(target) catch {};
         return .{
             .slot = @intCast(slot),
             .block = target,
@@ -1444,8 +1446,19 @@ const Shared = struct {
             .stored_block = if (self.staged)
                 0
             else
-                self.workspace.blocks.claim(@intCast(slot), target.block_index),
+                try self.claim_block(@intCast(slot), target.block_index),
         };
+    }
+
+    fn claim_block(self: *Shared, slot: u8, block_index: u32) !u16 {
+        return self.workspace.blocks.claim_in(self.block_memory(), slot, block_index);
+    }
+
+    fn block_memory(self: *Shared) piece_blocks.Memory {
+        const bytes = self.piece_memory();
+        const arena = self.options.peer_memory orelse return .{ .bytes = bytes };
+        if (bytes.len == self.workspace.arena.len) return .{ .bytes = bytes };
+        return .{ .bytes = bytes, .region = arena.region() };
     }
 
     fn record_contributor(self: *Shared, slot: u8, block_index: u32, candidate: ?u8) void {
@@ -1741,7 +1754,7 @@ const Shared = struct {
         {
             try self.mutex.lock(self.io);
             defer self.mutex.unlock(self.io);
-            for (0..stored_blocks) |block| _ = self.workspace.blocks.claim(slot, @intCast(block));
+            for (0..stored_blocks) |block| _ = try self.claim_block(slot, @intCast(block));
         }
         const offset = @as(u64, info.index) * self.torrent.piece_length_bytes;
         for (0..stored_blocks) |block| {
@@ -1997,6 +2010,7 @@ const Shared = struct {
 
     fn discard_idle_memory(self: *Shared) void {
         lazy_memory.discard(&self.workspace.arena);
+        self.workspace.blocks.committed_blocks = 0;
         const arena = self.options.peer_memory orelse return;
         var kept: active_pool.Kept = .{};
         if (self.handoff_stash()) |stash| stash.keep_memory(self.io, &kept);
