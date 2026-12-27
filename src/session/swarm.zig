@@ -2810,19 +2810,29 @@ fn load_verified(
         @memcpy(workspace.verified[0..trusted.len], trusted);
         return;
     }
+    if (options.live) |live| live.begin_check();
     var publisher: ScanPublisher = .{ .live = options.live, .progress = options.progress };
     _ = try resume_module.scan_storage(io, options.storage, torrent, .{
         .piece = workspace.scratch_piece(),
         .deadline_ms = options.deadline_ms,
         .verified = &workspace.verified,
         .wanted = wanted,
-        .observer = .{ .context = &publisher, .piece_verified = ScanPublisher.piece_verified },
+        .observer = .{
+            .context = &publisher,
+            .piece_checked = ScanPublisher.piece_checked,
+            .piece_verified = ScanPublisher.piece_verified,
+        },
     });
 }
 
 const ScanPublisher = struct {
     live: ?*stream_module.Live,
     progress: ?*progress_module.Progress,
+
+    fn piece_checked(context: *anyopaque) void {
+        const self: *ScanPublisher = @ptrCast(@alignCast(context));
+        if (self.live) |live| live.count_checked();
+    }
 
     fn piece_verified(context: *anyopaque, index: u32, verified_bytes: u64) void {
         const self: *ScanPublisher = @ptrCast(@alignCast(context));

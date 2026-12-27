@@ -23,6 +23,7 @@ pub const Request = struct {
 
 pub const Observer = struct {
     context: *anyopaque,
+    piece_checked: *const fn (context: *anyopaque) void,
     piece_verified: *const fn (context: *anyopaque, index: u32, verified_bytes: u64) void,
 };
 
@@ -60,7 +61,9 @@ pub fn scan(io: Io, request: Request) !Result {
         const index: u32 = @intCast(index_usize);
         const info = try piece_module.info(torrent, index);
         const offset_bytes = @as(u64, index) * torrent.piece_length_bytes;
-        if (!try reader.piece_matches(info, offset_bytes)) continue;
+        const matches = try reader.piece_matches(info, offset_bytes);
+        if (request.observer) |observer| observer.piece_checked(observer.context);
+        if (!matches) continue;
         request.verified[index / 8] |= @as(u8, 0x80) >> @intCast(index % 8);
         result.pieces_verified += 1;
         result.verified_bytes += info.length_bytes;
@@ -118,7 +121,9 @@ pub fn scan_v2(io: Io, request: RequestV2) !Result {
                 .local = local,
                 .file_offset_bytes = file_offset_bytes,
             });
-            if (!try reader.piece_matches_v2(piece)) continue;
+            const matches = try reader.piece_matches_v2(piece);
+            if (request.observer) |observer| observer.piece_checked(observer.context);
+            if (!matches) continue;
             request.verified[piece.index / 8] |= @as(u8, 0x80) >> @intCast(piece.index % 8);
             result.pieces_verified += 1;
             result.verified_bytes += piece.length_bytes;

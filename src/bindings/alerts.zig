@@ -405,6 +405,7 @@ pub fn encode_status(
         status.distributed_fraction_ppm,
         @bitCast(status.next_announce_s),
         @bitCast(status.queue_position),
+        status.pieces_checked,
     };
     for (words, 0..) |word, index| write_u32(bytes, 24 + index * 4, word);
     const wide = [_]u64{
@@ -547,6 +548,7 @@ test "alert ABI: status stats and queue encodings are fixed size and signed valu
         .progress_ppm = 0,
         .piece_count = 0,
         .pieces_verified = 0,
+        .pieces_checked = 6,
         .total_wanted_bytes = 0,
         .total_wanted_done_bytes = 0,
         .download_rate_bytes_s = 0,
@@ -575,6 +577,7 @@ test "alert ABI: status stats and queue encodings are fixed size and signed valu
     try std.testing.expectEqual(@as(u32, 8), read_u32(bytes, 16));
     try std.testing.expectEqual(@as(u32, std.math.maxInt(u32)), read_u32(bytes, 52));
     try std.testing.expectEqual(@as(u32, std.math.maxInt(u32)), read_u32(bytes, 72));
+    try std.testing.expectEqual(@as(u32, 6), read_u32(bytes, 76));
     try std.testing.expectEqual(@as(u64, 77), std.mem.readInt(u64, bytes[120..128], .little));
     const stats = encode_stats(&output, 1, .{ .alerts_dropped = 4, .uptime_ms = 9 });
     try std.testing.expectEqual(@as(usize, stats_bytes), stats.len);

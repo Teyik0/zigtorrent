@@ -870,6 +870,7 @@ export function decode_torrent_status(bytes: Uint8Array): Readonly<{
             num_pieces: word(1),
             num_seeds: word(6),
             paused: has_bit(flags, 0),
+            pieces_checked: word(13),
             pieces_verified: word(2),
             progress: word(0) / 1_000_000,
             progress_ppm: word(0),
