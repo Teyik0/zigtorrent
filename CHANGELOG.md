@@ -23,7 +23,8 @@ Gives memory back on Windows. The SDK API does not change.
   of the system, 435 MB with 128 seed peers and 64 download peers. Lower
   `capacity.seed_peers_max` or `capacity.active_transfers_max` to reduce it
 - When Windows refuses that memory, a started or resumed torrent waits and starts as soon as
-  the memory is available. Reading a paused torrent returns `ActiveTransfersExhausted`
+  the memory is available. Reading a paused torrent with several files returns
+  `ActiveTransfersExhausted` meanwhile, and adding a torrent can fail with `OutOfMemory`
 - On Windows, banning a peer does not interrupt a read already in progress; that read
   ends only at its timeout
 - macOS x64 and Linux arm64 binaries are cross-compiled and not tested
