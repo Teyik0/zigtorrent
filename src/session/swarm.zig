@@ -2046,6 +2046,17 @@ const Shared = struct {
     ) !bool {
         if (!stage.ready()) return error.StageNotVerified;
         try self.commit_mutex.lock(self.io);
+        const attempt = self.commit_stage_locked(slot, info, stage);
+        const drained = self.commit_waiting();
+        return try attempt or try drained;
+    }
+
+    fn commit_stage_locked(
+        self: *Shared,
+        slot: u8,
+        info: piece_module.Info,
+        stage: *stage_module.Stage,
+    ) !bool {
         defer self.commit_mutex.unlock(self.io);
         if (!try self.commit_required(slot, info.index)) return self.complete();
         try stage.commit(
@@ -3152,6 +3163,7 @@ fn run_epoch_workers(shared: *Shared, comptime operation: anytype) !Epoch {
         const starved = try start_idle(&select, shared, state.active[0..allowed], operation);
         const idle = std.mem.allEqual(bool, state.active[0..limit], false);
         if (idle) {
+            if (shared.verifying.assist(shared.io) or try shared.complete()) continue;
             if (!starved and shared.inbound == null) return exhausted_failure(
                 state.last_error,
                 now_ms(shared.io),
@@ -5173,6 +5185,97 @@ test "swarm: late disk failure during final join prevents successful completion"
     TestJoinFailure.blocked = .unset;
     shared.torrent.piece_length_bytes = 3;
     try std.testing.expectError(error.NoSpaceLeft, run_workers_with(&shared, TestJoinFailure.run));
+    try std.testing.expect(shared.scheduler.complete());
+}
+
+const TestLateVerification = struct {
+    var finishing: ?Io.Future(void) = null;
+
+    fn run(shared: *Shared, index: u8, _: Io.net.IpAddress) Result {
+        const exhausted: Result = .{ .worker = index, .failure = error.EndOfStream };
+        if (finishing != null) return exhausted;
+        shared.verifying.running = 1;
+        finishing = shared.io.concurrent(finish, .{ shared, index }) catch |err| {
+            shared.verifying.running = 0;
+            return .{ .worker = index, .failure = err };
+        };
+        return exhausted;
+    }
+
+    fn finish(shared: *Shared, index: u8) void {
+        shared.io.sleep(.fromMilliseconds(30), .awake) catch {};
+        commit(shared, index) catch |err| shared.note_failure(err);
+        shared.verifying.mutex.lockUncancelable(shared.io);
+        defer shared.verifying.mutex.unlock(shared.io);
+        shared.verifying.running = 0;
+    }
+
+    fn commit(shared: *Shared, index: u8) !void {
+        shared.mutex.lockUncancelable(shared.io);
+        defer shared.mutex.unlock(shared.io);
+        const piece = try shared.scheduler.claim(index, &.{0x80}, 0);
+        _ = try shared.scheduler.commit(index, piece orelse return error.InvalidPieceLease);
+    }
+};
+
+test "swarm: exhausted peers wait for the piece still being verified" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.picker.reset();
+    @memset(&workspace.verified, 0);
+    var shared = Shared{
+        .io = testing_io,
+        .torrent = undefined,
+        .workspace = workspace,
+        .options = .{
+            .storage = .{ .single = .stdin() },
+            .peers = &.{.{ .ip4 = .loopback(1) }},
+            .peer_id = @splat(0),
+            .deadline_ms = now_ms(testing_io) + 5000,
+            .peer_timeout_ms = 1000,
+        },
+        .scheduler = try Scheduler.init(1, &workspace.verified),
+    };
+    shared.torrent.piece_length_bytes = 3;
+    TestLateVerification.finishing = null;
+    const outcome = run_workers_with(&shared, TestLateVerification.run);
+    if (TestLateVerification.finishing) |*finishing| finishing.await(testing_io);
+    try outcome;
+    try std.testing.expect(shared.scheduler.complete());
+}
+
+test "swarm: a staged commit also stores the piece handed over while it held the lock" {
+    const io = testing_io;
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(test_pieces[0..2], &.{});
+    defer fixture.deinit();
+    try fixture.with_storage();
+    const file = fixture.file.?;
+    const shared = &fixture.shared;
+    const stage_workspace = try std.testing.allocator.create(stage_module.Workspace);
+    defer std.testing.allocator.destroy(stage_workspace);
+    var stage = try stage_module.Stage.open(io, stage_workspace);
+    defer stage.close();
+    const info = try piece_module.info(shared.torrent, 0);
+    try stage.begin(.{
+        .piece_index = 0,
+        .data_length_bytes = 3,
+        .sha1 = info.hash,
+        .sha1_length_bytes = 3,
+    });
+    const request: wire.Request = .{ .piece_index = 0, .begin_bytes = 0, .length_bytes = 3 };
+    try stage.write_block(request, "abc", shared.options.deadline_ms);
+    try stage.verify(shared.options.deadline_ms);
+    _ = try shared.scheduler.claim(0, &.{0x80}, 0);
+    _ = try shared.scheduler.claim(1, &.{0x40}, 0);
+    const stored = shared.workspace.blocks.claim(1, 0);
+    @memcpy(shared.block_bytes(stored)[0..3], "def");
+    const chunk: piece_stream.Chunk = .{ .first = 0, .count = 1, .last = true };
+    shared.handover.push(.{ .slot = 1, .piece_index = 1, .chunk = chunk });
+    try std.testing.expect(try shared.commit_staged(0, info, &stage));
+    var output: [6]u8 = undefined;
+    try std.testing.expectEqual(output.len, try file.readPositionalAll(io, &output, 0));
+    try std.testing.expectEqualStrings("abcdef", &output);
     try std.testing.expect(shared.scheduler.complete());
 }
 

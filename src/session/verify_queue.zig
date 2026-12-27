@@ -104,7 +104,10 @@ pub fn Queue(comptime Job: type) type {
             io.futexWaitTimeout(u32, &self.progress.raw, observed, .{ .duration = .{
                 .raw = .fromMilliseconds(assist_wait_ms),
                 .clock = .awake,
-            } }) catch return false;
+            } }) catch {
+                io.recancel();
+                return false;
+            };
             return true;
         }
 
