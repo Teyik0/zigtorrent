@@ -387,7 +387,8 @@ pub fn merge_priorities(base: []const u8, explicit: []u8) void {
     }
 }
 
-pub fn collect_queue(picker: anytype, slots_len: usize, output: []QueueEntry) []const QueueEntry {
+pub fn collect_queue(shared: anytype, slots_len: usize, output: []QueueEntry) []const QueueEntry {
+    const picker = &shared.workspace.picker;
     var count: usize = 0;
     for (0..slots_len) |slot| {
         if (count == output.len) break;
@@ -397,7 +398,14 @@ pub fn collect_queue(picker: anytype, slots_len: usize, output: []QueueEntry) []
         const target = &output[count];
         target.piece_index = piece_index;
         target.blocks_count = @intCast(blocks_count);
-        @memcpy(target.states[0..blocks_count], active.states[0..blocks_count]);
+        for (target.states[0..blocks_count], active.states[0..blocks_count], 0..) |
+            *exported,
+            state,
+            block,
+        | {
+            const stored = state != .finished or shared.block_stored(slot, block);
+            exported.* = if (stored) state else .writing;
+        }
         count += 1;
     }
     return output[0..count];

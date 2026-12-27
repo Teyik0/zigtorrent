@@ -1042,6 +1042,45 @@ test "v2 swarm verification: the chunk completing a corrupt piece never reaches 
     try std.testing.expect(first_written != second_written);
 }
 
+test "v2 swarm resume: a killed early write resumes from the file without a strike" {
+    const io = testing_io;
+    const pool = try std.testing.allocator.create(job_pool.Pool);
+    defer std.testing.allocator.destroy(pool);
+    pool.* = .{};
+    defer pool.close(io);
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const output = try temporary.dir.createFile(io, "killed", .{ .read = true });
+    defer output.close(io);
+    const fixture = try LiveFixture.create();
+    defer std.testing.allocator.destroy(fixture);
+    const large = try std.testing.allocator.create(LargePiece);
+    defer std.testing.allocator.destroy(large);
+    try large.init(output, pool);
+    defer large.shared.close_verifying();
+    large.shared.config.live = &fixture.live;
+    const received = v2_leaves.chunk_blocks_max + 4;
+    try large.deliver_blocks(received, false);
+    large.shared.publish_live();
+    try output.setLength(io, LargePiece.length_bytes);
+    for (0..2) |_| {
+        large.shared.close_verifying();
+        try large.init(output, pool);
+        large.shared.config.live = &fixture.live;
+        try large.shared.capture_unfinished();
+        try large.shared.restore_unfinished();
+        try std.testing.expectEqual(
+            @as(u32, v2_leaves.chunk_blocks_max),
+            large.shared.restored_blocks,
+        );
+        large.shared.publish_live();
+    }
+    try large.deliver_blocks(LargePiece.block_count - v2_leaves.chunk_blocks_max, false);
+    try std.testing.expect(try large.shared.complete());
+    for (large.candidates.records[0..2]) |record|
+        try std.testing.expect(record.status != .banned);
+}
+
 test "v2 swarm smart ban: a corrupt block is traced after its bytes left memory" {
     const io = testing_io;
     const Traced = PieceOf(1024 * 1024);

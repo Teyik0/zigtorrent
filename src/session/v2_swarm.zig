@@ -266,7 +266,7 @@ pub const Shared = struct {
         return shared;
     }
 
-    fn capture_unfinished(self: *Shared) !void {
+    pub fn capture_unfinished(self: *Shared) !void {
         self.unfinished_len = 0;
         const live = self.config.live orelse return;
         const queue = live.pieces.copy_queue(self.io, &self.workspace.live_queue) catch |err| {
@@ -317,6 +317,7 @@ pub const Shared = struct {
         };
         self.workspace.leaves.close(slot);
         const piece = try layout_module.info_native(self.torrent, index);
+        defer self.workspace.leaves.mark_restored(slot, self.finished_blocks(index));
         for (0..blocks_count) |block_index| {
             if (!entry.finished(block_index)) continue;
             const begin_bytes: u32 = @intCast(block_index * wire.block_bytes_max);
@@ -329,6 +330,11 @@ pub const Shared = struct {
             self.record_contributor(slot, @intCast(block_index), null);
             self.restored_blocks +|= 1;
         }
+    }
+
+    fn finished_blocks(self: *const Shared, index: u32) []const block_picker.BlockState {
+        const progress = self.workspace.picker.progress(index) orelse return &.{};
+        return progress.states;
     }
 
     fn load_block(
@@ -379,7 +385,7 @@ pub const Shared = struct {
         if (self.live_sync.explicit) self.reap_unwanted();
         if (!self.live_sync.publish_due(@intCast(clock_ms(self.io)), force_publish)) return;
         const queue = piece_controls.collect_queue(
-            &self.workspace.picker,
+            self,
             piece_slots_max,
             &self.workspace.live_queue,
         );
@@ -389,6 +395,10 @@ pub const Shared = struct {
             self.workspace.availability.rarity(),
             queue,
         );
+    }
+
+    pub fn block_stored(self: *const Shared, slot: usize, block_index: usize) bool {
+        return self.workspace.leaves.block_stored(slot, block_index);
     }
 
     fn retarget_live(self: *Shared) void {
@@ -1123,7 +1133,7 @@ pub const Shared = struct {
         key: ?candidates_module.PeerKey,
     ) void {
         self.core.record_contributor(&self.workspace.contributors[slot], slot, block_index, key);
-        if (key) |value| self.workspace.trust.contribute(slot, value);
+        self.workspace.trust.contribute(slot, key);
     }
 
     fn write_block(self: *Shared, writing: Writing, block: wire.Piece) !void {

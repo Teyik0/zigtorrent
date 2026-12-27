@@ -12,6 +12,7 @@ pub const Chunk = struct { first: u32, count: u32, last: bool };
 pub const Streams = struct {
     hashers: [slots_max]Sha1,
     next_blocks: [slots_max]u32,
+    stored_blocks: [slots_max]u32,
     busy: SlotSet,
     doomed: SlotSet,
     runs_min: [slots_max]u8,
@@ -20,11 +21,17 @@ pub const Streams = struct {
         self.busy = .empty;
         self.doomed = .empty;
         @memset(&self.next_blocks, 0);
+        @memset(&self.stored_blocks, 0);
     }
 
     pub fn begin(self: *Streams, slot: u8) void {
         self.hashers[slot] = Sha1.init(.{});
         self.next_blocks[slot] = 0;
+        self.stored_blocks[slot] = 0;
+    }
+
+    pub fn restored(self: *Streams, slot: u8, block_index: usize) void {
+        if (block_index == self.stored_blocks[slot]) self.stored_blocks[slot] += 1;
     }
 
     pub const Ready = struct { states: []const BlockState, finished: u32, hashed: u32 = 0 };
@@ -56,6 +63,7 @@ pub const Streams = struct {
         std.debug.assert(self.next_blocks[slot] == done.first);
         self.hashers[slot] = hasher;
         self.next_blocks[slot] = done.first + done.count;
+        self.stored_blocks[slot] = @max(self.stored_blocks[slot], self.next_blocks[slot]);
     }
 
     pub fn doom(self: *Streams, slot: u8) bool {

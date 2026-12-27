@@ -12,6 +12,27 @@ pub fn io() Io {
     return .{ .userdata = base.userdata, .vtable = &raced_vtable };
 }
 
+pub const SlowClock = struct {
+    pub const step_ms = 5000;
+    pub var elapsed_ms: i64 = 0;
+    const vtable: Io.VTable = vtable: {
+        var slow = if (network_deadlines_raced) raced_vtable else base.vtable.*;
+        slow.now = now;
+        break :vtable slow;
+    };
+
+    pub fn io() Io {
+        elapsed_ms = 0;
+        return .{ .userdata = base.userdata, .vtable = &vtable };
+    }
+
+    fn now(userdata: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
+        const actual = base.vtable.now(userdata, clock);
+        defer elapsed_ms += step_ms;
+        return .{ .nanoseconds = actual.nanoseconds + elapsed_ms * std.time.ns_per_ms };
+    }
+};
+
 const raced_vtable: Io.VTable = vtable: {
     var vtable = base.vtable.*;
     vtable.batchAwaitConcurrent = batch_await_concurrent;

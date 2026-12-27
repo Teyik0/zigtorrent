@@ -32,8 +32,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a local relay test
 - uTP acknowledges full packets received in order once per 32 packets or 2 ms instead of at
   each wake-up. A loss is still reported at once
-- Each block a peer sends restarts the time limit of the requests queued behind it, so a
-  slow but steady peer is kept with a deep queue. A request the peer skipped keeps its limit
+- Each block a peer sends restarts the time limit of the requests queued behind it, up to what
+  the peer can send in ten time limits at its measured rate. A slow but steady peer is kept,
+  and one that slows to a trickle times out. A request the peer skipped keeps its limit
 - v2 peers that share a download no longer search for new blocks after each block when memory
   limits their queue, and wait briefly before sleeping on the shared lock. With 4 local peers,
   a v2 download takes about 8 % less time and 10 % less CPU
@@ -45,6 +46,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Resume data and `download_queue` report a block as `finished` only once it is in the file. A
+  received block still in memory is `writing`, so a restart after a crash no longer reads
+  missing bytes as received ones, nor blames the peers that sent the rest of the piece
 - uTP datagrams already received are no longer discarded when a short read deadline expires
   just after they arrive. The sender saw a loss each time and halved its rate
 - Closing a uTP download drops blocks that arrive late instead of keeping up to 2 MiB per peer
