@@ -808,7 +808,12 @@ const Connection = struct {
 
     fn space(self: Connection) *PeerWorkspace {
         const arena = self.options.peer_memory orelse return &self.scratch.peers[self.worker];
-        return &PeerLayout.peers(arena)[self.worker].space;
+        return &PeerLayout.peer(arena, self.worker).space;
+    }
+
+    fn claim_space(self: Connection) !void {
+        const arena = self.options.peer_memory orelse return;
+        _ = try PeerLayout.claim_peer(arena, self.worker);
     }
 
     fn peer_bitmaps(self: Connection) ?[]@import("availability.zig").Bitmap {
@@ -821,10 +826,10 @@ const Connection = struct {
         return PeerLayout.pieces(arena);
     }
 
-    fn utp_workspace(self: Connection) *utp.Workspace {
+    fn claim_transport(self: Connection) !*utp.Workspace {
         const arena = self.options.peer_memory orelse
             return &self.scratch.transports[self.worker % utp_transports_max];
-        return &PeerLayout.transports(arena)[self.worker];
+        return PeerLayout.claim_transport(arena, self.worker);
     }
 
     fn transports_len(self: Connection) u8 {
@@ -1394,6 +1399,7 @@ const Connection = struct {
     }
 
     fn accept_inbound(self: *Connection, accepted: incoming_tcp.Accepted) !Established {
+        try self.claim_space();
         var established: Established = .{ .transport = .{ .tcp = .{
             .stream = accepted.stream,
             .filter_lease = accepted.filter_lease,
@@ -1707,6 +1713,7 @@ const Connection = struct {
     }
 
     fn attempt_inner(self: Connection, info_hash: [20]u8, upgrade: bool) !Established {
+        try self.claim_space();
         try check_deadline(self.io, self.finish_ms);
         if (self.options.transport == .utp) if (self.options.peer_filter) |filter|
             try filter.require_peer(self.io, self.options.address);
@@ -1832,7 +1839,7 @@ const Connection = struct {
             return error.TimerOverflow;
         const initial_us = std.math.cast(u64, @divTrunc(initial_ns, 1000)) orelse
             return error.TimerOverflow;
-        const transport = self.utp_workspace();
+        const transport = try self.claim_transport();
         if (self.options.utp_relay) |relay| {
             return self.connect_shared(relay, initial_us, global_us, transport);
         }
@@ -1994,14 +2001,14 @@ const SwarmRun = struct {
         try self.finish_engaged(shared);
     }
 
-    fn helper_slot(self: *SwarmRun, index: u8) *Connection {
+    fn helper_slot(self: *SwarmRun, index: u8) !*Connection {
         const arena = self.primary.options.peer_memory orelse return &self.helpers[index];
-        return &PeerLayout.peers(arena)[index].connection;
+        return PeerLayout.claim_field(arena, index, .connection);
     }
 
     fn start_helper(self: *SwarmRun, index: u8, storage: files.Storage, selected: u64) !bool {
         const io = self.primary.io;
-        const connection = self.helper_slot(index);
+        const connection = self.helper_slot(index) catch return false;
         connection.* = self.primary.helper(index);
         _ = self.running.fetchAdd(1, .acq_rel);
         self.futures[index] = io.concurrent(

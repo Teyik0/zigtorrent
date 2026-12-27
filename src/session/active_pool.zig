@@ -37,15 +37,20 @@ pub const Kept = struct {
     }
 
     pub fn discard_outside(self: *const Kept, bytes: []u8) void {
+        self.empty_outside(.{ .bytes = bytes });
+    }
+
+    pub fn empty_outside(self: *const Kept, region: lazy_memory.Region) void {
+        const bytes = region.bytes;
         const base = @intFromPtr(bytes.ptr);
         const end = base + bytes.len;
         var cursor = base;
         for (self.ranges[0..self.count]) |range| {
             const first = std.math.clamp(range.first, cursor, end);
-            lazy_memory.discard(bytes[cursor - base .. first - base]);
+            region.empty(bytes[cursor - base .. first - base]);
             cursor = std.math.clamp(range.last, cursor, end);
         }
-        lazy_memory.discard(bytes[cursor - base ..]);
+        region.empty(bytes[cursor - base ..]);
     }
 };
 
@@ -80,14 +85,14 @@ pub fn Pool(comptime Work: type) type {
 
             pub fn discard_download(self: *Entry, kept: *const Kept) void {
                 kept.discard_outside(std.mem.asBytes(&self.work));
-                if (self.head.download_arena) |arena| kept.discard_outside(arena.bytes);
+                if (self.head.download_arena) |arena| kept.empty_outside(arena.region());
             }
 
             pub fn discard_except(self: *Entry, kept: []const u8) void {
                 discard_around(std.mem.asBytes(&self.work), kept);
                 discard_around(std.mem.asBytes(&self.auto_seed), kept);
-                if (self.head.seed_arena) |arena| arena.empty();
-                if (self.head.download_arena) |arena| lazy_memory.discard(arena.bytes);
+                if (self.head.seed_arena) |arena| arena.region().empty(arena.bytes);
+                if (self.head.download_arena) |arena| arena.region().empty(arena.bytes);
             }
         };
 
@@ -169,9 +174,9 @@ pub fn Pool(comptime Work: type) type {
             const lease = &self.leases[index];
             try lazy_memory.commit(entry);
             errdefer self.give_back(entry);
-            if (lease.seed_arena) |arena| try arena.commit_scan();
+            if (lease.seed_arena) |arena| try arena.region().commit_base();
             errdefer if (lease.seed_arena) |arena| self.give_back(arena.bytes);
-            if (lease.download_arena) |arena| try lazy_memory.commit(arena.bytes);
+            if (lease.download_arena) |arena| try arena.region().commit_base();
         }
 
         fn give_back(self: *const Self, bytes: []u8) void {
@@ -311,6 +316,7 @@ test "active pool: peer arenas are writable from the first claim of their entry"
     try std.testing.expectEqual(@as(u32, 1), pool.entries_ready);
     try lazy_memory.commit(entry.head.seed_arena.?.bytes);
     @memset(entry.head.seed_arena.?.bytes, 0xa5);
+    try lazy_memory.commit(entry.head.download_arena.?.bytes);
     @memset(entry.head.download_arena.?.bytes, 0x5a);
     pool.release(entry);
     const again = pool.acquire(2).?;
@@ -331,6 +337,7 @@ test "active pool: a released entry is lent again with only zeroes" {
     for (0..3) |_| {
         const entry = pool.acquire(1).?;
         try lazy_memory.commit(entry.head.seed_arena.?.bytes);
+        try lazy_memory.commit(entry.head.download_arena.?.bytes);
         const regions = [_][]u8{
             &entry.work.bytes,
             entry.head.seed_arena.?.bytes,

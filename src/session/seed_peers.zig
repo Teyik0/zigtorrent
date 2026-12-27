@@ -14,7 +14,7 @@ pub const Claim = struct { index: usize, utp: bool = false };
 pub const Arena = struct {
     bytes: []align(arena_alignment) u8 = &.{},
     peers_count: u8 = 0,
-    reserved: bool = false,
+    base_len: usize = lazy_memory.Region.whole,
 
     pub fn init(allocator: std.mem.Allocator, peers_max: u8) !Arena {
         if (peers_max == 0 or peers_max > peers_capacity_max) return error.InvalidPeerLimit;
@@ -27,7 +27,10 @@ pub const Arena = struct {
         return .{
             .bytes = bytes,
             .peers_count = peers_max,
-            .reserved = lazy_memory.zeroed(allocator),
+            .base_len = if (lazy_memory.zeroed(allocator))
+                scan_bytes()
+            else
+                lazy_memory.Region.whole,
         };
     }
 
@@ -48,20 +51,8 @@ pub const Arena = struct {
         return @max(stride(v1), stride(v2));
     }
 
-    pub fn commit_scan(self: Arena) !void {
-        if (self.reserved) try lazy_memory.commit(self.bytes[0..scan_bytes()]);
-    }
-
-    pub fn empty(self: Arena) void {
-        self.give_back(self.bytes);
-    }
-
-    fn give_back(self: Arena, bytes: []u8) void {
-        if (!self.reserved) return lazy_memory.discard(bytes);
-        const offset = @intFromPtr(bytes.ptr) - @intFromPtr(self.bytes.ptr);
-        const scan_len = @min(scan_bytes() -| offset, bytes.len);
-        lazy_memory.discard(bytes[0..scan_len]);
-        lazy_memory.decommit(bytes[scan_len..]);
+    pub fn region(self: Arena) lazy_memory.Region {
+        return .{ .bytes = self.bytes, .base_len = self.base_len };
     }
 };
 
@@ -99,16 +90,16 @@ pub fn transport(comptime Peer: type, arena: Arena, index: usize) *utp.Workspace
 }
 
 pub fn claim(comptime Peer: type, arena: Arena, options: Claim) !void {
-    if (!arena.reserved) return;
+    const region = arena.region();
     const slot = peer_slot(Peer, arena, options.index);
-    try lazy_memory.commit(slot);
-    errdefer arena.give_back(slot);
-    if (options.utp) try lazy_memory.commit(transport_slot(Peer, arena, options.index));
+    try region.claim(slot);
+    errdefer region.empty(slot);
+    if (options.utp) try region.claim(transport_slot(Peer, arena, options.index));
 }
 
 pub fn release(comptime Peer: type, arena: Arena, options: Claim) void {
-    arena.give_back(peer_slot(Peer, arena, options.index));
-    if (options.utp) arena.give_back(transport_slot(Peer, arena, options.index));
+    arena.region().empty(peer_slot(Peer, arena, options.index));
+    if (options.utp) arena.region().empty(transport_slot(Peer, arena, options.index));
 }
 
 pub const LimitOptions = struct {
@@ -160,7 +151,7 @@ test "seed peers: a claimed peer is zeroed and never touches its neighbours" {
     const Peer = @import("seed.zig").PeerWorkspace;
     var arena: Arena = try .init(std.heap.page_allocator, 4);
     defer arena.deinit(std.heap.page_allocator);
-    try arena.commit_scan();
+    try arena.region().commit_base();
     try claim(Peer, arena, .{ .index = 1, .utp = true });
     try claim(Peer, arena, .{ .index = 3, .utp = true });
     for (0..3) |_| {
@@ -182,11 +173,11 @@ test "seed peers: the scan memory stays writable after the arena is emptied" {
     const Peer = @import("v2_seed.zig").PeerWorkspace;
     var arena: Arena = try .init(std.heap.page_allocator, 3);
     defer arena.deinit(std.heap.page_allocator);
-    try arena.commit_scan();
+    try arena.region().commit_base();
     try claim(Peer, arena, .{ .index = 0, .utp = true });
     @memset(arena.bytes[0..Arena.scan_bytes()], 7);
     release(Peer, arena, .{ .index = 0, .utp = true });
-    arena.empty();
+    arena.region().empty(arena.bytes);
     for (arena.bytes[0..Arena.scan_bytes()]) |*byte| {
         if (byte.* != 0) return error.TestUnexpectedResult;
         byte.* = 7;

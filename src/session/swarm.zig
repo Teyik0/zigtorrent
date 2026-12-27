@@ -491,14 +491,14 @@ const Shared = struct {
 
     const ChokeInput = swarm_core.ChokeInput;
 
-    fn peer_space(self: *Shared, index: u8) *PeerWorkspace {
+    fn claim_space(self: *Shared, index: u8) !*PeerWorkspace {
         const arena = self.options.peer_memory orelse return &self.workspace.peers[index];
-        return &PeerLayout.peers(arena)[index].space;
+        return &(try PeerLayout.claim_peer(arena, index)).space;
     }
 
     fn share_bits(self: *Shared, index: u8) *[tcp.pieces_max / 8]u8 {
         const arena = self.options.peer_memory orelse return &self.workspace.share_masks[index];
-        return &PeerLayout.peers(arena)[index].share_mask;
+        return &PeerLayout.peer(arena, index).share_mask;
     }
 
     fn peer_bitmaps(self: *Shared) []availability.Bitmap {
@@ -1918,21 +1918,26 @@ const Shared = struct {
         }
     }
 
-    fn transports(self: *Shared) []utp.Workspace {
-        const arena = self.options.peer_memory orelse return &self.workspace.transports;
-        return PeerLayout.transports(arena);
+    fn claim_transport(self: *Shared, index: usize) !*utp.Workspace {
+        const arena = self.options.peer_memory orelse return &self.workspace.transports[index];
+        return PeerLayout.claim_transport(arena, index);
+    }
+
+    fn transports_len(self: *const Shared) usize {
+        const arena = self.options.peer_memory orelse return self.workspace.transports.len;
+        return arena.peers_count;
     }
 
     fn acquire_transport(self: *Shared, worker: u8) !*utp.Workspace {
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
-        const pool = self.transports();
-        if (self.worker_transport[worker]) |index| return &pool[index];
-        for (self.utp_used[0..pool.len], 0..) |*used, index| {
+        if (self.worker_transport[worker]) |index| return self.claim_transport(index);
+        for (self.utp_used[0..self.transports_len()], 0..) |*used, index| {
             if (used.*) continue;
+            const transport = try self.claim_transport(index);
             used.* = true;
             self.worker_transport[worker] = @intCast(index);
-            return &pool[index];
+            return transport;
         }
         return error.UtpTransportCapacity;
     }
@@ -1995,7 +2000,7 @@ const Shared = struct {
         const arena = self.options.peer_memory orelse return;
         var kept: active_pool.Kept = .{};
         if (self.handoff_stash()) |stash| stash.keep_memory(self.io, &kept);
-        kept.discard_outside(arena.bytes);
+        kept.empty_outside(arena.region());
     }
 
     fn handoff_stash(self: *const Shared) ?*seed_handoff.Stash {
@@ -3460,7 +3465,8 @@ const WebseedWorker = struct {
 
     fn download(shared: *Shared, worker: u8, address: Io.net.IpAddress) !void {
         const layout = try tcp.layout_for(shared.torrent);
-        const available = shared.peer_space(worker).available[0..layout.bitfield_bytes_len()];
+        const workspace = try shared.claim_space(worker);
+        const available = workspace.available[0..layout.bitfield_bytes_len()];
         @memset(available, 0xff);
         const tail: u3 = @intCast(shared.scheduler.piece_count % 8);
         if (tail != 0) available[available.len - 1] = @as(u8, 0xff) << @intCast(8 - @as(u4, tail));
@@ -3967,7 +3973,7 @@ const Worker = struct {
         transport: tcp.Transport,
     ) !void {
         const io = shared.io;
-        const workspace = shared.peer_space(index);
+        const workspace = try shared.claim_space(index);
         if (now_ms(io) >= shared.options.deadline_ms) return error.Timeout;
         shared.mark_connecting(index);
         const transport_workspace = if (transport == .utp)
@@ -4072,7 +4078,7 @@ const Worker = struct {
         var connection: PeerConnection = .{ .utp = .{ .stream = dialed } };
         defer connection.deinit(io);
         const finish_ms = try attempt_finish_ms(shared, .utp);
-        const workspace = shared.peer_space(index);
+        const workspace = try shared.claim_space(index);
         try connection.utp.secure_dialed(
             io,
             shared.peer_encryption(&workspace.encryption),
@@ -4098,7 +4104,7 @@ const Worker = struct {
 
     fn session(shared: *Shared, options: Session, connection: *PeerConnection) !void {
         const io = shared.io;
-        const workspace = shared.peer_space(options.index);
+        const workspace = try shared.claim_space(options.index);
         const layout = try tcp.layout_for(shared.torrent);
         const finish_ms = shared.handshake_finish_ms(options.finish_ms);
         var worker = Worker{
@@ -8466,7 +8472,7 @@ test "swarm slots: a startup arena above 32 peers opens every slot its piece mem
     try shared.configure();
     try std.testing.expectEqual(@as(u8, piece_slots_max), shared.slots_active);
     try std.testing.expectEqual(@as(usize, piece_slots_max), shared.scheduler.slots_len);
-    try std.testing.expectEqual(@as(usize, 96), shared.transports().len);
+    try std.testing.expectEqual(@as(usize, 96), shared.transports_len());
     const picker = &shared.workspace.picker;
     try picker.begin_piece(piece_slots_max - 1, 3);
     try std.testing.expectError(error.InvalidSlotIndex, picker.begin_piece(piece_slots_max, 4));
