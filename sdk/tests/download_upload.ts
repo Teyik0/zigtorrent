@@ -202,6 +202,7 @@ class Network {
                 break;
             case 5:
                 assert.deepEqual(payload, Buffer.from([5, 0x80]));
+                assert(!(connection.unchoked || connection.verified));
                 connection.verified = true;
                 break;
             case 6:
