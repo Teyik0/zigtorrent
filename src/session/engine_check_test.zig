@@ -59,6 +59,7 @@ const Fixture = struct {
         intact: bool = true,
         check_full: bool = false,
         resume_existing: bool = true,
+        keep_discovering: bool = true,
         resume_data: []const u8 = &.{},
     };
 
@@ -103,7 +104,7 @@ const Fixture = struct {
             .resume_existing = case.resume_existing,
             .defer_storage = true,
             .dynamic_selection = true,
-            .keep_discovering = true,
+            .keep_discovering = case.keep_discovering,
             .timeout_ms = std.math.maxInt(u32),
             .resume_data = case.resume_data,
         });
@@ -438,13 +439,7 @@ test "engine check: twenty queued checks run one after the other without waiting
         _ = try engine.force_recheck(handles[0], 0);
         for (handles[1..]) |handle| try engine.check_queue.enqueue(handle, 0);
     }
-    for (0..30_000 / poll_ms) |_| {
-        engine.lock_calls();
-        const left = engine.check_queue.len;
-        engine.unlock_calls();
-        if (left == 0) break;
-        try io.sleep(.fromMilliseconds(poll_ms), .awake);
-    } else return error.Timeout;
+    try wait_queue_empty(engine);
     const elapsed_ms = start.durationTo(Io.Clock.awake.now(io)).toMilliseconds();
     try std.testing.expect(elapsed_ms < 5 * engine_module.tick_interval_ms_default);
     engine.lock_calls();
@@ -454,6 +449,50 @@ test "engine check: twenty queued checks run one after the other without waiting
         try std.testing.expectEqual(@as(u32, 1), status.pieces_verified);
         try std.testing.expect(status.paused);
     }
+}
+
+test "engine check: a paused download without peers is still paused once its check ends" {
+    const queued_count = 20;
+    const rounds = 10;
+    var fixture: Fixture = undefined;
+    try fixture.open(.{ .transfers_limit = queued_count, .active_transfers_max = queued_count });
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    var handles: [queued_count]u32 = undefined;
+    for (&handles, 0..) |*handle, index| {
+        handle.* = try fixture.add_download(.{
+            .index = index,
+            .format = formats[index % formats.len],
+            .keep_discovering = false,
+        });
+        _ = try engine.request_pause(handle.*);
+        _ = try engine.admit_storage(handle.*);
+    }
+    try engine.start_ticker(engine_module.tick_interval_ms_default);
+    for (0..rounds) |_| {
+        try wait_queue_empty(engine);
+        engine.lock_calls();
+        defer engine.unlock_calls();
+        for (handles) |handle| {
+            const status = try engine.torrent_status(handle);
+            try std.testing.expect(status.paused);
+            try std.testing.expectEqual(@as(u32, 1), status.pieces_verified);
+        }
+        for (handles) |handle| try engine.check_queue.enqueue(handle, 0);
+        engine.tick();
+    }
+    try wait_queue_empty(engine);
+}
+
+fn wait_queue_empty(engine: *Engine) !void {
+    for (0..30_000 / poll_ms) |_| {
+        engine.lock_calls();
+        const left = engine.check_queue.len;
+        engine.unlock_calls();
+        if (left == 0) return;
+        try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
 }
 
 test "engine check: closing with checks waiting returns every workspace" {
