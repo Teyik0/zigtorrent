@@ -42,6 +42,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Incoming uTP, SSL, I2P and WebRTC peers are accepted when the engine listens on one address
+  instead of all of them. They were handed over on the loopback address, where nothing was
+  listening, or their origin was refused
 - uTP datagrams already received are no longer discarded when a short read deadline expires
   just after they arrive. The sender saw a loss each time and halved its rate
 - Closing a uTP download drops blocks that arrive late instead of keeping up to 2 MiB per peer

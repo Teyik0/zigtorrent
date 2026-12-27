@@ -1943,19 +1943,6 @@ fn rtc_private(slot: *const Slot) bool {
     return torrent_private(slot) orelse false;
 }
 
-fn rtc_bridge_target(listener: Io.net.IpAddress) Io.net.IpAddress {
-    return switch (listener) {
-        .ip4 => |value| if (std.mem.allEqual(u8, &value.bytes, 0))
-            .{ .ip4 = .loopback(value.port) }
-        else
-            listener,
-        .ip6 => |value| if (std.mem.allEqual(u8, &value.bytes, 0))
-            .{ .ip6 = .loopback(value.port) }
-        else
-            listener,
-    };
-}
-
 const DhtSettings = network_settings.dht_settings.Dht;
 
 fn resume_rejection(failure: anyerror) bool {
@@ -3203,11 +3190,7 @@ pub const Engine = struct {
 
     fn start_utp_ingress(self: *Engine, bound: Io.net.IpAddress) void {
         if (!self.network.transports.enable_incoming_utp) return;
-        const target: Io.net.IpAddress = switch (bound) {
-            .ip4 => .{ .ip4 = .loopback(bound.getPort()) },
-            .ip6 => .{ .ip6 = .loopback(bound.getPort()) },
-        };
-        _ = self.start_utp_ingress_to(bound, target) catch return;
+        _ = self.start_utp_ingress_to(bound, relay_origins.listener_target(bound)) catch return;
     }
 
     fn start_utp_ingress_to(
@@ -3365,7 +3348,7 @@ pub const Engine = struct {
                 .info_hash = primary,
                 .alternate_info_hash = hashes.secondary,
                 .role = .seed,
-                .seed_target = rtc_bridge_target(listener),
+                .seed_target = relay_origins.listener_target(listener),
             };
         }
         const transport = if (slot.v2) slot.v2_options.transport else slot.options.transport;
@@ -3387,7 +3370,7 @@ pub const Engine = struct {
 
     fn seed_bridge_listener(self: *Engine, slot: *Slot) ?Io.net.IpAddress {
         if (slot.shared_incoming != null)
-            return self.incoming_tcp.snapshot(self.runtime.io()).address;
+            return self.incoming_tcp.local_address(self.runtime.io());
         const bound = slot.seed_monitor.snapshot().bound_address orelse return null;
         if (bound.getPort() == 0) return null;
         return bound;
@@ -5046,13 +5029,10 @@ pub const Engine = struct {
             return error.TcpListenerRequired;
         var listen_address = listener;
         listen_address.setPort(self.network.ssl_listen_port);
-        const target: Io.net.IpAddress = switch (listener) {
-            .ip4 => .{ .ip4 = .loopback(listener.getPort()) },
-            .ip6 => .{ .ip6 = .loopback(listener.getPort()) },
-        };
+        const local = self.incoming_tcp.local_address(io) orelse return error.TcpListenerRequired;
         _ = try self.ssl.start(io, .{
             .listen_address = listen_address,
-            .incoming_target = target,
+            .incoming_target = relay_origins.listener_target(local),
             .publisher = .{ .table = &self.origins, .peer_filter = &self.ip_filter },
         });
     }
@@ -5061,17 +5041,12 @@ pub const Engine = struct {
         if (!self.initialized) return error.EngineClosed;
         const bridge = self.network.i2p.bridge orelse return error.I2pSessionRequired;
         const io = self.runtime.io();
-        const listener = self.incoming_tcp.snapshot(io).address orelse
-            return error.TcpListenerRequired;
-        const target: Io.net.IpAddress = switch (listener) {
-            .ip4 => .{ .ip4 = .loopback(listener.getPort()) },
-            .ip6 => .{ .ip6 = .loopback(listener.getPort()) },
-        };
+        const local = self.incoming_tcp.local_address(io) orelse return error.TcpListenerRequired;
         return self.i2p.start(io, .{
             .sam_address = bridge,
             .nickname = nickname,
             .tunnels = self.network.i2p.tunnel,
-            .incoming_target = target,
+            .incoming_target = relay_origins.listener_target(local),
             .origins = &self.origins,
         });
     }
@@ -10829,12 +10804,21 @@ test "engine holepunch: uTP swarms share the Engine multiplexer unless disabled 
 }
 
 test "engine holepunch: inbound uTP peers route through the TCP listener to the right torrent" {
+    try test_utp_ingress_route(.{ .ip4 = .loopback(0) });
+}
+
+test "engine holepunch: inbound uTP peers reach a listener bound to one interface address" {
+    const interface = @import("testing/interface_address.zig");
+    try test_utp_ingress_route(try interface.first_ip4(testing_io));
+}
+
+fn test_utp_ingress_route(address: Io.net.IpAddress) !void {
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
     const engine = fixture.engine;
     const io = engine.runtime.io();
-    _ = try engine.listen_tcp(.{ .ip4 = .loopback(0) });
+    _ = try engine.listen_tcp(address);
     var path: [path_bytes_max]u8 = undefined;
     const handle = try engine.start_seed(.{
         .torrent = try automatic_seed_source(&fixture),
@@ -10864,6 +10848,7 @@ test "engine holepunch: inbound uTP peers route through the TCP listener to the 
     const status = try engine.listen_utp_snapshot();
     try std.testing.expectEqual(@as(u64, 1), status.accepted);
     try std.testing.expect((try engine.listen_tcp_snapshot()).dispatched >= 1);
+    try std.testing.expect(engine.origins.snapshot(io).resolved >= 1);
     try engine.remove(handle);
 }
 

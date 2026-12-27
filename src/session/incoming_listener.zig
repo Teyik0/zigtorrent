@@ -960,7 +960,7 @@ const OriginFixture = struct {
         const stream = try test_connect(io, self.status.address.?);
         errdefer stream.close(io);
         const publisher: relay_origins.Publisher = .{ .table = self.table };
-        const ticket = (try publisher.publish(io, stream, .{
+        const ticket = (try publisher.publish(io, stream, self.status.address.?, .{
             .address = real,
             .transport = .ssl,
         })).?;
