@@ -51,10 +51,10 @@ const CommitLimit = struct {
     job: windows.HANDLE,
 
     fn init() !CommitLimit {
-        const job = CreateJobObjectW(null, null) orelse return error.JobUnavailable;
+        const job = CreateJobObjectW(null, null) orelse return error.SystemResources;
         errdefer windows.CloseHandle(job);
         if (AssignProcessToJobObject(job, windows.GetCurrentProcess()) == 0)
-            return error.JobUnavailable;
+            return error.SystemResources;
         return .{ .job = job };
     }
 
@@ -76,7 +76,7 @@ const CommitLimit = struct {
 
     fn apply(self: CommitLimit, limits: Limits) !void {
         if (SetInformationJobObject(self.job, limits_class, &limits, @sizeOf(Limits)) == 0)
-            return error.JobUnavailable;
+            return error.SystemResources;
     }
 };
 
@@ -89,7 +89,7 @@ fn committed_bytes() !usize {
         @sizeOf(windows.PROCESS.VM_COUNTERS),
         null,
     );
-    if (status != .SUCCESS) return error.JobUnavailable;
+    if (status != .SUCCESS) return error.SystemResources;
     return counters.PagefileUsage;
 }
 
