@@ -454,6 +454,7 @@ test "engine check: twenty queued checks run one after the other without waiting
 test "engine check: a paused download without peers is still paused once its check ends" {
     const queued_count = 20;
     const rounds = 10;
+    const tick_ms = engine_module.tick_interval_ms_default;
     var fixture: Fixture = undefined;
     try fixture.open(.{ .transfers_limit = queued_count, .active_transfers_max = queued_count });
     defer fixture.deinit();
@@ -463,12 +464,13 @@ test "engine check: a paused download without peers is still paused once its che
         handle.* = try fixture.add_download(.{
             .index = index,
             .format = formats[index % formats.len],
+            .intact = false,
             .keep_discovering = false,
         });
         _ = try engine.request_pause(handle.*);
         _ = try engine.admit_storage(handle.*);
     }
-    try engine.start_ticker(engine_module.tick_interval_ms_default);
+    try engine.start_ticker(tick_ms);
     for (0..rounds) |_| {
         try wait_queue_empty(engine);
         engine.lock_calls();
@@ -476,12 +478,16 @@ test "engine check: a paused download without peers is still paused once its che
         for (handles) |handle| {
             const status = try engine.torrent_status(handle);
             try std.testing.expect(status.paused);
-            try std.testing.expectEqual(@as(u32, 1), status.pieces_verified);
+            try std.testing.expectEqual(@as(u32, 0), status.pieces_verified);
         }
         for (handles) |handle| try engine.check_queue.enqueue(handle, 0);
         engine.tick();
     }
     try wait_queue_empty(engine);
+    try engine.runtime.io().sleep(.fromMilliseconds(3 * tick_ms), .awake);
+    engine.lock_calls();
+    defer engine.unlock_calls();
+    for (handles) |handle| try std.testing.expect((try engine.torrent_status(handle)).paused);
 }
 
 fn wait_queue_empty(engine: *Engine) !void {
