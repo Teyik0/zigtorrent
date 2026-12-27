@@ -1880,10 +1880,14 @@ const Slot = struct {
     }
 
     fn cancel(self: *Slot, io: Io) void {
+        var lap: StopLap = .begin(io);
         if (self.future) |*future| future.cancel(io);
+        lap.end(io, .future_cancel);
         self.join_host(io);
+        lap.end(io, .join_host);
         self.future = null;
         self.release_route(io);
+        lap.end(io, .release_route);
         if (self.failure) |err| {
             self.state = if (err == error.Canceled) .paused else .failed;
         } else {
@@ -1899,6 +1903,32 @@ fn dht_deliver(context: *anyopaque, io: Io, address: Io.net.IpAddress) void {
     if (own.bound_address) |bound| if (bound.eql(&address)) return;
     slot.inject_peer(io, address) catch {};
 }
+
+pub const StopPhase = enum {
+    detach,
+    future_cancel,
+    join_host,
+    release_route,
+    incoming_stop,
+    live_close,
+    release_active,
+    recycle,
+};
+pub var stop_us: [@typeInfo(StopPhase).@"enum".field_names.len]i64 = @splat(0);
+pub const StopLap = struct {
+    last: Io.Timestamp,
+
+    pub fn begin(io: Io) StopLap {
+        return .{ .last = Io.Clock.awake.now(io) };
+    }
+
+    pub fn end(self: *StopLap, io: Io, phase: StopPhase) void {
+        const now = Io.Clock.awake.now(io);
+        const spent: i64 = @intCast(self.last.durationTo(now).toMicroseconds());
+        stop_us[@intFromEnum(phase)] += spent;
+        self.last = now;
+    }
+};
 
 const DhtHashes = struct { primary: ?[20]u8 = null, secondary: ?[20]u8 = null };
 
@@ -6349,6 +6379,7 @@ pub const Engine = struct {
 
     pub fn remove(self: *Engine, handle: u32) !void {
         const slot = try self.find(handle);
+        var lap: StopLap = .begin(self.runtime.io());
         if (slot.ssl_route) |route| {
             _ = self.ssl.remove(self.runtime.io(), route.info_hash);
             self.ssl.release_requirement(self.runtime.io(), route.info_hash);
@@ -6358,19 +6389,26 @@ pub const Engine = struct {
         _ = self.lsd.unsubscribe(self.runtime.io(), handle);
         self.rtc.detach(self.runtime.io(), handle);
         self.detach_dht(slot);
+        lap.end(self.runtime.io(), .detach);
         if (slot.state == .running) slot.cancel(self.runtime.io());
+        lap = .begin(self.runtime.io());
         const incoming_result = slot.incoming.stop(self.runtime.io());
+        lap.end(self.runtime.io(), .incoming_stop);
         slot.live.close(self.runtime.io());
+        lap.end(self.runtime.io(), .live_close);
         slot.close_webseeds();
         slot.state = .empty;
         slot.waiting_active = false;
         slot.queued_at_add = false;
+        lap = .begin(self.runtime.io());
         self.release_active(slot);
+        lap.end(self.runtime.io(), .release_active);
         self.unindex_handle(slot);
         _ = self.torrent_order.remove(handle);
         slot.alert_sink.post(self.runtime.io(), .torrent_removed, .none);
         try incoming_result;
         self.recycle_slot(slot);
+        lap.end(self.runtime.io(), .recycle);
     }
 
     pub fn move_storage(

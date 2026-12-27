@@ -613,3 +613,91 @@ test "engine scale: SDK consumer capacities open and claim a slot on lazily char
     try std.testing.expectEqual(@as(usize, 1), engine.slots.len);
     try std.testing.expectEqual(handle, (try engine.snapshot(handle)).handle);
 }
+
+fn elapsed_us(io: Io, since: Io.Timestamp) i64 {
+    return @intCast(since.durationTo(Io.Clock.awake.now(io)).toMicroseconds());
+}
+
+test "stop timing: thirty running seeds of the SDK consumer shape" {
+    const io = testing_io;
+    const seeds_count = 30;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    try temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
+    var parent: [engine_module.path_bytes_max]u8 = undefined;
+    const parent_len = try temporary.dir.realPath(io, &parent);
+    var path: [engine_module.path_bytes_max]u8 = undefined;
+    const source_path = try std.fmt.bufPrint(&path, "{s}/a", .{parent[0..parent_len]});
+    for ([_]bool{ true, false, true, false }) |remove_first| {
+        const engine = try std.testing.allocator.create(Engine);
+        defer std.testing.allocator.destroy(engine);
+        engine.prepare();
+        try engine.init_with_options(.{
+            .transfers_limit = 4096,
+            .transfers_capacity = 4096,
+            .active_transfers_max = 32,
+            .seed_connections_max = 128,
+            .download_peers_max = 64,
+        });
+        var handles: [seeds_count]u32 = undefined;
+        for (&handles, 0..) |*handle, index| {
+            var source: [source_bytes_max]u8 = undefined;
+            handle.* = try engine.start_seed(.{
+                .torrent = try tiny_source(&source, index),
+                .source_path = source_path,
+                .announce_trackers = false,
+            });
+        }
+        try io.sleep(.fromMilliseconds(1500), .awake);
+        engine.tick();
+        engine_module.stop_us = @splat(0);
+        const start = Io.Clock.awake.now(io);
+        if (remove_first) {
+            for (handles) |handle| {
+                const one = Io.Clock.awake.now(io);
+                try engine.remove(handle);
+                std.debug.print("{d} ", .{elapsed_us(io, one)});
+            }
+            std.debug.print("\nstop-timing remove total_us={d}\n", .{elapsed_us(io, start)});
+            inline for (@typeInfo(engine_module.StopPhase).@"enum".field_names, 0..) |name, index| {
+                std.debug.print("stop-timing   {s}={d}\n", .{ name, engine_module.stop_us[index] });
+            }
+        }
+        const closing = Io.Clock.awake.now(io);
+        try engine.close();
+        std.debug.print("stop-timing close_us={d} after_remove={}\n", .{
+            elapsed_us(io, closing),
+            remove_first,
+        });
+    }
+}
+
+test "stop timing: discard of one workspace" {
+    const io = testing_io;
+    const lazy_memory = @import("../io/lazy_memory.zig");
+    const allocator = std.heap.page_allocator;
+    const bytes = try lazy_memory.reserve(allocator, u8, 720 * 1024 * 1024);
+    defer lazy_memory.free(allocator, bytes);
+    try lazy_memory.commit(bytes);
+    for (0..3) |_| {
+        const start = Io.Clock.awake.now(io);
+        lazy_memory.discard(bytes);
+        std.debug.print("stop-timing discard_us={d}\n", .{elapsed_us(io, start)});
+    }
+    if (comptime @import("builtin").os.tag != .windows) return;
+    const windows = std.os.windows;
+    for (0..3) |_| {
+        const start = Io.Clock.awake.now(io);
+        var base: ?*anyopaque = bytes.ptr;
+        var size: windows.SIZE_T = bytes.len;
+        const status = windows.ntdll.NtFreeVirtualMemory(
+            windows.GetCurrentProcess(),
+            @ptrCast(&base),
+            &size,
+            .{ .DECOMMIT = true },
+        );
+        try std.testing.expect(status == .SUCCESS);
+        try lazy_memory.commit(bytes);
+        std.debug.print("stop-timing decommit_us={d}\n", .{elapsed_us(io, start)});
+    }
+}

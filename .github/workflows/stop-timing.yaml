@@ -1,0 +1,18 @@
+name: Stop timing
+on:
+  push:
+    branches: ["ci/stop-timing*"]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - run: zig build test-unit -Doptimize=ReleaseSafe --summary all -Dunit-filter="stop timing"
