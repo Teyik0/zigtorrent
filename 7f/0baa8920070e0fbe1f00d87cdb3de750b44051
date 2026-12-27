@@ -1,0 +1,23 @@
+.github/workflows/check-slots.yaml
+  s_09181b50159fe6::t_020b70a8ca225a 1-24
+src/session/engine.zig
+  s_09181b50159fe6::t_4dbb4b3bbf671c 13674
+src/session/windows_probe_test.zig
+  s_09181b50159fe6::t_5781fbd7e16bea 1-264
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7f0baa8920070e0fbe1f00d87cdb3de750b44051",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
