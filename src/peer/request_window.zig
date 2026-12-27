@@ -16,6 +16,7 @@ pub const queue_depth_initial = 32;
 pub const queue_depth_min = 2;
 pub const request_queue_time_ms_default = 3000;
 pub const deep_queue_time_ms_max = 500;
+const drain_timeouts_max = 10;
 
 pub const QueueDepth = struct {
     download_rate_bytes_s: ?u64,
@@ -47,6 +48,13 @@ pub fn queue_depth(options: QueueDepth) error{InvalidRequestQueue}!u32 {
     const deep_time_ms = @min(time_ms, deep_queue_time_ms_max);
     const deep = latest_rate *| deep_time_ms / 1000 / options.block_bytes;
     return @intCast(std.math.clamp(@max(shallow, deep), queue_depth_min, options.depth_max));
+}
+
+pub fn drainable_blocks(rate_bytes_s: ?u64, timeout_ms: u32) u32 {
+    const rate = rate_bytes_s orelse return queue_depth_max;
+    const bytes_len = rate *| timeout_ms *| drain_timeouts_max / std.time.ms_per_s;
+    const blocks = bytes_len / wire.block_bytes_max;
+    return @intCast(std.math.clamp(blocks, queue_depth_initial, queue_depth_max));
 }
 
 pub fn resize_pending(
@@ -374,6 +382,13 @@ fn fixture_create(length: u32) !*Fixture {
     errdefer std.testing.allocator.destroy(fixture);
     try fixture.init(length);
     return fixture;
+}
+
+test "request window: only a queue the peer can drain soon keeps its deadlines" {
+    try std.testing.expectEqual(queue_depth_max, drainable_blocks(null, 3000));
+    try std.testing.expectEqual(queue_depth_initial, drainable_blocks(5461, 3000));
+    try std.testing.expectEqual(@as(u32, 192), drainable_blocks(1 << 20, 300));
+    try std.testing.expectEqual(queue_depth_max, drainable_blocks(std.math.maxInt(u64), 3000));
 }
 
 test "request window: eight requests bound admission and refill without duplicates" {

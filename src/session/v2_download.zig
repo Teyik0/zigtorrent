@@ -1,7 +1,9 @@
 const std = @import("std");
 const job_pool = @import("../io/job_pool.zig");
 const builtin = @import("builtin");
-const testing_io = @import("../io/testing.zig").io();
+const testing_module = @import("../io/testing.zig");
+const testing_io = testing_module.io();
+const SlowClock = testing_module.SlowClock;
 const file_selection = @import("../torrent/selection.zig");
 const in_place = @import("../io/in_place.zig");
 const transport_attempt = @import("../net/transport_attempt.zig");
@@ -2730,9 +2732,9 @@ const Transfer = struct {
             };
             switch (change) {
                 .have => |index| {
+                    mark(&self.space.advertised, index);
                     if (self.send_redundant_have or !self.peer.has_piece(index))
                         try self.channel.send(.{ .have = index });
-                    mark(&self.space.advertised, index);
                 },
                 .lost => |index| {
                     const bit = @as(u8, 0x80) >> @as(u3, @intCast(index % 8));
@@ -2911,7 +2913,9 @@ const Transfer = struct {
             if (self.rate_receiver) |*receiver| receiver.schedule(assisted_wake_ns(self.io));
             return false;
         }
+        const started_ms = now_ms(self.io);
         self.assisted = shared.verify_jobs.assist(self.io);
+        self.exclude_local_work(now_ms(self.io) -| started_ms);
         return self.assisted;
     }
 
@@ -3113,11 +3117,14 @@ const Transfer = struct {
         self.update_channel_timeout();
     }
 
-    fn extend_queued(self: *Transfer, accepted_ms: i64) void {
+    fn extend_queued(self: *Transfer, accepted_ms: i64) !void {
         const useful_ms = self.useful_timeout_ms() orelse return;
+        const time_ms: u64 = @intCast(@max(accepted_ms, 0));
+        const rate_bytes_s = try self.download_meter.rate_bytes_s(time_ms);
         self.peer.extend_queued(.{
-            .now_ms = @intCast(@max(accepted_ms, 0)),
+            .now_ms = time_ms,
             .timeout_ms = useful_ms,
+            .blocks_max = request_window.drainable_blocks(rate_bytes_s, useful_ms),
         });
     }
 
@@ -3139,7 +3146,7 @@ const Transfer = struct {
         if (received == .failed or received == .banned_self)
             self.hooks.hash_failed(self.io, block.piece_index);
         self.release_initial_budget();
-        self.extend_queued(accepted_ms);
+        try self.extend_queued(accepted_ms);
         try self.arm_useful_deadline(accepted_ms);
         if (received == .banned_self) return error.HashMismatch;
     }
@@ -5139,17 +5146,6 @@ test "v2 download: oldest pending expires despite another requested block making
     try std.testing.expectEqual(@as(usize, test_requests_max), transfer.free_pending());
 }
 
-const SlowClock = struct {
-    const step_ms = 5000;
-    var elapsed_ms: i64 = 0;
-
-    fn now(userdata: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
-        const actual = testing_io.vtable.now(userdata, clock);
-        defer elapsed_ms += step_ms;
-        return .{ .nanoseconds = actual.nanoseconds + elapsed_ms * std.time.ns_per_ms };
-    }
-};
-
 test "v2 download: slow local work does not expire the requests still in flight" {
     const scratch = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(scratch);
@@ -5167,10 +5163,7 @@ test "v2 download: slow local work does not expire the requests still in flight"
         .length_bytes = wire.block_bytes_max,
     }, .{ .now_ms = @intCast(start_ms), .timeout_ms = 3000 });
     const block: [wire.block_bytes_max]u8 = @splat(0x31);
-    SlowClock.elapsed_ms = 0;
-    var vtable = testing_io.vtable.*;
-    vtable.now = SlowClock.now;
-    transfer.io = .{ .userdata = testing_io.userdata, .vtable = &vtable };
+    transfer.io = SlowClock.io();
     try transfer.accept(.{ .piece_index = 0, .begin_bytes = 0, .block = &block });
     transfer.io = testing_io;
     try std.testing.expect(SlowClock.elapsed_ms >= 2 * SlowClock.step_ms);
@@ -5181,6 +5174,26 @@ test "v2 download: slow local work does not expire the requests still in flight"
     );
     transfer.exclude_local_work(std.math.maxInt(i64));
     try std.testing.expectEqual(transfer.finish_ms, transfer.useful_finish_ms.?);
+}
+
+test "v2 download: helping verification is never charged to the peer" {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var output: [32]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    const start_ms = now_ms(testing_io);
+    var transfer = try activity_transfer(scratch, &writer, .{
+        .now_ms = start_ms,
+        .global_finish_ms = start_ms + 60000,
+    });
+    const shared = transfer.shared.?;
+    shared.verify_jobs.running = 1;
+    defer shared.verify_jobs.running = 0;
+    transfer.io = SlowClock.io();
+    try std.testing.expect(transfer.assist_verifying(shared));
+    transfer.io = testing_io;
+    const shifted_ms = start_ms + 3000 + SlowClock.step_ms;
+    try std.testing.expect(transfer.useful_finish_ms.? >= shifted_ms);
 }
 
 test "v2 download: keepalive availability and choke never renew useful data deadline" {
@@ -7179,6 +7192,24 @@ test "v2 download: lost verified pieces send lt_donthave and received donthave c
         transfer.receive_extension(.{ .id = local_dont_have_id, .payload = &.{0} }),
     );
     try std.testing.expectEqual(peer_failure.Scope.peer, session_scope(error.InvalidDontHave));
+}
+
+test "v2 download: a peer stopped while a piece is announced never announces it twice" {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var output: [128]u8 = undefined;
+    var writer: Io.Writer = .fixed(output[0..4]);
+    var transfer = try test_transfer(scratch, &writer);
+    const shared = &test_swarm.shared;
+    @memset(&transfer.space.advertised, 0);
+    mark(shared.verified, 0);
+    shared.remaining = 0;
+    transfer.advertised_generation = shared.verified_generation.load(.acquire);
+    _ = shared.verified_generation.fetchAdd(1, .acq_rel);
+    if (transfer.advertise_verified()) |_| return error.TestUnexpectedResult else |_| {}
+    writer = .fixed(&output);
+    transfer.advertise_final();
+    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
 }
 
 test "v2 download: a peer stopped at completion still announces the last verified piece" {

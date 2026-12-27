@@ -12,6 +12,51 @@ pub fn io() Io {
     return .{ .userdata = base.userdata, .vtable = &raced_vtable };
 }
 
+pub const SlowClock = struct {
+    pub const step_ms = 5000;
+    pub var elapsed_ms: i64 = 0;
+    const vtable = clock_vtable(now);
+
+    pub fn io() Io {
+        elapsed_ms = 0;
+        return .{ .userdata = base.userdata, .vtable = &vtable };
+    }
+
+    fn now(userdata: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
+        defer elapsed_ms += step_ms;
+        return shifted(userdata, clock, elapsed_ms);
+    }
+};
+
+pub const ManualClock = struct {
+    var advanced_ms: std.atomic.Value(i64) = .init(0);
+    const vtable = clock_vtable(now);
+
+    pub fn advance(elapsed_ms: i64) void {
+        _ = advanced_ms.fetchAdd(elapsed_ms, .acq_rel);
+    }
+
+    pub fn io() Io {
+        advanced_ms.store(0, .release);
+        return .{ .userdata = base.userdata, .vtable = &vtable };
+    }
+
+    fn now(userdata: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
+        return shifted(userdata, clock, advanced_ms.load(.acquire));
+    }
+};
+
+fn clock_vtable(now: *const fn (?*anyopaque, Io.Clock) Io.Timestamp) Io.VTable {
+    var vtable = if (network_deadlines_raced) raced_vtable else base.vtable.*;
+    vtable.now = now;
+    return vtable;
+}
+
+fn shifted(userdata: ?*anyopaque, clock: Io.Clock, offset_ms: i64) Io.Timestamp {
+    const actual = base.vtable.now(userdata, clock);
+    return .{ .nanoseconds = actual.nanoseconds + offset_ms * std.time.ns_per_ms };
+}
+
 const raced_vtable: Io.VTable = vtable: {
     var vtable = base.vtable.*;
     vtable.batchAwaitConcurrent = batch_await_concurrent;

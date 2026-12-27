@@ -189,6 +189,7 @@ fn piece_bit(index: u32) u8 {
 
 pub const Trust = struct {
     staged: [slots_max]CandidateSet,
+    untraced: std.StaticBitSet(slots_max),
     staged_keys: [slots_max][candidates.peers_max]PeerKey,
     points: [candidates.peers_max]i8,
     points_keys: [candidates.peers_max]PeerKey,
@@ -201,14 +202,18 @@ pub const Trust = struct {
 
     pub fn clear_staged(self: *Trust) void {
         self.staged = @splat(.empty);
+        self.untraced = .empty;
     }
 
     pub fn clear_slot(self: *Trust, slot: u8) void {
-        if (slot < slots_max) self.staged[slot] = .empty;
+        if (slot >= slots_max) return;
+        self.staged[slot] = .empty;
+        self.untraced.unset(slot);
     }
 
-    pub fn contribute(self: *Trust, slot: u8, key: PeerKey) void {
+    pub fn contribute(self: *Trust, slot: u8, contributor: ?PeerKey) void {
         if (slot >= slots_max) return;
+        const key = contributor orelse return self.untraced.set(slot);
         const index = key_slot(key);
         self.staged[slot].set(index);
         self.staged_keys[slot][index] = key;
@@ -229,7 +234,7 @@ pub const Trust = struct {
         slot: u8,
         output: *[staged_bans_max]u8,
     ) []const u8 {
-        if (slot >= slots_max) return output[0..0];
+        if (slot >= slots_max or self.untraced.isSet(slot)) return output[0..0];
         var count: usize = 0;
         var peers = self.staged[slot].iterator(.{});
         while (peers.next()) |position| {
@@ -470,6 +475,23 @@ test "swarm core: the claim mask keeps fast allowed pieces and drops a rejected 
     try peer.fast_allowed.add(9);
     try std.testing.expectEqualSlices(u8, &.{ 0x20, 0x40 }, claim_mask(&peer, &scratch, null));
     try std.testing.expectEqualSlices(u8, &.{ 0x00, 0x40 }, claim_mask(&peer, &scratch, 2));
+}
+
+test "swarm core: a piece holding a block of unknown origin strikes nobody" {
+    var pool: candidates.Pool = .{};
+    const honest = try pool.admit_direct(.{ .ip4 = .loopback(1) });
+    const trust = try std.testing.allocator.create(Trust);
+    defer std.testing.allocator.destroy(trust);
+    trust.reset();
+    trust.contribute(0, pool.peer_key(honest));
+    trust.contribute(0, null);
+    var output: [staged_bans_max]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), trust.strike(&pool, 0, &output).len);
+    try std.testing.expectEqual(@as(i8, 0), trust.points[honest]);
+    trust.clear_slot(0);
+    trust.contribute(0, pool.peer_key(honest));
+    _ = trust.strike(&pool, 0, &output);
+    try std.testing.expectEqual(@as(i8, -trust_points_penalty), trust.points[honest]);
 }
 
 test "swarm core: staged trust bans a repeat offender and forgets a recycled slot" {

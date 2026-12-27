@@ -29,12 +29,15 @@ pub fn Streams(comptime slots_max: usize, comptime cells_max: usize) type {
         }
 
         pub fn open(self: *Self, slot: usize, blocks_len: u32) void {
-            const fits = blocks_len <= self.row_blocks and
-                (slot + 1) * self.row_blocks <= cells_max;
-            self.slots[slot] = .{ .blocks_len = if (fits) blocks_len else 0 };
-            if (!fits) return;
+            const fits = blocks_len <= self.row_blocks;
+            self.slots[slot] = .{ .blocks_len = if (fits and self.mapped(slot)) blocks_len else 0 };
+            if (!self.mapped(slot)) return;
             @memset(self.chunks(slot), 0);
             @memset(self.stored_chunks(slot), false);
+        }
+
+        fn mapped(self: *const Self, slot: usize) bool {
+            return (slot + 1) * self.row_blocks <= cells_max;
         }
 
         fn stored_chunks(self: *Self, slot: usize) []bool {
@@ -102,6 +105,12 @@ pub fn Streams(comptime slots_max: usize, comptime cells_max: usize) type {
 
         pub fn chunk_stored(self: *Self, slot: usize, chunk: Chunk) void {
             self.stored_chunks(slot)[chunk.first_block / chunk_blocks_max] = true;
+        }
+
+        pub fn block_stored(self: *const Self, slot: usize, block_index: usize) bool {
+            if (!self.mapped(slot) or block_index >= self.row_blocks) return false;
+            const first = slot * chunks_of(self.row_blocks);
+            return self.stored[first + block_index / chunk_blocks_max];
         }
 
         pub fn next_unstored(self: *Self, slot: usize, first_block: u32) ?Chunk {

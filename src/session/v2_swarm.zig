@@ -95,6 +95,7 @@ pub const Workspace = struct {
     live_queue: [piece_slots_max]piece_controls.QueueEntry,
     unfinished: [piece_slots_max]UnfinishedPiece,
     trust: swarm_core.Trust,
+    restored: piece_controls.RestoredBlocks,
     leaves: v2_leaves.Streams(piece_slots_max, piece_slots_max * leaves_max),
 
     pub fn scratch_piece(self: *Workspace) *[tcp.piece_bytes_max]u8 {
@@ -266,7 +267,7 @@ pub const Shared = struct {
         return shared;
     }
 
-    fn capture_unfinished(self: *Shared) !void {
+    pub fn capture_unfinished(self: *Shared) !void {
         self.unfinished_len = 0;
         const live = self.config.live orelse return;
         const queue = live.pieces.copy_queue(self.io, &self.workspace.live_queue) catch |err| {
@@ -327,6 +328,7 @@ pub const Shared = struct {
                 .block_index = @intCast(block_index),
             });
             self.record_contributor(slot, @intCast(block_index), null);
+            self.workspace.restored.add(slot, block_index);
             self.restored_blocks +|= 1;
         }
     }
@@ -379,7 +381,7 @@ pub const Shared = struct {
         if (self.live_sync.explicit) self.reap_unwanted();
         if (!self.live_sync.publish_due(@intCast(clock_ms(self.io)), force_publish)) return;
         const queue = piece_controls.collect_queue(
-            &self.workspace.picker,
+            self,
             piece_slots_max,
             &self.workspace.live_queue,
         );
@@ -389,6 +391,10 @@ pub const Shared = struct {
             self.workspace.availability.rarity(),
             queue,
         );
+    }
+
+    pub fn block_stored(self: *const Shared, slot: usize, block_index: usize) bool {
+        return self.workspace.leaves.block_stored(slot, block_index);
     }
 
     fn retarget_live(self: *Shared) void {
@@ -927,6 +933,7 @@ pub const Shared = struct {
     fn reset_attribution(self: *Shared, slot: u8) void {
         self.core.reset_slot(&self.workspace.contributors[slot], slot);
         self.workspace.trust.clear_slot(slot);
+        self.workspace.restored.clear_slot(slot);
     }
 
     fn slot_stage(self: *Shared, slot: u8) !*piece_stage.Stage {
@@ -1131,7 +1138,7 @@ pub const Shared = struct {
         key: ?candidates_module.PeerKey,
     ) void {
         self.core.record_contributor(&self.workspace.contributors[slot], slot, block_index, key);
-        if (key) |value| self.workspace.trust.contribute(slot, value);
+        self.workspace.trust.contribute(slot, key);
     }
 
     fn write_block(self: *Shared, writing: Writing, block: wire.Piece) !void {
