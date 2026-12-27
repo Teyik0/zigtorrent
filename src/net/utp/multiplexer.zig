@@ -3099,7 +3099,7 @@ const HeldSends = struct {
     peers: [2]Io.net.Socket,
     handles: [2]Handle,
 
-    fn open(real: *Real, io: Io) !HeldSends {
+    fn open(real: *const Real, io: Io) !HeldSends {
         const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
         var result: HeldSends = undefined;
         for (&result.peers, &result.handles, 0..) |*peer, *handle, index| {
@@ -3116,7 +3116,7 @@ test "uTP multiplexer: peers send together and a path probe waits for its turn a
     const real = try Real.init();
     defer real.deinit();
     const io = real.runtime.io();
-    const held = try HeldSends.open(real, io);
+    const held = try HeldSends.open(&real, io);
     defer for (held.peers) |peer| peer.close(io);
     const soon: Multiplexer.PeerSend = .{ .bytes = &.{}, .finish_us = try now_us(io) + 5000000 };
     _ = try real.mux.begin_transmit(held.handles[0], io, soon);
