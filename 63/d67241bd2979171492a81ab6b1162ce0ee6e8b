@@ -1,0 +1,21 @@
+src/io/lazy_memory.zig
+  s_09181b50159fe6::t_e7e14b54daa55c 138-149,175-219,221-222,240-269
+src/session/active_pool.zig
+  s_09181b50159fe6::t_1096d77c0ff1d0 103,109,154,157,159-178,190-191,196-198,320-343
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "63d67241bd2979171492a81ab6b1162ce0ee6e8b",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
