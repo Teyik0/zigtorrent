@@ -1668,6 +1668,16 @@ test "v2 swarm resume: unfinished blocks load from storage and complete the piec
     const restored_9 = picker.block_state(.{ .piece_index = 9, .block_index = 1 });
     try std.testing.expectEqual(finished, restored_3);
     try std.testing.expectEqual(finished, restored_9);
+    bench.shared.publish_live();
+    var queue: [v2_swarm.piece_slots_max]stream_module.piece_controls.QueueEntry = undefined;
+    const entries = (try fixture.live.pieces.copy_queue(io, &queue)).?;
+    try std.testing.expectEqual(@as(usize, 2), entries.len);
+    for (entries) |*entry| {
+        var mask: [1]u8 = undefined;
+        const exported = try stream_module.piece_controls.unfinished_bitmask(entry, &mask);
+        const expected: []const u8 = if (entry.piece_index == 3) "\x80" else "\x40";
+        try std.testing.expectEqualSlices(u8, expected, exported);
+    }
     var output: [2]block_picker.Block = undefined;
     const picked = try bench.pick(0, &output);
     try std.testing.expectEqual(@as(usize, 2), picked.len);
