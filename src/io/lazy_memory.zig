@@ -172,21 +172,38 @@ fn page_touched(address: usize) bool {
 const mincore_incore = 0x1;
 const mincore_paged_out = 0x20;
 
-const windows_recommit_bytes_min = 256 * 1024;
+const windows_reset_bytes_min = 256 * 1024;
+const windows_reset_step_bytes = 1024 * 1024;
 
-fn recommit_pages(start: usize, length: usize) bool {
-    if (length < windows_recommit_bytes_min) return false;
-    const allocator = std.heap.page_allocator;
-    const alignment: std.mem.Alignment = .fromByteUnits(std.heap.pageSize());
-    const spare = allocator.rawAlloc(length, alignment, @returnAddress()) orelse return false;
-    const decommitted = decommit_pages(start, length);
+fn reset_pages(start: usize, length: usize) bool {
+    if (length < windows_reset_bytes_min) return false;
     const pages: [*]u8 = @ptrFromInt(start);
-    const committed = decommitted and if (commit(pages[0..length])) |_| true else |_| false;
-    allocator.rawFree(spare[0..length], alignment, @returnAddress());
-    if (committed or !decommitted) return committed;
-    commit(pages[0..length]) catch @panic("discarded memory could not be committed again");
+    var cursor: usize = 0;
+    while (cursor < length) {
+        const step_bytes = @min(length - cursor, windows_reset_step_bytes);
+        const zeroes = pages[cursor..][0..step_bytes];
+        @memset(zeroes, 0);
+        evict_zeroes(zeroes);
+        cursor += step_bytes;
+    }
     return true;
 }
+
+fn evict_zeroes(zeroes: []u8) void {
+    var base: ?*anyopaque = zeroes.ptr;
+    var size: std.os.windows.SIZE_T = zeroes.len;
+    const status = std.os.windows.ntdll.NtAllocateVirtualMemory(
+        std.os.windows.GetCurrentProcess(),
+        @ptrCast(&base),
+        0,
+        &size,
+        .{ .RESET = true },
+        .{ .READWRITE = true },
+    );
+    if (status == .SUCCESS) _ = VirtualUnlock(zeroes.ptr, zeroes.len);
+}
+
+extern "kernel32" fn VirtualUnlock(address: *anyopaque, size: usize) callconv(.winapi) c_int;
 
 fn decommit_pages(start: usize, length: usize) bool {
     var base: std.os.windows.PVOID = @ptrFromInt(start);
@@ -201,7 +218,7 @@ fn decommit_pages(start: usize, length: usize) bool {
 }
 
 fn unmap_pages(start: usize, length: usize) bool {
-    if (comptime builtin.os.tag == .windows) return recommit_pages(start, length);
+    if (comptime builtin.os.tag == .windows) return reset_pages(start, length);
     if (builtin.os.tag == .wasi or builtin.os.tag == .freestanding) return false;
     const base: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(start);
     _ = std.posix.mmap(
@@ -220,7 +237,7 @@ fn unmap_pages(start: usize, length: usize) bool {
     return true;
 }
 
-test "lazy memory: a large region is discarded without touching its unused pages" {
+test "lazy memory: a large committed region reads as zero after each discard" {
     const allocator = std.heap.page_allocator;
     const region = try reserve(allocator, u8, 64 * 1024 * 1024);
     defer free(allocator, region);
