@@ -570,6 +570,7 @@ test {
 test {
     _ = @import("session/seed_handoff_test.zig");
     _ = @import("session/download_scale_test.zig");
+    _ = @import("session/slow_peer_test.zig");
     _ = @import("mse_test.zig");
     _ = @import("proxy_test.zig");
     _ = @import("pcp_test.zig");

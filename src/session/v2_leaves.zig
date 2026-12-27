@@ -2,7 +2,6 @@ const std = @import("std");
 const merkle = @import("../torrent/merkle.zig");
 const wire = @import("../peer/message.zig");
 const piece_view = @import("../torrent/piece_view.zig");
-const BlockState = @import("../torrent/block_picker.zig").BlockState;
 
 pub const chunk_blocks_max = 16;
 
@@ -112,16 +111,6 @@ pub fn Streams(comptime slots_max: usize, comptime cells_max: usize) type {
             if (!self.mapped(slot) or block_index >= self.row_blocks) return false;
             const first = slot * chunks_of(self.row_blocks);
             return self.stored[first + block_index / chunk_blocks_max];
-        }
-
-        pub fn mark_restored(self: *Self, slot: usize, states: []const BlockState) void {
-            if (!self.mapped(slot) or states.len > self.row_blocks) return;
-            const restored = self.stored_chunks(slot)[0..chunks_of(@intCast(states.len))];
-            for (restored, 0..) |*stored, index| {
-                const first = index * chunk_blocks_max;
-                const chunk = states[first..@min(first + chunk_blocks_max, states.len)];
-                stored.* = std.mem.allEqual(BlockState, chunk, .finished);
-            }
         }
 
         pub fn next_unstored(self: *Self, slot: usize, first_block: u32) ?Chunk {

@@ -2740,9 +2740,9 @@ const Transfer = struct {
             };
             switch (change) {
                 .have => |index| {
+                    mark(&self.space.advertised, index);
                     if (self.send_redundant_have or !self.peer.has_piece(index))
                         try self.channel.send(.{ .have = index });
-                    mark(&self.space.advertised, index);
                 },
                 .lost => |index| {
                     const bit = @as(u8, 0x80) >> @as(u3, @intCast(index % 8));
@@ -7200,6 +7200,24 @@ test "v2 download: lost verified pieces send lt_donthave and received donthave c
         transfer.receive_extension(.{ .id = local_dont_have_id, .payload = &.{0} }),
     );
     try std.testing.expectEqual(peer_failure.Scope.peer, session_scope(error.InvalidDontHave));
+}
+
+test "v2 download: a peer stopped while a piece is announced never announces it twice" {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var output: [128]u8 = undefined;
+    var writer: Io.Writer = .fixed(output[0..4]);
+    var transfer = try test_transfer(scratch, &writer);
+    const shared = &test_swarm.shared;
+    @memset(&transfer.space.advertised, 0);
+    mark(shared.verified, 0);
+    shared.remaining = 0;
+    transfer.advertised_generation = shared.verified_generation.load(.acquire);
+    _ = shared.verified_generation.fetchAdd(1, .acq_rel);
+    if (transfer.advertise_verified()) |_| return error.TestUnexpectedResult else |_| {}
+    writer = .fixed(&output);
+    transfer.advertise_final();
+    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
 }
 
 test "v2 download: a peer stopped at completion still announces the last verified piece" {
