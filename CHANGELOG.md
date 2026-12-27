@@ -42,6 +42,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Resume data and `download_queue` report a block as `finished` only once it is in the file. A
+  received block still in memory is `writing`, so a restart after a crash no longer reads
+  missing bytes as received ones, nor blames the peers that sent the rest of the piece
 - uTP datagrams already received are no longer discarded when a short read deadline expires
   just after they arrive. The sender saw a loss each time and halved its rate
 - Closing a uTP download drops blocks that arrive late instead of keeping up to 2 MiB per peer
