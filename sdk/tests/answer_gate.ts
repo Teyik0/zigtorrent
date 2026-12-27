@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 
-type Answer = { piece: number; bytes: number };
-type Held = { bytes: Buffer; pieces: readonly number[] };
+type Send = (bytes: Buffer) => void;
 
-const answer_header_bytes = 13;
+const handshake_bytes = 68;
+const frame_header_bytes = 13;
+const sequences_max = 65_536;
 
-function payload_bytes(bytes: Buffer): number {
+function payload_of(bytes: Buffer): Buffer {
     let [, extension] = bytes;
     let offset = 20;
     for (let depth = 0; extension !== 0; depth += 1) {
@@ -14,79 +15,135 @@ function payload_bytes(bytes: Buffer): number {
         offset += 2 + bytes.readUInt8(offset + 1);
     }
     assert(offset <= bytes.length);
-    return bytes.length - offset;
+    return bytes.subarray(offset);
+}
+
+class PieceStream {
+    private header = Buffer.alloc(0);
+    private skipped = handshake_bytes;
+    private piece: number | undefined;
+
+    pieces(payload: Buffer): readonly number[] {
+        const found: number[] = [];
+        let offset = 0;
+        while (offset < payload.length) {
+            if (this.skipped === 0) {
+                offset += this.read_header(payload.subarray(offset));
+                continue;
+            }
+            const taken = Math.min(this.skipped, payload.length - offset);
+            if (this.piece !== undefined) {
+                found.push(this.piece);
+            }
+            this.skipped -= taken;
+            offset += taken;
+            if (this.skipped === 0) {
+                this.piece = undefined;
+            }
+        }
+        return found;
+    }
+
+    private read_header(bytes: Buffer): number {
+        const wanted = this.header.length < 5 ? 5 : frame_header_bytes;
+        const taken = bytes.subarray(0, wanted - this.header.length);
+        this.header = Buffer.concat([this.header, taken]);
+        if (this.header.length < 4) {
+            return taken.length;
+        }
+        const length = this.header.readUInt32BE(0);
+        if (length === 0) {
+            const extra = this.header.length - 4;
+            this.header = Buffer.alloc(0);
+            return taken.length - extra;
+        }
+        if (this.header.length < 5) {
+            return taken.length;
+        }
+        const block = this.header[4] === 7;
+        if (block && this.header.length < frame_header_bytes) {
+            return taken.length;
+        }
+        this.piece = block ? this.header.readUInt32BE(5) : undefined;
+        this.skipped = 4 + length - this.header.length;
+        this.header = Buffer.alloc(0);
+        return taken.length;
+    }
 }
 
 export class AnswerGate {
     private readonly allowed: ReadonlySet<number>;
-    private readonly answers: Answer[] = [];
-    private readonly sequences = new Map<number, readonly number[]>();
-    private readonly waiting: Held[] = [];
+    private readonly early = new Map<number, Buffer>();
+    private readonly pieces = new Map<number, readonly number[]>();
+    private readonly waiting: Buffer[] = [];
+    private next_sequence: number | undefined;
+    private stream = new PieceStream();
 
     constructor(allowed: ReadonlySet<number>) {
         this.allowed = allowed;
     }
 
     reset(): void {
-        this.answers.length = 0;
-        this.sequences.clear();
+        this.early.clear();
+        this.pieces.clear();
         this.waiting.length = 0;
+        this.next_sequence = undefined;
+        this.stream = new PieceStream();
     }
 
     discard(): void {
         this.waiting.length = 0;
     }
 
-    requested(piece: number, length_bytes: number): void {
-        this.answers.push({ bytes: answer_header_bytes + length_bytes, piece });
-    }
-
-    passes(bytes: Buffer, active: boolean): boolean {
-        const pieces = this.take(bytes);
-        if (this.permitted(pieces)) {
-            return true;
-        }
-        if (active) {
+    offer(bytes: Buffer, active: boolean, send: Send): void {
+        const sequence = bytes.readUInt16BE(16);
+        if (bytes[0] === 1) {
+            if (!this.pieces.has(sequence)) {
+                this.early.set(sequence, Buffer.from(payload_of(bytes)));
+            }
             assert(this.waiting.length < 512, "AnswerGateCapacity");
-            this.waiting.push({ bytes: Buffer.from(bytes), pieces });
+            this.waiting.push(Buffer.from(bytes));
+        } else {
+            if (bytes[0] === 0x21) {
+                this.next_sequence ??= sequence;
+            }
+            send(bytes);
         }
-        return false;
+        this.read_in_order();
+        this.release(send);
+        if (!active) {
+            this.discard();
+        }
     }
 
-    release(send: (bytes: Buffer) => void): void {
-        for (const held of this.waiting.splice(0)) {
-            if (this.permitted(held.pieces)) {
-                send(held.bytes);
+    release(send: Send): void {
+        for (const bytes of this.waiting.splice(0)) {
+            if (this.permitted(bytes.readUInt16BE(16))) {
+                send(bytes);
             } else {
-                this.waiting.push(held);
+                this.waiting.push(bytes);
             }
         }
     }
 
-    private permitted(pieces: readonly number[]): boolean {
+    private read_in_order(): void {
+        while (this.next_sequence !== undefined) {
+            const payload = this.early.get(this.next_sequence);
+            if (!payload) {
+                return;
+            }
+            this.early.delete(this.next_sequence);
+            this.pieces.set(this.next_sequence, this.stream.pieces(payload));
+            this.next_sequence = (this.next_sequence + 1) % sequences_max;
+        }
+    }
+
+    private permitted(sequence: number): boolean {
+        const pieces = this.pieces.get(sequence);
+        if (!pieces) {
+            return false;
+        }
         const [first] = pieces;
         return first === undefined || this.allowed.has(first);
-    }
-
-    private take(bytes: Buffer): readonly number[] {
-        const sequence = bytes.readUInt16BE(16);
-        const known = this.sequences.get(sequence);
-        if (known) {
-            return known;
-        }
-        const pieces: number[] = [];
-        let remaining = payload_bytes(bytes);
-        while (remaining > 0 && this.answers[0]) {
-            const [answer] = this.answers;
-            const taken = Math.min(remaining, answer.bytes);
-            pieces.push(answer.piece);
-            answer.bytes -= taken;
-            remaining -= taken;
-            if (answer.bytes === 0) {
-                this.answers.shift();
-            }
-        }
-        this.sequences.set(sequence, pieces);
-        return pieces;
     }
 }

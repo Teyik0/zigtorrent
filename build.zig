@@ -1081,6 +1081,7 @@ pub fn build(b: *std.Build) void {
         "bun",
         "sdk/tests/run_sdk_tests.ts",
         "sdk/tests/index.test.ts",
+        "sdk/tests/answer_gate.test.ts",
         "sdk/tests/engine_codec.test.ts",
         "sdk/tests/creation_codec.test.ts",
         "sdk/tests/file_paths_codec.test.ts",
