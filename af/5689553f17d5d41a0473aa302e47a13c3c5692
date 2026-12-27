@@ -1,0 +1,27 @@
+build.zig
+  s_09181b50159fe6::t_19b0c73908222b 1208
+sdk/tests/workspace_reuse_network.ts
+  s_09181b50159fe6::t_313233ed2d14f4 1-178
+src/io/lazy_memory.zig
+  s_09181b50159fe6::t_0ecfb2e3c49e8c 175-176,178-179,181-188,192-207,221,240
+src/session/engine.zig
+  s_09181b50159fe6::t_007dcc7e825ee4 13673
+src/session/engine_commit_limit_test.zig
+  s_09181b50159fe6::t_f75aec12927d90 1-196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "af5689553f17d5d41a0473aa302e47a13c3c5692",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
