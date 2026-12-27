@@ -1,0 +1,16 @@
+.github/workflows/check-slots.yaml
+  h_a2cbd1b0e3ae6e 1-38
+tmp_bench/arrival.zig.txt
+  h_a2cbd1b0e3ae6e 1-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "11a365864b1c940882f6f84a2b5c61e4c7010d0c",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
