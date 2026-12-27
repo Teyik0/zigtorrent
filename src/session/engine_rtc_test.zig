@@ -156,6 +156,16 @@ test "engine RTC: a seed with its own listener bridges WebRTC peers without list
     try native_transfer(.{ .listen = null, .seed_address = .{ .ip4 = .unspecified(0) } });
 }
 
+test "engine RTC: a listener bound to one interface address accepts WebRTC peers" {
+    const interface = @import("testing/interface_address.zig");
+    try native_transfer(.{ .listen = try interface.first_ip4(testing_io) });
+}
+
+test "engine RTC: a seed with its own listener on one interface address accepts WebRTC peers" {
+    const interface = @import("testing/interface_address.zig");
+    try native_transfer(.{ .listen = null, .seed_address = try interface.first_ip4(testing_io) });
+}
+
 test "engine RTC: a relay origin published after the bridge connects still labels the peer" {
     const io = testing_io;
     const setup = try std.testing.allocator.create(Setup);

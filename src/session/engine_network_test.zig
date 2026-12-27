@@ -194,6 +194,107 @@ test "engine network: I2P session follows settings and marks .i2p tracker torren
     try std.testing.expect(!(try engine.i2p_snapshot()).active);
 }
 
+test "engine network: a listener bound to one interface address accepts I2P peers" {
+    const interface = @import("testing/interface_address.zig");
+    try test_i2p_incoming(try interface.first_ip4(testing_io));
+}
+
+test "engine network: a loopback listener accepts I2P peers" {
+    try test_i2p_incoming(.{ .ip4 = .loopback(0) });
+}
+
+fn test_i2p_incoming(address: std.Io.net.IpAddress) !void {
+    const fake = @import("../net/i2p/testing/fake_sam.zig");
+    const io = testing_io;
+    var bridge = try fake.Bridge.init(io, .none);
+    defer bridge.deinit();
+    try bridge.start();
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    try temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
+    const engine = try open_engine();
+    defer close_engine(engine);
+    var state: [128]u8 = undefined;
+    try engine.load_state(try std.fmt.bufPrint(
+        &state,
+        "d12:i2p_hostname9:127.0.0.18:i2p_porti{d}ee",
+        .{bridge.address().getPort()},
+    ));
+    _ = try engine.listen_tcp(address);
+    _ = try engine.i2p_start("seeder");
+    var root: [engine_module.path_bytes_max]u8 = undefined;
+    const root_len = try temporary.dir.realPath(io, &root);
+    var path: [engine_module.path_bytes_max]u8 = undefined;
+    var hash: [20]u8 = undefined;
+    std.crypto.hash.Sha1.hash("abc", &hash, .{});
+    var metainfo: [128]u8 = undefined;
+    const handle = try engine.start_seed(.{
+        .torrent = try std.fmt.bufPrint(
+            &metainfo,
+            "d4:infod6:lengthi3e4:name1:a12:piece lengthi16384e6:pieces20:{s}ee",
+            .{&hash},
+        ),
+        .source_path = try std.fmt.bufPrint(&path, "{s}/a", .{root[0..root_len]}),
+        .announce_trackers = false,
+    });
+    try wait_dispatchable(engine, handle);
+    try expect_i2p_handshake(io, bridge.address(), .{
+        .seeder = engine.i2p.local_destination_text().?,
+        .info_hash = (try engine.metadata(handle)).info_hash,
+    });
+    try std.testing.expect(engine.origins.snapshot(io).resolved >= 1);
+    try engine.remove(handle);
+}
+
+fn wait_dispatchable(engine: *Engine, handle: u32) !void {
+    for (0..5000) |_| {
+        const snapshot = try engine.snapshot(handle);
+        if (snapshot.state == .failed) return error.UnexpectedTransferFailure;
+        if (snapshot.network.listening and snapshot.progress.phase == .seeding) return;
+        try engine.runtime.io().sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.Timeout;
+}
+
+fn expect_i2p_handshake(
+    io: std.Io,
+    bridge_address: std.Io.net.IpAddress,
+    peer: struct { seeder: []const u8, info_hash: [20]u8 },
+) !void {
+    const Service = engine_module.i2p_peers.Service;
+    const echo = @import("testing/relay_echo.zig");
+    const tcp_deadline = @import("../net/tcp_deadline.zig");
+    const timeout: std.Io.Timeout = .{
+        .duration = .{ .clock = .awake, .raw = .fromSeconds(5) },
+    };
+    const leecher = try std.testing.allocator.create(Service);
+    defer std.testing.allocator.destroy(leecher);
+    @import("../io/in_place.zig").assign_defaults(Service, leecher);
+    _ = try leecher.start(io, .{
+        .sam_address = bridge_address,
+        .nickname = "leecher",
+        .incoming_target = .{ .ip4 = .loopback(9) },
+        .control_timeout_ms = 5000,
+    });
+    defer leecher.stop(io);
+    const relay = try leecher.outgoing(io, peer.seeder, timeout);
+    const stream = try tcp_deadline.connect(io, relay, timeout);
+    defer stream.close(io);
+    var bytes: [68]u8 = undefined;
+    try echo.write_all(io, stream, try @import("../peer/handshake.zig").encode_handshake(.{
+        .info_hash = peer.info_hash,
+        .peer_id = @splat(9),
+    }, &bytes));
+    var reply: [68]u8 = undefined;
+    var received: usize = 0;
+    while (received < reply.len) {
+        const count = try echo.read_some(io, stream, reply[received..]);
+        if (count == 0) return error.EndOfStream;
+        received += count;
+    }
+    try std.testing.expectEqualSlices(u8, &peer.info_hash, reply[28..48]);
+}
+
 const ssl_test_name = "ssl.bin";
 const ssl_test_payload = "abc";
 const ssl_pem_bytes_max = 8192;
@@ -296,13 +397,17 @@ fn free_tcp_port(io: std.Io) !u16 {
 }
 
 fn ssl_engine(io: std.Io) !*Engine {
+    return ssl_engine_at(io, .{ .ip4 = .loopback(0) });
+}
+
+fn ssl_engine_at(io: std.Io, address: std.Io.net.IpAddress) !*Engine {
     const engine = try open_engine();
     errdefer close_engine(engine);
     var state: [64]u8 = undefined;
     try engine.load_state(try std.fmt.bufPrint(&state, "d10:ssl_listeni{d}ee", .{
         try free_tcp_port(io),
     }));
-    _ = try engine.listen_tcp(.{ .ip4 = .loopback(0) });
+    _ = try engine.listen_tcp(address);
     return engine;
 }
 
@@ -317,6 +422,15 @@ fn wait_ssl_complete(engine: *Engine, handle: u32) !void {
 }
 
 test "engine network: SSL torrent transfers between two engines through mutual TLS" {
+    try test_ssl_transfer(.{ .ip4 = .loopback(0) });
+}
+
+test "engine network: a listener bound to one interface address accepts SSL peers" {
+    const interface = @import("testing/interface_address.zig");
+    try test_ssl_transfer(try interface.first_ip4(testing_io));
+}
+
+fn test_ssl_transfer(seeder_address: std.Io.net.IpAddress) !void {
     const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
@@ -333,7 +447,7 @@ test "engine network: SSL torrent transfers between two engines through mutual T
     try seeder_peer.init(2);
     var leecher_peer: SslPeer = .{};
     try leecher_peer.init(3);
-    const seeder = try ssl_engine(io);
+    const seeder = try ssl_engine_at(io, seeder_address);
     defer close_engine(seeder);
     const leecher = try ssl_engine(io);
     defer close_engine(leecher);
@@ -360,7 +474,7 @@ test "engine network: SSL torrent transfers between two engines through mutual T
         leecher_peer.cert[0..leecher_peer.cert_len],
         leecher_peer.key[0..leecher_peer.key_len],
     );
-    _ = try leecher.connect_peer(handle, .{ .ip4 = .loopback(seed_ssl.getPort()) });
+    _ = try leecher.connect_peer(handle, seed_ssl);
     try wait_ssl_complete(leecher, handle);
     var output: [ssl_test_payload.len]u8 = undefined;
     try std.testing.expectEqualStrings(ssl_test_payload, try leecher.read(handle, .{

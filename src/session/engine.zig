@@ -10808,18 +10808,8 @@ test "engine holepunch: inbound uTP peers route through the TCP listener to the 
 }
 
 test "engine holepunch: inbound uTP peers reach a listener bound to one interface address" {
-    const LsdNetwork = @import("../lsd/policy.zig").Network;
-    const buffer = try std.testing.allocator.alloc(u8, lsd_interfaces.bytes_max);
-    defer std.testing.allocator.free(buffer);
-    var storage: [64]LsdNetwork = undefined;
-    const networks = try lsd_interfaces.discover(testing_io, buffer, &storage);
-    for (networks) |network| {
-        if (network.address != .ip4) continue;
-        var address = network.address;
-        address.setPort(0);
-        return test_utp_ingress_route(address);
-    }
-    return error.SkipZigTest;
+    const interface = @import("testing/interface_address.zig");
+    try test_utp_ingress_route(try interface.first_ip4(testing_io));
 }
 
 fn test_utp_ingress_route(address: Io.net.IpAddress) !void {
