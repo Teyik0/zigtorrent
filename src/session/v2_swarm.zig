@@ -982,18 +982,23 @@ pub const Shared = struct {
         if (writing.chunk) |chunk| {
             const view = self.slot_view(writing.slot, writing.piece.length_bytes);
             self.workspace.leaves.hash(writing.slot, chunk, view);
-            self.store_early(writing, chunk) catch |err| return self.local_failure(err);
-            if (!self.chunk_hashed(writing.slot, chunk)) return .stored;
+            const hashed = self.store_early(writing, chunk) catch |err|
+                return self.local_failure(err);
+            if (!hashed) return .stored;
         }
         defer self.end_verifying(writing);
         return self.finish_piece(writing.worker, writing);
     }
 
-    fn store_early(self: *Shared, writing: Writing, chunk: v2_leaves.Chunk) !void {
-        if (self.torrent.hybrid != null) return;
+    fn store_early(self: *Shared, writing: Writing, chunk: v2_leaves.Chunk) !bool {
+        if (self.torrent.hybrid != null) return self.chunk_hashed(writing.slot, chunk);
         self.commit_mutex.lockUncancelable(self.io);
         defer self.commit_mutex.unlock(self.io);
-        if (!self.early_allowed(writing, chunk)) return;
+        if (self.early_allowed(writing, chunk)) try self.write_early(writing, chunk);
+        return self.chunk_hashed(writing.slot, chunk);
+    }
+
+    fn write_early(self: *Shared, writing: Writing, chunk: v2_leaves.Chunk) !void {
         const previous = self.io.swapCancelProtection(.blocked);
         defer _ = self.io.swapCancelProtection(previous);
         try self.store_chunk(writing.slot, writing.piece, chunk);

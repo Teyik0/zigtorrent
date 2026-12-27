@@ -1015,6 +1015,33 @@ test "v2 swarm verification: hashed chunks reach the file and free their memory 
     try std.testing.expectEqualSlices(u8, &large.content, stored);
 }
 
+test "v2 swarm verification: the chunk completing a corrupt piece never reaches the file" {
+    const io = testing_io;
+    const chunk_bytes = v2_leaves.chunk_blocks_max * wire.block_bytes_max;
+    const Paired = PieceOf(2 * chunk_bytes);
+    const pool = try std.testing.allocator.create(job_pool.Pool);
+    defer std.testing.allocator.destroy(pool);
+    pool.* = .{};
+    defer pool.close(io);
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const paired = try std.testing.allocator.create(Paired);
+    defer std.testing.allocator.destroy(paired);
+    const stored = try std.testing.allocator.alloc(u8, Paired.length_bytes);
+    defer std.testing.allocator.free(stored);
+    const output = try temporary.dir.createFile(io, "paired", .{ .read = true });
+    defer output.close(io);
+    try paired.init(output, pool);
+    defer paired.shared.close_verifying();
+    try paired.deliver_piece(true);
+    try std.testing.expectEqual(@as(u8, 0), paired.verified[0]);
+    @memset(stored, 0);
+    _ = try output.readPositionalAll(io, stored, 0);
+    const first_written = !std.mem.allEqual(u8, stored[0..chunk_bytes], 0);
+    const second_written = !std.mem.allEqual(u8, stored[chunk_bytes..], 0);
+    try std.testing.expect(first_written != second_written);
+}
+
 test "v2 swarm smart ban: a corrupt block is traced after its bytes left memory" {
     const io = testing_io;
     const Traced = PieceOf(1024 * 1024);
