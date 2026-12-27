@@ -1,0 +1,16 @@
+.github/workflows/check-slots.yaml
+  h_a2cbd1b0e3ae6e 1-21
+src/session/engine_check_test.zig
+  h_a2cbd1b0e3ae6e 449
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "34f449600cc16288e888af1a806780e1997023ee",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
