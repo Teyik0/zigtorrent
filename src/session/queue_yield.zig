@@ -25,6 +25,11 @@ pub const Demand = struct {
         return std.mem.findScalar(block_picker.BlockState, progress.states, .none) != null;
     }
 
+    fn takeable(self: *const Demand, position: usize) u8 {
+        if (position >= @min(self.available.len, self.excluded.len)) return 0;
+        return self.available[position] & ~self.excluded[position];
+    }
+
     pub fn waiting(self: *const Demand, picker: anytype) bool {
         for (self.deadlines) |deadline| {
             if (deadline.deadline_ms > self.arrival_ms) continue;
@@ -34,7 +39,7 @@ pub const Demand = struct {
             const mask = optional orelse continue;
             var scanned: u32 = 0;
             scan: for (mask, 0..) |byte, position| {
-                var bits = byte;
+                var bits = byte & self.takeable(position);
                 while (bits != 0) : (scanned += 1) {
                     if (scanned == pieces_scan_max) break :scan;
                     const offset: u3 = @intCast(@clz(bits));
@@ -100,6 +105,19 @@ test "queue yield: only a late piece with unrequested blocks this peer has is wo
     try std.testing.expect(demand.waiting(&picker));
     demand.excluded = &.{0x20};
     try std.testing.expect(!demand.waiting(&picker));
+}
+
+test "queue yield: pieces already received do not hide the one still missing" {
+    var states: [1]block_picker.BlockState = .{.requested};
+    const picker: TestPicker = .{ .states = &states };
+    const demand: Demand = .{
+        .deadlines = &.{},
+        .masks = .{ &.{ 0xff, 0xff, 0x80 }, null },
+        .available = &.{ 0xff, 0xff, 0xff },
+        .excluded = &.{ 0xff, 0xff, 0x00 },
+        .arrival_ms = 0,
+    };
+    try std.testing.expect(demand.waiting(&picker));
 }
 
 test "queue yield: urgent and already canceled requests are kept out of the deferred ones" {

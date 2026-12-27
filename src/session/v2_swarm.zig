@@ -1014,7 +1014,6 @@ pub const Shared = struct {
         };
         if (received != .failed and received != .banned_self) return;
         self.config.hooks.hash_failed(self.io, writing.piece.index);
-        if (received == .banned_self) self.mismatched[writing.worker].store(true, .release);
     }
 
     pub fn take_mismatch(self: *Shared, worker: u8) bool {
@@ -1212,6 +1211,7 @@ pub const Shared = struct {
                 try stage.begin(try v2_piece.expected_validated(self.torrent, piece.index));
             }
             banned_self = try self.apply_bans(worker, &bans);
+            if (banned_self) self.mismatched[worker].store(true, .release);
         }
         self.record_bans(&bans);
         return if (banned_self) .banned_self else .failed;

@@ -2926,12 +2926,12 @@ const Transfer = struct {
     }
 
     fn measure_latency(self: *Transfer, block: wire.Piece, current_ms: i64) void {
-        const shared = self.shared orelse return;
+        if (self.shared == null) return;
         self.latency.received(.{
             .piece_index = block.piece_index,
             .begin_bytes = block.begin_bytes,
             .length_bytes = @intCast(block.block.len),
-        }, @intCast(@max(current_ms, 0)), shared.queue_mode(current_ms));
+        }, @intCast(@max(current_ms, 0)));
     }
 
     fn claim_mask(self: *Transfer) []const u8 {

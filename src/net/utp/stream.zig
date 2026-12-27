@@ -316,6 +316,7 @@ pub const Stream = struct {
             if (unread == .discard) self.connection.discard_received();
             try self.pump_until(end_us);
         }
+        if (unread == .discard) self.connection.discard_received();
         try self.flush_output_until(end_us);
         if (!self.connection.close_confirmed()) _ = try self.repeat_close_ack(end_us);
     }

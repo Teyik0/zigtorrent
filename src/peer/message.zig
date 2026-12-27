@@ -333,8 +333,10 @@ pub const Receiver = struct {
     fn feed_frame(self: *Receiver, source: []const u8) Error!Feed {
         var consumed: usize = 0;
         self.copy_until(source, &consumed, 4);
-        if (self.buffered_bytes >= 4 and read_u32(self.buffer[0..4]) != 0)
+        if (self.buffered_bytes >= 4 and read_u32(self.buffer[0..4]) != 0) {
+            _ = try self.frame_length(self.buffer[0..4]);
             self.copy_until(source, &consumed, 5);
+        }
         const frame_bytes = try self.frame_length(self.buffer[0..self.buffered_bytes]) orelse
             return .{ .consumed_bytes = consumed, .message = null };
         self.copy_until(source, &consumed, frame_bytes);
@@ -571,6 +573,8 @@ test "peer messages: receiver fails closed on capacity and malicious prefix" {
     var buffer: [4]u8 = undefined;
     var receiver = try Receiver.init(&buffer, test_layout);
     try std.testing.expectError(error.BufferTooSmall, receiver.feed("\x00\x00\x00\x01"));
+    var joined = try Receiver.init(&buffer, test_layout);
+    try std.testing.expectError(error.BufferTooSmall, joined.feed("\x00\x00\x00\x01\x00"));
     receiver.release();
     try std.testing.expectError(error.ReceiverFailed, receiver.feed("\x00\x00\x00\x00"));
     receiver = try Receiver.init(&buffer, test_layout);

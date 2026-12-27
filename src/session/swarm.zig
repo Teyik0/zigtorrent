@@ -678,6 +678,7 @@ const Shared = struct {
         const index = self.assigned[worker] orelse return error.InvalidPeerIndex;
         self.workspace.candidates.finish(index);
         self.assigned[worker] = null;
+        self.clear_mismatched(worker);
         if (self.options.dialing == null) return;
         if (self.options.proxy != null or self.options.utp_relay != null) return;
         const err = failure orelse return;
@@ -1750,10 +1751,7 @@ const Shared = struct {
     fn run_verify(context: *anyopaque, writing: Writing) void {
         const self: *Shared = @ptrCast(@alignCast(context));
         _ = self.finish_piece(writing.worker, writing) catch |err| {
-            if (err == error.HashMismatch) {
-                self.mismatched[writing.worker].store(true, .release);
-                return self.evict[writing.worker].store(true, .release);
-            }
+            if (err == error.HashMismatch) return;
             self.abandon_piece(writing);
             if (err != error.Canceled) self.note_failure(err);
         };
@@ -1779,11 +1777,11 @@ const Shared = struct {
         index: u32,
         bytes: ?piece_view.View,
     ) !bool {
-        const own = self.assigned[worker];
         var struck: StagedBans = .{};
         const banned = ban: {
             try self.mutex.lock(self.io);
             defer self.mutex.unlock(self.io);
+            const own = self.assigned[worker];
             const culprit = try self.slot_culprit(slot, index, bytes);
             try self.workspace.picker.piece_failed(index);
             if (!self.staged) {
@@ -1798,6 +1796,7 @@ const Shared = struct {
             const candidate = self.workspace.candidates.key_index(key) orelse break :ban null;
             self.evict_candidate(candidate, worker);
             const address = try self.workspace.candidates.ban(candidate);
+            if (own == candidate) self.mark_mismatched(worker);
             break :ban BanResult{ .address = address, .own = own == candidate };
         };
         self.hooks().hash_failed(self.io, index);
@@ -1826,6 +1825,17 @@ const Shared = struct {
             struck.len += 1;
             if (own == candidate) struck.own = true;
         }
+        if (struck.own) self.mark_mismatched(worker);
+    }
+
+    fn mark_mismatched(self: *Shared, worker: u8) void {
+        self.mismatched[worker].store(true, .release);
+        self.evict[worker].store(true, .release);
+    }
+
+    fn clear_mismatched(self: *Shared, worker: u8) void {
+        if (!self.mismatched[worker].swap(false, .acq_rel)) return;
+        self.evict[worker].store(false, .release);
     }
 
     fn reward_staged(self: *Shared, slot: u8) void {
@@ -2349,6 +2359,7 @@ const Shared = struct {
         self.incoming_worker[worker] = false;
         if (self.assigned[worker]) |index| self.workspace.candidates.finish(index);
         self.assigned[worker] = null;
+        self.clear_mismatched(worker);
         return accepted;
     }
 
@@ -4791,7 +4802,7 @@ const Worker = struct {
             .piece_index = block.piece_index,
             .begin_bytes = block.begin_bytes,
             .length_bytes = @intCast(block.block.len),
-        }, @intCast(@max(current_ms, 0)), self.shared.queue_mode(current_ms));
+        }, @intCast(@max(current_ms, 0)));
     }
 
     fn free_pending(self: *const Worker) usize {
@@ -6726,6 +6737,10 @@ test "swarm smart ban: a sole contributor ban stays inside its torrent" {
     shared.record_contributor(slot, 0, corrupt);
     shared.record_contributor(slot, 1, corrupt);
     try std.testing.expectError(error.HashMismatch, shared.piece_failed(0, slot, 1, null));
+    try std.testing.expect(shared.mismatched[0].load(.acquire));
+    try shared.finish_candidate(0, null);
+    try std.testing.expect(!shared.mismatched[0].load(.acquire));
+    try std.testing.expect(!shared.evict[0].load(.acquire));
     try std.testing.expect(bans.banned(peers[0]) and !bans.banned(peers[1]));
     try expect_filter_untouched(filter, &peers);
     const same_ip = try Io.net.IpAddress.parseLiteral("10.0.0.1:7000");

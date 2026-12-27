@@ -242,7 +242,8 @@ pub const Peer = struct {
             .length_bytes = @intCast(piece.block.len),
         };
         if (self.take_request(request)) |entry| {
-            self.answered_order = entry.order;
+            const newer: i32 = @bitCast(entry.order -% self.answered_order);
+            if (newer > 0) self.answered_order = entry.order;
             return .{ .block = piece };
         }
         if (self.fast_enabled) return error.UnexpectedPiece;
@@ -1025,4 +1026,34 @@ test "peer request deadlines: progress extends queued requests but not the ones 
     try std.testing.expectEqual(@as(u64, 5000), pending[2].?.deadline_ms);
     try std.testing.expectEqual(@as(usize, 1), try peer.expire(3000));
     try std.testing.expectEqual(@as(usize, 0), try peer.expire(4999));
+}
+
+test "peer request deadlines: a late answer does not renew the requests skipped before it" {
+    const layout = wire.Layout{
+        .piece_count = 1,
+        .piece_length_bytes = 4 * wire.block_bytes_max,
+        .last_piece_length_bytes = 4 * wire.block_bytes_max,
+    };
+    var bits: [1]u8 = undefined;
+    var pending: [4]?Pending = undefined;
+    var peer = try Peer.init(layout, &bits, &pending);
+    _ = try peer.receive(.{ .bitfield = "\x80" });
+    _ = try peer.receive(.unchoke);
+    peer.local_interested = true;
+    for (0..4) |index| try peer.start_request(.{
+        .piece_index = 0,
+        .begin_bytes = @intCast(index * wire.block_bytes_max),
+        .length_bytes = wire.block_bytes_max,
+    }, .{ .now_ms = 0, .timeout_ms = 3000 });
+    const block: [wire.block_bytes_max]u8 = @splat(0);
+    for ([_]u32{ 2, 0 }, [_]u64{ 1000, 2000 }) |index, now_ms| {
+        _ = try peer.receive(.{ .piece = .{
+            .piece_index = 0,
+            .begin_bytes = index * wire.block_bytes_max,
+            .block = &block,
+        } });
+        peer.extend_queued(.{ .now_ms = now_ms, .timeout_ms = 3000 });
+    }
+    try std.testing.expectEqual(@as(u64, 3000), pending[1].?.deadline_ms);
+    try std.testing.expectEqual(@as(u64, 5000), pending[3].?.deadline_ms);
 }
