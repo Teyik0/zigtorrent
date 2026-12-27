@@ -474,10 +474,7 @@ class Flow {
                 this.id = watch.hello(hello);
             },
             (payload) => {
-                const request = watch.receive(this.id, payload);
-                if (request) {
-                    this.answers.requested(request.piece, request.length);
-                }
+                watch.receive(this.id, payload);
             }
         );
     }
@@ -558,9 +555,9 @@ class UtpSource {
                     assert.equal(remote.port, upstream);
                     this.admit(bytes);
                     this.watch.control("server", flow.client_port, bytes);
-                    if (bytes[0] !== 1 || flow.answers.passes(bytes, flow.active)) {
-                        this.socket.send(bytes, flow.client_port, "127.0.0.1");
-                    }
+                    flow.answers.offer(bytes, flow.active, (passed) => {
+                        this.socket.send(passed, flow.client_port, "127.0.0.1");
+                    });
                 } catch (error) {
                     this.watch.failure ??= error;
                 }

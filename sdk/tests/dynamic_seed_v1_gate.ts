@@ -67,9 +67,7 @@ export class PieceGate {
             message(bytes);
             if (bytes[0] === 6) {
                 assert.equal(bytes.length, 13);
-                const piece = bytes.readUInt32BE(1);
-                assert(piece < 5);
-                entry.answers.requested(piece, bytes.readUInt32BE(9));
+                assert(bytes.readUInt32BE(1) < 5);
             }
         };
     }
@@ -79,13 +77,10 @@ export class PieceGate {
         assert.equal(remote.port, port);
         assert(bytes.length >= 20 && bytes.length <= 1500);
         assert(++entry.proxy.packets <= 65_536);
-        if (bytes[0] === 1) {
-            follow(entry);
-            if (!entry.answers.passes(bytes, entry.flow.active)) {
-                return;
-            }
-        }
-        entry.proxy.socket.send(bytes, entry.flow.client_port, "127.0.0.1");
+        follow(entry);
+        entry.answers.offer(bytes, entry.flow.active, (passed) => {
+            entry.proxy.socket.send(passed, entry.flow.client_port, "127.0.0.1");
+        });
     }
 
     allow(pieces: readonly number[]): void {

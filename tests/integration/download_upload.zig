@@ -66,9 +66,12 @@ const Session = struct {
                 if (index == 0) self.peer.record.have_zero = true;
             },
             5 => {
-                try std.testing.expectEqual(Mode.resume_existing, self.peer.mode);
                 try std.testing.expectEqualSlices(u8, "\x05\x80", payload);
-                self.peer.record.resumed = true;
+                switch (self.peer.mode) {
+                    .resume_existing => self.peer.record.resumed = true,
+                    .cross_peer => self.peer.record.have_zero = true,
+                    else => return error.UnexpectedBitfield,
+                }
             },
             6 => try self.download_request(try request(payload)),
             7 => try self.upload_response(payload),

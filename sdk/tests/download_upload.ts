@@ -200,6 +200,10 @@ class Network {
                 assert.equal(payload.readUInt32BE(1), 0);
                 connection.verified = true;
                 break;
+            case 5:
+                assert.deepEqual(payload, Buffer.from([5, 0x80]));
+                connection.verified = true;
+                break;
             case 6:
                 this.download_request(socket, payload);
                 break;

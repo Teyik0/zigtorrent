@@ -164,7 +164,9 @@ class Network {
         } else if (event === 0) {
             const left = bytes.readBigUInt64BE(64);
             assert(left === 0n || left === BigInt(data.length));
-            assert.equal(bytes.readBigUInt64BE(56), BigInt(data.length) - left);
+            const downloaded = bytes.readBigUInt64BE(56);
+            assert(downloaded <= BigInt(data.length));
+            assert(downloaded >= BigInt(data.length) - left);
         } else if (event === 1 || event === 3) {
             const completed = session.events.includes(1);
             assert.equal(bytes.readBigUInt64BE(56), completed ? BigInt(data.length) : 0n);

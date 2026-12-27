@@ -2957,7 +2957,17 @@ const PreparedEpoch = struct {
     available: u8,
     piece_index: u32,
     legacy: bool,
+    monitor: *monitor_module.Monitor,
+    uploaded_bytes: u64,
 };
+
+fn wait_uploaded(monitor: *monitor_module.Monitor, bytes: u64) !void {
+    for (0..1000) |_| {
+        if (monitor.snapshot().uploaded_bytes == bytes) return;
+        try testing_io.sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.TestUnexpectedResult;
+}
 
 fn wait_prepared_busy(prepared: *Prepared) !void {
     const io = testing_io;
@@ -3007,6 +3017,7 @@ fn prepared_epoch(
     } });
     const response = (try channel.receive()).piece.block;
     try std.testing.expectEqualStrings(if (options.piece_index == 0) "abc" else "de", response);
+    try wait_uploaded(options.monitor, options.uploaded_bytes);
     try std.testing.expectError(error.Canceled, task.cancel(io));
     joined = true;
     try std.testing.expect(!prepared.busy.load(.acquire));
@@ -3069,6 +3080,8 @@ fn test_prepared_epochs(options: PreparedCase) !void {
         .available = 0x80,
         .piece_index = 0,
         .legacy = options.legacy,
+        .monitor = &monitor,
+        .uploaded_bytes = 3,
     });
     const service = prepared.session.service;
     @memset(&workspace.available, 0);
@@ -3085,6 +3098,8 @@ fn test_prepared_epochs(options: PreparedCase) !void {
         .available = 0x40,
         .piece_index = 1,
         .legacy = options.legacy,
+        .monitor = &monitor,
+        .uploaded_bytes = 5,
     });
     try std.testing.expectEqual(@as(u32, 0), monitor.snapshot().active_connections);
     try std.testing.expectEqual(@as(u64, 5), monitor.snapshot().uploaded_bytes);
