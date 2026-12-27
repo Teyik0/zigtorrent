@@ -1,0 +1,19 @@
+sdk/tests/workspace_reuse_network.ts
+  s_09181b50159fe6::t_ca990a5aa48168 2,7,19,21-26,33-187,198,201-204,208-215,218-223,225-253,256-257,261,264-268
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f4c5d51f9f66a8385d0128b0e6d099710062cbe4",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
