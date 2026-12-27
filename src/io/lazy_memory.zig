@@ -135,6 +135,18 @@ pub fn discard(slice: anytype) void {
     clear_pages(bytes[end - @intFromPtr(bytes.ptr) ..]);
 }
 
+pub fn decommit(slice: anytype) void {
+    if (comptime builtin.os.tag != .windows) return discard(slice);
+    const bytes = @constCast(std.mem.sliceAsBytes(slice));
+    if (bytes.len == 0) return;
+    const page = std.heap.pageSize();
+    const start = std.mem.alignForward(usize, @intFromPtr(bytes.ptr), page);
+    const end = std.mem.alignBackward(usize, @intFromPtr(bytes.ptr) + bytes.len, page);
+    if (end <= start or !decommit_pages(start, end - start)) return clear_pages(bytes);
+    clear_pages(bytes[0 .. start - @intFromPtr(bytes.ptr)]);
+    clear_pages(bytes[end - @intFromPtr(bytes.ptr) ..]);
+}
+
 fn clear_pages(bytes: []u8) void {
     const page = std.heap.pageSize();
     var cursor: usize = 0;
@@ -160,9 +172,37 @@ fn page_touched(address: usize) bool {
 const mincore_incore = 0x1;
 const mincore_paged_out = 0x20;
 
+const windows_recommit_bytes_min = 256 * 1024;
+
+fn recommit_pages(start: usize, length: usize) bool {
+    if (length < windows_recommit_bytes_min) return false;
+    const allocator = std.heap.page_allocator;
+    const alignment: std.mem.Alignment = .fromByteUnits(std.heap.pageSize());
+    const spare = allocator.rawAlloc(length, alignment, @returnAddress()) orelse return false;
+    const decommitted = decommit_pages(start, length);
+    const pages: [*]u8 = @ptrFromInt(start);
+    const committed = decommitted and if (commit(pages[0..length])) |_| true else |_| false;
+    allocator.rawFree(spare[0..length], alignment, @returnAddress());
+    if (committed or !decommitted) return committed;
+    commit(pages[0..length]) catch @panic("discarded memory could not be committed again");
+    return true;
+}
+
+fn decommit_pages(start: usize, length: usize) bool {
+    var base: std.os.windows.PVOID = @ptrFromInt(start);
+    var size: std.os.windows.SIZE_T = length;
+    const status = std.os.windows.ntdll.NtFreeVirtualMemory(
+        std.os.windows.GetCurrentProcess(),
+        &base,
+        &size,
+        .{ .DECOMMIT = true },
+    );
+    return status == .SUCCESS;
+}
+
 fn unmap_pages(start: usize, length: usize) bool {
-    if (builtin.os.tag == .windows or builtin.os.tag == .wasi or
-        builtin.os.tag == .freestanding) return false;
+    if (comptime builtin.os.tag == .windows) return recommit_pages(start, length);
+    if (builtin.os.tag == .wasi or builtin.os.tag == .freestanding) return false;
     const base: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(start);
     _ = std.posix.mmap(
         base,
@@ -178,6 +218,36 @@ fn unmap_pages(start: usize, length: usize) bool {
         0,
     ) catch return false;
     return true;
+}
+
+test "lazy memory: a large region is discarded without touching its unused pages" {
+    const allocator = std.heap.page_allocator;
+    const region = try reserve(allocator, u8, 64 * 1024 * 1024);
+    defer free(allocator, region);
+    try commit(region);
+    const page = std.heap.pageSize();
+    region[page + 5] = 7;
+    region[region.len - 1] = 7;
+    for (0..3) |_| {
+        discard(region[1..]);
+        try std.testing.expectEqual(@as(u8, 0), region[page + 5]);
+        try std.testing.expectEqual(@as(u8, 0), region[region.len - 1]);
+        region[region.len / 2] = 9;
+    }
+    try std.testing.expectEqual(@as(u8, 9), region[region.len / 2]);
+}
+
+test "lazy memory: a decommitted region reads as zero once it is committed again" {
+    const allocator = std.heap.page_allocator;
+    const region = try reserve(allocator, u8, 8 * 1024 * 1024);
+    defer free(allocator, region);
+    try commit(region);
+    for (0..2) |_| {
+        @memset(region, 7);
+        decommit(region);
+        try commit(region);
+        for (region) |byte| if (byte != 0) return error.TestUnexpectedResult;
+    }
 }
 
 test "lazy memory: discarded regions read as zero and stay writable" {
