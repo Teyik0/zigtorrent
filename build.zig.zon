@@ -1,6 +1,6 @@
 .{
     .name = .zigtorrent,
-    .version = "0.1.3",
+    .version = "0.1.4",
     .fingerprint = 0x69a48bb2d04d2643,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{},

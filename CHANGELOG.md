@@ -5,6 +5,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-28
+
+Gives memory back on Windows. The SDK API does not change.
+
+### Fixed
+
+- On Windows, pausing or removing a torrent gives the memory of its workspace back to the
+  system. The engine used to write zeroes over the whole workspace, so 30 paused torrents
+  could hold 13 GB, and pausing them took several seconds
+- On Windows, a torrent that finishes its download no longer keeps the memory it used to
+  download while it seeds
+
+### Known limitations
+
+- On Windows, a running torrent still reserves its whole workspace against the memory limit
+  of the system, 435 MB with 128 seed peers and 64 download peers. Lower
+  `capacity.seed_peers_max` or `capacity.active_transfers_max` to reduce it
+- When Windows refuses that memory, a started or resumed torrent waits and starts as soon as
+  the memory is available. Reading a paused torrent returns `ActiveTransfersExhausted`
+- On Windows, banning a peer does not interrupt a read already in progress; that read
+  ends only at its timeout
+- macOS x64 and Linux arm64 binaries are cross-compiled and not tested
+- The API can change before 1.0
+
 ## [0.1.3] - 2026-12-23
 
 Fixes two issues listed as known limitations of 0.1.2. The SDK API does not change.
@@ -160,7 +184,8 @@ TypeScript SDK for Bun, Node and the browser.
 - Peer sockets disable Nagle coalescing, so small protocol messages are sent immediately
 - The DHT routing cache is synced to disk on Linux through a readable directory handle
 
-[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/Teyik0/zigtorrent/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Teyik0/zigtorrent/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Teyik0/zigtorrent/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Teyik0/zigtorrent/compare/v0.1.0...v0.1.1
