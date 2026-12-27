@@ -5,6 +5,8 @@ const check_queue = @import("check_queue.zig");
 const transfer_rates = @import("transfer_rates.zig");
 const incoming_routes = @import("incoming_routes.zig");
 const incoming_tcp = @import("incoming_tcp.zig");
+const encryption_slots_max = @import("incoming_listener.zig").encryption_slots_max;
+const EncryptionSlot = @import("../net/mse/duplex.zig").Slot;
 const dht_torrents = @import("../dht/torrents.zig");
 const local_data = @import("../torrent_hints/local_data.zig");
 
@@ -50,6 +52,7 @@ pub const Tables = struct {
     rate_buckets: [][2]transfer_rates.Bucket = &.{},
     route_entries: []incoming_routes.Entry = &.{},
     route_queues: []incoming_tcp.Queue = &.{},
+    encryption_slots: []EncryptionSlot = &.{},
     dht_torrents: []dht_torrents.Slot = &.{},
     similar_known: []local_data.Known = &.{},
     similar_handles: []u32 = &.{},
@@ -73,6 +76,11 @@ pub const Tables = struct {
         result.rate_buckets = try lazy_memory.alloc(allocator, [2]transfer_rates.Bucket, slots + 1);
         result.route_entries = try lazy_memory.alloc(allocator, incoming_routes.Entry, options.routes());
         result.route_queues = try lazy_memory.alloc(allocator, incoming_tcp.Queue, options.routes());
+        result.encryption_slots = try lazy_memory.alloc_zeroed(
+            allocator,
+            EncryptionSlot,
+            encryption_slots_max,
+        );
         result.dht_torrents = try lazy_memory.alloc(allocator, dht_torrents.Slot, options.dht());
         result.similar_known = try lazy_memory.alloc(allocator, local_data.Known, slots);
         result.similar_handles = try lazy_memory.alloc(allocator, u32, slots);
@@ -103,6 +111,7 @@ pub const Tables = struct {
             dht_torrents_per_slot * @sizeOf(dht_torrents.Slot);
         const per_route = @sizeOf(incoming_routes.Entry) + @sizeOf(incoming_tcp.Queue);
         return slots * per_slot + @sizeOf([2]transfer_rates.Bucket) +
+            encryption_slots_max * @sizeOf(EncryptionSlot) +
             options.routes() * per_route + options.handle_buckets() * @sizeOf(u32);
     }
 };
@@ -114,6 +123,8 @@ test "engine tables: startup tables scale with loaded and active slots" {
     try std.testing.expectEqual(@as(usize, 600), tables.order_handles.len);
     try std.testing.expectEqual(@as(usize, 601), tables.rate_buckets.len);
     try std.testing.expectEqual(@as(usize, 16), tables.route_queues.len);
+    try std.testing.expectEqual(@as(usize, encryption_slots_max), tables.encryption_slots.len);
+    for (tables.encryption_slots) |*slot| try std.testing.expect(!slot.used.load(.acquire));
     try std.testing.expectEqual(@as(usize, 1200), tables.dht_torrents.len);
     try std.testing.expectEqual(@as(usize, 2048), tables.handle_buckets.len);
     for (tables.handle_buckets) |bucket| try std.testing.expectEqual(@as(u32, 0), bucket);
