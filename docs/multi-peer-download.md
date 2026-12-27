@@ -3,8 +3,8 @@
 ## Update: N data peers with a shared block picker
 
 The v1 swarm now runs `Options.peers_max` concurrent data peers per torrent
-(default 8, hard cap `swarm.peers_capacity = 32`). The single-owner lease plus
-helper mailbox model was replaced by `torrent/block_picker.zig`: up to 32
+(default 8, hard cap `swarm.peers_capacity = 255`). The single-owner lease plus
+helper mailbox model was replaced by `torrent/block_picker.zig`: up to 255
 piece slots (scheduler leases) hold per-block states shared by all workers under
 the swarm mutex, partial pieces are preferred, new pieces still come from the
 scheduler (streams, priorities, observed rarest-first), and endgame duplicates
@@ -13,17 +13,18 @@ contributor per block. Remote `reqq` caps the request queue.
 
 | Resource | Bound |
 | --- | --- |
-| Data peers per torrent | `peers_max` (1..32, default 8) |
-| uTP transport workspaces per torrent | 8 (699,336 bytes each) |
-| In-memory piece arena | 8 MiB, `min(32, 8 MiB / piece length)` slots |
-| Staged slots for pieces above 1 MiB | 2 |
-| Peer workspace | 200,256 bytes (was 2,112,600) |
-| Shared transfer workspace | 23,955,144 bytes (was 6,028,200) |
+| Data peers per torrent | `peers_max` (1..255, default 8) |
+| uTP transport workspaces per torrent | 8, or one per peer with the engine (5,526,992 bytes each) |
+| In-memory piece region | 8 MiB; with the engine 512 KiB per peer, at least 64 MiB |
+| Piece slots | as many pieces as fit the region, up to 32; up to 255 with the engine |
+| Staged slots for pieces above half of the region | 2 |
+| Peer workspace | 555,064 bytes, committed only where used |
+| Shared transfer workspace | 94,463,312 bytes, committed only where used |
 
 ### v2 and hybrid
 
 `v2_download` now uses the same model through `session/v2_swarm.zig`: up to
-`Options.peers_max` workers (default 8, cap 32, at most 8 when uTP is enabled),
+`Options.peers_max` workers (default 8, cap 255, at most 8 over uTP without the engine),
 one shared `block_picker` with per-file block counts, endgame with cancels, remote
 `reqq`, Fast negotiation, choker and peer classes on both directions. The primary
 worker keeps the earlier candidate, budget and transport-fallback rules; helpers
@@ -38,15 +39,17 @@ window) before priority, partial pieces and rarest; `sequential` replaces rarity
 with index order. Endgame adds at most one duplicate request per block. The same
 `piece_deadlines` and `sequential` options exist on `swarm.Options`. Each v2 peer
 keeps at most `peer_pieces_max` pieces in flight (default: every slot) and
-`max_out_request_queue` requests (default 2000, further capped by `reqq`, or by 500 when a peer
-announces none). The depth
-starts at 32 and follows the measured round trip, as on v1. A peer less than 5 ms away
-queues at most 128 blocks and opens no new piece while 5 MiB of pieces are held.
+`max_out_request_queue` requests (default 2000, further capped by `reqq`, or by 500 when
+a peer announces none). The depth starts at 32 and follows the measured round trip, as on
+v1. Each answer renews the deadline of the requests the peer can serve within ten timeouts
+at its measured rate, so a peer that slows to a trickle times out. A peer less
+than 5 ms away queues at most 128 blocks and opens no new piece while 5 MiB of pieces are held.
 
 Up to three on-demand helpers hash 16 blocks at a time while a piece is still
 arriving. In a pure v2 torrent a hashed chunk is written to the file at once and leaves
-memory, one write at a time. The last chunk completes the Merkle root, and the piece counts, is announced and is served only once that
-root matches. Until then its place in the file can hold unverified bytes. A hybrid piece
+memory, one write at a time. The last chunk completes the Merkle root, and the piece counts,
+is announced and is served only once that root matches. Until then its place in the file can
+hold unverified bytes. Resume data lists only the blocks already in the file. A hybrid piece
 stays in memory until its root and its SHA-1 match. Pieces are kept in memory up to half of the
 piece region (32 MiB pieces with the default engine) and use an anonymous stage file
 beyond that. In pieces above 1 MiB a mixed failure strikes every contributor instead of
@@ -54,10 +57,10 @@ asking for leaf hashes.
 
 | v2 resource | Bound |
 | --- | --- |
-| v2 workspace | 92,923,488 bytes, committed only where used |
-| v2 peer workspace | 408,736 bytes x 32 |
-| v2 shared picker/arena workspace | 44,926,464 bytes, committed only where used |
-| uTP transports | 8 x 5,526,992 bytes, committed only where used |
+| v2 workspace | 92,923,520 bytes, committed only where used |
+| v2 peer workspace | 408,736 bytes per peer |
+| v2 shared picker/arena workspace | 44,926,496 bytes, committed only where used |
+| uTP transports | 8, or one per peer with the engine, 5,526,992 bytes each |
 | Pending smart-ban hash queries | 4 |
 
 The sections below describe the earlier two-worker milestone.
@@ -167,9 +170,9 @@ is still lazy. Incoming PEX now replenishes bounded candidates during public dat
 see [peer exchange](peer-exchange.md). No periodic tracker/DHT peer replenishment,
 DHT server/routing, seeder PEX,
 automatic download-to-seed transition, endgame,
-v2/hybrid, uTP or WebRTC is delivered by this milestone. Seeding now serves up to two peers concurrently; see
-[concurrent seeding](concurrent-seeding.md). The current Bun adapter and its FFI restoration are owned by the
-external SDK author. No third-party interoperability or benchmark result is
+v2/hybrid, uTP or WebRTC is delivered by this milestone. Seeding now serves up to two peers
+concurrently; see [concurrent seeding](concurrent-seeding.md). The current Bun adapter and its
+FFI restoration are owned by the external SDK author. No third-party interoperability or benchmark result is
 claimed. See the BEP matrix for the remaining full-project requirements.
 
 The Engine total above includes the current fixed DHT listener reservation.
