@@ -14051,6 +14051,7 @@ fn test_seed_past_ratio(transport: tcp.Transport) !void {
         try wait_v2_complete(engine, peer.*);
     }
     try wait_seed_limit(engine, source);
+    try expect_transfer_running(engine, source);
     for (peers[2..], 2..) |*peer, index|
         peer.* = try start_ratio_peer(&fixture, source, transport, index);
     for (peers[2..]) |peer| try wait_v2_complete(engine, peer);
