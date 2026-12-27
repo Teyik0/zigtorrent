@@ -3,6 +3,7 @@ const testing_io = @import("../io/testing.zig").io();
 const lazy_memory = @import("../io/lazy_memory.zig");
 const Io = std.Io;
 const block_picker = @import("../torrent/block_picker.zig");
+const scheduler = @import("../torrent/scheduler.zig");
 
 pub const pieces_max = block_picker.pieces_max;
 pub const priority_max = block_picker.priority_max;
@@ -387,8 +388,25 @@ pub fn merge_priorities(base: []const u8, explicit: []u8) void {
     }
 }
 
+pub const RestoredBlocks = struct {
+    slots: [scheduler.swarm_slots_max]std.StaticBitSet(queue_blocks_max),
+
+    pub fn clear_slot(self: *RestoredBlocks, slot: usize) void {
+        self.slots[slot] = .empty;
+    }
+
+    pub fn add(self: *RestoredBlocks, slot: usize, block_index: usize) void {
+        self.slots[slot].set(block_index);
+    }
+
+    pub fn has(self: *const RestoredBlocks, slot: usize, block_index: usize) bool {
+        return self.slots[slot].isSet(block_index);
+    }
+};
+
 pub fn collect_queue(shared: anytype, slots_len: usize, output: []QueueEntry) []const QueueEntry {
     const picker = &shared.workspace.picker;
+    const restored = &shared.workspace.restored;
     var count: usize = 0;
     for (0..slots_len) |slot| {
         if (count == output.len) break;
@@ -403,7 +421,8 @@ pub fn collect_queue(shared: anytype, slots_len: usize, output: []QueueEntry) []
             state,
             block,
         | {
-            const stored = state != .finished or shared.block_stored(slot, block);
+            const stored = state != .finished or restored.has(slot, block) or
+                shared.block_stored(slot, block);
             exported.* = if (stored) state else .writing;
         }
         count += 1;

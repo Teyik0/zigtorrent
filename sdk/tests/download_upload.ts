@@ -16,6 +16,7 @@ type Mode = "success" | "private" | "paused" | "unavailable" | "corrupt";
 type Connection = {
     phase: "hello" | "extension" | "metadata" | "data";
     pending: Buffer;
+    data_messages: number;
     unchoked: boolean;
     verified: boolean;
     requested_upload: boolean;
@@ -114,6 +115,7 @@ class Network {
         }
         this.sockets.add(socket);
         const connection: Connection = {
+            data_messages: 0,
             pending: Buffer.alloc(0),
             phase: "hello",
             requested_upload: false,
@@ -192,6 +194,7 @@ class Network {
             return;
         }
         assert.equal(connection.phase, "data");
+        connection.data_messages++;
         switch (payload[0]) {
             case 1:
                 connection.unchoked = true;
@@ -202,7 +205,7 @@ class Network {
                 break;
             case 5:
                 assert.deepEqual(payload, Buffer.from([5, 0x80]));
-                assert(!(connection.unchoked || connection.verified));
+                assert.equal(connection.data_messages, 1);
                 connection.verified = true;
                 break;
             case 6:

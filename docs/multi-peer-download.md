@@ -172,8 +172,8 @@ DHT server/routing, seeder PEX,
 automatic download-to-seed transition, endgame,
 v2/hybrid, uTP or WebRTC is delivered by this milestone. Seeding now serves up to two peers
 concurrently; see [concurrent seeding](concurrent-seeding.md). The current Bun adapter and its
-FFI restoration are owned by the external SDK author. No third-party interoperability or benchmark result is
-claimed. See the BEP matrix for the remaining full-project requirements.
+FFI restoration are owned by the external SDK author. No third-party interoperability or
+benchmark result is claimed. See the BEP matrix for the remaining full-project requirements.
 
 The Engine total above includes the current fixed DHT listener reservation.
 The prior TLS-only Engine budget is preserved in [progress](progress.md);

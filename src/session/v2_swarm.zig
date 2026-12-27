@@ -95,6 +95,7 @@ pub const Workspace = struct {
     live_queue: [piece_slots_max]piece_controls.QueueEntry,
     unfinished: [piece_slots_max]UnfinishedPiece,
     trust: swarm_core.Trust,
+    restored: piece_controls.RestoredBlocks,
     leaves: v2_leaves.Streams(piece_slots_max, piece_slots_max * leaves_max),
 
     pub fn scratch_piece(self: *Workspace) *[tcp.piece_bytes_max]u8 {
@@ -317,7 +318,6 @@ pub const Shared = struct {
         };
         self.workspace.leaves.close(slot);
         const piece = try layout_module.info_native(self.torrent, index);
-        defer self.workspace.leaves.mark_restored(slot, self.finished_blocks(index));
         for (0..blocks_count) |block_index| {
             if (!entry.finished(block_index)) continue;
             const begin_bytes: u32 = @intCast(block_index * wire.block_bytes_max);
@@ -328,13 +328,9 @@ pub const Shared = struct {
                 .block_index = @intCast(block_index),
             });
             self.record_contributor(slot, @intCast(block_index), null);
+            self.workspace.restored.add(slot, block_index);
             self.restored_blocks +|= 1;
         }
-    }
-
-    fn finished_blocks(self: *const Shared, index: u32) []const block_picker.BlockState {
-        const progress = self.workspace.picker.progress(index) orelse return &.{};
-        return progress.states;
     }
 
     fn load_block(
@@ -937,6 +933,7 @@ pub const Shared = struct {
     fn reset_attribution(self: *Shared, slot: u8) void {
         self.core.reset_slot(&self.workspace.contributors[slot], slot);
         self.workspace.trust.clear_slot(slot);
+        self.workspace.restored.clear_slot(slot);
     }
 
     fn slot_stage(self: *Shared, slot: u8) !*piece_stage.Stage {
