@@ -43,8 +43,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- On Windows, pausing or removing a torrent gives the memory of its workspace back instead of
-  writing zeroes over all of it, which took about 0.1 s per torrent and made it all resident
 - Resume data and `download_queue` report a block as `finished` only once it is in the file. A
   received block still in memory is `writing`, so a restart after a crash no longer reads
   missing bytes as received ones, nor blames the peers that sent the rest of the piece
@@ -56,7 +54,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A v2 download announces its last pieces before it hands its connection over to seeding,
   so the other peer no longer misses one
 
-## [0.1.4] - 2026-12-26
+## [0.1.5] - Unreleased
 
 Fixes torrents with long tracker lists and garbled peer client names. The SDK types do not
 change, but resume data with more than 16 trackers does not start on earlier versions.
@@ -83,13 +81,38 @@ change, but resume data with more than 16 trackers does not start on earlier ver
   lists keep their first trackers in tier order; malformed lists are still rejected.
   `replace_trackers` does the same instead of returning `TooManyTrackers`. `add_tracker` and
   `create_torrent` return an error beyond 64
-- Resume data and exported metainfo saved with more than 16 trackers do not start on 0.1.3 or
+- Resume data and exported metainfo saved with more than 16 trackers do not start on 0.1.4 or
   earlier. Keep a copy from before the update if you may need to go back
 - `replace_trackers` orders entries by `tier` and keeps entries that share a tier together
 - A UDP tracker that never answered no longer keeps a socket open between attempts
 
 ### Known limitations
 
+- On Windows, banning a peer does not interrupt a read already in progress; that read
+  ends only at its timeout
+- macOS x64 and Linux arm64 binaries are cross-compiled and not tested
+- The API can change before 1.0
+
+## [0.1.4] - 2026-12-28
+
+Gives memory back on Windows. The SDK API does not change.
+
+### Fixed
+
+- On Windows, pausing or removing a torrent gives the memory of its workspace back to the
+  system. The engine used to write zeroes over the whole workspace, so 30 paused torrents
+  could hold 13 GB, and pausing them took several seconds
+- On Windows, a torrent that finishes its download no longer keeps the memory it used to
+  download while it seeds
+
+### Known limitations
+
+- On Windows, a running torrent still reserves its whole workspace against the memory limit
+  of the system, 435 MB with 128 seed peers and 64 download peers. Lower
+  `capacity.seed_peers_max` or `capacity.active_transfers_max` to reduce it
+- When Windows refuses that memory, a started or resumed torrent waits and starts as soon as
+  the memory is available. Reading a paused torrent with several files returns
+  `ActiveTransfersExhausted` meanwhile, and adding a torrent can fail with `OutOfMemory`
 - On Windows, banning a peer does not interrupt a read already in progress; that read
   ends only at its timeout
 - macOS x64 and Linux arm64 binaries are cross-compiled and not tested
@@ -250,7 +273,8 @@ TypeScript SDK for Bun, Node and the browser.
 - Peer sockets disable Nagle coalescing, so small protocol messages are sent immediately
 - The DHT routing cache is synced to disk on Linux through a readable directory handle
 
-[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/Teyik0/zigtorrent/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/Teyik0/zigtorrent/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Teyik0/zigtorrent/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Teyik0/zigtorrent/compare/v0.1.1...v0.1.2
