@@ -459,6 +459,7 @@ pub const TorrentStatus = struct {
     progress_ppm: u32,
     piece_count: u32,
     pieces_verified: u32,
+    pieces_checked: u32,
     total_wanted_bytes: u64,
     total_wanted_done_bytes: u64,
     download_rate_bytes_s: u32,
@@ -1446,13 +1447,14 @@ const Slot = struct {
         self.live.publish_metadata(torrent);
         self.progress.metadata(torrent.length_bytes, torrent.piece_count());
         self.progress.verifying();
+        self.live.begin_check();
         const result = try full_check.scan(io, .{
             .torrent = torrent,
             .root_path = self.path[0..self.path_length],
             .file_paths = self.file_mapping(),
             .verified = &self.cold.verified_bits,
             .scratch = workspace.scratch[0..full_check.block_bytes_max],
-            .observer = .{ .context = self, .piece_verified = full_check_piece },
+            .observer = self.full_check_observer(),
         });
         if (!result.complete()) {
             self.seed_partial.store(true, .release);
@@ -1476,6 +1478,7 @@ const Slot = struct {
         self.live.publish_metadata_v2(torrent);
         self.progress.metadata(torrent.length_bytes, torrent.piece_count);
         self.progress.verifying();
+        self.live.begin_check();
         const result = try full_check.scan_v2(io, .{
             .torrent = torrent,
             .view = try v2_storage.file_view(torrent, self.storage_memory.translated),
@@ -1483,7 +1486,7 @@ const Slot = struct {
             .file_paths = self.file_mapping(),
             .verified = &self.cold.verified_bits,
             .scratch = workspace.scratch[0..full_check.block_bytes_max],
-            .observer = .{ .context = self, .piece_verified = full_check_piece },
+            .observer = self.full_check_observer(),
         });
         if (!result.complete()) {
             self.seed_partial.store(true, .release);
@@ -1494,6 +1497,19 @@ const Slot = struct {
         const verified_len = count / 8 + @intFromBool(count % 8 != 0);
         options.verified_pieces = self.cold.verified_bits[0..verified_len];
         return true;
+    }
+
+    fn full_check_observer(self: *Slot) full_check.Observer {
+        return .{
+            .context = self,
+            .piece_checked = full_check_counted,
+            .piece_verified = full_check_piece,
+        };
+    }
+
+    fn full_check_counted(context: *anyopaque) void {
+        const self: *Slot = @ptrCast(@alignCast(context));
+        self.live.count_checked();
     }
 
     fn full_check_piece(context: *anyopaque, index: u32, verified_bytes: u64) void {
@@ -7376,6 +7392,7 @@ pub const Engine = struct {
             ),
             .piece_count = piece_total(slot),
             .pieces_verified = pieces_verified(slot),
+            .pieces_checked = slot.live.pieces_checked.load(.acquire),
             .total_wanted_bytes = wanted,
             .total_wanted_done_bytes = @min(value.progress.verified_bytes, wanted),
             .download_rate_bytes_s = slot.watch.rates.download_bytes_s,
@@ -10596,6 +10613,7 @@ test "engine v2 check: full seed check maps corrupt merkle pieces read-only and 
     });
     const partial = try wait_check_paused(fixture.engine, handle);
     try std.testing.expectEqual(@as(u32, 1), partial.pieces_verified);
+    try std.testing.expectEqual(@as(u32, 2), partial.pieces_checked);
     try std.testing.expect(!partial.finished);
     try std.testing.expect(!try fixture.engine.have_piece(handle, 0));
     try std.testing.expect(try fixture.engine.have_piece(handle, 1));
@@ -10606,6 +10624,7 @@ test "engine v2 check: full seed check maps corrupt merkle pieces read-only and 
     _ = try fixture.engine.force_recheck(handle, 0);
     const repaired = try wait_check_paused(fixture.engine, handle);
     try std.testing.expectEqual(@as(u32, 2), repaired.pieces_verified);
+    try std.testing.expectEqual(@as(u32, 2), repaired.pieces_checked);
     try std.testing.expect(try fixture.engine.have_piece(handle, 0));
     _ = try fixture.engine.resume_transfer(handle);
     _ = try wait_seed_ready(fixture.engine, handle);
@@ -10634,7 +10653,79 @@ test "engine v2 check: hybrid full check verifies merkle and v1 hashes then seed
     _ = try fixture.engine.force_recheck(handle, 0);
     const corrupt = try wait_check_paused(fixture.engine, handle);
     try std.testing.expectEqual(@as(u32, 0), corrupt.pieces_verified);
+    try std.testing.expectEqual(@as(u32, 1), corrupt.pieces_checked);
     try std.testing.expect(!try fixture.engine.have_piece(handle, 0));
+    try fixture.engine.remove(handle);
+}
+
+fn wait_pieces_checked(engine: *Engine, handle: u32, checked: u32, verified: u32) !void {
+    for (0..3000) |_| {
+        const status = try engine.torrent_status(handle);
+        if (status.pieces_checked == checked and status.pieces_verified == verified) return;
+        try engine.runtime.io().sleep(.fromMilliseconds(2), .awake);
+    }
+    return error.Timeout;
+}
+
+test "engine v2 check: a resumed v2 download counts damaged pieces as checked" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var data: [32769]u8 = undefined;
+    for (&data, 0..) |*byte, index| byte.* = @intCast(index % 251);
+    try automatic_layered_source(&fixture, &data);
+    data[100] ^= 0xff;
+    try fixture.temporary.dir.writeFile(testing_io, .{
+        .sub_path = "layered-source/a",
+        .data = &data,
+    });
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_v2(.{
+        .torrent = fixture.source[0..fixture.source_length],
+        .address = .{ .ip4 = .loopback(1) },
+        .output_path = try fixture.path("layered-source", &path),
+        .resume_existing = true,
+    });
+    try wait_pieces_checked(fixture.engine, handle, 2, 1);
+    try fixture.engine.remove(handle);
+}
+
+test "engine v2 check: a resumed hybrid download counts damaged pieces as checked" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try hybrid_fixture(&fixture);
+    try fixture.temporary.dir.createDir(testing_io, "hybrid-resume", .default_dir);
+    try fixture.temporary.dir.writeFile(testing_io, .{
+        .sub_path = "hybrid-resume/a",
+        .data = "abx",
+    });
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_v2(.{
+        .torrent = fixture.source[0..fixture.source_length],
+        .address = .{ .ip4 = .loopback(1) },
+        .output_path = try fixture.path("hybrid-resume", &path),
+        .resume_existing = true,
+    });
+    try wait_pieces_checked(fixture.engine, handle, 1, 0);
+    try fixture.engine.remove(handle);
+}
+
+test "engine v2 check: a starting v2 seed counts the pieces it checks" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var data: [32769]u8 = undefined;
+    for (&data, 0..) |*byte, index| byte.* = @intCast(index % 251);
+    try automatic_layered_source(&fixture, &data);
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_seed(.{
+        .torrent = fixture.source[0..fixture.source_length],
+        .source_path = try fixture.path("layered-source", &path),
+        .announce_trackers = false,
+    });
+    _ = try wait_seed_ready(fixture.engine, handle);
+    try wait_pieces_checked(fixture.engine, handle, 2, 2);
     try fixture.engine.remove(handle);
 }
 

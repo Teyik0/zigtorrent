@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `TorrentStatus.pieces_checked` counts the pieces read by the current check, matching or not,
+  so that a check over missing or damaged data shows that it advances
+
 ### Changed
 
 - v1 downloads keep up to 2000 requests in flight per peer instead of 64 and start at 32

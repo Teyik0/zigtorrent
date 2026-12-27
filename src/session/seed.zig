@@ -439,6 +439,7 @@ fn verify_file(
 ) !void {
     const layout = try validated_layout(torrent);
     if (options.available) |bits| try availability.validate(layout.piece_count, bits);
+    if (options.live) |live| live.begin_check();
     var verified_bytes: u64 = 0;
     for (0..layout.piece_count) |index| {
         if (options.available) |bits| {
@@ -466,7 +467,10 @@ fn verify_file(
             );
         }
         options.workspace.verified.mark(@intCast(index));
-        if (options.live) |live| try live.mark_verified(@intCast(index));
+        if (options.live) |live| {
+            live.count_checked();
+            try live.mark_verified(@intCast(index));
+        }
         verified_bytes += info.length_bytes;
         if (options.progress) |progress| progress.set_verified_bytes(verified_bytes);
     }
