@@ -453,10 +453,10 @@ test "engine check: closing with checks waiting returns every workspace" {
     try fixture.init();
     defer fixture.deinit();
     const engine = fixture.engine;
-    for (0..checks_count) |index| {
-        const handle = try fixture.add_paused_seed(index);
-        _ = try engine.force_recheck(handle, 0);
-    }
-    try std.testing.expect(engine.check_queue.len > 1);
+    var handles: [checks_count]u32 = undefined;
+    for (&handles, 0..) |*handle, index| handle.* = try fixture.add_paused_seed(index);
+    _ = try engine.force_recheck(handles[0], 0);
+    for (handles[1..]) |handle| try engine.check_queue.enqueue(handle, 0);
+    try std.testing.expectEqual(@as(u32, checks_count), engine.check_queue.len);
     try engine.close();
 }

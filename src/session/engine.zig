@@ -4923,11 +4923,15 @@ pub const Engine = struct {
         const checking = self.check_running(handle);
         if (!self.check_queue.cancel(handle)) return false;
         if (checking) self.finish_check(slot);
-        const partial = pieces_verified(slot) != piece_total(slot);
-        if (slot.mode == .seed and slot.check_full and slot.state == .paused and partial)
-            slot.seed_partial.store(true, .release);
+        mark_unchecked(slot);
         self.queue_dirty = true;
         return true;
+    }
+
+    fn mark_unchecked(slot: *Slot) void {
+        if (slot.mode != .seed or !slot.check_full or slot.state != .paused) return;
+        if (pieces_verified(slot) == piece_total(slot)) return;
+        slot.seed_partial.store(true, .release);
     }
 
     pub fn set_check_paused(self: *Engine, handle: u32, paused: bool) !check_queue.Position {
@@ -4949,7 +4953,12 @@ pub const Engine = struct {
             if (!self.check_finished(handle)) continue;
             _ = self.check_queue.cancel(handle);
             const slot = self.find(handle) catch continue;
+            const cut_by_pause = slot.state == .paused and !slot.seed_partial.load(.acquire);
             self.finish_check(slot);
+            if (cut_by_pause) {
+                mark_unchecked(slot);
+                continue;
+            }
             slot.alert_sink.post(self.runtime.io(), .torrent_checked, .none);
         }
         self.start_checks();
@@ -4971,10 +4980,6 @@ pub const Engine = struct {
     fn check_finished(self: *Engine, handle: u32) bool {
         const slot = self.find(handle) catch return true;
         slot.reap(self.runtime.io());
-        if (slot.state == .paused and !slot.seed_partial.load(.acquire)) {
-            self.check_queue.requeue(handle);
-            return false;
-        }
         if (slot.state != .running) return true;
         const phase = slot.progress.phase.load(.acquire);
         if (phase == .verifying) {

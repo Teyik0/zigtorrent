@@ -627,6 +627,7 @@ test "engine pieces: a seed check cut by an immediate pause never stays checking
         fixture.engine.tick();
         const status = try fixture.engine.torrent_status(handle);
         try std.testing.expect(status.paused);
+        try std.testing.expect(!status.finished);
         try std.testing.expect(status.state != .checking_files);
         try fixture.engine.remove(handle);
     }
