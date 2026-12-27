@@ -5160,6 +5160,7 @@ test "swarm: late disk failure during final join prevents successful completion"
     };
     TestJoinFailure.ready = .unset;
     TestJoinFailure.blocked = .unset;
+    shared.torrent.piece_length_bytes = 3;
     try std.testing.expectError(error.NoSpaceLeft, run_workers_with(&shared, TestJoinFailure.run));
     try std.testing.expect(shared.scheduler.complete());
 }

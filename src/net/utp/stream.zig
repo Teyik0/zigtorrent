@@ -886,16 +886,19 @@ test "uTP stream: a read deadline that expires after a batch arrives keeps its d
             .ack_nr = 1,
             .payload = &payload,
         }, &encoded), deadline(stream.finish_us.?));
-        received_bytes += stream.read_some(&output, try now_us(io) + index % 32) catch |err| {
-            try std.testing.expectEqual(error.Timeout, err);
-            continue;
+        const finish_us = try now_us(io) + index % 32;
+        received_bytes += stream.read_some(&output, finish_us) catch |err| expired: {
+            if (err != error.Timeout) return err;
+            break :expired 0;
         };
+        if (index % receive_batch_max != receive_batch_max - 1) continue;
+        while (received_bytes < (index + 1) * payload.len) {
+            const count = try stream.read_some(&output, stream.finish_us.?);
+            try std.testing.expect(count != 0);
+            received_bytes += count;
+        }
     }
-    while (received_bytes < 256 * payload.len) {
-        const count = try stream.read_some(&output, stream.finish_us.?);
-        try std.testing.expect(count != 0);
-        received_bytes += count;
-    }
+    try std.testing.expectEqual(256 * payload.len, received_bytes);
 }
 
 test "uTP stream: hostile datagrams inside a receive batch retain the following valid data" {
