@@ -65,7 +65,7 @@ const Session = struct {
     fn peer(self: Session, index: usize) *seed.PeerWorkspace {
         std.debug.assert(index < self.peers_active_max);
         if (self.options.peer_arena) |arena| {
-            return &seed_peers.peers(seed.PeerWorkspace, arena)[index];
+            return seed_peers.peer(seed.PeerWorkspace, arena, index);
         }
         return &self.workspace.peers[index];
     }
@@ -73,7 +73,7 @@ const Session = struct {
     fn transport(self: Session, index: usize) *utp.Workspace {
         std.debug.assert(index < self.peers_active_max);
         if (self.options.peer_arena) |arena| {
-            return &seed_peers.transports(seed.PeerWorkspace, arena)[index];
+            return seed_peers.transport(seed.PeerWorkspace, arena, index);
         }
         return &self.workspace.transports[index];
     }
@@ -101,7 +101,7 @@ pub fn serve(io: Io, torrent: torrent_module.Torrent, options: Options, buffers:
     }, &workspace.storage);
     defer storage.close(io);
     const scan_peer = if (options.peer_arena) |arena|
-        &seed_peers.peers(seed.PeerWorkspace, arena)[0]
+        seed_peers.peer(seed.PeerWorkspace, arena, 0)
     else
         &workspace.peers[0];
     const verified = try resume_module.scan_storage(io, storage, torrent, .{

@@ -109,6 +109,8 @@ pub const Workspace = struct {
     pub const startup_nodes = Methods.startup_nodes;
     pub const enter_peers = Methods.enter_peers;
     pub const peer = Methods.peer;
+    pub const claim_peer = Methods.claim_peer;
+    pub const release_peer = Methods.release_peer;
     pub const transport = Methods.transport;
     pub const peers = Methods.peers;
 };
@@ -336,6 +338,18 @@ pub fn listener_origin(
 ) ?relay_origins.Origin {
     const table = options.relay_origins orelse return null;
     return table.lookup(io, stream.socket.address);
+}
+
+pub fn outgoing_utp(options: Options) bool {
+    return options.transport != .tcp and options.ssl_route == null;
+}
+
+pub fn utp_required(options: Options, connection: seed_server.Connection) bool {
+    return switch (connection) {
+        .utp => true,
+        .outgoing => outgoing_utp(options),
+        .tcp, .routed_tcp, .handoff => false,
+    };
 }
 
 pub fn incoming_admitted(options: Options, connection: seed_server.Connection) bool {

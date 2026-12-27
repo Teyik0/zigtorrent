@@ -87,14 +87,25 @@ pub fn WorkspaceMethods(comptime Workspace: type, comptime PeerWorkspace: type) 
 
         pub fn peer(self: *Workspace, index: usize) *PeerWorkspace {
             std.debug.assert(self.phase == .peers);
-            if (self.arena) |arena| return &seed_peers.peers(PeerWorkspace, arena)[index];
+            if (self.arena) |arena| return seed_peers.peer(PeerWorkspace, arena, index);
             std.debug.assert(index < active_connections_max);
             return &peers(self).peers[index];
         }
 
+        pub fn claim_peer(self: *Workspace, options: seed_peers.Claim) bool {
+            const arena = self.arena orelse return true;
+            seed_peers.claim(PeerWorkspace, arena, options) catch return false;
+            return true;
+        }
+
+        pub fn release_peer(self: *Workspace, options: seed_peers.Claim) void {
+            if (self.arena) |arena| return seed_peers.release(PeerWorkspace, arena, options);
+            lazy_memory.discard(std.mem.asBytes(self.peer(options.index)));
+        }
+
         pub fn transport(self: *Workspace, index: usize) *utp.Workspace {
             std.debug.assert(self.phase == .peers);
-            if (self.arena) |arena| return &seed_peers.transports(PeerWorkspace, arena)[index];
+            if (self.arena) |arena| return seed_peers.transport(PeerWorkspace, arena, index);
             std.debug.assert(index < active_connections_max);
             return &peers(self).transports[index];
         }
@@ -791,11 +802,15 @@ pub fn Seeder(comptime Format: type) type {
             index: u8,
             timeout: Io.Timeout,
         ) !void {
-            defer lazy_memory.discard(std.mem.asBytes(session.workspace.peer(index)));
             const monitor = session.options.monitor;
             defer if (monitor) |value| value.disconnected();
-            if (!seed.incoming_admitted(session.options, connection))
-                return connection.close(session.io);
+            const claim: seed_peers.Claim = .{
+                .index = index,
+                .utp = seed.utp_required(session.options, connection),
+            };
+            if (!seed.incoming_admitted(session.options, connection) or
+                !session.workspace.claim_peer(claim)) return connection.close(session.io);
+            defer session.workspace.release_peer(claim);
             const result = switch (connection) {
                 .tcp => |connection_value| serve_tcp(session, .{
                     .stream = connection_value.stream,
@@ -857,7 +872,7 @@ pub fn Seeder(comptime Format: type) type {
         ) !void {
             const address = source.outgoing_address orelse return error.InvalidSeedOptions;
             const duplex = &session.workspace.peer(index).encryption;
-            if (session.options.transport == .tcp or session.options.ssl_route != null) {
+            if (!seed.outgoing_utp(session.options)) {
                 var connection = try seed.open_outgoing(session.io, session.options, .{
                     .address = address,
                     .timeout = timeout,
