@@ -40,6 +40,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a v2 download takes about 8 % less time and 10 % less CPU
 - Peers with a deep queue fill their own pieces first, and extra hashing threads start only
   when the rate needs them, which lowers memory and CPU use
+- uTP connections that share a port send at the same time instead of one after the other, and
+  take the shared lock twice per packet instead of eight times
 
 ### Fixed
 
