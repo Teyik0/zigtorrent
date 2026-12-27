@@ -134,7 +134,6 @@ pub const tick_interval_ms_max = 60_000;
 const tick_parked_interval_ms = tick_interval_ms_max;
 const pool_trim_interval_ticks = 60;
 const idle_ticks_before_trim = 2;
-const active_checks_reserved = 1;
 const check_poll_interval_ms = 25;
 const magnet_peers_grace_ms = 5000;
 pub const InitOptions = struct {
@@ -197,10 +196,15 @@ pub const InitOptions = struct {
         return if (wanted > rtc_swarm.slots_max) wanted else 0;
     }
 
+    fn checks_reserved(self: InitOptions) u16 {
+        const without_workspace = self.slot_count() -| self.active_count();
+        return @min(without_workspace, check_queue.active_checking_max);
+    }
+
     fn active_memory(self: InitOptions) active_pool.Options {
         return .{
             .count = self.active_count(),
-            .checks = active_checks_reserved,
+            .checks = self.checks_reserved(),
             .seed_peers_max = self.seed_connections_max,
             .download_peers_max = self.download_peers_max,
         };

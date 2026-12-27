@@ -39,8 +39,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a v2 download takes about 8 % less time and 10 % less CPU
 - Peers with a deep queue fill their own pieces first, and extra hashing threads start only
   when the rate needs them, which lowers memory and CPU use
-- One extra workspace is reserved for file checks, beside `active_transfers_max`. Its memory
-  is charged only while a check uses it
+- File checks run in their own workspaces, beside `active_transfers_max`: `active_checking`
+  (default 1) alone sets how many run at once. Memory is charged only while a check runs
 - `torrent_status` reports `checking_files` and `is_finished: false` from the moment a check is
   requested until it ends. A `resume_existing` download without a free slot also reports it
   until its files are read. A finished torrent posts `torrent_finished` again after a

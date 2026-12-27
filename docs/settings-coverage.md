@@ -142,7 +142,7 @@ writes the other name.
 
 | Setting | Type | libtorrent default | Status | Applied in | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `active_checking` | int | `1` | supported | `session/check_queue.zig` | Live. One check always has its own workspace; above 1, the others need a free transfer slot |
+| `active_checking` | int | `1` | supported | `session/check_queue.zig` | Live. Each allowed check has its own workspace, so none needs a free transfer slot |
 | `active_dht_limit` | int | `88` | supported | `session/queue.zig`, `session/engine.zig` | Live. Auto-managed active torrents announce to the DHT in queue order up to the limit; the others are detached from the DHT |
 | `active_downloads` | int | `3` | supported | `session/queue.zig via engine.zig manage_queue` | Live |
 | `active_limit` | int | `500` | supported | `session/queue.zig via engine.zig manage_queue` | Live |

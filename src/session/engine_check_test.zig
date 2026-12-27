@@ -26,21 +26,25 @@ const Fixture = struct {
     holders: [active_count]u32 = undefined,
 
     fn init(self: *Fixture) !void {
+        try self.open(.{
+            .transfers_limit = slots_count,
+            .active_transfers_max = active_count,
+        });
+        errdefer self.deinit();
+        for (&self.holders, 0..) |*holder, index| {
+            holder.* = try self.add_seed(.{ .index = 100 + index, .format = .v1 });
+            try wait_seeding(self.engine, holder.*);
+        }
+    }
+
+    fn open(self: *Fixture, options: engine_module.InitOptions) !void {
         self.temporary = std.testing.tmpDir(.{});
         errdefer self.temporary.cleanup();
         self.parent_len = try self.temporary.dir.realPath(testing_io, &self.parent);
         self.engine = try std.testing.allocator.create(Engine);
         errdefer std.testing.allocator.destroy(self.engine);
         self.engine.prepare();
-        try self.engine.init_with_options(.{
-            .transfers_limit = slots_count,
-            .active_transfers_max = active_count,
-        });
-        errdefer self.engine.deinit();
-        for (&self.holders, 0..) |*holder, index| {
-            holder.* = try self.add_seed(.{ .index = 100 + index, .format = .v1 });
-            try wait_seeding(self.engine, holder.*);
-        }
+        try self.engine.init_with_options(options);
     }
 
     fn deinit(self: *Fixture) void {
@@ -459,4 +463,44 @@ test "engine check: closing with checks waiting returns every workspace" {
     for (handles[1..]) |handle| try engine.check_queue.enqueue(handle, 0);
     try std.testing.expectEqual(@as(u32, checks_count), engine.check_queue.len);
     try engine.close();
+}
+
+test "engine check: active_checking sets how many checks run beside busy slots" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    var handles: [checks_count]u32 = undefined;
+    for (&handles, 0..) |*handle, index| handle.* = try fixture.add_paused_seed(index);
+    for (handles) |handle| try engine.check_queue.enqueue(handle, 0);
+    const checking_max = 4;
+    try engine.set_active_checking(checking_max);
+    try std.testing.expectEqual(@as(u32, checking_max), engine.active_pool.checks_used);
+    try std.testing.expectEqual(@as(u32, active_count), engine.active_pool.used);
+    try fixture.holders_running();
+    for (handles) |handle| {
+        const status = try wait_checked(engine, handle);
+        try std.testing.expectEqual(@as(u32, 1), status.pieces_verified);
+        try std.testing.expect(status.paused);
+    }
+    try std.testing.expectEqual(@as(u32, 0), engine.active_pool.checks_used);
+}
+
+test "engine check: the smallest engine checks its only torrent in its only workspace" {
+    var fixture: Fixture = undefined;
+    try fixture.open(.{ .transfers_limit = 1 });
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    try std.testing.expectEqual(@as(usize, 1), engine.active_pool.entries.len);
+    const handle = try fixture.add_paused_seed(0);
+    _ = try engine.force_recheck(handle, 0);
+    const paused = try wait_checked(engine, handle);
+    try std.testing.expectEqual(@as(u32, 1), paused.pieces_verified);
+    try std.testing.expect(paused.paused);
+    _ = try engine.request_resume(handle);
+    try wait_seeding(engine, handle);
+    _ = try engine.force_recheck(handle, 0);
+    const running = try wait_checked(engine, handle);
+    try std.testing.expectEqual(@as(u32, 1), running.pieces_verified);
+    try std.testing.expect(!running.paused);
 }
