@@ -1,0 +1,143 @@
+const std = @import("std");
+const merkle = @import("../torrent/merkle.zig");
+const wire = @import("../peer/message.zig");
+const piece_view = @import("../torrent/piece_view.zig");
+
+pub const chunk_blocks_max = 16;
+
+pub const Chunk = struct { first_block: u32, blocks_len: u32 };
+
+pub fn Streams(comptime slots_max: usize, comptime cells_max: usize) type {
+    const chunks_max = cells_max / chunk_blocks_max + slots_max;
+    return struct {
+        const Self = @This();
+
+        const Slot = struct {
+            blocks_len: u32 = 0,
+            hashed_blocks: u32 = 0,
+            hashing: u32 = 0,
+        };
+
+        slots: [slots_max]Slot,
+        finished: [chunks_max]u8,
+        hashes: [cells_max]merkle.Hash,
+        row_blocks: u32,
+
+        pub fn configure(self: *Self, row_blocks: u32) void {
+            self.row_blocks = row_blocks;
+        }
+
+        pub fn open(self: *Self, slot: usize, blocks_len: u32) void {
+            const fits = blocks_len <= self.row_blocks and
+                (slot + 1) * self.row_blocks <= cells_max;
+            self.slots[slot] = .{ .blocks_len = if (fits) blocks_len else 0 };
+            if (fits) @memset(self.chunks(slot), 0);
+        }
+
+        fn chunks(self: *Self, slot: usize) []u8 {
+            const row_chunks = chunks_of(self.row_blocks);
+            return self.finished[slot * row_chunks ..][0..row_chunks];
+        }
+
+        fn chunks_of(blocks_len: u32) usize {
+            return (blocks_len + chunk_blocks_max - 1) / chunk_blocks_max;
+        }
+
+        fn row(self: *Self, slot: usize) []merkle.Hash {
+            const first = slot * self.row_blocks;
+            return self.hashes[first..][0..self.slots[slot].blocks_len];
+        }
+
+        pub fn close(self: *Self, slot: usize) void {
+            self.slots[slot] = .{};
+        }
+
+        pub fn streamed(self: *const Self, slot: usize) bool {
+            return self.slots[slot].blocks_len != 0;
+        }
+
+        pub fn hashing(self: *const Self, slot: usize) bool {
+            return self.slots[slot].hashing != 0;
+        }
+
+        pub fn block_finished(self: *Self, slot: usize, block_index: u32) ?Chunk {
+            const state = &self.slots[slot];
+            if (block_index >= state.blocks_len) return null;
+            const chunk_index = block_index / chunk_blocks_max;
+            const first_block = chunk_index * chunk_blocks_max;
+            const blocks_len = @min(state.blocks_len - first_block, chunk_blocks_max);
+            const finished = &self.chunks(slot)[chunk_index];
+            finished.* += 1;
+            if (finished.* != blocks_len) return null;
+            state.hashing += 1;
+            return .{ .first_block = first_block, .blocks_len = blocks_len };
+        }
+
+        pub fn hash(self: *Self, slot: usize, chunk: Chunk, view: piece_view.View) void {
+            const hashes = self.row(slot)[chunk.first_block..][0..chunk.blocks_len];
+            for (hashes, chunk.first_block..) |*leaf, index| {
+                std.crypto.hash.sha2.Sha256.hash(view.block(index), leaf, .{});
+            }
+        }
+
+        pub fn chunk_hashed(self: *Self, slot: usize, chunk: Chunk) bool {
+            const state = &self.slots[slot];
+            state.hashing -= 1;
+            state.hashed_blocks += chunk.blocks_len;
+            return state.hashed_blocks == state.blocks_len;
+        }
+
+        pub fn leaves(self: *Self, slot: usize) []const merkle.Hash {
+            return self.row(slot);
+        }
+    };
+}
+
+test "v2 leaves: chunks hash out of order and give the same root as the whole piece" {
+    const blocks_len = chunk_blocks_max + 3;
+    const Leaves = Streams(2, 4 * chunk_blocks_max);
+    const streams = try std.testing.allocator.create(Leaves);
+    defer std.testing.allocator.destroy(streams);
+    const bytes = try std.testing.allocator.alloc(u8, blocks_len * wire.block_bytes_max - 5);
+    defer std.testing.allocator.free(bytes);
+    for (bytes, 0..) |*byte, index| byte.* = @truncate(index / 7);
+    streams.configure(2 * chunk_blocks_max);
+    streams.open(1, blocks_len);
+    try std.testing.expect(streams.streamed(1));
+    var completed: bool = false;
+    var chunks_len: usize = 0;
+    var index: u32 = blocks_len;
+    while (index != 0) {
+        index -= 1;
+        const chunk = streams.block_finished(1, index) orelse continue;
+        try std.testing.expect(!completed and streams.hashing(1));
+        streams.hash(1, chunk, .contiguous(bytes));
+        completed = streams.chunk_hashed(1, chunk);
+        chunks_len += 1;
+    }
+    try std.testing.expect(completed and !streams.hashing(1));
+    try std.testing.expectEqual(@as(usize, 2), chunks_len);
+    const piece: merkle.PieceLeaves = .{
+        .leaves = streams.leaves(1),
+        .file_length_bytes = bytes.len,
+        .piece_length_bytes = 2 * chunk_blocks_max * wire.block_bytes_max,
+        .piece_index = 0,
+    };
+    try std.testing.expectEqual(try merkle.root(bytes), try merkle.piece_root_from_leaves(piece));
+}
+
+test "v2 leaves: a closed or oversized slot is never streamed" {
+    var streams: Streams(1, chunk_blocks_max) = undefined;
+    streams.configure(chunk_blocks_max);
+    streams.open(0, chunk_blocks_max + 1);
+    try std.testing.expect(!streams.streamed(0));
+    try std.testing.expectEqual(@as(?Chunk, null), streams.block_finished(0, 0));
+    streams.open(0, 1);
+    try std.testing.expect(streams.streamed(0));
+    streams.close(0);
+    try std.testing.expect(!streams.streamed(0));
+    streams.configure(2 * chunk_blocks_max);
+    streams.open(0, 1);
+    try std.testing.expect(!streams.streamed(0));
+    try std.testing.expectEqual(@as(?Chunk, null), streams.block_finished(0, 0));
+}

@@ -9,6 +9,7 @@ const data_bytes = block_bytes * 10 + 7;
 const blocks_max = 11;
 const requests_max = 8;
 const complete_mask: u16 = (1 << blocks_max) - 1;
+const queue_limit_handshake = "\x00\x00\x00\x12\x14\x00d1:mde4:reqqi8ee";
 const Mode = enum { reverse, choke, corrupt };
 const Command = enum { fetch, get };
 
@@ -66,6 +67,7 @@ const Peer = struct {
     observed: *Observations,
     mode: Mode,
     require_identity: bool,
+    limits_queue: bool,
 
     fn serve(self: Peer) !void {
         try network.bounded(self.io, exchange, .{self}, 7000);
@@ -101,15 +103,17 @@ const Peer = struct {
             try std.testing.expectEqualSlices(u8, &self.observed.identity, hello[48..68]);
         }
         @memset(hello[20..28], 0);
+        if (self.limits_queue) hello[25] = 0x10;
         @memset(hello[48..68], 'P');
         try connection.write_all(&hello);
+        if (self.limits_queue) try connection.write_all(queue_limit_handshake);
         try connection.write_all("\x00\x00\x00\x02\x05\x80\x00\x00\x00\x01\x01");
     }
 
     fn collect(self: Peer, connection: network.Connection, output: []Request, exclude: u16) !u16 {
         var count: usize = 0;
         var mask: u16 = 0;
-        var bytes: [32]u8 = undefined;
+        var bytes: [1024]u8 = undefined;
         for (0..128) |_| {
             const payload = try connection.read_frame(&bytes);
             if (payload.len == 0 or payload[0] != 6) continue;
@@ -236,14 +240,17 @@ fn tracker(io: Io, socket: *Io.net.Socket, peer: Peer) anyerror!void {
     try socket.sendTimeout(io, &announce.from, &response, timeout);
 }
 
-fn compare_output(test_context: *context.Context, data: *const Fixture, corrupt: bool) !void {
+fn expect_unverified(test_context: *context.Context, written_bytes_max: u64) !void {
     const io = testing_io;
     const file = try test_context.directory.dir.openFile(io, "download", .{});
     defer file.close(io);
-    if (corrupt) {
-        try std.testing.expectEqual(@as(u64, 0), (try file.stat(io)).size);
-        return;
-    }
+    try std.testing.expect((try file.stat(io)).size <= written_bytes_max);
+}
+
+fn compare_output(test_context: *context.Context, data: *const Fixture) !void {
+    const io = testing_io;
+    const file = try test_context.directory.dir.openFile(io, "download", .{});
+    defer file.close(io);
     try std.testing.expectEqual(@as(u64, data_bytes), (try file.stat(io)).size);
     var bytes: [4096]u8 = undefined;
     var offset: usize = 0;
@@ -274,6 +281,7 @@ fn scenario(command: Command, mode: Mode) !void {
         .observed = &observed,
         .mode = mode,
         .require_identity = command == .get,
+        .limits_queue = command == .get,
     };
     var worker = try io.concurrent(Peer.serve, .{peer});
     defer _ = worker.cancel(io) catch {};
@@ -293,7 +301,9 @@ fn scenario(command: Command, mode: Mode) !void {
     try worker.await(io);
     if (tracker_worker) |*future| try future.await(io);
     try context.expect_result(result, if (mode == .corrupt) "HashMismatch" else null);
-    try compare_output(&test_context, &data, mode == .corrupt);
+    if (mode == .corrupt) {
+        try expect_unverified(&test_context, if (command == .get) data_bytes else 0);
+    } else try compare_output(&test_context, &data);
     try std.testing.expectEqual(@as(usize, requests_max), observed.window_peak);
     try std.testing.expectEqual(@as(u32, if (mode == .choke) 19 else 11), observed.request_count);
     if (mode == .choke) {

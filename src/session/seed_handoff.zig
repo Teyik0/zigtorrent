@@ -63,7 +63,7 @@ pub const Peer = struct {
         var peer = self.peer;
         peer.layout = adoption.layout;
         peer.available = adoption.available[0..length];
-        peer.pending = adoption.pending;
+        peer.adopt_pending(adoption.pending);
         return peer;
     }
 

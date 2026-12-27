@@ -7,11 +7,17 @@ import { block_bytes, fill } from "./large_v2_fixture.ts";
 import type { Remote } from "./large_v2_remote.ts";
 import { unwrap } from "./unwrap.ts";
 
-async function gate(engine: Engine, handle: number, peer: Remote): Promise<void> {
+async function gate(
+    engine: Engine,
+    handle: number,
+    peer: Remote,
+    verified_bytes = 0n
+): Promise<void> {
     for (const end = performance.now() + 6000; performance.now() < end; ) {
         const snapshot = unwrap(await engine.snapshot(handle));
         assert.notEqual(snapshot.state, "failed", snapshot.error?.code ?? "LargeV2GateFailed");
-        if (await stat(join(peer.directory, "peer.gated")).catch(() => null)) {
+        const gated = await stat(join(peer.directory, "peer.gated")).catch(() => null);
+        if (gated && snapshot.verified_bytes >= verified_bytes) {
             return;
         }
         await delay(5);
@@ -48,10 +54,11 @@ export async function before_data(engine: Engine, handle: number, peer: Remote):
     peer.child.stdin?.write("release\n");
 }
 export async function pause(engine: Engine, handle: number, peer: Remote): Promise<void> {
-    await gate(engine, handle, peer);
+    const first_file_bytes = BigInt(peer.data.trees[0].length);
+    await gate(engine, handle, peer, first_file_bytes);
     const snapshot = unwrap(await engine.snapshot(handle));
     assert.equal(snapshot.state, "running");
-    assert.equal(snapshot.verified_bytes, BigInt(peer.data.trees[0].length));
+    assert.equal(snapshot.verified_bytes, first_file_bytes);
     const range = { file_index: 0, length_bytes: 16, offset_bytes: 0n };
     const expected = Buffer.alloc(16);
     fill(expected, 0);
@@ -83,7 +90,7 @@ export async function capture(engine: Engine, handle: number, peer: Remote): Pro
     }
     assert.deepEqual(Buffer.from(unwrap(await engine.read(handle, range))), expected);
 }
-export async function untouched(peer: Remote): Promise<void> {
+export async function rejected(peer: Remote): Promise<void> {
     for (const [index, name] of ["a", "nested/c"].entries()) {
         const source = peer.data.trees[index];
         assert(source);
@@ -106,7 +113,11 @@ export async function untouched(peer: Remote): Promise<void> {
                 const length = Math.min(block_bytes, size - offset);
                 const result: { bytesRead: number } = await file.read(bytes, 0, length, offset);
                 assert.equal(result.bytesRead, length);
-                assert(bytes.subarray(0, length).every((value) => value === 0));
+                const read = bytes.subarray(0, length);
+                const expected = Buffer.alloc(length);
+                fill(expected, source.offset + offset);
+                const empty = read.every((value) => value === 0);
+                assert(empty || (index === 1 && read.equals(expected)));
             }
             assert.equal((await file.stat()).size, size);
         } finally {

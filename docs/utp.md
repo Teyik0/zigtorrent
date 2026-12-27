@@ -34,8 +34,17 @@ payload shape and at most 32 extension headers. Unknown extensions are skipped i
 SACK lengths are 4..252 bytes in multiples of 4; duplicate SACK extensions fail explicitly.
 Payload and SACK decoding borrow the input. Encoding supports overlapping buffers.
 
-`connection.zig` keeps 64 outgoing and 64 reordered packets in indexed pools, plus a 64 KiB
-application receive ring. Writes accept a prefix or return zero for backpressure. Outgoing
+`connection.zig` keeps 256 outgoing and 2048 reordered packets in indexed pools, plus a 2 MiB
+application receive ring (512 packets and 512 KiB on Windows, where a session commits its
+memory up front). In-order data goes straight to the ring. Packet buffers are taken from a
+pool that reuses the ones already touched, so resident memory follows what is in flight.
+The advertised window starts at 512 KiB and grows to twice the bytes a path carries in one
+minimum round trip, measured over two consecutive round trips, up to the ring size. A slow
+or buffered link keeps a small window. A selective ACK covers up to 1984 packets in a STATE
+packet and 64 in a DATA packet. The UDP socket asks for a 4 MiB receive buffer; the system
+can grant less. Full packets received in order share one ACK per 32 packets or 2 ms; a gap, a
+duplicate, a FIN, a short packet or a half-full window is acknowledged at once. Writes accept
+a prefix or return zero for backpressure. Outgoing
 datagrams remain borrowed until `sent`; mutating operations reject a live borrow. The
 machine handles sequence wrap, cumulative ACK/SACK, duplicate suppression, retransmission,
 out-of-order FIN, zero/small-window probes and bounded retry exhaustion. Packet work and scans
@@ -88,14 +97,15 @@ ends the optional grace normally; errors before the completed close remain error
 flush precedes this grace, so CLI return can intentionally wait another 1.5 s. This is
 bounded recovery of the tested final-ACK loss, not a general TIME_WAIT guarantee.
 
-Measured macOS aarch64 Debug type sizes at this checkpoint:
+Measured macOS aarch64 Debug type sizes. The four connection and stream rows are current and
+are address space, touched only as data needs it; the others predate the 2 MiB window:
 
 | Reservation | Bytes | Scope |
 | --- | ---: | --- |
-| Connection workspace | 240480 | Reliable send/reorder pools, receive ring and datagram scratch |
-| Connection state | 304 | Includes controller, Q32 pacing and one borrowed caller workspace pointer |
-| Stream workspace | 241984 | Connection workspace plus native receive scratch and alignment |
-| Stream value | 456 | Socket, shared endpoint handle, deadline, connection and workspace borrow |
+| Connection workspace | 5514984 | Reliable send/reorder pools, receive ring and datagram scratch |
+| Connection state | 712 | Includes controller, Q32 pacing and one borrowed caller workspace pointer |
+| Stream workspace | 5526992 | Connection workspace plus native receive scratch and alignment |
+| Stream value | 888 | Socket, shared endpoint handle, deadline, connection and workspace borrow |
 | Download workspace | 1473720 | Existing v1 transfer/storage workspace plus transport |
 | Seed workspace | 3406464 | Two peer/transport workspaces, shared storage and UDP dispatcher |
 | Shared UDP dispatcher | 198872 | Two endpoints, initial SYNs and 64 datagrams per endpoint |

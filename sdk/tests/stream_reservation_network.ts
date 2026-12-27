@@ -65,7 +65,9 @@ async function read_reserved(engine: Engine, handle: number, source: Source, tok
         },
         (requests) => requests.length >= 8
     );
-    assert(source.watch.requests.every((request) => request.piece === 3));
+    const requested = source.watch.requests.map((request) => request.piece);
+    assert(requested.slice(0, 8).every((piece) => piece === 3));
+    assert(requested.every((piece) => piece >= 3));
     source.allow([3]);
     await until(
         async () => unwrap(await engine.read_fence(handle, fence.ticket)),

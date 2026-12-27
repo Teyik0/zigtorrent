@@ -4,17 +4,26 @@ const state = @import("state.zig");
 const piece = @import("../torrent/piece.zig");
 const wire = @import("message.zig");
 const rates = @import("../session/transfer_rates.zig");
+const Block = @import("../torrent/block_picker.zig").Block;
 
 pub const requests_max = 8;
-pub const queue_depth_max = 64;
+pub const requests_per_send_max = 64;
+pub const queue_depth_max = 2048;
+pub const queue_depth_default = 2000;
+pub const queue_depth_unannounced_max = 500;
+pub const queue_depth_shallow_max = 64;
+pub const queue_depth_initial = 32;
 pub const queue_depth_min = 2;
 pub const request_queue_time_ms_default = 3000;
+pub const deep_queue_time_ms_max = 500;
 
 pub const QueueDepth = struct {
     download_rate_bytes_s: ?u64,
+    latest_rate_bytes_s: ?u64 = null,
+    received_bytes: u64 = 0,
     request_queue_time_ms: u32 = request_queue_time_ms_default,
     block_bytes: u32 = wire.block_bytes_max,
-    depth_initial: u32 = requests_max,
+    depth_initial: u32 = queue_depth_initial,
     depth_max: u32 = queue_depth_max,
 };
 
@@ -25,11 +34,19 @@ pub fn queue_depth(options: QueueDepth) error{InvalidRequestQueue}!u32 {
     if (options.depth_max < queue_depth_min or options.depth_max > queue_depth_max) {
         return error.InvalidRequestQueue;
     }
-    const rate = options.download_rate_bytes_s orelse
-        return std.math.clamp(options.depth_initial, queue_depth_min, options.depth_max);
-    const queued_bytes = rate *| options.request_queue_time_ms / 1000;
-    const depth = queued_bytes / options.block_bytes;
-    return @intCast(std.math.clamp(depth, queue_depth_min, options.depth_max));
+    const rate = options.download_rate_bytes_s orelse {
+        const ramp = options.received_bytes / options.block_bytes +| options.depth_initial;
+        return @intCast(std.math.clamp(ramp, queue_depth_min, options.depth_max));
+    };
+    const latest_rate = options.latest_rate_bytes_s orelse rate;
+    const time_ms = options.request_queue_time_ms;
+    const shallow = @min(
+        rate *| time_ms / 1000 / options.block_bytes,
+        queue_depth_shallow_max,
+    );
+    const deep_time_ms = @min(time_ms, deep_queue_time_ms_max);
+    const deep = latest_rate *| deep_time_ms / 1000 / options.block_bytes;
+    return @intCast(std.math.clamp(@max(shallow, deep), queue_depth_min, options.depth_max));
 }
 
 pub fn resize_pending(
@@ -40,15 +57,15 @@ pub fn resize_pending(
     if (current_len > storage.len or depth > storage.len or storage.len > queue_depth_max) {
         return error.InvalidRequestQueue;
     }
+    if (depth == current_len) return storage[0..current_len];
     var live: usize = 0;
-    for (0..current_len) |index| {
-        const entry = storage[index] orelse continue;
-        storage[index] = null;
-        storage[live] = entry;
+    for (storage[0..current_len], 0..) |*slot, index| {
+        if (slot.* == null) continue;
+        if (live != index) storage[live] = slot.*;
         live += 1;
     }
     const length = @max(live, depth);
-    if (length > current_len) @memset(storage[current_len..length], null);
+    @memset(storage[live..@max(length, current_len)], null);
     return storage[0..length];
 }
 
@@ -236,7 +253,46 @@ pub fn start_limited(
     timing: state.Timing,
     gate: *rates.Gate,
 ) !bool {
-    try peer.start_request(request, timing);
+    if (contains(peer.pending, request)) return error.DuplicateRequest;
+    return start_distinct_limited(peer, request, timing, gate);
+}
+
+pub const Duplicates = std.StaticBitSet(queue_depth_max);
+
+pub fn duplicates_of(pending: []const ?state.Pending, blocks: []const Block) Duplicates {
+    std.debug.assert(blocks.len <= queue_depth_max);
+    var found: Duplicates = .empty;
+    var first: usize = 0;
+    while (first < blocks.len) {
+        const run = block_run(blocks[first..]);
+        const begin = blocks[first].block_index;
+        for (pending) |slot| {
+            const entry = slot orelse continue;
+            if (entry.request.piece_index != blocks[first].piece_index) continue;
+            const offset = entry.request.begin_bytes / wire.block_bytes_max -% begin;
+            if (offset < run) found.set(first + offset);
+        }
+        first += run;
+    }
+    return found;
+}
+
+fn block_run(blocks: []const Block) usize {
+    var count: usize = 1;
+    while (count < blocks.len) : (count += 1) {
+        if (blocks[count].piece_index != blocks[0].piece_index) break;
+        if (blocks[count].block_index != blocks[0].block_index + count) break;
+    }
+    return count;
+}
+
+pub fn start_distinct_limited(
+    peer: *state.Peer,
+    request: wire.Request,
+    timing: state.Timing,
+    gate: *rates.Gate,
+) !bool {
+    try peer.start_distinct(request, timing);
     var admitted = false;
     defer if (!admitted) {
         _ = peer.remove_request(request);
@@ -670,7 +726,7 @@ test "rate requests: staged cursors and memory blocks share one global burst" {
 }
 
 test "request queue: depth follows rate times queue time over block size within bounds" {
-    try std.testing.expectEqual(@as(u32, requests_max), try queue_depth(.{
+    try std.testing.expectEqual(@as(u32, queue_depth_initial), try queue_depth(.{
         .download_rate_bytes_s = null,
     }));
     try std.testing.expectEqual(@as(u32, queue_depth_min), try queue_depth(.{
@@ -700,6 +756,44 @@ test "request queue: depth follows rate times queue time over block size within 
     }));
 }
 
+test "request queue: depth ramps with received bytes before the first measured second" {
+    const received_bytes = 24 * wire.block_bytes_max;
+    try std.testing.expectEqual(@as(u32, queue_depth_initial + 24), try queue_depth(.{
+        .download_rate_bytes_s = null,
+        .received_bytes = received_bytes,
+    }));
+    try std.testing.expectEqual(@as(u32, requests_max), try queue_depth(.{
+        .download_rate_bytes_s = null,
+        .received_bytes = received_bytes,
+        .depth_max = requests_max,
+    }));
+    try std.testing.expectEqual(@as(u32, queue_depth_max), try queue_depth(.{
+        .download_rate_bytes_s = null,
+        .received_bytes = std.math.maxInt(u64),
+    }));
+}
+
+test "request queue: beyond the shallow depth a peer queues at most half a second" {
+    try std.testing.expectEqual(queue_depth_shallow_max, try queue_depth(.{
+        .download_rate_bytes_s = 64 * 2 * wire.block_bytes_max,
+    }));
+    try std.testing.expectEqual(@as(u32, 100), try queue_depth(.{
+        .download_rate_bytes_s = 100 * 2 * wire.block_bytes_max,
+    }));
+    try std.testing.expectEqual(@as(u32, 200), try queue_depth(.{
+        .download_rate_bytes_s = 100 * 2 * wire.block_bytes_max,
+        .latest_rate_bytes_s = 200 * 2 * wire.block_bytes_max,
+    }));
+    try std.testing.expectEqual(queue_depth_shallow_max, try queue_depth(.{
+        .download_rate_bytes_s = 200 * 2 * wire.block_bytes_max,
+        .latest_rate_bytes_s = 0,
+    }));
+    try std.testing.expectEqual(@as(u32, 20), try queue_depth(.{
+        .download_rate_bytes_s = 200 * wire.block_bytes_max,
+        .request_queue_time_ms = 100,
+    }));
+}
+
 test "request queue: resizing compacts live requests and never drops one" {
     var storage: [queue_depth_max]?state.Pending = @splat(null);
     const pending = state.Pending{
@@ -718,7 +812,10 @@ test "request queue: resizing compacts live requests and never drops one" {
     const grown = try resize_pending(&storage, shrunk.len, 48);
     try std.testing.expectEqual(@as(usize, 48), grown.len);
     try std.testing.expect(grown[40] == null);
-    try std.testing.expectError(error.InvalidRequestQueue, resize_pending(&storage, 65, 2));
+    try std.testing.expectError(
+        error.InvalidRequestQueue,
+        resize_pending(&storage, queue_depth_max + 1, 2),
+    );
 }
 
 test "request queue: a deeper pending view lets one peer pipeline beyond eight requests" {
@@ -777,4 +874,26 @@ test "request window: helpers request wanted blocks from the end within a limit"
     const rest = try reserve_mask_reverse(&fixture.peer, again, timing, &output);
     try std.testing.expectEqual(@as(usize, 1), rest.len);
     try std.testing.expectEqual(@as(u32, 0), rest[0].begin_bytes);
+}
+
+test "request window: a batch finds its blocks that already wait for an answer" {
+    var pending: [4]?state.Pending = @splat(null);
+    for ([_][2]u32{ .{ 1, 4 }, .{ 2, 0 }, .{ 3, 7 } }, pending[1..]) |entry, *slot| slot.* = .{
+        .request = .{
+            .piece_index = entry[0],
+            .begin_bytes = entry[1] * wire.block_bytes_max,
+            .length_bytes = wire.block_bytes_max,
+        },
+        .deadline_ms = 1,
+    };
+    const blocks = [_]Block{
+        .{ .piece_index = 1, .block_index = 3 },
+        .{ .piece_index = 1, .block_index = 4 },
+        .{ .piece_index = 1, .block_index = 5 },
+        .{ .piece_index = 2, .block_index = 1 },
+        .{ .piece_index = 2, .block_index = 0 },
+    };
+    const found = duplicates_of(&pending, &blocks);
+    try std.testing.expectEqual(@as(usize, 2), found.count());
+    try std.testing.expect(found.isSet(1) and found.isSet(4));
 }

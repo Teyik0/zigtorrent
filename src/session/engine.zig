@@ -918,6 +918,7 @@ const Slot = struct {
         self.options.seed_peers_max = if (arena) |value| value.peers_count else 0;
         self.options.peer_memory = self.download_arena();
         self.v2_options.peer_memory = self.download_arena();
+        self.v2_options.jobs = self.tracker_policy.jobs;
         if (self.v2) {
             const resolver = &self.work().v2_workspace().resolver;
             self.v2_options.pex_nodes = &resolver.metadata.nodes;
@@ -1232,6 +1233,7 @@ const Slot = struct {
                 },
                 .peer_filter = self.v2_options.peer_filter,
                 .peer_memory = self.v2_options.peer_memory,
+                .jobs = self.v2_options.jobs,
                 .bans = self.v2_options.bans,
                 .encryption = self.v2_options.encryption,
                 .proxy = self.v2_options.proxy,

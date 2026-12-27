@@ -486,7 +486,7 @@ function write_swarm(view: DataView, swarm: SwarmOptions): void {
     );
     view.setUint32(
         header_bytes + 16,
-        integer(swarm.max_out_request_queue ?? 64, 2, 64, "InvalidSwarmOptions"),
+        integer(swarm.max_out_request_queue ?? 2000, 2, 2048, "InvalidSwarmOptions"),
         true
     );
     if (share !== false) {

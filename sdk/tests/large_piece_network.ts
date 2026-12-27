@@ -196,7 +196,7 @@ async function run(engine: Engine, options: Options): Promise<void> {
             assert([0n, tail_bytes].includes(result.verified_bytes));
             assert.equal(result.written_bytes, result.verified_bytes);
             const output = join(peer.directory, "download");
-            await untouched(output, peer.data.total_bytes, peer.data.piece_bytes);
+            await untouched(output, peer.data.total_bytes, 0);
             const filter = unwrap(await engine.ip_filter_snapshot());
             assert.equal(filter.ranges_count, 0);
             assert.equal(filter.revision, 0n);

@@ -494,7 +494,7 @@ test "native ABI session controls: extension envelope carries tracker swarm seed
         try std.testing.expect(std.meta.isError(decode_extension(storage[0..length])));
     try std.testing.expectEqual(@as(u8, 8), extension.swarm.?.peers_max);
     try std.testing.expect(extension.swarm.?.holepunch);
-    write_u32(block, 16, 65);
+    write_u32(block, 16, 2049);
     try std.testing.expectError(error.InvalidSwarmOptions, decode_extension(&storage));
     write_u32(block, 16, 32);
     write_u32(block, 48, 32);

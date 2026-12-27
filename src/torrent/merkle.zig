@@ -1,4 +1,5 @@
 const std = @import("std");
+const piece_view = @import("piece_view.zig");
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
 pub const Hash = [32]u8;
@@ -129,7 +130,23 @@ pub const Piece = struct {
     piece_index: u64,
 };
 
+pub const PieceView = struct {
+    view: piece_view.View,
+    file_length_bytes: u64,
+    piece_length_bytes: u64,
+    piece_index: u64,
+};
+
 pub fn piece_root(options: Piece) !Hash {
+    return piece_root_view(.{
+        .view = .contiguous(options.bytes),
+        .file_length_bytes = options.file_length_bytes,
+        .piece_length_bytes = options.piece_length_bytes,
+        .piece_index = options.piece_index,
+    });
+}
+
+pub fn piece_root_view(options: PieceView) !Hash {
     if (options.file_length_bytes == 0) return error.MerkleEmptyFile;
     const height = try piece_height(options.piece_length_bytes);
     const count = options.file_length_bytes / options.piece_length_bytes +
@@ -137,12 +154,34 @@ pub fn piece_root(options: Piece) !Hash {
     if (options.piece_index >= count) return error.InvalidPieceIndex;
     const offset = options.piece_index * options.piece_length_bytes;
     const length = @min(options.piece_length_bytes, options.file_length_bytes - offset);
-    if (options.bytes.len != length) return error.InvalidLength;
+    if (options.view.length_bytes != length) return error.InvalidLength;
     var builder = try Builder.init(length);
-    try builder.update(options.bytes);
+    var runs = options.view.runs();
+    while (runs.next()) |run| try builder.update(run.bytes);
     if (options.file_length_bytes <= options.piece_length_bytes) return builder.finish();
     if (builder.block_received_bytes != 0) try builder.flush_block();
     return builder.tree.finish_height(.{ .height = height, .base_height = 0 });
+}
+
+pub const PieceLeaves = struct {
+    leaves: []const Hash,
+    file_length_bytes: u64,
+    piece_length_bytes: u64,
+    piece_index: u64,
+};
+
+pub fn piece_root_from_leaves(options: PieceLeaves) !Hash {
+    if (options.file_length_bytes == 0) return error.MerkleEmptyFile;
+    const height = try piece_height(options.piece_length_bytes);
+    const offset = std.math.mul(u64, options.piece_index, options.piece_length_bytes) catch
+        return error.InvalidPieceIndex;
+    if (offset >= options.file_length_bytes) return error.InvalidPieceIndex;
+    const length = @min(options.piece_length_bytes, options.file_length_bytes - offset);
+    if (options.leaves.len != (length + block_bytes - 1) / block_bytes) return error.InvalidLength;
+    var tree: Tree = .{};
+    for (options.leaves) |leaf| try tree.append(leaf, 0);
+    if (options.file_length_bytes <= options.piece_length_bytes) return tree.finish(0);
+    return tree.finish_height(.{ .height = height, .base_height = 0 });
 }
 
 pub const Layer = struct {

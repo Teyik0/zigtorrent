@@ -13,7 +13,7 @@ pub const capacity: mux.Capacity = .{
     .endpoints = 128,
     .pending = 32,
     .tombstones = 32,
-    .datagrams = 128 * 16,
+    .datagrams = 128 * 32,
 };
 pub const association_timeout_ms_default: u32 = 10_000;
 

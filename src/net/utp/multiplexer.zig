@@ -13,6 +13,7 @@ const udp_relay = @import("../proxy/udp_relay.zig");
 const Io = std.Io;
 
 pub const queue_packets_max = 64;
+pub const queue_packets_shared_max = 256;
 pub const pending_timeout_us = 3000000;
 pub const send_timeout_us_max = 100000;
 pub const tombstone_replies_max = 64;
@@ -289,7 +290,7 @@ pub const Endpoint = struct {
     cancel_reason: ?CancelReason = null,
     head: u16 = index_none,
     tail: u16 = index_none,
-    count: u8 = 0,
+    count: u16 = 0,
     sending: bool = false,
     reading: bool = false,
     readable: Io.Condition = .init,
@@ -548,7 +549,7 @@ const Router = struct {
     fn enqueue(self: *Router, index: u16, bytes: []const u8) Route {
         const entry = &self.entries[index];
         if (entry.cancel_reason != null) return .dropped;
-        if (entry.count == queue_packets_max) {
+        if (entry.count >= self.queue_limit()) {
             self.counters.queue_full +|= 1;
             return .dropped;
         }
@@ -567,6 +568,11 @@ const Router = struct {
         entry.tail = slot;
         entry.count += 1;
         return .{ .queued = index };
+    }
+
+    fn queue_limit(self: *const Router) usize {
+        const share = self.datagrams.len / 8;
+        return std.math.clamp(share, queue_packets_max, queue_packets_shared_max);
     }
 
     fn dequeue(self: *Router, entry: *Endpoint, output: []u8) ![]const u8 {
@@ -906,6 +912,7 @@ pub const Multiplexer = struct {
             try socket_mtu.initialize(io, &socket)
         else
             false;
+        socket_mtu.widen_receive_buffer(io, &socket);
         self.router.last_now_us = current_us;
         self.router.counters = .{};
         self.tuning_source = options.tuning_source;
@@ -1102,6 +1109,22 @@ pub const Multiplexer = struct {
                 return err;
             };
         }
+    }
+
+    pub fn receive_queued(
+        self: *Multiplexer,
+        handle: Handle,
+        io: Io,
+        output: []u8,
+    ) !?[]const u8 {
+        if (overlap(std.mem.asBytes(self), output)) return error.BufferOverlap;
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        try self.operational();
+        const entry = try self.checked(handle);
+        if (entry.reading) return error.UtpMuxBusy;
+        if (entry.count == 0) return null;
+        return try self.router.dequeue(entry, output);
     }
 
     pub fn send(
@@ -1795,7 +1818,7 @@ test "uTP multiplexer: queue saturation preserves unread packets and recovers ri
         .now_us = 2,
     }) == .dropped);
     const entry = try router.checked(token);
-    try std.testing.expectEqual(@as(u8, 64), entry.count);
+    try std.testing.expectEqual(@as(u16, 64), entry.count);
     var output: [64]u8 = undefined;
     try std.testing.expectEqual(@as(u8, 0), (try router.dequeue(entry, &output))[20]);
     try std.testing.expect(try router.ingest(.{
@@ -1806,6 +1829,33 @@ test "uTP multiplexer: queue saturation preserves unread packets and recovers ri
     try std.testing.expectEqualStrings("recovered", test_queued(router, entry, 63)[20..29]);
     try std.testing.expectEqual(@as(u64, 1), router.snapshot().queue_full);
     try std.testing.expectEqual(@as(u8, 1), (try router.dequeue(entry, &output))[20]);
+}
+
+test "uTP multiplexer: a larger datagram pool deepens each queue without letting one own it" {
+    const Fixture = TestRouterType(.{
+        .endpoints = 4,
+        .pending = 2,
+        .tombstones = 2,
+        .datagrams = 2048,
+    });
+    const fixture = try Fixture.create();
+    defer fixture.destroy();
+    const router = &fixture.router;
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(1000) };
+    const token = try test_add(router, address, 20, 1);
+    var bytes: [128]u8 = undefined;
+    for (0..queue_packets_shared_max + 1) |index| {
+        const route = try router.ingest(.{
+            .address = address,
+            .bytes = try test_packet(&bytes, .data, 21, @intCast(index), "x"),
+            .now_us = 2,
+        });
+        try std.testing.expectEqual(index < queue_packets_shared_max, route == .queued);
+    }
+    const entry = try router.checked(token);
+    try std.testing.expectEqual(@as(u16, queue_packets_shared_max), entry.count);
+    try std.testing.expectEqual(@as(u64, 0), router.snapshot().pool_full);
+    try std.testing.expectEqual(@as(u64, 1), router.snapshot().queue_full);
 }
 
 test "uTP multiplexer: pending expiry stale handles and generation exhaustion are explicit" {
@@ -2275,7 +2325,7 @@ fn fuzz_entry_invariants(router: *const Router) !void {
     var active: usize = 0;
     const fresh = router.entries[0..router.entries_fresh];
     for (fresh, 0..) |*entry, index| {
-        try std.testing.expect(entry.count <= queue_packets_max);
+        try std.testing.expect(entry.count <= router.queue_limit());
         queued += entry.count;
         if (entry.state == .free) {
             try std.testing.expectEqual(@as(u8, 0), entry.count);

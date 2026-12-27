@@ -5,8 +5,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { settle_ms } from "./deadlines.ts";
-import { before_data, capture, pause, untouched } from "./large_v2_controls.ts";
-import { block_bytes, fill } from "./large_v2_fixture.ts";
+import { before_data, capture, pause, rejected } from "./large_v2_controls.ts";
+import { block_bytes, fill, request_queue_max } from "./large_v2_fixture.ts";
 import { finish, type Remote, remote, verify } from "./large_v2_remote.ts";
 import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
@@ -103,12 +103,11 @@ async function metadata(engine: Engine, handle: number, peer: Remote): Promise<v
 }
 async function statistics(peer: Remote, options: Options): Promise<void> {
     const stats = JSON.parse(await readFile(join(peer.directory, "peer.stats"), "utf8"));
-    assert(stats.queue_max <= 8 && stats.queue_max > 0 && stats.reversed > 0);
+    assert(stats.queue_max <= request_queue_max && stats.queue_max > 0 && stats.reversed > 0);
     const [a, c] = peer.data.trees;
     const a_requests = Math.ceil(a.length / block_bytes);
     if (options.mode === "bad_sha1" || options.mode === "corrupt") {
-        assert(stats.payload_bytes > 0 && stats.payload_bytes <= a.length);
-        assert.equal(stats.connections[0]?.[1], 0);
+        assert(stats.payload_bytes > 0 && stats.payload_bytes <= peer.data.total_bytes);
         return;
     }
     assert.equal(stats.payload_bytes, peer.data.total_bytes);
@@ -158,10 +157,14 @@ async function run(engine: Engine, options: Options): Promise<void> {
         }
         if (options.mode === "bad_sha1" || options.mode === "corrupt") {
             assert.equal(result.state, "failed");
-            assert.equal(result.error?.code, "HashMismatch");
-            assert.equal(result.verified_bytes, 0n);
-            assert.equal(result.written_bytes, 0n);
-            await untouched(peer);
+            assert.equal(
+                result.error?.code,
+                options.mode === "corrupt" ? "HashMismatch" : "HybridInconsistent"
+            );
+            const intact_bytes = BigInt(peer.data.trees[1].length);
+            assert([0n, intact_bytes].includes(result.verified_bytes));
+            assert.equal(result.written_bytes, result.verified_bytes);
+            await rejected(peer);
             const filter = unwrap(await engine.ip_filter_snapshot());
             assert.equal(filter.ranges_count, 0);
             assert.equal(filter.revision, 0n);

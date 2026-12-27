@@ -207,7 +207,7 @@ function receive(socket: Socket, connection: Connection, bytes: Buffer): void {
             data_ready(socket, connection);
         }
     }
-    for (let index = 0; index < 256 && connection.pending.length >= 4; index += 1) {
+    for (let index = 0; index < 4096 && connection.pending.length >= 4; index += 1) {
         const length = connection.pending.readUInt32BE();
         assert(length <= 16_390);
         if (connection.pending.length < length + 4) {

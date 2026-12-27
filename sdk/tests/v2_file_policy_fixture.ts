@@ -6,6 +6,7 @@ import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
+import { AnswerGate } from "./answer_gate.ts";
 import { until } from "./auto_seed_fixture.ts";
 import { is_data_handshake } from "./data_handshake.ts";
 import { fill, proof, tree } from "./large_v2_fixture.ts";
@@ -458,16 +459,16 @@ type Reorder = { sequence: number; bytes?: Buffer };
 class Flow {
     readonly socket = createSocket("udp4");
     readonly decoder: Decoder;
-    readonly waiting: Buffer[] = [];
+    readonly answers: AnswerGate;
     readonly reordered: Reorder[] = Array.from({ length: 64 }, () => ({ sequence: 0 }));
     client_port = 0;
     receive_id = 0;
     sequence = 0;
-    piece: number | undefined;
     active = Boolean(false);
     id = 0;
 
     constructor(watch: Watch) {
+        this.answers = new AnswerGate(watch.allowed);
         this.decoder = new Decoder(
             (hello) => {
                 this.id = watch.hello(hello);
@@ -475,7 +476,7 @@ class Flow {
             (payload) => {
                 const request = watch.receive(this.id, payload);
                 if (request) {
-                    this.piece = request.piece;
+                    this.answers.requested(request.piece, request.length);
                 }
             }
         );
@@ -486,11 +487,10 @@ class Flow {
         this.receive_id = (bytes.readUInt16BE(2) + 1) % 65_536;
         this.sequence = (bytes.readUInt16BE(16) + 1) % 65_536;
         this.active = true;
-        this.piece = undefined;
         this.decoder.used = 0;
         this.decoder.greeted = false;
         this.decoder.frames = 0;
-        this.waiting.length = 0;
+        this.answers.reset();
         for (const item of this.reordered) {
             item.bytes = undefined;
         }
@@ -558,14 +558,7 @@ class UtpSource {
                     assert.equal(remote.port, upstream);
                     this.admit(bytes);
                     this.watch.control("server", flow.client_port, bytes);
-                    if (
-                        bytes[0] === 1 &&
-                        flow.piece !== undefined &&
-                        !this.watch.allowed.has(flow.piece)
-                    ) {
-                        assert(flow.waiting.length < 512);
-                        flow.waiting.push(Buffer.from(bytes));
-                    } else {
+                    if (bytes[0] !== 1 || flow.answers.passes(bytes, flow.active)) {
                         this.socket.send(bytes, flow.client_port, "127.0.0.1");
                     }
                 } catch (error) {
@@ -617,7 +610,7 @@ class UtpSource {
         }
         if (bytes[0] === 0x11 || bytes[0] === 0x31) {
             flow.active = false;
-            flow.waiting.length = 0;
+            flow.answers.discard();
         }
         flow.socket.send(bytes, this.upstream, "127.0.0.1");
     }
@@ -636,11 +629,9 @@ class UtpSource {
 
     release(): void {
         for (const flow of this.flows) {
-            if (flow.active && flow.piece !== undefined && this.watch.allowed.has(flow.piece)) {
-                for (const bytes of flow.waiting.splice(0)) {
-                    this.socket.send(bytes, flow.client_port, "127.0.0.1");
-                }
-            }
+            flow.answers.release((bytes) => {
+                this.socket.send(bytes, flow.client_port, "127.0.0.1");
+            });
         }
     }
 

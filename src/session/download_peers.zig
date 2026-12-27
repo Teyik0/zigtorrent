@@ -8,17 +8,16 @@ pub const peers_capacity_max = scheduler.swarm_peers_max;
 pub const peers_inline_max = availability.swarm_inline_max;
 pub const peers_default_max = scheduler.swarm_slots_default;
 pub const piece_slots_default = scheduler.swarm_slots_default;
-pub const piece_bytes_per_peer = 256 * 1024;
+pub const piece_bytes_per_peer = 512 * 1024;
+pub const piece_region_bytes_min = 64 * 1024 * 1024;
 pub const arena_alignment = 64;
 
 pub fn piece_slots_target(arena: ?Arena) usize {
-    const memory = arena orelse return piece_slots_default;
-    return @max(piece_slots_default, memory.peers_count);
+    return if (arena == null) piece_slots_default else scheduler.swarm_slots_max;
 }
 
 pub fn piece_region_bytes(peers_max: u8) usize {
-    if (peers_max <= piece_slots_default) return 0;
-    return @as(usize, peers_max) * piece_bytes_per_peer;
+    return @max(@as(usize, peers_max) * piece_bytes_per_peer, piece_region_bytes_min);
 }
 
 pub const Arena = struct {

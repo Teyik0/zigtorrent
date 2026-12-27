@@ -270,7 +270,12 @@ export async function check_pipeline(engine: Engine, directory: string): Promise
     try {
         await peer.listen();
         handle = unwrap(
-            await engine.start({ magnet: peer.uri, output_path: output, timeout_ms: 5000 })
+            await engine.start({
+                magnet: peer.uri,
+                output_path: output,
+                swarm: { max_out_request_queue: 8 },
+                timeout_ms: 5000,
+            })
         );
         const snapshot = await complete(engine, handle, peer);
         assert.equal(snapshot.phase, "complete");

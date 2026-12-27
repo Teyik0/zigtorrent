@@ -43,6 +43,13 @@ pub const Meter = struct {
         }
         return sum * 1000 / (@as(u64, self.completed) * bucket_ms);
     }
+
+    pub fn latest_rate_bytes_s(self: *Meter, now_ms: u64) error{ClockWentBackwards}!?u64 {
+        try self.advance(now_ms);
+        if (self.completed == 0) return null;
+        const index = (self.current + buckets_len - 1) % buckets_len;
+        return self.buckets[index] * 1000 / bucket_ms;
+    }
 };
 
 test "rate meter: unknown before one bucket then averages completed seconds" {
@@ -55,6 +62,17 @@ test "rate meter: unknown before one bucket then averages completed seconds" {
     try meter.record(1500, 1000);
     try std.testing.expectEqual(@as(?u64, 3000), try meter.rate_bytes_s(2000));
     try std.testing.expectEqual(@as(u64, 6000), meter.total_bytes);
+}
+
+test "rate meter: the latest rate follows the last completed second alone" {
+    var meter: Meter = .{};
+    try meter.record(0, 1000);
+    try std.testing.expect((try meter.latest_rate_bytes_s(999)) == null);
+    try meter.record(1000, 9000);
+    try std.testing.expectEqual(@as(?u64, 1000), try meter.latest_rate_bytes_s(1999));
+    try std.testing.expectEqual(@as(?u64, 9000), try meter.latest_rate_bytes_s(2000));
+    try std.testing.expectEqual(@as(?u64, 5000), try meter.rate_bytes_s(2000));
+    try std.testing.expectEqual(@as(?u64, 0), try meter.latest_rate_bytes_s(3000));
 }
 
 test "rate meter: idle gaps decay the window and clock regressions fail" {

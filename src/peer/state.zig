@@ -24,7 +24,11 @@ pub const Error = wire.Error || fast.Error || fast.UploadError || error{
 pub const Pending = struct {
     request: wire.Request,
     deadline_ms: u64,
+    order: u32 = 0,
+    canceled: bool = false,
 };
+
+const progress_scans_per_timeout = 16;
 
 pub const Timing = struct { now_ms: u64, timeout_ms: u32 };
 
@@ -47,6 +51,12 @@ pub const Peer = struct {
     layout: wire.Layout,
     available: []u8,
     pending: []?Pending,
+    pending_live: u32 = 0,
+    pending_cursor: u32 = 0,
+    pending_free: u32 = 0,
+    sent_order: u32 = 0,
+    answered_order: u32 = 0,
+    progress_scan_ms: u64 = 0,
     extensions_enabled: bool = false,
     fast_enabled: bool = false,
     fast_allowed: fast.Set = .{},
@@ -67,6 +77,32 @@ pub const Peer = struct {
         @memset(available[0..length], 0);
         @memset(pending, null);
         return .{ .layout = layout, .available = available[0..length], .pending = pending };
+    }
+
+    fn clear_pending(self: *Peer) void {
+        @memset(self.pending, null);
+        self.pending_live = 0;
+        self.pending_cursor = 0;
+        self.pending_free = 0;
+    }
+
+    pub fn reorder_pending(self: *Peer, pending: []?Pending) void {
+        self.pending = pending;
+        self.pending_cursor = 0;
+        self.pending_free = 0;
+    }
+
+    pub fn adopt_pending(self: *Peer, pending: []?Pending) void {
+        self.pending = pending;
+        self.clear_pending();
+    }
+
+    pub fn clear_request(self: *Peer, slot: *?Pending) void {
+        if (slot.* == null) return;
+        const index = (@intFromPtr(slot) - @intFromPtr(self.pending.ptr)) / @sizeOf(?Pending);
+        self.pending_free = @min(self.pending_free, @as(u32, @intCast(index)));
+        slot.* = null;
+        self.pending_live -|= 1;
     }
 
     pub fn has_piece(self: Peer, index: u32) bool {
@@ -92,7 +128,7 @@ pub const Peer = struct {
         switch (message) {
             .choke => {
                 self.remote_choking = true;
-                if (!self.fast_enabled) @memset(self.pending, null);
+                if (!self.fast_enabled) self.clear_pending();
                 return .choked;
             },
             .unchoke => self.remote_choking = false,
@@ -205,7 +241,10 @@ pub const Peer = struct {
             .begin_bytes = piece.begin_bytes,
             .length_bytes = @intCast(piece.block.len),
         };
-        if (self.remove_request(request)) return .{ .block = piece };
+        if (self.take_request(request)) |entry| {
+            self.answered_order = entry.order;
+            return .{ .block = piece };
+        }
         if (self.fast_enabled) return error.UnexpectedPiece;
         return .ignored_block;
     }
@@ -244,51 +283,94 @@ pub const Peer = struct {
         self.available[index / 8] &= ~(@as(u8, 0x80) >> shift);
         for (self.pending) |*slot| {
             if (slot.*) |entry| {
-                if (entry.request.piece_index == index and !self.fast_enabled) slot.* = null;
+                if (entry.request.piece_index == index and !self.fast_enabled)
+                    self.clear_request(slot);
             }
         }
     }
 
     pub fn start_request(self: *Peer, request: wire.Request, timing: Timing) Error!void {
+        try self.validate_request(request, timing);
+        if (find_request(self.pending, request) != null) return error.DuplicateRequest;
+        return self.insert_request(request, timing);
+    }
+
+    pub fn start_distinct(self: *Peer, request: wire.Request, timing: Timing) Error!void {
+        try self.validate_request(request, timing);
+        return self.insert_request(request, timing);
+    }
+
+    fn validate_request(self: *const Peer, request: wire.Request, timing: Timing) Error!void {
         _ = try wire.validated_length(.{ .request = request }, self.layout);
         if (timing.now_ms < self.clock_ms) return error.ClockWentBackwards;
         if (timing.timeout_ms == 0) return error.InvalidTimeout;
-        const deadline = std.math.add(u64, timing.now_ms, timing.timeout_ms) catch
-            return error.TimeOverflow;
+        _ = std.math.add(u64, timing.now_ms, timing.timeout_ms) catch return error.TimeOverflow;
         if (self.remote_choking and
             !(self.fast_enabled and self.fast_allowed.contains(request.piece_index)))
             return error.PeerChoking;
         if (!self.local_interested) return error.NotInterested;
         if (!self.has_piece(request.piece_index)) return error.PieceUnavailable;
-        var free: ?usize = null;
-        for (self.pending, 0..) |slot, index| {
-            if (slot) |entry| {
-                if (same_request(entry.request, request)) return error.DuplicateRequest;
-            } else if (free == null) free = index;
-        }
-        const index = free orelse return error.RequestsFull;
-        self.pending[index] = .{ .request = request, .deadline_ms = deadline };
+    }
+
+    fn insert_request(self: *Peer, request: wire.Request, timing: Timing) Error!void {
+        const start = @min(self.pending_free, self.pending.len);
+        const index = for (self.pending[start..], start..) |slot, index| {
+            if (slot == null) break index;
+        } else for (self.pending[0..start], 0..) |slot, index| {
+            if (slot == null) break index;
+        } else return error.RequestsFull;
+        const deadline = timing.now_ms + timing.timeout_ms;
+        self.sent_order +%= 1;
+        self.pending[index] = .{
+            .request = request,
+            .deadline_ms = deadline,
+            .order = self.sent_order,
+        };
+        self.pending_free = @intCast(index + 1);
+        self.pending_live += 1;
         self.clock_ms = timing.now_ms;
     }
 
     pub fn remove_request(self: *Peer, request: wire.Request) bool {
+        return self.take_request(request) != null;
+    }
+
+    fn take_request(self: *Peer, request: wire.Request) ?Pending {
+        const start = @min(self.pending_cursor, self.pending.len);
+        const index = find_request(self.pending[start..], request);
+        const position = if (index) |offset|
+            start + offset
+        else
+            find_request(self.pending[0..start], request) orelse return null;
+        const entry = self.pending[position];
+        self.clear_request(&self.pending[position]);
+        self.pending_cursor = @intCast(position + 1);
+        return entry;
+    }
+
+    pub fn cancel_request(self: *Peer, request: wire.Request) bool {
+        if (!self.fast_enabled) return self.remove_request(request);
         for (self.pending) |*slot| {
-            if (slot.*) |entry| {
-                if (same_request(entry.request, request)) {
-                    slot.* = null;
-                    return true;
-                }
+            if (slot.*) |*entry| {
+                if (!same_request(entry.request, request)) continue;
+                entry.canceled = true;
+                return true;
             }
         }
         return false;
     }
 
-    pub fn cancel_request(self: *Peer, request: wire.Request) bool {
-        if (!self.fast_enabled) return self.remove_request(request);
-        for (self.pending) |entry| {
-            if (entry) |pending| if (same_request(pending.request, request)) return true;
-        }
-        return false;
+    pub fn canceled_count(self: *const Peer) u32 {
+        var count: u32 = 0;
+        for (self.pending) |slot| if (slot) |entry| {
+            count += @intFromBool(entry.canceled);
+        };
+        return count;
+    }
+
+    pub fn was_canceled(self: *const Peer, request: wire.Request) bool {
+        const index = find_request(self.pending, request) orelse return false;
+        return self.pending[index].?.canceled;
     }
 
     pub fn expire(self: *Peer, now_ms: u64) Error!usize {
@@ -297,7 +379,7 @@ pub const Peer = struct {
         for (self.pending) |*slot| {
             if (slot.*) |entry| {
                 if (now_ms >= entry.deadline_ms) {
-                    if (!self.fast_enabled) slot.* = null;
+                    if (!self.fast_enabled) self.clear_request(slot);
                     count += 1;
                 }
             }
@@ -311,7 +393,27 @@ pub const Peer = struct {
             if (slot.*) |*entry| entry.deadline_ms +|= elapsed_ms;
         }
     }
+
+    pub fn extend_queued(self: *Peer, timing: Timing) void {
+        if (timing.now_ms < self.progress_scan_ms) return;
+        self.progress_scan_ms = timing.now_ms +| timing.timeout_ms / progress_scans_per_timeout;
+        const deadline_ms = timing.now_ms +| timing.timeout_ms;
+        for (self.pending) |*slot| {
+            if (slot.*) |*entry| {
+                const queued: i32 = @bitCast(entry.order -% self.answered_order);
+                if (queued > 0) entry.deadline_ms = @max(entry.deadline_ms, deadline_ms);
+            }
+        }
+    }
 };
+
+fn find_request(pending: []const ?Pending, request: wire.Request) ?usize {
+    for (pending, 0..) |slot, index| {
+        const entry = slot orelse continue;
+        if (same_request(entry.request, request)) return index;
+    }
+    return null;
+}
 
 fn same_request(a: wire.Request, b: wire.Request) bool {
     return a.piece_index == b.piece_index and a.begin_bytes == b.begin_bytes and
@@ -886,4 +988,41 @@ test "peer state: BEP 21 upload_only drives interest and seed to seed disconnect
         .local_upload_only = false,
         .wanted = "",
     }));
+}
+
+test "peer request deadlines: progress extends queued requests but not the ones it skipped" {
+    const layout = wire.Layout{
+        .piece_count = 1,
+        .piece_length_bytes = 4 * wire.block_bytes_max,
+        .last_piece_length_bytes = 4 * wire.block_bytes_max,
+    };
+    var bits: [1]u8 = undefined;
+    var pending: [4]?Pending = undefined;
+    var peer = try Peer.init(layout, &bits, &pending);
+    _ = try peer.receive(.{ .bitfield = "\x80" });
+    _ = try peer.receive(.unchoke);
+    peer.local_interested = true;
+    peer.sent_order = std.math.maxInt(u32) - 1;
+    for (0..4) |index| try peer.start_request(.{
+        .piece_index = 0,
+        .begin_bytes = @intCast(index * wire.block_bytes_max),
+        .length_bytes = wire.block_bytes_max,
+    }, .{ .now_ms = 0, .timeout_ms = 3000 });
+    const block: [wire.block_bytes_max]u8 = @splat(0);
+    _ = try peer.receive(.{ .piece = .{
+        .piece_index = 0,
+        .begin_bytes = wire.block_bytes_max,
+        .block = &block,
+    } });
+    peer.extend_queued(.{ .now_ms = 2000, .timeout_ms = 3000 });
+    try std.testing.expectEqual(@as(u64, 3000), pending[0].?.deadline_ms);
+    try std.testing.expect(pending[1] == null);
+    try std.testing.expectEqual(@as(u64, 5000), pending[2].?.deadline_ms);
+    try std.testing.expectEqual(@as(u64, 5000), pending[3].?.deadline_ms);
+    peer.extend_queued(.{ .now_ms = 2100, .timeout_ms = 3000 });
+    try std.testing.expectEqual(@as(u64, 5000), pending[2].?.deadline_ms);
+    peer.extend_queued(.{ .now_ms = 2200, .timeout_ms = 1000 });
+    try std.testing.expectEqual(@as(u64, 5000), pending[2].?.deadline_ms);
+    try std.testing.expectEqual(@as(usize, 1), try peer.expire(3000));
+    try std.testing.expectEqual(@as(usize, 0), try peer.expire(4999));
 }

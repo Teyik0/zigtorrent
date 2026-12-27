@@ -12,6 +12,7 @@ const Io = std.Io;
 pub const close_linger_us_max: u32 = 1500000;
 pub const abandon_reset_us_max: u32 = 5000;
 pub const receive_batch_max = 8;
+pub const ack_delay_us = 2000;
 
 pub const Workspace = struct {
     connection: connection_module.Workspace,
@@ -71,6 +72,7 @@ pub const Stream = struct {
             .ip6_only = if (local == .ip6) true else null,
         });
         errdefer socket.close(io);
+        socket_mtu.widen_receive_buffer(io, &socket);
         var entropy: [4]u8 = undefined;
         io.random(&entropy);
         const now = try now_us(io);
@@ -96,6 +98,7 @@ pub const Stream = struct {
                 .tuning = source_tuning(io, options.tuning_source),
             }),
         };
+        result.connection.ack_delay_us = ack_delay_us;
         errdefer result.reset_abandoned();
         while (result.connection.state != .connected) try result.pump_until(initial_finish_us);
         return result;
@@ -142,6 +145,7 @@ pub const Stream = struct {
             ),
         };
         result.connection.defer_fin_ack = options.close_on_eof;
+        result.connection.ack_delay_us = ack_delay_us;
         const initial_finish_us = result.bounded_finish(finish_us);
         try check_deadline(io, initial_finish_us);
         errdefer result.reset_abandoned();
@@ -189,6 +193,7 @@ pub const Stream = struct {
             ),
         };
         result.connection.defer_fin_ack = options.close_on_eof;
+        result.connection.ack_delay_us = ack_delay_us;
         errdefer result.reset_abandoned();
         try result.flush_output_until(result.bounded_finish(finish_us));
         return result;
@@ -294,14 +299,23 @@ pub const Stream = struct {
         try self.linger();
     }
 
+    const Unread = enum { keep, discard };
+
     pub fn finish_until(self: *Stream, operation_finish_us: u64) !void {
+        return self.close_until(operation_finish_us, .keep);
+    }
+
+    fn close_until(self: *Stream, operation_finish_us: u64, unread: Unread) !void {
         if (self.closed) return error.InvalidTransportState;
         const end_us = self.bounded_finish(operation_finish_us);
         try self.flush_output_until(end_us);
         if (self.multiplexed == null and !self.connection.finish_requested)
             try self.drain_queued(end_us);
         try self.connection.finish(try self.operation_time(end_us));
-        while (self.connection.state != .closed) try self.pump_until(end_us);
+        while (self.connection.state != .closed) {
+            if (unread == .discard) self.connection.discard_received();
+            try self.pump_until(end_us);
+        }
         try self.flush_output_until(end_us);
         if (!self.connection.close_confirmed()) _ = try self.repeat_close_ack(end_us);
     }
@@ -311,7 +325,7 @@ pub const Stream = struct {
         const current_us = try now_us(self.io);
         if (end_us <= current_us) return error.Timeout;
         const graceful_us = end_us - @min(@as(u64, 5000), end_us - current_us);
-        self.finish_until(graceful_us) catch |err| {
+        self.close_until(graceful_us, .discard) catch |err| {
             const reset_us = (now_us(self.io) catch return err) + abandon_reset_us_max;
             self.abort_until(@max(end_us, reset_us)) catch {};
             return err;
@@ -497,12 +511,24 @@ pub const Stream = struct {
                 error.Timeout => return,
                 else => return err,
             };
-            try self.ingest_datagram(received, finish_us);
-        } else _ = try self.receive_batch(wake_us, finish_us);
+            try self.ingest_datagram(received);
+            try self.ingest_queued(handle);
+        } else _ = try self.receive_batch(wake_us);
         try self.flush_output_until(finish_us);
     }
 
-    fn ingest_datagram(self: *Stream, received: []const u8, finish_us: u64) !void {
+    fn ingest_queued(self: *Stream, handle: mux.Handle) !void {
+        for (1..receive_batch_max) |_| {
+            const received = try handle.owner.receive_queued(
+                handle,
+                self.io,
+                &self.workspace.received,
+            ) orelse return;
+            try self.ingest_datagram(received);
+        }
+    }
+
+    fn ingest_datagram(self: *Stream, received: []const u8) !void {
         const decoded = packet.decode(received) catch return self.ignore_packet();
         if (decoded.kind == .syn) {
             if (decoded.connection_id != self.connection.send_id or
@@ -510,18 +536,18 @@ pub const Stream = struct {
         } else if (decoded.connection_id != self.connection.receive_id) {
             return self.ignore_packet();
         }
-        try self.connection.ingest(received, try self.operation_time(finish_us));
+        try self.connection.ingest(received, try self.time());
     }
 
     fn drain_queued(self: *Stream, finish_us: u64) !void {
         var batches: u32 = 0;
         while (batches < receive_batch_max) : (batches += 1) {
             const wake_us = try self.operation_time(finish_us);
-            if (try self.receive_batch(wake_us, finish_us) == 0) return;
+            if (try self.receive_batch(wake_us) == 0) return;
         }
     }
 
-    fn receive_batch(self: *Stream, wake_us: u64, finish_us: u64) !usize {
+    fn receive_batch(self: *Stream, wake_us: u64) !usize {
         var messages: [receive_batch_max]Io.net.IncomingMessage = @splat(.init);
         const failure, const count = self.socket.receiveManyTimeout(
             self.io,
@@ -535,8 +561,6 @@ pub const Stream = struct {
             else => return err,
         };
         for (messages[0..count]) |message| {
-            try self.io.checkCancel();
-            _ = try self.operation_time(finish_us);
             if (!address_policy.source_valid(message.from) or
                 !message.from.eql(&self.address) or message.flags.trunc or
                 message.data.len > 1500)
@@ -544,7 +568,7 @@ pub const Stream = struct {
                 try self.ignore_packet();
                 continue;
             }
-            try self.ingest_datagram(message.data, finish_us);
+            try self.ingest_datagram(message.data);
         }
         return count;
     }
@@ -617,6 +641,7 @@ pub const Listener = struct {
                     },
                 ),
             };
+            stream.connection.ack_delay_us = ack_delay_us;
             try stream.flush_output();
             self.socket = null;
             return stream;
@@ -648,7 +673,7 @@ fn now_us(io: Io) !u64 {
 }
 
 test "uTP stream: reject invalid options before network access" {
-    try std.testing.expect(@sizeOf(Stream) + @sizeOf(Workspace) <= 768 * 1024);
+    try std.testing.expect(@sizeOf(Stream) + @sizeOf(Workspace) <= 6 * 1024 * 1024);
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(1) };
@@ -830,6 +855,47 @@ test "uTP stream: bounded socket receive batches retain exact bytes and cumulati
         &encoded,
         deadline(try now_us(io) + 10000),
     ));
+}
+
+test "uTP stream: a read deadline that expires after a batch arrives keeps its datagrams" {
+    const io = testing_io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const peer = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer peer.close(io);
+    var stream = try test_closed_stream(io, workspace, peer.address);
+    defer stream.deinit();
+    stream.connection.state = .connected;
+    stream.connection.remote_fin = false;
+    stream.connection.fin_acknowledged = false;
+    stream.connection.finish_requested = false;
+    stream.connection.fin_queued = false;
+    const payload: [1200]u8 = @splat(7);
+    var encoded: [1500]u8 = undefined;
+    var output: [payload.len * receive_batch_max]u8 = undefined;
+    var received_bytes: usize = 0;
+    for (0..256) |index| {
+        try peer.sendTimeout(io, &stream.socket.address, try packet.encode(.{
+            .kind = .data,
+            .connection_id = stream.connection.receive_id,
+            .timestamp_us = 1,
+            .timestamp_difference_us = 0,
+            .window_size = 65536,
+            .seq_nr = @intCast(2 + index),
+            .ack_nr = 1,
+            .payload = &payload,
+        }, &encoded), deadline(stream.finish_us.?));
+        received_bytes += stream.read_some(&output, try now_us(io) + index % 32) catch |err| {
+            try std.testing.expectEqual(error.Timeout, err);
+            continue;
+        };
+    }
+    while (received_bytes < 256 * payload.len) {
+        const count = try stream.read_some(&output, stream.finish_us.?);
+        try std.testing.expect(count != 0);
+        received_bytes += count;
+    }
 }
 
 test "uTP stream: hostile datagrams inside a receive batch retain the following valid data" {
@@ -1039,11 +1105,11 @@ test "uTP stream: partial data EOF and truncation never consume bytes after hard
     try std.testing.expectEqual(@as(usize, 3), try stream.read_some(&output, stream.finish_us.?));
     try std.testing.expectEqualStrings("abc", output[0..3]);
     try std.testing.expectEqual(@as(usize, 0), try stream.read_some(&output, stream.finish_us.?));
-    @memcpy(workspace.connection.application[3..5], "de");
+    @memcpy(workspace.connection.application[0..2], "de");
     stream.connection.read_length = 2;
     try std.testing.expectError(error.TruncatedFrame, stream.read_all(&output));
     try std.testing.expectEqualStrings("de", output[0..2]);
-    @memcpy(workspace.connection.application[5..8], "fgh");
+    @memcpy(workspace.connection.application[0..3], "fgh");
     stream.connection.read_length = 3;
     stream.finish_us = try now_us(io) - 1;
     try std.testing.expectError(error.Timeout, stream.read_some(&output, std.math.maxInt(u64)));
@@ -1169,6 +1235,40 @@ test "uTP stream: incomplete FIN abort uses remote identity within cleanup budge
         finished_us - started_us,
     });
     try std.testing.expect(reset_seen);
+}
+
+test "uTP stream: a final close acknowledges late data without storing it" {
+    const io = testing_io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const peer = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer peer.close(io);
+    var stream = try test_closed_stream(io, workspace, peer.address);
+    defer stream.deinit();
+    stream.connection.state = .connected;
+    stream.connection.remote_fin = false;
+    stream.connection.fin_acknowledged = false;
+    stream.connection.finish_requested = false;
+    stream.connection.fin_queued = false;
+    const first_sequence = stream.connection.receive_ack +% 1;
+    const finish_us = try now_us(io) + 1000000;
+    const payload: [1000]u8 = @splat(0x4b);
+    var bytes: [1500]u8 = undefined;
+    for (0..4) |index| try peer.sendTimeout(io, &stream.socket.address, try packet.encode(.{
+        .kind = .data,
+        .connection_id = stream.connection.receive_id,
+        .seq_nr = first_sequence +% @as(u16, @intCast(index)),
+        .ack_nr = stream.connection.send_base -% 1,
+        .timestamp_us = 0,
+        .timestamp_difference_us = 0,
+        .window_size = 65536,
+        .payload = &payload,
+    }, &bytes), deadline(finish_us));
+    const close_us = try now_us(io) + 100000;
+    try std.testing.expectError(error.Timeout, stream.finish_or_abort(close_us));
+    try std.testing.expectEqual(first_sequence +% 3, stream.connection.receive_ack);
+    try std.testing.expectEqual(@as(u32, 0), stream.connection.read_length);
 }
 
 test "uTP stream: completed FIN never emits RESET and expired abort never sends" {

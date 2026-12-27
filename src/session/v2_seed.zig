@@ -505,7 +505,6 @@ pub const Update = seed_core.Update;
 pub const Prepared = Core.Prepared;
 pub const serve_existing = Core.serve_existing;
 pub const prepare_existing = Core.prepare_existing;
-pub const serve = Core.serve;
 pub const serve_with_workspace = Core.serve_with_workspace;
 const Verification = Core.Verification;
 const serve_clients = V2Format.serve_prepared;

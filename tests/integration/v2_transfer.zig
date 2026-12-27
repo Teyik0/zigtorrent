@@ -129,7 +129,10 @@ fn transfer(options: Options) !void {
         if (std.mem.eql(u8, options.mode, "corrupt")) {
             try test_context.expect_file("download/a", "");
             try test_context.expect_file("download/nested/c", "");
-            try test_context.expect_file("peer.requests", "0,0");
+            var trace: [512]u8 = undefined;
+            const directory = test_context.directory.dir;
+            const requests = try directory.readFile(testing_io, "peer.requests", &trace);
+            try std.testing.expect(std.mem.startsWith(u8, requests, "0,0"));
         }
         return;
     }

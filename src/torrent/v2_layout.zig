@@ -1,6 +1,7 @@
 const std = @import("std");
 const metainfo = @import("metainfo_v2.zig");
 const merkle = @import("merkle.zig");
+const piece_view = @import("piece_view.zig");
 const wire = @import("../peer/message.zig");
 
 pub const piece_bytes_max = 1024 * 1024;
@@ -150,18 +151,47 @@ pub fn piece_length_native(torrent: metainfo.Torrent, index: u32) !u32 {
 }
 
 pub fn verify(torrent: metainfo.Torrent, piece: Piece, bytes: []const u8) !void {
-    const checked = try info(torrent, piece.index);
-    if (!std.meta.eql(checked, piece)) return error.InvalidMetadata;
-    if (bytes.len != piece.length_bytes) return error.InvalidLength;
-    const expected = try expected_piece_root(torrent, piece);
-    const actual = try merkle.piece_root(.{
-        .bytes = bytes,
+    return verify_with_limit(torrent, piece, .contiguous(bytes), piece_bytes_max);
+}
+
+pub fn verify_native(torrent: metainfo.Torrent, piece: Piece, view: piece_view.View) !void {
+    return verify_with_limit(torrent, piece, view, native_piece_bytes_max);
+}
+
+fn verify_with_limit(
+    torrent: metainfo.Torrent,
+    piece: Piece,
+    view: piece_view.View,
+    limit: u32,
+) !void {
+    if (view.length_bytes != piece.length_bytes) return error.InvalidLength;
+    const expected = try expected_root_with_limit(torrent, piece, limit);
+    const actual = try merkle.piece_root_view(.{
+        .view = view,
         .file_length_bytes = torrent.files[piece.file_index].length_bytes,
         .piece_length_bytes = torrent.piece_length_bytes,
         .piece_index = piece.file_piece_index,
     });
     if (!std.mem.eql(u8, &expected, &actual)) return error.HashMismatch;
-    try verify_hybrid_piece(torrent, piece, bytes);
+    try verify_hybrid_piece(torrent, piece, view, limit);
+}
+
+pub fn verify_leaves(
+    torrent: metainfo.Torrent,
+    piece: Piece,
+    leaves: []const merkle.Hash,
+    view: piece_view.View,
+) !void {
+    if (view.length_bytes != piece.length_bytes) return error.InvalidLength;
+    const expected = try expected_piece_root_native(torrent, piece);
+    const actual = try merkle.piece_root_from_leaves(.{
+        .leaves = leaves,
+        .file_length_bytes = torrent.files[piece.file_index].length_bytes,
+        .piece_length_bytes = torrent.piece_length_bytes,
+        .piece_index = piece.file_piece_index,
+    });
+    if (!std.mem.eql(u8, &expected, &actual)) return error.HashMismatch;
+    try verify_hybrid_piece(torrent, piece, view, native_piece_bytes_max);
 }
 
 pub fn expected_piece_root(torrent: metainfo.Torrent, piece: Piece) !merkle.Hash {
@@ -223,17 +253,23 @@ fn validate_hybrid(torrent: metainfo.Torrent, limit: u32) !void {
         hybrid.length_bytes > torrent.aligned_length_bytes) return error.InvalidMetadata;
 }
 
-fn verify_hybrid_piece(torrent: metainfo.Torrent, piece: Piece, bytes: []const u8) !void {
+fn verify_hybrid_piece(
+    torrent: metainfo.Torrent,
+    piece: Piece,
+    view: piece_view.View,
+    limit: u32,
+) !void {
     const hybrid = torrent.hybrid orelse return;
-    try validate_hybrid(torrent, piece_bytes_max);
+    try validate_hybrid(torrent, limit);
     const offset = @as(u64, piece.index) * torrent.piece_length_bytes;
     if (offset >= hybrid.length_bytes) return error.InvalidMetadata;
     const v1_length = @min(torrent.piece_length_bytes, hybrid.length_bytes - offset);
-    if (bytes.len > v1_length) return error.InvalidMetadata;
+    if (view.length_bytes > v1_length) return error.InvalidMetadata;
     var digest = std.crypto.hash.Sha1.init(.{});
-    digest.update(bytes);
+    var runs = view.runs();
+    while (runs.next()) |run| digest.update(run.bytes);
     const zeros: [4096]u8 = @splat(0);
-    var padding = v1_length - bytes.len;
+    var padding = v1_length - view.length_bytes;
     while (padding != 0) {
         const count: usize = @intCast(@min(padding, zeros.len));
         digest.update(zeros[0..count]);

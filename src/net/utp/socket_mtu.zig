@@ -2,6 +2,9 @@ const std = @import("std");
 const testing_io = @import("../../io/testing.zig").io();
 const builtin = @import("builtin");
 const Io = std.Io;
+const socket_options = @import("../socket_options.zig");
+
+pub const receive_buffer_bytes = 4 * 1024 * 1024;
 
 pub const Send = struct {
     destination: *const Io.net.IpAddress,
@@ -16,6 +19,13 @@ pub fn initialize(io: Io, socket: *const Io.net.Socket) !bool {
         .macos, .linux => if (native_io(io)) initialize_native(socket) else false,
         else => false,
     };
+}
+
+pub fn widen_receive_buffer(io: Io, socket: *const Io.net.Socket) void {
+    if (!native_io(io)) return;
+    _ = socket_options.apply(socket.handle, socket.address, .{
+        .receive_buffer_bytes = receive_buffer_bytes,
+    });
 }
 
 pub fn send(io: Io, socket: *const Io.net.Socket, options: Send) !void {

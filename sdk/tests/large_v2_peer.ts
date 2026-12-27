@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { renameSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
-import { block_bytes, fill, fixture, proof } from "./large_v2_fixture.ts";
+import { block_bytes, fill, fixture, proof, request_queue_max } from "./large_v2_fixture.ts";
 
 const [, , size, route, mode = "exact"] = process.argv;
 assert(route === "pure" || route === "hybrid");
@@ -74,6 +74,9 @@ function answer(request: Request): Buffer {
     payload_bytes += request.length;
     return bytes;
 }
+function answerable(request: Request): boolean {
+    return !gated || (mode === "pause" && request.piece === 0);
+}
 function flush(socket: Socket, state: State): void {
     clearTimeout(state.timer);
     state.timer = undefined;
@@ -81,11 +84,12 @@ function flush(socket: Socket, state: State): void {
         return;
     }
     while (state.queue.length > 0) {
-        if (gated && (mode === "capture" || state.queue.at(-1)?.piece === 1)) {
+        const next = state.queue.map(answerable).lastIndexOf(true);
+        if (next < 0) {
             writeFileSync("peer.gated", "ready");
             return;
         }
-        const request = state.queue.pop();
+        const [request] = state.queue.splice(next, 1);
         assert(request);
         if (state.last?.piece === request.piece && state.last.begin > request.begin) {
             reversed += 1;
@@ -112,7 +116,7 @@ function request(socket: Socket, state: State, payload: Buffer): void {
     const length = payload.readUInt32BE(9);
     const source = data.trees[piece];
     assert(source && length > 0 && length <= block_bytes && begin + length <= source.length);
-    assert(state.queue.length < 8 && ++requests <= 5000);
+    assert(state.queue.length < request_queue_max && ++requests <= 5000);
     state.counts[piece === 0 ? 0 : 1] += 1;
     state.queue.push({ begin, length, piece });
     queue_max = Math.max(queue_max, state.queue.length);

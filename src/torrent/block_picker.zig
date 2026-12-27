@@ -66,6 +66,7 @@ pub const Pick = struct {
     sequential: bool = false,
     fresh: bool = true,
     endgame: bool = true,
+    owned: bool = false,
     now_ms: u64 = 0,
     urgent_ms: u64 = 0,
     duplicates_max: u8 = duplicates_default,
@@ -91,21 +92,36 @@ pub fn Picker(comptime capacity: Capacity) type {
         pub const Downloading = struct {
             piece_index: u32,
             block_count: u32,
-            states: [capacity.blocks_max]BlockState,
-            requesters: [capacity.blocks_max]PeerMask,
+            states: []const BlockState,
+            requesters: []const PeerMask,
 
-            fn count(self: *const Downloading, state: BlockState) u32 {
+            fn count(self: Downloading, state: BlockState) u32 {
                 var total: u32 = 0;
-                for (self.states[0..self.block_count]) |value| {
+                for (self.states) |value| {
                     total += @intFromBool(value == state);
                 }
                 return total;
             }
         };
 
+        const Active = struct {
+            piece_index: u32,
+            block_count: u32,
+            states: []BlockState,
+            requesters: []PeerMask,
+        };
+        const cells_max = @as(usize, capacity.downloading_max) * capacity.blocks_max;
+
         layout: Layout,
-        downloading: [capacity.downloading_max]Downloading = undefined,
+        state_cells: [cells_max]BlockState = undefined,
+        requester_cells: [cells_max]PeerMask = undefined,
+        row_blocks: u32 = capacity.blocks_max,
         occupied_slots: SlotSet = .empty,
+        slot_pieces: [capacity.downloading_max]u32 = undefined,
+        slot_blocks: [capacity.downloading_max]u32 = undefined,
+        slot_free: [capacity.downloading_max]u32 = undefined,
+        slot_finished: [capacity.downloading_max]u32 = undefined,
+        slot_owners: [capacity.downloading_max]?u8 = undefined,
         downloading_pieces: [pieces_max / 8]u8 = @splat(0),
         cursor: u32 = 0,
         slots_active: u32 = capacity.downloading_max,
@@ -113,7 +129,13 @@ pub fn Picker(comptime capacity: Capacity) type {
         budget_left: u32 = std.math.maxInt(u32),
 
         pub fn init(layout: Layout) Error!Self {
-            return .{ .layout = try validate_layout(layout) };
+            const valid = try validate_layout(layout);
+            return .{ .layout = valid, .row_blocks = row_length(valid) };
+        }
+
+        fn row_length(layout: Layout) u32 {
+            if (layout.piece_count == 0) return 1;
+            return (layout.piece_length_bytes + layout.block_bytes - 1) / layout.block_bytes;
         }
 
         fn validate_layout(layout: Layout) Error!Layout {
@@ -134,14 +156,26 @@ pub fn Picker(comptime capacity: Capacity) type {
             return @min(self.slots_active, capacity.downloading_max);
         }
 
-        fn occupied_at(self: *const Self, slot: usize) ?*const Downloading {
-            if (slot >= self.active_len() or !self.occupied_slots.isSet(slot)) return null;
-            return &self.downloading[slot];
+        fn view(self: *const Self, slot: usize) Downloading {
+            const first = slot * self.row_blocks;
+            const count = self.slot_blocks[slot];
+            return .{
+                .piece_index = self.slot_pieces[slot],
+                .block_count = count,
+                .states = self.state_cells[first..][0..count],
+                .requesters = self.requester_cells[first..][0..count],
+            };
         }
 
-        fn occupied_at_mut(self: *Self, slot: usize) ?*Downloading {
-            if (slot >= self.active_len() or !self.occupied_slots.isSet(slot)) return null;
-            return &self.downloading[slot];
+        pub fn slot_cells(self: *Self, slot: usize) Active {
+            const first = slot * self.row_blocks;
+            const count = self.slot_blocks[slot];
+            return .{
+                .piece_index = self.slot_pieces[slot],
+                .block_count = count,
+                .states = self.state_cells[first..][0..count],
+                .requesters = self.requester_cells[first..][0..count],
+            };
         }
 
         fn piece_active(self: *const Self, piece_index: u32) bool {
@@ -157,17 +191,27 @@ pub fn Picker(comptime capacity: Capacity) type {
 
         fn vacate(self: *Self, slot: usize) void {
             if (!self.occupied_slots.isSet(slot)) return;
-            self.set_piece_active(self.downloading[slot].piece_index, false);
+            self.set_piece_active(self.slot_pieces[slot], false);
             self.occupied_slots.unset(slot);
         }
 
-        pub fn entry(self: *const Self, piece_index: u32) ?*const Downloading {
+        fn find_slot(self: *const Self, piece_index: u32) ?usize {
             if (!self.piece_active(piece_index)) return null;
-            for (0..self.active_len()) |slot| {
-                const active = self.occupied_at(slot) orelse continue;
-                if (active.piece_index == piece_index) return active;
-            }
+            var slots = self.occupied_slots.iterator(.{});
+            while (slots.next()) |slot| if (self.slot_pieces[slot] == piece_index) return slot;
             return null;
+        }
+
+        pub const Progress = struct { states: []const BlockState, finished: u32 };
+
+        pub fn progress(self: *const Self, piece_index: u32) ?Progress {
+            const slot = self.find_slot(piece_index) orelse return null;
+            return .{ .states = self.view(slot).states, .finished = self.slot_finished[slot] };
+        }
+
+        pub fn entry(self: *const Self, piece_index: u32) ?Downloading {
+            const slot = self.find_slot(piece_index) orelse return null;
+            return self.view(slot);
         }
 
         fn occupy(
@@ -175,17 +219,19 @@ pub fn Picker(comptime capacity: Capacity) type {
             slot: usize,
             piece_index: u32,
             block_count: u32,
-        ) *Downloading {
+        ) void {
             std.debug.assert(!self.occupied_slots.isSet(slot));
-            std.debug.assert(block_count <= capacity.blocks_max);
+            std.debug.assert(block_count <= self.row_blocks);
             self.set_piece_active(piece_index, true);
             self.occupied_slots.set(slot);
-            const active = &self.downloading[slot];
-            active.piece_index = piece_index;
-            active.block_count = block_count;
-            @memset(active.states[0..block_count], .none);
-            @memset(active.requesters[0..block_count], 0);
-            return active;
+            self.slot_pieces[slot] = piece_index;
+            self.slot_blocks[slot] = block_count;
+            self.slot_free[slot] = block_count;
+            self.slot_finished[slot] = 0;
+            self.slot_owners[slot] = null;
+            const active = self.slot_cells(slot);
+            @memset(active.states, .none);
+            @memset(active.requesters, 0);
         }
 
         pub fn reset(self: *Self) void {
@@ -197,7 +243,7 @@ pub fn Picker(comptime capacity: Capacity) type {
         pub fn blocks_of(self: *const Self, piece_index: u32) u32 {
             const counts = self.block_counts orelse return self.layout.blocks_in_piece(piece_index);
             if (piece_index >= counts.len) return self.layout.blocks_in_piece(piece_index);
-            return @min(counts[piece_index], capacity.blocks_max);
+            return @min(counts[piece_index], self.row_blocks);
         }
 
         pub fn limit_slots(self: *Self, slots_len: u32) Error!void {
@@ -212,6 +258,7 @@ pub fn Picker(comptime capacity: Capacity) type {
         pub fn init_in_place(self: *Self, layout: Layout) Error!void {
             _ = try validate_layout(layout);
             self.layout = layout;
+            self.row_blocks = row_length(layout);
             self.slots_active = capacity.downloading_max;
             self.block_counts = null;
             self.budget_left = std.math.maxInt(u32);
@@ -223,9 +270,8 @@ pub fn Picker(comptime capacity: Capacity) type {
         }
 
         pub fn slot_piece(self: *const Self, slot: usize) ?u32 {
-            if (slot >= self.slots_active) return null;
-            const active = self.occupied_at(slot) orelse return null;
-            return active.piece_index;
+            if (slot >= self.active_len() or !self.occupied_slots.isSet(slot)) return null;
+            return self.slot_pieces[slot];
         }
 
         pub fn begin_piece(self: *Self, slot: usize, piece_index: u32) Error!void {
@@ -233,7 +279,7 @@ pub fn Picker(comptime capacity: Capacity) type {
             if (piece_index >= self.layout.piece_count) return error.InvalidPieceIndex;
             if (self.occupied_slots.isSet(slot)) return error.SlotBusy;
             if (self.entry(piece_index) != null) return error.PieceAlreadyDownloading;
-            _ = self.occupy(slot, piece_index, self.blocks_of(piece_index));
+            self.occupy(slot, piece_index, self.blocks_of(piece_index));
         }
 
         pub fn idle(self: *const Self, piece_index: u32) bool {
@@ -249,15 +295,15 @@ pub fn Picker(comptime capacity: Capacity) type {
         }
 
         pub fn write_failed(self: *Self, block: Block) Error!void {
-            const active = try self.mutable_block(block);
+            const slot = try self.block_slot(block);
+            const active = self.slot_cells(slot);
             if (active.states[block.block_index] != .writing) return error.InvalidBlockState;
             active.states[block.block_index] = .none;
+            self.slot_free[slot] += 1;
         }
 
         pub fn downloading_count(self: *const Self) u32 {
-            var total: u32 = 0;
-            for (0..self.active_len()) |slot| total += @intFromBool(self.occupied_at(slot) != null);
-            return total;
+            return @intCast(self.occupied_slots.count());
         }
 
         pub fn block_state(self: *const Self, block: Block) BlockState {
@@ -285,71 +331,84 @@ pub fn Picker(comptime capacity: Capacity) type {
 
         pub fn abort(self: *Self, peer: u8, block: Block) Error!void {
             if (peer >= peers_max) return error.InvalidPeerIndex;
-            const active = try self.mutable_block(block);
+            const slot = try self.block_slot(block);
+            const active = self.slot_cells(slot);
             const bit = peer_bit(peer);
             if (active.requesters[block.block_index] & bit == 0) return;
             active.requesters[block.block_index] &= ~bit;
-            if (active.requesters[block.block_index] == 0 and
-                active.states[block.block_index] == .requested)
-                active.states[block.block_index] = .none;
+            if (active.requesters[block.block_index] != 0 or
+                active.states[block.block_index] != .requested) return;
+            active.states[block.block_index] = .none;
+            self.slot_free[slot] += 1;
         }
 
         pub fn abort_peer(self: *Self, peer: u8) Error!void {
             if (peer >= peers_max) return error.InvalidPeerIndex;
             const bit = peer_bit(peer);
-            for (0..self.active_len()) |slot| {
-                const active = self.occupied_at_mut(slot) orelse continue;
-                const blocks = active.states[0..active.block_count];
-                for (blocks, active.requesters[0..active.block_count]) |*state, *mask| {
+            var slots = self.occupied_slots.iterator(.{});
+            while (slots.next()) |slot| {
+                const active = self.slot_cells(slot);
+                for (active.states, active.requesters) |*state, *mask| {
                     if (mask.* & bit == 0) continue;
                     mask.* &= ~bit;
-                    if (mask.* == 0 and state.* == .requested) state.* = .none;
+                    if (mask.* != 0 or state.* != .requested) continue;
+                    state.* = .none;
+                    self.slot_free[slot] += 1;
                 }
             }
         }
 
         pub fn mark_writing(self: *Self, peer: u8, block: Block) Error!Received {
             if (peer >= peers_max) return error.InvalidPeerIndex;
-            const active = self.mutable_block(block) catch |err| {
+            const slot = self.block_slot(block) catch |err| {
                 if (err == error.PieceNotDownloading) return error.UnrequestedBlock;
                 return err;
             };
+            const active = self.slot_cells(slot);
             const state = &active.states[block.block_index];
             if (state.* == .writing or state.* == .finished) {
                 return .{ .duplicate = true, .cancel_peers = 0 };
             }
             const others = active.requesters[block.block_index] & ~peer_bit(peer);
+            self.slot_free[slot] -= @intFromBool(state.* == .none);
             state.* = .writing;
             active.requesters[block.block_index] = 0;
             return .{ .duplicate = false, .cancel_peers = others };
         }
 
         pub fn mark_finished(self: *Self, block: Block) Error!bool {
-            const active = try self.mutable_block(block);
+            const slot = try self.block_slot(block);
+            const active = self.slot_cells(slot);
             if (active.states[block.block_index] != .writing) return error.InvalidBlockState;
             active.states[block.block_index] = .finished;
-            return active.count(.finished) == active.block_count;
+            self.slot_finished[slot] += 1;
+            return self.slot_finished[slot] == active.block_count;
         }
 
         pub fn restore_finished(self: *Self, block: Block) Error!void {
-            const active = try self.mutable_block(block);
+            const slot = try self.block_slot(block);
+            const active = self.slot_cells(slot);
             if (active.states[block.block_index] != .none) return error.InvalidBlockState;
-            if (active.count(.finished) + 1 == active.block_count) return error.InvalidBlockState;
+            if (self.slot_finished[slot] + 1 == active.block_count) return error.InvalidBlockState;
             active.states[block.block_index] = .finished;
+            self.slot_free[slot] -= 1;
+            self.slot_finished[slot] += 1;
         }
 
         pub fn piece_passed(self: *Self, piece_index: u32) Error!void {
             const slot = try self.slot_of(piece_index);
-            const active = &self.downloading[slot];
-            if (active.count(.finished) != active.block_count) return error.PieceIncomplete;
+            if (self.slot_finished[slot] != self.slot_blocks[slot])
+                return error.PieceIncomplete;
             self.vacate(slot);
         }
 
         pub fn piece_failed(self: *Self, piece_index: u32) Error!void {
             const slot = try self.slot_of(piece_index);
-            const active = &self.downloading[slot];
-            @memset(active.states[0..active.block_count], .none);
-            @memset(active.requesters[0..active.block_count], 0);
+            const active = self.slot_cells(slot);
+            @memset(active.states, .none);
+            @memset(active.requesters, 0);
+            self.slot_free[slot] = active.block_count;
+            self.slot_finished[slot] = 0;
         }
 
         pub fn drop(self: *Self, piece_index: u32) void {
@@ -359,19 +418,14 @@ pub fn Picker(comptime capacity: Capacity) type {
 
         fn slot_of(self: *const Self, piece_index: u32) Error!usize {
             if (piece_index >= self.layout.piece_count) return error.InvalidPieceIndex;
-            if (!self.piece_active(piece_index)) return error.PieceNotDownloading;
-            for (0..self.active_len()) |slot| {
-                const active = self.occupied_at(slot) orelse continue;
-                if (active.piece_index == piece_index) return slot;
-            }
-            return error.PieceNotDownloading;
+            return self.find_slot(piece_index) orelse error.PieceNotDownloading;
         }
 
-        fn mutable_block(self: *Self, block: Block) Error!*Downloading {
+        fn block_slot(self: *const Self, block: Block) Error!usize {
             const slot = try self.slot_of(block.piece_index);
-            const active = &self.downloading[slot];
-            if (block.block_index >= active.block_count) return error.InvalidBlockIndex;
-            return active;
+            if (block.block_index >= self.slot_blocks[slot])
+                return error.InvalidBlockIndex;
+            return slot;
         }
 
         fn validate(self: *const Self, options: Pick) Error!void {
@@ -409,10 +463,10 @@ pub fn Picker(comptime capacity: Capacity) type {
                 const index = deadline.piece_index;
                 if (has_bit(options.have, index) or !has_bit(options.available, index)) continue;
                 if (!self.may_touch(index, options)) continue;
-                const active = self.ensure(index) orelse continue;
-                picked = self.take_limited(active, options, picked, .free);
+                const slot = self.ensure(index) orelse continue;
+                picked = self.take_limited(slot, options, picked, .free);
                 if (deadline.deadline_ms <= options.now_ms +| options.urgent_ms) {
-                    picked = self.take_limited(active, options, picked, .duplicate);
+                    picked = self.take_limited(slot, options, picked, .duplicate);
                 }
             }
             return picked;
@@ -421,26 +475,29 @@ pub fn Picker(comptime capacity: Capacity) type {
         fn pick_ordered(self: *Self, options: Pick, start: usize) usize {
             var picked = start;
             var used: SlotSet = .empty;
+            var candidate: ??u32 = null;
             while (picked < options.output.len) {
                 const partial = self.best_partial(options, used);
                 const table_full = self.downloading_count() >= self.slots_active;
-                const fresh = if (table_full or !options.fresh) null else self.best_new(options);
+                if (table_full or !options.fresh) candidate = @as(?u32, null);
+                if (candidate == null) candidate = self.best_new(options);
+                const fresh = candidate.?;
                 if (partial) |slot| {
-                    const partial_index = self.downloading[slot].piece_index;
+                    const partial_index = self.slot_pieces[slot];
                     const partial_priority = priority_of(options, partial_index);
                     const fresh_priority = if (fresh) |index| priority_of(options, index) else 0;
                     if (fresh == null or partial_priority >= fresh_priority) {
                         used.set(slot);
-                        const active = &self.downloading[slot];
-                        picked = self.take_limited(active, options, picked, .free);
+                        picked = self.take_limited(slot, options, picked, .free);
                         continue;
                     }
                 }
                 const index = fresh orelse return picked;
                 if (self.budget_left == 0) return picked;
-                const active = self.ensure(index) orelse return picked;
+                const slot = self.ensure(index) orelse return picked;
+                candidate = null;
                 if (!options.sequential) self.cursor = (index + 1) % self.layout.piece_count;
-                picked = self.take_limited(active, options, picked, .free);
+                picked = self.take_limited(slot, options, picked, .free);
             }
             return picked;
         }
@@ -448,10 +505,8 @@ pub fn Picker(comptime capacity: Capacity) type {
         fn piece_budget(self: *const Self, options: Pick) u32 {
             if (options.pieces_max == std.math.maxInt(u32)) return options.pieces_max;
             var held: u32 = 0;
-            for (0..self.active_len()) |slot| {
-                const active = self.occupied_at(slot) orelse continue;
-                held += @intFromBool(holds(active, options.peer));
-            }
+            var slots = self.occupied_slots.iterator(.{});
+            while (slots.next()) |slot| held += @intFromBool(holds(self.view(slot), options.peer));
             return options.pieces_max -| held;
         }
 
@@ -463,19 +518,27 @@ pub fn Picker(comptime capacity: Capacity) type {
 
         fn take_limited(
             self: *Self,
-            active: *Downloading,
+            slot: usize,
             options: Pick,
             start: usize,
             mode: Take,
         ) usize {
-            const held = holds(active, options.peer);
+            const active = self.slot_cells(slot);
+            const unlimited = self.budget_left == std.math.maxInt(u32);
+            const held = unlimited or holds(active, options.peer);
             if (!held and self.budget_left == 0) return start;
             const picked = switch (mode) {
-                .free => take_blocks(active, options, start, .none),
+                .free => free: {
+                    const taken = take_blocks(active, options, start, .none);
+                    self.slot_free[slot] -= @intCast(taken - start);
+                    break :free taken;
+                },
                 .duplicate => take_duplicates(active, options, start),
                 .shared => |count| take_shared(active, options, start, count),
             };
             if (!held and picked != start) self.budget_left -= 1;
+            if (self.slot_owners[slot] == null and picked != start)
+                self.slot_owners[slot] = options.peer;
             return picked;
         }
 
@@ -483,14 +546,16 @@ pub fn Picker(comptime capacity: Capacity) type {
             var best: ?usize = null;
             var best_priority: u8 = 0;
             var best_free: u32 = 0;
-            for (0..self.active_len()) |index| {
-                if (used.isSet(index)) continue;
-                const active = self.occupied_at(index) orelse continue;
-                if (!self.wanted(options, active.piece_index)) continue;
-                const free = active.count(.none);
+            var slots = self.occupied_slots.differenceWith(used).iterator(.{});
+            while (slots.next()) |index| {
+                const free = self.slot_free[index];
                 if (free == 0) continue;
-                const priority = priority_of(options, active.piece_index);
-                const rank = if (options.sequential) active.piece_index else free;
+                if (options.owned and (self.slot_owners[index] orelse options.peer) != options.peer)
+                    continue;
+                const piece_index = self.slot_pieces[index];
+                if (!self.wanted(options, piece_index)) continue;
+                const priority = priority_of(options, piece_index);
+                const rank = if (options.sequential) piece_index else free;
                 const better = best == null or priority > best_priority or
                     (priority == best_priority and rank < best_free);
                 if (!better) continue;
@@ -525,11 +590,12 @@ pub fn Picker(comptime capacity: Capacity) type {
 
         fn in_endgame(self: *const Self, options: Pick) bool {
             var downloading_wanted: u32 = 0;
-            for (0..self.active_len()) |slot| {
-                const active = self.occupied_at(slot) orelse continue;
-                if (active.count(.none) != 0) return false;
-                if (has_bit(options.have, active.piece_index)) continue;
-                downloading_wanted += @intFromBool(priority_of(options, active.piece_index) != 0);
+            var slots = self.occupied_slots.iterator(.{});
+            while (slots.next()) |slot| {
+                if (self.slot_free[slot] != 0) return false;
+                const piece_index = self.slot_pieces[slot];
+                if (has_bit(options.have, piece_index)) continue;
+                downloading_wanted += @intFromBool(priority_of(options, piece_index) != 0);
             }
             var remaining: u32 = 0;
             for (0..self.layout.piece_count) |offset| {
@@ -545,11 +611,12 @@ pub fn Picker(comptime capacity: Capacity) type {
             var picked = start;
             const duplicates_max = @min(@as(usize, options.duplicates_max), peers_max - 1);
             for (1..duplicates_max + 1) |requesters_len| {
-                for (0..self.active_len()) |slot| {
-                    const active = self.occupied_at_mut(slot) orelse continue;
-                    if (!self.wanted(options, active.piece_index)) continue;
+                var slots = self.occupied_slots.iterator(.{});
+                while (slots.next()) |slot| {
+                    if (!self.wanted(options, self.slot_pieces[slot])) continue;
+                    if (self.slot_finished[slot] == self.slot_blocks[slot]) continue;
                     const mode: Take = .{ .shared = @intCast(requesters_len) };
-                    picked = self.take_limited(active, options, picked, mode);
+                    picked = self.take_limited(slot, options, picked, mode);
                     if (picked == options.output.len) return picked;
                 }
                 if (picked != start) return picked;
@@ -557,14 +624,12 @@ pub fn Picker(comptime capacity: Capacity) type {
             return picked;
         }
 
-        fn ensure(self: *Self, index: u32) ?*Downloading {
-            if (self.piece_active(index)) for (0..self.active_len()) |slot| {
-                const active = self.occupied_at_mut(slot) orelse continue;
-                if (active.piece_index == index) return active;
-            };
+        fn ensure(self: *Self, index: u32) ?usize {
+            if (self.find_slot(index)) |slot| return slot;
             for (0..self.active_len()) |slot| {
                 if (self.occupied_slots.isSet(slot)) continue;
-                return self.occupy(slot, index, self.blocks_of(index));
+                self.occupy(slot, index, self.blocks_of(index));
+                return slot;
             }
             return null;
         }
@@ -573,7 +638,7 @@ pub fn Picker(comptime capacity: Capacity) type {
 
 fn holds(active: anytype, peer: u8) bool {
     const bit = peer_bit(peer);
-    for (active.requesters[0..active.block_count]) |mask| if (mask & bit != 0) return true;
+    for (active.requesters) |mask| if (mask & bit != 0) return true;
     return false;
 }
 
@@ -719,6 +784,30 @@ fn test_layout(piece_count: u32) Layout {
         .piece_length_bytes = 4 * block_bytes_default,
         .last_piece_length_bytes = 2 * block_bytes_default,
     };
+}
+
+test "block picker: an owned pick leaves pieces another peer opened alone" {
+    var picker = try TestPicker.init(test_layout(4));
+    var output: [2]Block = undefined;
+    const none: [2]u8 = @splat(0);
+    _ = try pick_plain(&picker, 0, &.{ 0xf0, 0 }, &output);
+    var options: Pick = .{
+        .peer = 1,
+        .available = &.{ 0xf0, 0 },
+        .have = &none,
+        .fresh = false,
+        .endgame = false,
+        .owned = true,
+        .output = &output,
+    };
+    try std.testing.expectEqual(@as(usize, 0), (try picker.pick(options)).len);
+    try picker.begin_piece(1, 2);
+    const own = try picker.pick(options);
+    try std.testing.expectEqual(@as(usize, 2), own.len);
+    for (own) |block| try std.testing.expectEqual(@as(u32, 2), block.piece_index);
+    options.owned = false;
+    options.peer = 2;
+    try std.testing.expectEqual(@as(usize, 2), (try picker.pick(options)).len);
 }
 
 test "block picker: two peers share one piece by distinct blocks before a new piece" {
@@ -1045,7 +1134,8 @@ fn simulate_pick(
         }
         const shared = @popCount(picker.requesters(block)) > 1;
         if (shared) {
-            for (&picker.downloading, 0..) |*active, slot| {
+            for (0..picker.slots_active) |slot| {
+                const active = picker.view(slot);
                 if (!picker.occupied_slots.isSet(slot)) continue;
                 try std.testing.expectEqual(@as(u32, 0), active.count(.none));
             }

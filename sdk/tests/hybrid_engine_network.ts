@@ -137,10 +137,14 @@ async function wrong_sha1(engine: Engine, mode = "wrong_sha1"): Promise<void> {
         handle = await start(engine, remote);
         const failed = await observe(engine, handle, true);
         assert.equal(failed.error?.code, "HybridInconsistent");
-        assert.equal(failed.written_bytes, 0n);
-        assert.equal(failed.verified_bytes, 0n);
+        assert.equal(failed.written_bytes, failed.verified_bytes);
+        assert(failed.verified_bytes <= failed.total_bytes - 32_768n);
         const output = await readFile(join(remote.directory, "download", "a"));
-        assert(output.every((byte) => byte === 0));
+        const expected = await readFile(join(remote.directory, "expected", "a"));
+        assert(output.subarray(0, 32_768).every((byte) => byte === 0));
+        assert(
+            output.subarray(32_768).every((byte, at) => !byte || byte === expected[32_768 + at])
+        );
         assert.equal(await bounded(remote.closed), 0, remote.stderr());
         unwrap(await engine.remove(handle));
         handle = undefined;
