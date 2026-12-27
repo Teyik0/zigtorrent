@@ -1,0 +1,31 @@
+docs/libtorrent-parity.md
+  s_30bfe1abdccc68::t_99b372670f4bb6 263
+src/session/queue.zig
+  s_30bfe1abdccc68::t_99b372670f4bb6 186,229,317-326,459,466-492
+  s_30bfe1abdccc68::t_e2ab1bc9436e66 493
+CHANGELOG.md
+  s_30bfe1abdccc68::t_e8dbf7f861291b 45-50
+docs/settings-coverage.md
+  s_30bfe1abdccc68::t_e8dbf7f861291b 318-319,329
+src/session/engine.zig
+  s_30bfe1abdccc68::t_99b372670f4bb6 13961,13980,13983,13986,13993-13994,13996-14000,14002-14004,14041,14056,14058-14061
+  s_30bfe1abdccc68::t_72dbe87c2df9ab 14001
+  s_30bfe1abdccc68::t_e8dbf7f861291b 7808-7814,13987-13991,13995,14005-14017,14019-14040,14042-14055,14057,14062-14091
+  s_30bfe1abdccc68::t_e5e75b14353a0d 13992
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d1cccf0aecbdff87bebc1091e2b4c0cf11edbf8f",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
