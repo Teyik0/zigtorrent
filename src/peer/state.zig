@@ -395,14 +395,18 @@ pub const Peer = struct {
         }
     }
 
-    pub fn extend_queued(self: *Peer, timing: Timing) void {
-        if (timing.now_ms < self.progress_scan_ms) return;
-        self.progress_scan_ms = timing.now_ms +| timing.timeout_ms / progress_scans_per_timeout;
-        const deadline_ms = timing.now_ms +| timing.timeout_ms;
+    pub const Extension = struct { now_ms: u64, timeout_ms: u32, blocks_max: u32 };
+
+    pub fn extend_queued(self: *Peer, extension: Extension) void {
+        const now_ms = extension.now_ms;
+        if (now_ms < self.progress_scan_ms) return;
+        self.progress_scan_ms = now_ms +| extension.timeout_ms / progress_scans_per_timeout;
+        const deadline_ms = now_ms +| extension.timeout_ms;
         for (self.pending) |*slot| {
             if (slot.*) |*entry| {
                 const queued: i32 = @bitCast(entry.order -% self.answered_order);
-                if (queued > 0) entry.deadline_ms = @max(entry.deadline_ms, deadline_ms);
+                if (queued <= 0 or queued > extension.blocks_max) continue;
+                entry.deadline_ms = @max(entry.deadline_ms, deadline_ms);
             }
         }
     }
@@ -1015,17 +1019,44 @@ test "peer request deadlines: progress extends queued requests but not the ones 
         .begin_bytes = wire.block_bytes_max,
         .block = &block,
     } });
-    peer.extend_queued(.{ .now_ms = 2000, .timeout_ms = 3000 });
+    peer.extend_queued(.{ .now_ms = 2000, .timeout_ms = 3000, .blocks_max = 4 });
     try std.testing.expectEqual(@as(u64, 3000), pending[0].?.deadline_ms);
     try std.testing.expect(pending[1] == null);
     try std.testing.expectEqual(@as(u64, 5000), pending[2].?.deadline_ms);
     try std.testing.expectEqual(@as(u64, 5000), pending[3].?.deadline_ms);
-    peer.extend_queued(.{ .now_ms = 2100, .timeout_ms = 3000 });
+    peer.extend_queued(.{ .now_ms = 2100, .timeout_ms = 3000, .blocks_max = 4 });
     try std.testing.expectEqual(@as(u64, 5000), pending[2].?.deadline_ms);
-    peer.extend_queued(.{ .now_ms = 2200, .timeout_ms = 1000 });
+    peer.extend_queued(.{ .now_ms = 2200, .timeout_ms = 1000, .blocks_max = 4 });
     try std.testing.expectEqual(@as(u64, 5000), pending[2].?.deadline_ms);
     try std.testing.expectEqual(@as(usize, 1), try peer.expire(3000));
     try std.testing.expectEqual(@as(usize, 0), try peer.expire(4999));
+}
+
+test "peer request deadlines: a trickling peer only renews what it can drain" {
+    const layout = wire.Layout{
+        .piece_count = 1,
+        .piece_length_bytes = 4 * wire.block_bytes_max,
+        .last_piece_length_bytes = 4 * wire.block_bytes_max,
+    };
+    var bits: [1]u8 = undefined;
+    var pending: [4]?Pending = undefined;
+    var peer = try Peer.init(layout, &bits, &pending);
+    _ = try peer.receive(.{ .bitfield = "\x80" });
+    _ = try peer.receive(.unchoke);
+    peer.local_interested = true;
+    for (0..4) |index| try peer.start_request(.{
+        .piece_index = 0,
+        .begin_bytes = @intCast(index * wire.block_bytes_max),
+        .length_bytes = wire.block_bytes_max,
+    }, .{ .now_ms = 0, .timeout_ms = 3000 });
+    const block: [wire.block_bytes_max]u8 = @splat(0);
+    const answer: wire.Piece = .{ .piece_index = 0, .begin_bytes = 0, .block = &block };
+    _ = try peer.receive(.{ .piece = answer });
+    peer.extend_queued(.{ .now_ms = 2000, .timeout_ms = 3000, .blocks_max = 2 });
+    try std.testing.expectEqual(@as(u64, 5000), pending[1].?.deadline_ms);
+    try std.testing.expectEqual(@as(u64, 5000), pending[2].?.deadline_ms);
+    try std.testing.expectEqual(@as(u64, 3000), pending[3].?.deadline_ms);
+    try std.testing.expectEqual(@as(usize, 1), try peer.expire(3000));
 }
 
 test "peer request deadlines: a late answer does not renew the requests skipped before it" {
@@ -1052,7 +1083,7 @@ test "peer request deadlines: a late answer does not renew the requests skipped 
             .begin_bytes = index * wire.block_bytes_max,
             .block = &block,
         } });
-        peer.extend_queued(.{ .now_ms = now_ms, .timeout_ms = 3000 });
+        peer.extend_queued(.{ .now_ms = now_ms, .timeout_ms = 3000, .blocks_max = 4 });
     }
     try std.testing.expectEqual(@as(u64, 3000), pending[1].?.deadline_ms);
     try std.testing.expectEqual(@as(u64, 5000), pending[3].?.deadline_ms);
