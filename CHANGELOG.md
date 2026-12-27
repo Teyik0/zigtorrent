@@ -32,8 +32,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a local relay test
 - uTP acknowledges full packets received in order once per 32 packets or 2 ms instead of at
   each wake-up. A loss is still reported at once
-- Each block a peer sends restarts the time limit of the requests queued behind it, so a
-  slow but steady peer is kept with a deep queue. A request the peer skipped keeps its limit
+- Each block a peer sends restarts the time limit of the requests queued behind it, up to what
+  the peer can send in ten time limits at its measured rate. A slow but steady peer is kept,
+  and one that slows to a trickle times out. A request the peer skipped keeps its limit
 - v2 peers that share a download no longer search for new blocks after each block when memory
   limits their queue, and wait briefly before sleeping on the shared lock. With 4 local peers,
   a v2 download takes about 8 % less time and 10 % less CPU
