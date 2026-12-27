@@ -1,0 +1,53 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_17e236fbc08f02 35-37,66-68
+src/session/piece_controls.zig
+  s_09181b50159fe6::t_17e236fbc08f02 6,391-409,419-427
+docs/multi-peer-download.md
+  s_09181b50159fe6::t_17e236fbc08f02 6-7,16-22,27,42-46,50-52,60-63,173-176
+src/io/testing.zig
+  s_09181b50159fe6::t_17e236fbc08f02 15-59
+src/session/swarm.zig
+  s_09181b50159fe6::t_17e236fbc08f02 2-4,211,1188,1200-1203,1356,1394-1395,1399,1455,1798,1802,2020,2029-2057,2134,4546-4548,4570,4572,4576-4583,4731,4927-4931,4944-4946,4948-4950,5096,5101,6327,7409,7415,7418-7424,7426,7433,7435,7669-7680,7757-7865,8668,8674,8687-8695,8700-8733
+src/session/v2_leaves.zig
+  s_09181b50159fe6::t_17e236fbc08f02 32-34,39-42,110-114
+  s_09181b50159fe6::t_bbe68f570eae9a 115
+src/peer/request_window.zig
+  s_09181b50159fe6::t_17e236fbc08f02 19,53-59,387-392
+  s_09181b50159fe6::t_af41f988793a48 393
+sdk/tests/download_tracker.ts
+  s_09181b50159fe6::t_17e236fbc08f02 170
+sdk/tests/download_upload.ts
+  s_09181b50159fe6::t_17e236fbc08f02 19,118,197,208
+src/peer/state.zig
+  s_09181b50159fe6::t_17e236fbc08f02 398-404,408-409,1022,1027,1029,1035-1061,1086
+src/session/v2_swarm_test.zig
+  s_09181b50159fe6::t_17e236fbc08f02 1045-1083,1671-1680
+src/session/swarm_core.zig
+  s_09181b50159fe6::t_17e236fbc08f02 192,205,209-211,214,216,237,480-494
+  s_09181b50159fe6::t_90ac4ce86d56f9 495-496
+src/session/v2_swarm.zig
+  s_09181b50159fe6::t_17e236fbc08f02 98,270,331,384,396-399,936,1141
+src/root.zig
+  s_09181b50159fe6::t_17e236fbc08f02 573
+src/session/slow_peer_test.zig
+  s_09181b50159fe6::t_17e236fbc08f02 1-298
+src/session/v2_download.zig
+  s_09181b50159fe6::t_17e236fbc08f02 4-6,2735,2916,2918,3120,3122-3123,3125,3127,3149,5166,5179-5198,7197-7212
+  s_09181b50159fe6::t_1f692405ee3e48 7213-7214
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7288d3f8372c1775be7b0ec6bd22c3027fe2b2a5",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
