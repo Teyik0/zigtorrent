@@ -4094,7 +4094,12 @@ const FallbackPeer = struct {
                 .peer_id = @splat(0x19),
             }, &encoded));
             try self.transfer(channel);
+            if (self.scenario == .bad_sha1) drain(channel);
         }
+    }
+
+    fn drain(channel: tcp.Channel) void {
+        while (true) _ = channel.receive() catch return;
     }
 
     fn transfer(self: *FallbackPeer, channel: tcp.Channel) !void {
