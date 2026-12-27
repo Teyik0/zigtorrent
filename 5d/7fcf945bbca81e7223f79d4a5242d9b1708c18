@@ -1,0 +1,19 @@
+.github/workflows/utp-repro.yaml
+  s_30bfe1abdccc68::t_aec4643b1245c5 5-7,9,12-13,15,17,28-45,47,49-55,59-60,62,64,67-69,71-82,84-85,87-89,92-110,112-113,117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5d7fcf945bbca81e7223f79d4a5242d9b1708c18",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
