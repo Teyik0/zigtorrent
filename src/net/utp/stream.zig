@@ -223,6 +223,7 @@ pub const Stream = struct {
         var offset: usize = 0;
         while (offset < bytes.len) {
             if (self.connection.output_length != 0) try self.flush_output_until(end_us);
+            try self.io.checkCancel();
             const count = try self.connection.write(
                 bytes[offset..],
                 try self.operation_time(end_us),
