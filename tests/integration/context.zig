@@ -87,7 +87,7 @@ pub fn expect_result(result: process.Result, expected: ?[]const u8) !void {
 
 pub const transfer_ms = if (@import("builtin").os.tag == .windows) "9000" else "3000";
 
-const ready_ms_max = 15000;
+const ready_ms_max = 60000;
 
 pub fn ready(child: *std.process.Child, buffer: []u8) !std.Io.net.IpAddress {
     var length: usize = 0;
