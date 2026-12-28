@@ -803,15 +803,31 @@ pub fn Seeder(comptime Format: type) type {
             timeout: Io.Timeout,
         ) !void {
             const monitor = session.options.monitor;
-            defer if (monitor) |value| value.disconnected();
             const claim: seed_peers.Claim = .{
                 .index = index,
                 .utp = seed.utp_required(session.options, connection),
             };
-            if (!seed.incoming_admitted(session.options, connection) or
-                !session.workspace.claim_peer(claim)) return connection.close(session.io);
-            defer session.workspace.release_peer(claim);
-            const result = switch (connection) {
+            const claimed = seed.incoming_admitted(session.options, connection) and
+                session.workspace.claim_peer(claim);
+            defer if (claimed) session.workspace.release_peer(claim);
+            const result = if (claimed)
+                serve_claimed(session, connection, index, timeout)
+            else
+                connection.close(session.io);
+            if (monitor) |value| value.disconnected();
+            result catch |err| {
+                if (!session.options.persistent or serve_scope(err) == .transfer) return err;
+                if (monitor) |value| try value.peer_failed(session.io);
+            };
+        }
+
+        fn serve_claimed(
+            session: Session,
+            connection: seed_server.Connection,
+            index: u8,
+            timeout: Io.Timeout,
+        ) !void {
+            return switch (connection) {
                 .tcp => |connection_value| serve_tcp(session, .{
                     .stream = connection_value.stream,
                     .filter_lease = connection_value.filter_lease,
@@ -830,10 +846,6 @@ pub fn Seeder(comptime Format: type) type {
                 .utp => |handle| serve_utp(session, handle, index, timeout),
                 .outgoing => |address| serve_outgoing(session, address, index, timeout),
                 .handoff => |handed| serve_handoff(session, handed, index, timeout),
-            };
-            result catch |err| {
-                if (!session.options.persistent or serve_scope(err) == .transfer) return err;
-                if (monitor) |value| try value.peer_failed(session.io);
             };
         }
 

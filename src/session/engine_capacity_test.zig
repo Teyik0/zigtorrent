@@ -22,13 +22,13 @@ const abc_layout: @import("../peer/message.zig").Layout = .{
     .last_piece_length_bytes = 3,
 };
 
-const Fixture = struct {
+pub const Fixture = struct {
     temporary: std.testing.TmpDir,
     engine: *Engine,
     parent: [engine_module.path_bytes_max]u8 = undefined,
     parent_len: usize = 0,
 
-    fn init(self: *Fixture, options: engine_module.InitOptions) !void {
+    pub fn init(self: *Fixture, options: engine_module.InitOptions) !void {
         self.temporary = std.testing.tmpDir(.{});
         errdefer self.temporary.cleanup();
         self.engine = try std.testing.allocator.create(Engine);
@@ -39,13 +39,13 @@ const Fixture = struct {
         self.parent_len = try self.temporary.dir.realPath(testing_io, &self.parent);
     }
 
-    fn deinit(self: *Fixture) void {
+    pub fn deinit(self: *Fixture) void {
         self.engine.deinit();
         std.testing.allocator.destroy(self.engine);
         self.temporary.cleanup();
     }
 
-    fn path(self: *const Fixture, name: []const u8, output: []u8) ![]u8 {
+    pub fn path(self: *const Fixture, name: []const u8, output: []u8) ![]u8 {
         return std.fmt.bufPrint(output, "{s}/{s}", .{ self.parent[0..self.parent_len], name });
     }
 };
@@ -126,7 +126,7 @@ fn v1_source(allocator: std.mem.Allocator, layout: Layout) ![]u8 {
     return writer.toOwnedSlice();
 }
 
-fn wait_seed_ready(engine: *Engine, handle: u32) !engine_module.Snapshot {
+pub fn wait_seed_ready(engine: *Engine, handle: u32) !engine_module.Snapshot {
     for (0..polls_max) |_| {
         const snapshot = try engine.snapshot(handle);
         if (snapshot.state == .failed) return error.UnexpectedTransferFailure;
@@ -425,7 +425,7 @@ fn wait_metadata(engine: *Engine, handle: u32) !@import("../torrent/metainfo.zig
     return error.Timeout;
 }
 
-const RawPeer = struct {
+pub const RawPeer = struct {
     stream: Io.net.Stream,
     encryption: ?*duplex.Duplex = null,
     frame: [128]u8 = undefined,
@@ -443,18 +443,23 @@ const RawPeer = struct {
         };
     }
 
-    fn open(io: Io, address: Io.net.IpAddress) !RawPeer {
+    pub fn open(io: Io, address: Io.net.IpAddress) !RawPeer {
         return .{ .stream = try @import("../net/tcp_deadline.zig").connect(io, address, .{
             .duration = .{ .clock = .awake, .raw = .fromMilliseconds(5000) },
         }) };
     }
 
-    fn download(self: *RawPeer, io: Io, hash: [20]u8, index: u8) !void {
+    pub fn download(self: *RawPeer, io: Io, hash: [20]u8, index: u8) !void {
         const channel_value = self.channel(io);
         try channel_value.exchange_handshake(.{ .info_hash = hash, .peer_id = @splat(index) });
         try std.testing.expect((try channel_value.receive()) == .bitfield);
         try channel_value.send(.interested);
         try std.testing.expect((try channel_value.receive()) == .unchoke);
+        try self.request(io);
+    }
+
+    pub fn request(self: *RawPeer, io: Io) !void {
+        const channel_value = self.channel(io);
         try channel_value.send(.{ .request = .{
             .piece_index = 0,
             .begin_bytes = 0,
@@ -477,7 +482,7 @@ fn abc_source(output: []u8, announce: []const u8) ![]const u8 {
     return writer.buffered();
 }
 
-fn start_abc_seed(fixture: *Fixture, announce: []const u8, resume_bytes: []const u8) !u32 {
+pub fn start_abc_seed(fixture: *Fixture, announce: []const u8, resume_bytes: []const u8) !u32 {
     const io = testing_io;
     fixture.temporary.dir.createDir(io, "abc", .default_dir) catch |err| switch (err) {
         error.PathAlreadyExists => {},

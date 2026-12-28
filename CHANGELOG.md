@@ -59,7 +59,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - On Windows, a running torrent reserves memory for a peer when that peer connects, and for
   downloaded blocks as they arrive, instead of reserving its whole workspace when it starts.
-  When Windows refuses that memory, only the peer is dropped
+  When Windows refuses that memory, connected peers stay, a new peer is not served, and a
+  download asks for the block or tries the peer again once memory is back
 - A file check requested while every active slot is taken now waits its turn and runs.
   `admit_storage`, `force_recheck` and `start_seed({ check_mode: "full" })` reported the check
   as finished with no verified piece, although no file had been read
