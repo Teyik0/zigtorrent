@@ -1,0 +1,52 @@
+src/net/utp/multiplexer.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 3949-3988
+src/session/seed_utp_relay.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 7,163
+src/dht/server.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 21,333,338,923-961
+  s_30bfe1abdccc68::t_8bb7f62cd862bb 962-963
+src/io/testing.zig
+  s_30bfe1abdccc68::t_4f56fee3c2537c 56-109
+src/net/utp/stream.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 11,441
+src/root.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 204,442
+src/net/udp_send.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 1-43
+src/dht/announcer.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 10,221,476-513
+  s_30bfe1abdccc68::t_1f591768a55ccd 514-515
+src/net/webrtc/socket_driver.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 6,77,79,103,180,197
+src/dht/lookup.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 9,132,295-312
+  s_30bfe1abdccc68::t_bc0271f0297498 313-314
+src/io/operation_deadline.zig
+  s_30bfe1abdccc68::t_4f56fee3c2537c 24-31
+src/net/webrtc/connection.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 476-505
+src/session/engine_relay_seed_test.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 850-857,863,885-891
+  s_30bfe1abdccc68::t_2feec99670525e 892
+src/dht/query_driver.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 7,244,351-385
+  s_30bfe1abdccc68::t_26e5865e67fa34 386-387
+CHANGELOG.md
+  s_30bfe1abdccc68::t_46f00b690cf046 8-15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "928c12f585901fc0895f3720236139633c357226",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
