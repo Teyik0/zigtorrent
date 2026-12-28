@@ -1,0 +1,21 @@
+.github/workflows/hang.yaml
+  s_30bfe1abdccc68::t_bf6a5647b8b758 1-25
+bench/utp_upload/hang.py
+  s_30bfe1abdccc68::t_bc05b281d64769 1-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7e8a4f4fa14c5123626a68607198713b086b7477",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
