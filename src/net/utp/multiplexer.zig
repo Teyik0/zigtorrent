@@ -3120,6 +3120,8 @@ test "uTP multiplexer: peers send together and a path probe waits for its turn a
     defer for (held.peers) |peer| peer.close(io);
     const soon: Multiplexer.PeerSend = .{ .bytes = &.{}, .finish_us = try now_us(io) + 5000000 };
     _ = try real.mux.begin_transmit(held.handles[0], io, soon);
+    var sending = true;
+    defer if (sending) real.mux.finish_transmit(held.handles[0], io, false, {}) catch {};
     try real.mux.send(held.handles[1], io, "beside", try now_us(io) + 500000);
     var output: [64]u8 = undefined;
     const beside = try held.peers[1].receiveTimeout(io, &output, deadline(soon.finish_us));
@@ -3132,6 +3134,7 @@ test "uTP multiplexer: peers send together and a path probe waits for its turn a
     try real.mux.send(held.handles[1], io, "after", try now_us(io) + 500000);
     const after = try held.peers[1].receiveTimeout(io, &output, deadline(soon.finish_us));
     try std.testing.expectEqualStrings("after", after.data);
+    sending = false;
     try real.mux.finish_transmit(held.handles[0], io, false, {});
     _ = try real.mux.acquire_transmit(io, .{
         .finish_us = try now_us(io) + 500000,
@@ -3140,6 +3143,75 @@ test "uTP multiplexer: peers send together and a path probe waits for its turn a
     real.mux.release_transmit(io, true);
     try std.testing.expectEqual(@as(u16, 0), real.mux.transmits);
     try std.testing.expectEqual(@as(u16, 0), real.mux.send_count);
+}
+
+fn transmit_turn(mux: *Multiplexer, io: Io, wait: Multiplexer.TransmitWait) anyerror!void {
+    _ = try mux.acquire_transmit(io, wait);
+    mux.release_transmit(io, wait.probe);
+}
+
+fn wait_probe(mux: *Multiplexer, io: Io) !void {
+    for (0..2000) |_| {
+        mux.mutex.lockUncancelable(io);
+        const waiting = mux.probes_waiting;
+        mux.mutex.unlock(io);
+        if (waiting != 0) return;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.Timeout;
+}
+
+test "uTP multiplexer: a waiting probe holds back new sends" {
+    const real = try Real.init();
+    defer real.deinit();
+    const io = real.runtime.io();
+    const held = try HeldSends.open(&real, io);
+    defer for (held.peers) |peer| peer.close(io);
+    const finish_us = try now_us(io) + 5000000;
+    _ = try real.mux.begin_transmit(held.handles[0], io, .{
+        .bytes = &.{},
+        .finish_us = finish_us,
+    });
+    var sending = true;
+    defer if (sending) real.mux.finish_transmit(held.handles[0], io, false, {}) catch {};
+    var probe = try io.concurrent(transmit_turn, .{
+        real.mux, io, Multiplexer.TransmitWait{ .finish_us = finish_us, .probe = true },
+    });
+    defer probe.cancel(io) catch {};
+    try wait_probe(real.mux, io);
+    try std.testing.expectError(
+        error.Timeout,
+        real.mux.send(held.handles[1], io, "late", try now_us(io) + 50000),
+    );
+    sending = false;
+    try real.mux.finish_transmit(held.handles[0], io, false, {});
+    try probe.await(io);
+    try real.mux.send(held.handles[1], io, "after", try now_us(io) + 500000);
+    var output: [64]u8 = undefined;
+    const received = try held.peers[1].receiveTimeout(io, &output, deadline(finish_us));
+    try std.testing.expectEqualStrings("after", received.data);
+}
+
+test "uTP multiplexer: a sleeping probe or send wakes when the port becomes free" {
+    const real = try Real.init();
+    defer real.deinit();
+    const io = real.runtime.io();
+    const finish_us = try now_us(io) + 10000000;
+    for ([_]bool{ true, false }) |probe| {
+        _ = try real.mux.acquire_transmit(io, .{ .finish_us = finish_us, .probe = !probe });
+        var holding = true;
+        defer if (holding) real.mux.release_transmit(io, !probe);
+        var sleeper = try io.concurrent(transmit_turn, .{
+            real.mux, io, Multiplexer.TransmitWait{ .finish_us = finish_us, .probe = probe },
+        });
+        defer sleeper.cancel(io) catch {};
+        try io.sleep(.fromMilliseconds(20), .awake);
+        holding = false;
+        real.mux.release_transmit(io, !probe);
+        try sleeper.await(io);
+    }
+    try std.testing.expectEqual(@as(u16, 0), real.mux.transmits);
+    try std.testing.expect(!real.mux.probing);
 }
 
 const RepeatedSend = struct {
