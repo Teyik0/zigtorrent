@@ -1797,6 +1797,16 @@ test "uTP stream: queued peer FIN is confirmed without waiting through active cl
     try test_passive_stream(true);
 }
 
+fn wait_delivered(io: Io, sender: Io.net.Socket, finish_us: u64) !void {
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const receiver = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer receiver.close(io);
+    try sender.sendTimeout(io, &receiver.address, "marker", deadline(finish_us));
+    var bytes: [16]u8 = undefined;
+    const received = try receiver.receiveTimeout(io, &bytes, deadline(finish_us));
+    try std.testing.expectEqualStrings("marker", received.data);
+}
+
 fn test_passive_stream(lose_first_ack: bool) !void {
     const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
@@ -1839,6 +1849,7 @@ fn test_passive_stream(lose_first_ack: bool) !void {
         try packet.encode(remote, &bytes),
         deadline(finish_us),
     );
+    try wait_delivered(io, peer, finish_us);
     var task: PassiveFinishPeer = .{
         .io = io,
         .socket = peer,
