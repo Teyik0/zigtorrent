@@ -1093,6 +1093,11 @@ const Connection = struct {
         }
     }
 
+    fn exhausted_failure(self: *const Connection, failure: anyerror) anyerror {
+        if (now_ms(self.io) >= self.finish_ms) return failure;
+        return peer_failure.peer_budget_failure(failure);
+    }
+
     fn helper(self: Connection, worker: u8) Connection {
         var result = self;
         result.worker = worker;
@@ -2011,7 +2016,7 @@ const SwarmRun = struct {
         defer _ = self.running.fetchSub(1, .acq_rel);
         defer self.primary_done.set(self.primary.io);
         self.primary.download_primary(storage, selected) catch |err| {
-            self.primary_failure = err;
+            self.primary_failure = self.primary.exhausted_failure(err);
         };
     }
 
@@ -4786,6 +4791,24 @@ fn activity_transfer(scratch: *Workspace, writer: *Io.Writer, options: ActivityT
     };
     try transfer.arm_useful_deadline(options.now_ms);
     return transfer;
+}
+
+test "v2 download: exhausted peers wait while the deadline and local faults stay final" {
+    const awaiting = @import("peer_wait.zig").awaiting;
+    var connection: Connection = undefined;
+    connection.io = testing_io;
+    connection.finish_ms = std.math.maxInt(i64);
+    try std.testing.expectEqual(error.PeerTimeout, connection.exhausted_failure(error.Timeout));
+    try std.testing.expect(awaiting(connection.exhausted_failure(error.Timeout)));
+    for ([_]anyerror{
+        error.NoSpaceLeft, error.AccessDenied, error.InputOutput, error.Canceled,
+    }) |failure| {
+        try std.testing.expectEqual(failure, connection.exhausted_failure(failure));
+        try std.testing.expect(!awaiting(connection.exhausted_failure(failure)));
+    }
+    connection.finish_ms = 0;
+    try std.testing.expectEqual(error.Timeout, connection.exhausted_failure(error.Timeout));
+    try std.testing.expect(!awaiting(connection.exhausted_failure(error.Timeout)));
 }
 
 test "v2 download: a peer budget expiry is PeerTimeout and only the deadline is Timeout" {

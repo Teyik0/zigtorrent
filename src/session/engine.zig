@@ -10694,21 +10694,12 @@ test "engine: maximum global deadline retains a bounded direct v2 handshake" {
         .output_path = try fixture.path("silent", &path),
         .timeout_ms = std.math.maxInt(u32),
     });
-    while (Io.Clock.awake.now(io).toMilliseconds() - started_ms < 6000) {
-        const snapshot = try fixture.engine.snapshot(handle);
-        if (snapshot.state == .failed) {
-            try std.testing.expectEqualStrings("Timeout", snapshot.error_name);
-            try std.testing.expectError(error.Timeout, fixture.engine.completion(handle));
-            const elapsed_ms = Io.Clock.awake.now(io).toMilliseconds() - started_ms;
-            try std.testing.expect(elapsed_ms >= 2500 and elapsed_ms < 6000);
-            try fixture.engine.remove(handle);
-            try fixture.engine.runtime.quiesce();
-            try std.testing.expectEqual(@as(u32, 0), fixture.engine.runtime.pool.snapshot().used);
-            return;
-        }
-        try io.sleep(.fromMilliseconds(10), .awake);
-    }
-    return error.TestUnexpectedResult;
+    try expect_waiting_for_peers(fixture.engine, handle);
+    const elapsed_ms = Io.Clock.awake.now(io).toMilliseconds() - started_ms;
+    try std.testing.expect(elapsed_ms >= 2500 and elapsed_ms < 6000);
+    try fixture.engine.remove(handle);
+    try fixture.engine.runtime.quiesce();
+    try std.testing.expectEqual(@as(u32, 0), fixture.engine.runtime.pool.snapshot().used);
 }
 
 test "engine: uTP download transport survives pause and resume" {
@@ -11100,7 +11091,7 @@ test "storage admission: v2 deadline expires without opening output" {
 fn expect_waiting_for_peers(engine: *Engine, handle: u32) !void {
     const io = testing_io;
     const slot = try engine.find(handle);
-    for (0..3000) |_| {
+    for (0..10_000) |_| {
         if (slot.awaiting_peers.load(.acquire) or slot.peer_retries != 0) break;
         try io.sleep(.fromMilliseconds(1), .awake);
     } else return error.Timeout;
@@ -11939,19 +11930,21 @@ test "torrent envelope: imported v2 rejects wrong identities before any worker o
 
 const deadline_test_timeout_ms: u32 = 2500;
 
-fn expect_deadline_timeout(engine: *Engine, handle: u32, started_ms: i64) !void {
+const DeadlineTest = struct { started_ms: i64, timeout_ms: u32 = deadline_test_timeout_ms };
+
+fn expect_deadline_timeout(engine: *Engine, handle: u32, options: DeadlineTest) !void {
     const io = testing_io;
-    const guard_ms = started_ms + deadline_test_timeout_ms + 3000;
+    const guard_ms = options.started_ms + options.timeout_ms + 3000;
     var snapshot = try engine.snapshot(handle);
     while (snapshot.state != .failed) : (snapshot = try engine.snapshot(handle)) {
         if (Io.Clock.awake.now(io).toMilliseconds() >= guard_ms) return error.TestUnexpectedResult;
         try io.sleep(.fromMilliseconds(1), .awake);
     }
-    const elapsed_ms = Io.Clock.awake.now(io).toMilliseconds() - started_ms;
+    const elapsed_ms = Io.Clock.awake.now(io).toMilliseconds() - options.started_ms;
     try std.testing.expectEqualStrings("Timeout", snapshot.error_name);
     try std.testing.expectError(error.Timeout, engine.completion(handle));
-    try std.testing.expect(elapsed_ms >= deadline_test_timeout_ms);
-    try std.testing.expect(elapsed_ms < deadline_test_timeout_ms + peer_wait.retry_ms_min);
+    try std.testing.expect(elapsed_ms >= options.timeout_ms);
+    try std.testing.expect(elapsed_ms < options.timeout_ms + peer_wait.retry_ms_min);
 }
 
 test "engine deadline: a v1 transfer without peers fails with Timeout at its first deadline" {
@@ -11976,7 +11969,7 @@ test "engine deadline: a v1 transfer without peers fails with Timeout at its fir
         .timeout_ms = deadline_test_timeout_ms,
     });
     try expect_waiting_for_peers(engine, handle);
-    try expect_deadline_timeout(engine, handle, started_ms);
+    try expect_deadline_timeout(engine, handle, .{ .started_ms = started_ms });
     try std.testing.expect((try engine.find(handle)).peer_retries >= 1);
     try engine.remove(handle);
 }
@@ -11996,9 +11989,127 @@ test "engine deadline: a v2 transfer without peers fails with Timeout at its fir
         .timeout_ms = deadline_test_timeout_ms,
     });
     try expect_waiting_for_peers(fixture.engine, handle);
-    try expect_deadline_timeout(fixture.engine, handle, started_ms);
+    try expect_deadline_timeout(fixture.engine, handle, .{ .started_ms = started_ms });
     try std.testing.expect((try fixture.engine.find(handle)).peer_retries >= 1);
     try fixture.engine.remove(handle);
+}
+
+test "engine deadline: a v2 peer that never answers is retried until the deadline" {
+    const io = testing_io;
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+    var path: [path_bytes_max]u8 = undefined;
+    const timeout_ms = 5000;
+    const started_ms = Io.Clock.awake.now(io).toMilliseconds();
+    const handle = try fixture.engine.start_v2(.{
+        .torrent = fixture.source[0..fixture.source_length],
+        .address = listener.socket.address,
+        .output_path = try fixture.path("silent-peer", &path),
+        .timeout_ms = timeout_ms,
+    });
+    defer fixture.engine.remove(handle) catch {};
+    try expect_waiting_for_peers(fixture.engine, handle);
+    const slot = try fixture.engine.find(handle);
+    try std.testing.expectEqual(error.PeerTimeout, slot.failure.?);
+    try std.testing.expect(!slot.failure_alerted.load(.acquire));
+    try expect_deadline_timeout(fixture.engine, handle, .{
+        .started_ms = started_ms,
+        .timeout_ms = timeout_ms,
+    });
+    try std.testing.expect(slot.peer_retries >= 1);
+    try std.testing.expect(slot.failure_alerted.load(.acquire));
+}
+
+test "engine deadline: a v2 uTP peer that ignores the first connection is retried to completion" {
+    const io = testing_io;
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const ignoring = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
+        .mode = .dgram,
+        .protocol = .udp,
+    });
+    var ignoring_open = true;
+    defer if (ignoring_open) ignoring.close(io);
+    const source = fixture.source[0..fixture.source_length];
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_v2(.{
+        .torrent = source,
+        .address = ignoring.address,
+        .transport = .utp,
+        .output_path = try fixture.path("ignored-connection", &path),
+    });
+    defer fixture.engine.remove(handle) catch {};
+    try expect_waiting_for_peers(fixture.engine, handle);
+    try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
+    ignoring.close(io);
+    ignoring_open = false;
+    const seeding = try fixture.engine.start_seed(.{
+        .torrent = source,
+        .source_path = fixture.parent[0..fixture.parent_length],
+        .transport = .utp,
+        .address = ignoring.address,
+        .announce_trackers = false,
+    });
+    defer fixture.engine.remove(seeding) catch {};
+    try wait_v2_complete(fixture.engine, handle);
+    try std.testing.expect((try fixture.engine.find(handle)).peer_retries >= 1);
+}
+
+test "engine deadline: a refused v2 output stays failed instead of waiting for peers" {
+    const io = testing_io;
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+    try fixture.temporary.dir.writeFile(io, .{ .sub_path = "occupied", .data = "x" });
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_v2(.{
+        .torrent = fixture.source[0..fixture.source_length],
+        .address = listener.socket.address,
+        .output_path = try fixture.path("occupied/data", &path),
+    });
+    defer fixture.engine.remove(handle) catch {};
+    const slot = try fixture.engine.find(handle);
+    for (0..10_000) |_| {
+        if ((try fixture.engine.snapshot(handle)).state == .failed) break;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    } else return error.TestUnexpectedResult;
+    try std.testing.expect(!slot.awaiting_peers.load(.acquire));
+    try std.testing.expect(slot.failure_alerted.load(.acquire));
+    try std.testing.expectEqual(@as(u8, 0), slot.peer_retries);
+}
+
+test "engine deadline: a tracker that never answers keeps magnets waiting for peers" {
+    const io = testing_io;
+    const tracker = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
+        .mode = .dgram,
+        .protocol = .udp,
+    });
+    defer tracker.close(io);
+    for ([_][]const u8{
+        "magnet:?xt=urn:btih:1111111111111111111111111111111111111111",
+        v2_test_topic,
+    }) |topic| {
+        var fixture: V2Test = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        var uri: [256]u8 = undefined;
+        var path: [path_bytes_max]u8 = undefined;
+        const handle = try fixture.engine.start(.{
+            .magnet = try std.fmt.bufPrint(&uri, "{s}&tr=udp://127.0.0.1:{d}", .{
+                topic, tracker.address.getPort(),
+            }),
+            .output_path = try fixture.path("silent-tracker", &path),
+            .source_timeout_ms = 200,
+        });
+        defer fixture.engine.remove(handle) catch {};
+        try expect_waiting_for_peers(fixture.engine, handle);
+    }
 }
 
 test "engine deadline: resuming a paused waiting transfer arms a new deadline" {
@@ -12026,7 +12137,7 @@ test "engine deadline: resuming a paused waiting transfer arms a new deadline" {
     _ = try fixture.engine.resume_transfer(handle);
     try std.testing.expect(slot.transfer_deadline_ms > first_deadline_ms);
     try std.testing.expect(slot.transfer_deadline_ms >= resumed_ms + deadline_test_timeout_ms);
-    try expect_deadline_timeout(fixture.engine, handle, resumed_ms);
+    try expect_deadline_timeout(fixture.engine, handle, .{ .started_ms = resumed_ms });
 }
 
 test "torrent envelope: incomplete imported v2 without discovery waits after scan" {
