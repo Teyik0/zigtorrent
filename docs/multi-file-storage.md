@@ -89,6 +89,25 @@ Directory entries are not explicitly fsynced, so machine-crash durability of
 new directories/files is not claimed. Process interruption and restart are
 tested separately from a machine crash.
 
+## File locks
+
+On Linux and macOS every selected file has its own `flock`:
+
+- exclusive while pieces of the file are missing;
+- shared once every piece of the file is verified, so other programs can read or copy it;
+- exclusive again before any repair of the file.
+
+The conversion is not atomic. When another program still reads the file, the claim is
+refused, the shared lock is taken back and the claim is tried again every 250 ms. The
+torrent stays in the `transferring` phase meanwhile and writes nothing. A file that got a
+hard link after completion keeps serving, and its repair fails with `HardLinkUnsupported`.
+With a file pool, a complete file is reopened read-only and shared.
+
+The sidecar and the part file stay exclusive. A v1 single file without dynamic selection
+becomes shared when the whole torrent completes. On Windows the lock is a byte claim
+outside the file content, which does not stop other programs from copying the file, so no
+conversion happens.
+
 ## Reproducible checks
 
 ```sh

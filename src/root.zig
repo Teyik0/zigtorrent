@@ -115,6 +115,7 @@ pub const storage_files = @import("storage/files.zig");
 pub const file_parts = @import("storage/file_parts.zig");
 pub const storage_full_check = @import("storage/full_check.zig");
 pub const storage_file_lock = @import("storage/file_lock.zig");
+pub const storage_verified_files = @import("storage/verified_files.zig");
 pub const manual_peers = @import("session/manual_peers.zig");
 pub const peer_wait = @import("session/peer_wait.zig");
 pub const storage_file_paths = @import("storage/file_paths.zig");
@@ -368,6 +369,7 @@ test {
     _ = dht_listener;
     _ = dht_routing_store;
     _ = storage_files;
+    _ = storage_verified_files;
     _ = storage_full_check;
     _ = manual_peers;
     _ = peer_wait;
