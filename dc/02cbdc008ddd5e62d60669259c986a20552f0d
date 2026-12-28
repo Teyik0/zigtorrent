@@ -1,0 +1,85 @@
+src/net/utp/multiplexer.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 3949-3988
+src/session/engine.zig
+  s_30bfe1abdccc68::t_cef31f65fab127 13668
+src/dht/lookup.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 9,132,295-312
+  s_30bfe1abdccc68::t_bc0271f0297498 313-314
+src/dht/query_driver.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 7,244,351-385
+  s_30bfe1abdccc68::t_26e5865e67fa34 386-387
+src/net/udp_send.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 1-43
+src/root.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 204,442
+src/session/engine_refused_sends_test.zig
+  s_30bfe1abdccc68::t_93091677cc3883 1-118
+src/io/testing.zig
+  s_30bfe1abdccc68::t_4f56fee3c2537c 76-78,84-91,97-122,124-137
+  s_30bfe1abdccc68::t_93091677cc3883 56-75,79-83,92-96,123
+src/dht/server.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 21,333,338,923-961
+  s_30bfe1abdccc68::t_8bb7f62cd862bb 962-963
+src/net/dns_client.zig
+  s_30bfe1abdccc68::t_065b31ab34be3a 5,187-191,198,241,492-512
+  s_05939466d0a8c3::t_9a6edb1c28c819 513-514
+src/tracker/udp_client.zig
+  s_30bfe1abdccc68::t_065b31ab34be3a 7,381-387,390,646-675
+  s_05939466d0a8c3::t_4b70d9aa517986 676-677
+  s_30bfe1abdccc68::t_93091677cc3883 678-703
+src/session/seed_utp_relay.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 7,163
+src/session/engine_relay_seed_test.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 850-857,863,885-891
+  s_30bfe1abdccc68::t_2feec99670525e 892
+src/net/utp/stream.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 11,441
+  s_05939466d0a8c3::t_b3436946415544 373
+  s_83c8e8eccad2bb::t_9e9620234dad19 1436-1437
+  s_30bfe1abdccc68::t_93091677cc3883 1419-1421,1425,1427,1438-1479
+  s_30bfe1abdccc68::t_332e320aaea8f3 1418,1422-1424,1426,1428-1435
+src/net/webrtc/socket_driver.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 6,77,79,103,180,197
+src/dht/announcer.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 10,221,476-513
+  s_30bfe1abdccc68::t_1f591768a55ccd 514-515
+src/net/webrtc/connection.zig
+  s_30bfe1abdccc68::t_0a50a6c1e720c6 476-505
+CHANGELOG.md
+  s_30bfe1abdccc68::t_46f00b690cf046 8-12,15
+  s_30bfe1abdccc68::t_065b31ab34be3a 13-14
+src/io/operation_deadline.zig
+  s_30bfe1abdccc68::t_4f56fee3c2537c 24-31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dc02cbdc008ddd5e62d60669259c986a20552f0d",
+  "prompts": {},
+  "sessions": {
+    "s_05939466d0a8c3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d305fcd8-382b-468d-a110-93b64d6f3b8c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": null
+    },
+    "s_83c8e8eccad2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a80ea2aa-4b48-4c9d-b5e9-4bd4e3943c05",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
