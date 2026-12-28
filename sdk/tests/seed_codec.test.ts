@@ -187,8 +187,10 @@ test("seed snapshots decode counters and bound addresses without borrowing sourc
     expect(snapshot.peer_errors).toBe(2);
     expect(snapshot.active_connections).toBe(1);
     const concurrent = snapshot_packet();
-    new DataView(concurrent.buffer).setUint32(80, 2, true);
-    expect(decode_snapshot(concurrent).snapshot.active_connections).toBe(2);
+    for (const connections of [2, 3, 128, 510]) {
+        new DataView(concurrent.buffer).setUint32(80, connections, true);
+        expect(decode_snapshot(concurrent).snapshot.active_connections).toBe(connections);
+    }
     expect(Object.isFrozen(snapshot)).toBe(true);
     const ipv6 = snapshot_packet();
     const view = new DataView(ipv6.buffer);
@@ -211,7 +213,7 @@ test("seed snapshots reject truncated, reserved and invalid endpoint fields", ()
         [52, 1],
         [56, 2],
         [60, 2],
-        [80, 3],
+        [80, 511],
         [84, 0],
         [84, 65_536],
         [88, 0],
@@ -386,9 +388,6 @@ test("download listeners retain incoming counters with a bounded combined capaci
     view.setUint32(80, 510, true);
     expect(decode_snapshot(bytes).snapshot.active_connections).toBe(510);
     view.setUint32(80, 511, true);
-    expect(() => decode_snapshot(bytes)).toThrow("InvalidEngineSnapshot");
-    view.setUint32(56, 1, true);
-    view.setUint32(80, 3, true);
     expect(() => decode_snapshot(bytes)).toThrow("InvalidEngineSnapshot");
     const paused = snapshot_packet(false);
     const paused_view = new DataView(paused.buffer);
