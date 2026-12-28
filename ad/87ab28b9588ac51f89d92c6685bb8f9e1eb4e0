@@ -1,0 +1,19 @@
+.github/workflows/package.yaml
+  s_aa34e61229eaa7::t_92cc8b184f6514 1-276
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ad87ab28b9588ac51f89d92c6685bb8f9e1eb4e0",
+  "prompts": {},
+  "sessions": {
+    "s_aa34e61229eaa7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_aa34e61229eaa7",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
