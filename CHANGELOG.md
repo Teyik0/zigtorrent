@@ -45,7 +45,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - On Windows, a running torrent reserves memory for a peer when that peer connects, and for
   downloaded blocks as they arrive, instead of reserving its whole workspace when it starts.
-  When Windows refuses that memory, only the peer is dropped
+  When Windows refuses that memory, connected peers stay, a new peer is not served, and a
+  download asks for the block or tries the peer again once memory is back
 - Resume data and `download_queue` report a block as `finished` only once it is in the file. A
   received block still in memory is `writing`, so a restart after a crash no longer reads
   missing bytes as received ones, nor blames the peers that sent the rest of the piece
