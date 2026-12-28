@@ -6,7 +6,7 @@ const windows = std.os.windows;
 
 pub const Error = Io.Batch.AwaitConcurrentError;
 const ReadError = Io.Operation.NetRead.Error;
-const write_settle_ms: i64 = 10;
+const write_settle_ms: i64 = 25;
 const ReadProbe = if (builtin.os.tag == .windows) AfdPeek else ReceivePeek;
 
 pub fn network_submission(batch: *const Io.Batch) ?Io.Operation.OptionalIndex {
@@ -154,9 +154,11 @@ fn race(io: Io, operation: Io.Operation, deadline: Io.Clock.Timestamp) Error!Io.
     var future = try io.concurrent(operate_task, .{ io, operation, &finished });
     while (!finished.isSet()) {
         finished.waitTimeout(io, .{ .deadline = deadline }) catch |err| switch (err) {
-            error.Timeout => if (expired(io, deadline)) return abandon(io, &future),
+            error.Timeout => if (expired(io, deadline))
+                return abandon(io, operation, &future),
             error.Canceled => {
-                if (operation == .net_write) return settle_write(io, &future, &finished);
+                if (operation == .net_write)
+                    return settle_write(io, operation.net_write, &future, &finished);
                 _ = future.cancel(io) catch {};
                 return error.Canceled;
             },
@@ -167,19 +169,36 @@ fn race(io: Io, operation: Io.Operation, deadline: Io.Clock.Timestamp) Error!Io.
 
 fn settle_write(
     io: Io,
+    write: Io.Operation.NetWrite,
     future: *Io.Future(Io.Cancelable!Io.Operation.Result),
     finished: *Io.Event,
 ) Io.Cancelable!Io.Operation.Result {
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
     finished.waitTimeout(io, timeout_ms(write_settle_ms)) catch {};
-    const written = try future.cancel(io);
+    const written = future.cancel(io) catch |err| {
+        end_writes(io, write.socket_handle);
+        return err;
+    };
     io.recancel();
     return written;
 }
 
-fn abandon(io: Io, future: *Io.Future(Io.Cancelable!Io.Operation.Result)) Error!Io.Operation.Result {
-    const late = future.cancel(io) catch return error.Timeout;
+pub fn end_writes(io: Io, handle: Io.net.Socket.Handle) void {
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    io.vtable.netShutdown(io.userdata, handle, .send) catch {};
+}
+
+fn abandon(
+    io: Io,
+    operation: Io.Operation,
+    future: *Io.Future(Io.Cancelable!Io.Operation.Result),
+) Error!Io.Operation.Result {
+    const late = future.cancel(io) catch {
+        if (operation == .net_write) end_writes(io, operation.net_write.socket_handle);
+        return error.Timeout;
+    };
     if (delivered(late)) return late;
     return error.Timeout;
 }
