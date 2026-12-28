@@ -1205,6 +1205,7 @@ pub fn build(b: *std.Build) void {
             "inbound_during_transfer_network.ts",
             "complete_priorities_network.ts",
             "retarget_storm_network.ts",
+            "workspace_reuse_network.ts",
         }) |script| {
             const engine_tests = b.addSystemCommand(&.{
                 runtime, b.fmt("sdk/tests/{s}", .{script}), runtime,
