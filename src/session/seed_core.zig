@@ -811,7 +811,7 @@ pub fn Seeder(comptime Format: type) type {
                 session.workspace.claim_peer(claim);
             defer if (claimed) session.workspace.release_peer(claim);
             const result = if (claimed)
-                serve_connection(session, connection, index, timeout)
+                serve_claimed(session, connection, index, timeout)
             else
                 connection.close(session.io);
             if (monitor) |value| value.disconnected();
@@ -821,7 +821,7 @@ pub fn Seeder(comptime Format: type) type {
             };
         }
 
-        fn serve_connection(
+        fn serve_claimed(
             session: Session,
             connection: seed_server.Connection,
             index: u8,
