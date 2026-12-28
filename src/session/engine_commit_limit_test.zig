@@ -232,6 +232,14 @@ fn wait_connections(engine: *Engine, handle: u32, count: u32) !void {
     return error.Timeout;
 }
 
+fn wait_released_below(limit_bytes: usize) !void {
+    for (0..polls_max) |_| {
+        if (try committed_bytes() < limit_bytes) return;
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
 fn expect_refused(address: Io.net.IpAddress, hash: [20]u8) !void {
     var peer: capacity.RawPeer = try .open(testing_io, address);
     defer peer.stream.close(testing_io);
@@ -261,12 +269,14 @@ test "engine commit limit: a seed refuses a new peer and keeps serving the conne
     defer peers[1].stream.close(io);
     for (&peers, 1..) |*peer, index| try peer.download(io, hash, @intCast(index));
     for (0..2) |_| {
-        {
+        const connected_bytes = connected_bytes: {
             var served: capacity.RawPeer = try .open(io, address);
             defer served.stream.close(io);
             try served.download(io, hash, 3);
-        }
+            break :connected_bytes try committed_bytes();
+        };
         try wait_connections(fixture.engine, handle, peers.len);
+        try wait_released_below(connected_bytes - @sizeOf(seed.PeerWorkspace) / 2);
         try limit.allow(@sizeOf(seed.PeerWorkspace) / 2);
         try expect_refused(address, hash);
         for (&peers) |*peer| try peer.request(io);

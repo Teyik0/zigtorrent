@@ -803,7 +803,17 @@ pub fn Seeder(comptime Format: type) type {
             timeout: Io.Timeout,
         ) !void {
             const monitor = session.options.monitor;
-            const result = serve_claimed(session, connection, index, timeout);
+            const claim: seed_peers.Claim = .{
+                .index = index,
+                .utp = seed.utp_required(session.options, connection),
+            };
+            const claimed = seed.incoming_admitted(session.options, connection) and
+                session.workspace.claim_peer(claim);
+            defer if (claimed) session.workspace.release_peer(claim);
+            const result = if (claimed)
+                serve_connection(session, connection, index, timeout)
+            else
+                connection.close(session.io);
             if (monitor) |value| value.disconnected();
             result catch |err| {
                 if (!session.options.persistent or serve_scope(err) == .transfer) return err;
@@ -811,19 +821,12 @@ pub fn Seeder(comptime Format: type) type {
             };
         }
 
-        fn serve_claimed(
+        fn serve_connection(
             session: Session,
             connection: seed_server.Connection,
             index: u8,
             timeout: Io.Timeout,
         ) !void {
-            const claim: seed_peers.Claim = .{
-                .index = index,
-                .utp = seed.utp_required(session.options, connection),
-            };
-            if (!seed.incoming_admitted(session.options, connection) or
-                !session.workspace.claim_peer(claim)) return connection.close(session.io);
-            defer session.workspace.release_peer(claim);
             return switch (connection) {
                 .tcp => |connection_value| serve_tcp(session, .{
                     .stream = connection_value.stream,
