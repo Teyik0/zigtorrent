@@ -4799,12 +4799,12 @@ fn wait_after_disconnect(verified_late: bool) !void {
     };
     var swarm: SwarmRun = .{ .primary = &connection, .primary_failure = error.EndOfStream };
     swarm.primary_done.set(testing_io);
-    if (!verified_late) return swarm.wait(shared);
+    if (!verified_late) return swarm.wait(shared, undefined, 0);
     shared.verify_jobs.running = 1;
     const late: LateVerification = .{ .shared = shared };
     var future = try testing_io.concurrent(LateVerification.run, .{late});
     defer future.cancel(testing_io) catch {};
-    try swarm.wait(shared);
+    try swarm.wait(shared, undefined, 0);
 }
 
 test "v2 download: a peer that leaves while its last piece is verified does not fail" {
