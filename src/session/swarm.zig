@@ -960,10 +960,11 @@ const Shared = struct {
         if (self.failure) |failure| return failure;
         const empty = request.output[0..0];
         if (self.policy_interrupt.load(.acquire)) return .{ .blocks = empty, .busy = true };
-        if (self.upload_mode()) return .{ .blocks = empty, .busy = true };
+        const output = request.output[0..@min(request.output.len, self.block_room())];
+        if (self.upload_mode() or output.len == 0) return .{ .blocks = empty, .busy = true };
         try self.sync_live(false);
         const available = try self.share_filter(worker, request.offered);
-        var picked = try self.pick_urgent(worker, available, request.output);
+        var picked = try self.pick_urgent(worker, available, output);
         if (picked != 0) self.streamed_ms.store(now_ms(self.io), .monotonic);
         if (request.suggested) |index| {
             if (try self.start_suggested(available, index)) {
@@ -971,14 +972,14 @@ const Shared = struct {
                 const single = self.workspace.suggested[0..length];
                 single[index / 8] = piece_bit(index);
                 defer single[index / 8] = 0;
-                picked += try self.pick_partial(worker, single, request.output[picked..]);
+                picked += try self.pick_partial(worker, single, output[picked..]);
             }
         }
         const owned = self.fills_pieces(request.depth);
-        if (owned) picked += try self.pick_whole(worker, available, request.output[picked..], true);
-        picked += try self.pick_whole(worker, available, request.output[picked..], false);
+        if (owned) picked += try self.pick_whole(worker, available, output[picked..], true);
+        picked += try self.pick_whole(worker, available, output[picked..], false);
         const busy = self.downloading_offered(available) or self.free_slot() == null;
-        return .{ .blocks = request.output[0..picked], .busy = picked == 0 and busy };
+        return .{ .blocks = output[0..picked], .busy = picked == 0 and busy };
     }
 
     fn fills_pieces(self: *const Shared, depth: usize) bool {
@@ -1437,19 +1438,30 @@ const Shared = struct {
         };
         if (received.duplicate) return null;
         self.core.hint_cancels(received.cancel_peers);
-        self.record_contributor(@intCast(slot), target.block_index, self.assigned[worker]);
-        const info = try piece_module.info(self.torrent, block.piece_index);
         errdefer self.workspace.picker.write_failed(target) catch {};
+        const info = try piece_module.info(self.torrent, block.piece_index);
+        const stored_block = self.stored_place(@intCast(slot), target.block_index) orelse {
+            try self.workspace.picker.write_failed(target);
+            return null;
+        };
+        self.record_contributor(@intCast(slot), target.block_index, self.assigned[worker]);
         return .{
             .slot = @intCast(slot),
             .block = target,
             .piece_length_bytes = info.length_bytes,
             .worker = worker,
-            .stored_block = if (self.staged)
-                0
-            else
-                try self.claim_block(@intCast(slot), target.block_index),
+            .stored_block = stored_block,
         };
+    }
+
+    fn stored_place(self: *Shared, slot: u8, block_index: u32) ?u16 {
+        if (self.staged) return 0;
+        return self.claim_block(slot, block_index) catch null;
+    }
+
+    fn block_room(self: *Shared) u32 {
+        if (self.staged) return std.math.maxInt(u32);
+        return self.workspace.blocks.room(self.block_memory());
     }
 
     fn claim_block(self: *Shared, slot: u8, block_index: u32) !u16 {
@@ -3458,11 +3470,26 @@ fn start_peer(select: *Select, shared: *Shared, worker: u8, comptime operation: 
     const entry = try shared.take_candidate(worker) orelse return false;
     shared.evict[worker].store(false, .release);
     shared.mismatched[worker].store(false, .release);
-    start_worker(select, shared, worker, entry.address, operation) catch |err| {
+    start_dialer(select, shared, worker, entry.address, operation) catch |err| {
+        shared.release_transport(worker);
         shared.untake_candidate(worker);
         return err;
     };
     return true;
+}
+
+fn start_dialer(
+    select: *Select,
+    shared: *Shared,
+    worker: u8,
+    address: Io.net.IpAddress,
+    comptime operation: anytype,
+) !void {
+    if (shared.options.transport == .utp) _ = shared.acquire_transport(worker) catch |err| {
+        if (err == error.UtpTransportCapacity) return error.ConcurrencyUnavailable;
+        return err;
+    };
+    return start_worker(select, shared, worker, address, operation);
 }
 
 const WebseedWorker = struct {
@@ -3593,6 +3620,7 @@ fn start_worker(
     comptime operation: anytype,
 ) !void {
     if (now_ms(shared.io) >= shared.options.deadline_ms) return error.Timeout;
+    _ = shared.claim_space(index) catch return error.ConcurrencyUnavailable;
     try select.concurrent(.worker, operation, .{ shared, index, address });
 }
 

@@ -753,7 +753,8 @@ pub const Shared = struct {
         try self.lock();
         defer self.unlock();
         if (self.failure) |failure| return failure;
-        if (self.upload_mode()) return output[0..0];
+        const roomy_output = output[0..@min(output.len, self.block_room())];
+        if (self.upload_mode() or roomy_output.len == 0) return output[0..0];
         try self.sync_live(false);
         const length = bitmap_length(self.torrent.piece_count);
         if (offered.len < length) return error.BufferTooSmall;
@@ -769,7 +770,7 @@ pub const Shared = struct {
             .sequential = self.sequential(),
             .pieces_max = self.config.peer_pieces_max,
             .fresh = self.roomy(held_bytes_max),
-            .output = output,
+            .output = roomy_output,
         });
         if (picked.len != 0 and listed(deadlines, picked[0].piece_index))
             self.streamed_ms.store(@intCast(clock_ms(self.io)), .monotonic);
@@ -1120,19 +1121,29 @@ pub const Shared = struct {
         };
         if (received.duplicate) return null;
         self.core.hint_cancels(received.cancel_peers);
+        const stored_block = self.stored_place(@intCast(slot), target.block_index) orelse {
+            try self.workspace.picker.write_failed(target);
+            return null;
+        };
         const key = self.contributor_key(worker);
         self.record_contributor(@intCast(slot), target.block_index, key);
-        errdefer self.workspace.picker.write_failed(target) catch {};
         return .{
             .slot = @intCast(slot),
             .worker = worker,
             .block = target,
             .piece = piece,
-            .stored_block = if (self.staged)
-                0
-            else
-                try self.claim_block(@intCast(slot), target.block_index),
+            .stored_block = stored_block,
         };
+    }
+
+    fn stored_place(self: *Shared, slot: u8, block_index: u32) ?u16 {
+        if (self.staged) return 0;
+        return self.claim_block(slot, block_index) catch null;
+    }
+
+    fn block_room(self: *Shared) u32 {
+        if (self.staged) return std.math.maxInt(u32);
+        return self.workspace.blocks.room(self.block_memory());
     }
 
     fn contributor_key(self: *const Shared, worker: u8) ?candidates_module.PeerKey {

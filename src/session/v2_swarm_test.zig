@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const Sha256 = std.crypto.hash.sha2.Sha256;
@@ -24,6 +25,7 @@ const peer_classes = @import("peer_classes.zig");
 const download_peers = @import("download_peers.zig");
 const resume_controls = @import("resume_controls.zig");
 const job_pool = @import("../io/job_pool.zig");
+const CommitLimit = @import("engine_commit_limit_test.zig").CommitLimit;
 
 const piece_bytes = 32768;
 const file_a_bytes = 20 * piece_bytes + 8192;
@@ -490,6 +492,69 @@ fn scaled_download(hybrid: bool) !void {
     try run.fetch(swarm, seeds_max);
     try run.expect_files();
     try std.testing.expect(presence.peak.load(.acquire) >= seeds_max);
+}
+
+fn fetch_all(run: *Run, swarm: *Swarm) anyerror!void {
+    return run.fetch(swarm, @intCast(swarm.count));
+}
+
+const warm_threads = 64;
+
+fn warm_thread(io: Io, started: *std.atomic.Value(u32)) void {
+    _ = started.fetchAdd(1, .acq_rel);
+    while (started.load(.acquire) < warm_threads)
+        io.sleep(.fromMilliseconds(1), .awake) catch return;
+}
+
+fn warm_up(io: Io) !void {
+    var started: std.atomic.Value(u32) = .init(0);
+    var group: Io.Group = .init;
+    defer group.cancel(io);
+    for (0..warm_threads) |_| try group.concurrent(io, warm_thread, .{ io, &started });
+    try group.await(io);
+}
+
+fn wait_present(io: Io, presence: *const Presence) !void {
+    for (0..5000) |_| {
+        if (presence.live.load(.acquire) != 0) return;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.Timeout;
+}
+
+test "v2 swarm: peers without memory are connected once memory is back" {
+    if (comptime builtin.os.tag != .windows) return error.SkipZigTest;
+    const io = testing_io;
+    const allocator = std.heap.page_allocator;
+    const limit: CommitLimit = try .init();
+    defer limit.deinit();
+    var run = try Run.init(false);
+    defer run.deinit();
+    var arena = try download_peers.Arena.init(allocator, 8);
+    defer arena.deinit(allocator);
+    try arena.region().commit_base();
+    _ = try download_peers.Layout(download.PeerSlot).claim_peer(arena, 0);
+    run.peer_memory = arena;
+    var swarm: Swarm = .{};
+    defer swarm.deinit(io);
+    try swarm.start(io, run.fixture, 8);
+    var presence: Presence = .{ .expected = 8 };
+    for (swarm.seeds[0..swarm.count]) |*seed| seed.presence = &presence;
+    try warm_up(io);
+    try swarm.launch(io);
+    try limit.allow(16 * 1024);
+    var fetched = try io.concurrent(fetch_all, .{ &run, &swarm });
+    defer fetched.cancel(io) catch {};
+    try wait_present(io, &presence);
+    try io.sleep(.fromMilliseconds(200), .awake);
+    try std.testing.expectEqual(@as(u32, 1), presence.peak.load(.acquire));
+    try limit.lift();
+    try fetched.await(io);
+    try run.expect_files();
+    try std.testing.expectEqual(@as(u32, 8), presence.peak.load(.acquire));
+    for (run.scratch.candidates.records[0..run.scratch.candidates.len]) |record| {
+        try std.testing.expect(record.status != .banned);
+    }
 }
 
 test "v2 swarm scale: forty data peers stay connected at once through a startup arena" {
