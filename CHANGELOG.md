@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A DHT node answers its peers while it looks up the names of its routers. It answered nobody
+  for up to a second per name, so a node that had just started could miss its first queries
+- `save_state` holds the first DHT node as soon as it answers, instead of up to five seconds
+  later
+
 ## [0.1.4] - 2026-12-26
 
 Fixes torrents with long tracker lists and garbled peer client names. The SDK types do not
