@@ -4812,6 +4812,64 @@ test "v2 download: a peer that leaves while its last piece is verified does not 
     try std.testing.expectError(error.EndOfStream, wait_after_disconnect(false));
 }
 
+fn wait_released(
+    start: *Io.Event,
+    swarm: *SwarmRun,
+    shared: *v2_swarm.Shared,
+) anyerror!void {
+    try start.wait(testing_io);
+    return swarm.wait(shared, undefined, 0);
+}
+
+test "v2 download: helpers without memory start once memory is back" {
+    if (comptime @import("builtin").os.tag != .windows) return error.SkipZigTest;
+    const CommitLimit = @import("engine_commit_limit_test.zig").CommitLimit;
+    const allocator = std.heap.page_allocator;
+    const limit: CommitLimit = try .init();
+    defer limit.deinit();
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    scratch.candidates = .{};
+    var output: [32]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    const transfer = try test_transfer(scratch, &writer);
+    const shared = &test_swarm.shared;
+    shared.config.peers_max = 3;
+    var arena = try download_peers.Arena.init(allocator, 3);
+    defer arena.deinit(allocator);
+    try arena.region().commit_base();
+    var connection: Connection = .{
+        .io = testing_io,
+        .torrent = transfer.torrent,
+        .scratch = scratch,
+        .finish_ms = transfer.finish_ms,
+        .peer_id = @splat(3),
+        .layout = transfer.channel.layout,
+        .options = .{
+            .address = .{ .ip4 = .loopback(1) },
+            .output_path = "unused-helpers",
+            .peer_memory = arena,
+        },
+        .shared = shared,
+    };
+    var swarm: SwarmRun = .{ .primary = &connection, .template = connection };
+    defer swarm.stop();
+    var start: Io.Event = .unset;
+    var waiting = try testing_io.concurrent(wait_released, .{ &start, &swarm, shared });
+    defer waiting.cancel(testing_io) catch {};
+    try limit.allow(0);
+    start.set(testing_io);
+    try testing_io.sleep(.fromMilliseconds(4 * seed_receive.poll_ms), .awake);
+    try std.testing.expectEqual(@as(u32, 0), swarm.running.load(.acquire));
+    try limit.lift();
+    for (0..1000) |_| {
+        if (swarm.running.load(.acquire) == 2) break;
+        try testing_io.sleep(.fromMilliseconds(1), .awake);
+    } else return error.Timeout;
+    try (LateVerification{ .shared = shared }).run();
+    try waiting.await(testing_io);
+}
+
 test "v2 download: selection requests only wanted pieces omits files and resumes offline" {
     const io = testing_io;
     var fixture: SelectionFixture = undefined;

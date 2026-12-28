@@ -400,6 +400,7 @@ const Run = struct {
             .peers_max = patch.peers_max,
             .inbound = patch.inbound,
             .class_limiter = patch.class_limiter,
+            .peer_memory = self.peer_memory,
         }, self.scratch);
     }
 
@@ -494,8 +495,11 @@ fn scaled_download(hybrid: bool) !void {
     try std.testing.expect(presence.peak.load(.acquire) >= seeds_max);
 }
 
-fn fetch_all(run: *Run, swarm: *Swarm) anyerror!void {
-    return run.fetch(swarm, @intCast(swarm.count));
+fn fetch_first(run: *Run, swarm: *const Swarm) anyerror!void {
+    return run.fetch_with(.{
+        .address = swarm.address(0),
+        .peers_max = @intCast(swarm.count),
+    });
 }
 
 const warm_threads = 64;
@@ -533,7 +537,6 @@ test "v2 swarm: peers without memory are connected once memory is back" {
     var arena = try download_peers.Arena.init(allocator, 8);
     defer arena.deinit(allocator);
     try arena.region().commit_base();
-    _ = try download_peers.Layout(download.PeerSlot).claim_peer(arena, 0);
     run.peer_memory = arena;
     var swarm: Swarm = .{};
     defer swarm.deinit(io);
@@ -542,10 +545,13 @@ test "v2 swarm: peers without memory are connected once memory is back" {
     for (swarm.seeds[0..swarm.count]) |*seed| seed.presence = &presence;
     try warm_up(io);
     try swarm.launch(io);
-    try limit.allow(16 * 1024);
-    var fetched = try io.concurrent(fetch_all, .{ &run, &swarm });
+    run.live.bind_inboxes(&run.live_inboxes);
+    var fetched = try io.concurrent(fetch_first, .{ &run, &swarm });
     defer fetched.cancel(io) catch {};
     try wait_present(io, &presence);
+    try io.sleep(.fromMilliseconds(100), .awake);
+    try limit.allow(16 * 1024);
+    for (1..swarm.count) |index| try run.live.peers.push(io, swarm.address(index));
     try io.sleep(.fromMilliseconds(200), .awake);
     try std.testing.expectEqual(@as(u32, 1), presence.peak.load(.acquire));
     try limit.lift();
