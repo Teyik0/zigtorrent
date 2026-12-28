@@ -1,0 +1,37 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_5e1bcd7b519fde 125-133
+src/dht/server.zig
+  s_09181b50159fe6::t_417b00bccf6656 336,341-353
+src/io/testing.zig
+  s_09181b50159fe6::t_625afd8610e6e7 158-162,173,192-195,208,219
+src/net/connect_posix.zig
+  s_09181b50159fe6::t_47897e2cc0701d 6,120,143-150
+src/net/peer_failure.zig
+  s_09181b50159fe6::t_291c603bc0bda2 71-73
+src/net/utp/multiplexer.zig
+  s_09181b50159fe6::t_6b218ae095bf65 13,1171,1177-1180
+src/net/utp/stream.zig
+  s_09181b50159fe6::t_b780360abd8ab6 1568-1569
+src/session/dial_control.zig
+  s_09181b50159fe6::t_a6fae458c8ab29 119
+src/net/udp_send.zig
+  s_09181b50159fe6::t_314ab8ee712238 6-9,24-34,41,44
+src/session/engine_refused_sends_test.zig
+  s_09181b50159fe6::t_4aae379bd176f8 14-18,94-96,126-295
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "afc3534d4c7e2d976e892173807230c9222fce3b",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
