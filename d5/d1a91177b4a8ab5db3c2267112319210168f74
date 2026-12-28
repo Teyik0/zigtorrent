@@ -1,0 +1,25 @@
+src/session/engine_commit_limit_test.zig
+  s_09181b50159fe6::t_686408d0fa5713 289-290,295,370,386,410-411,483-595
+src/session/piece_blocks.zig
+  s_09181b50159fe6::t_349ad64ca9a3c1 10
+src/session/swarm.zig
+  s_09181b50159fe6::t_54e0444dba195c 1464-1466
+src/torrent/block_picker.zig
+  s_09181b50159fe6::t_df5d59b79842c1 305-311
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d5d1a91177b4a8ab5db3c2267112319210168f74",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
