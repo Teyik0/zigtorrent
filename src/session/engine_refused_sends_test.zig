@@ -11,6 +11,11 @@ const first_send_ms_max = 10_000;
 const poll_ms = 10;
 const sends_max = 100;
 const close_ms_max = if (builtin.os.tag == .windows) 10_000 else 5000;
+const outage_ms = 3000;
+const finish_ms_max = 60_000;
+const payload_bytes = 1024 * 1024;
+const piece_bytes = 16 * 1024;
+const pieces_count = payload_bytes / piece_bytes;
 const magnet_hash = "magnet:?xt=urn:btih:1111111111111111111111111111111111111111";
 
 const Family = enum { utp, dht, tracker };
@@ -86,7 +91,9 @@ const Fixture = struct {
         const snapshot = try self.engine.snapshot(handle);
         try std.testing.expect(!std.mem.eql(u8, snapshot.error_name, "SystemResources"));
         if (family != .dht) return;
-        try std.testing.expect((try self.engine.dht_snapshot()).listening());
+        const dht = try self.engine.dht_snapshot();
+        try std.testing.expect(dht.listening());
+        try std.testing.expect(dht.ip4.traffic.network_errors != 0);
     }
 };
 
@@ -115,4 +122,174 @@ test "engine: DHT queries all refused for lack of system buffers stay idle and c
 
 test "engine: UDP announces all refused for lack of system buffers stay idle and close quickly" {
     try refuse_every_send(.tracker);
+}
+
+const Swarm = struct {
+    temporary: std.testing.TmpDir,
+    seeder: *Engine,
+    leecher: *Engine,
+    refusal: testing.SendRefusal,
+    parent: [engine_module.path_bytes_max]u8,
+    parent_len: usize,
+    info: [pieces_count * 20 + 128]u8,
+    torrent: [pieces_count * 20 + 160]u8,
+
+    fn init(self: *Swarm, failure: Io.net.Socket.SendError) !void {
+        self.temporary = std.testing.tmpDir(.{});
+        errdefer self.temporary.cleanup();
+        self.parent_len = try self.temporary.dir.realPath(testing_io, &self.parent);
+        self.seeder = try open_engine();
+        errdefer close_engine(self.seeder);
+        self.leecher = try open_engine();
+        const runtime = &self.leecher.runtime;
+        const faulty = self.refusal.install(runtime.io(), .{ .period = 1, .failure = failure });
+        self.refusal.set_active(false);
+        runtime.vtable.batchAwaitConcurrent = faulty.vtable.batchAwaitConcurrent;
+    }
+
+    fn deinit(self: *Swarm) void {
+        close_engine(self.leecher);
+        self.refusal.uninstall();
+        close_engine(self.seeder);
+        self.temporary.cleanup();
+    }
+
+    fn write_payload(self: *Swarm) ![]const u8 {
+        const bytes = try std.testing.allocator.alloc(u8, payload_bytes);
+        defer std.testing.allocator.free(bytes);
+        for (bytes, 0..) |*byte, index| byte.* = @truncate(index *% 31 +% index / 257);
+        try self.temporary.dir.writeFile(testing_io, .{ .sub_path = "utp", .data = bytes });
+        const head = try std.fmt.bufPrint(
+            &self.info,
+            "d6:lengthi{d}e4:name3:utp12:piece lengthi{d}e6:pieces{d}:",
+            .{ payload_bytes, piece_bytes, pieces_count * 20 },
+        );
+        for (0..pieces_count) |index| {
+            const digest = self.info[head.len + index * 20 ..][0..20];
+            std.crypto.hash.Sha1.hash(bytes[index * piece_bytes ..][0..piece_bytes], digest, .{});
+        }
+        const length = head.len + pieces_count * 20;
+        self.info[length] = 'e';
+        return self.info[0 .. length + 1];
+    }
+
+    fn path(self: *const Swarm, name: []const u8, output: []u8) ![]const u8 {
+        return std.fmt.bufPrint(output, "{s}/{s}", .{ self.parent[0..self.parent_len], name });
+    }
+
+    fn start(self: *Swarm) !u32 {
+        const info = try self.write_payload();
+        const torrent = try std.fmt.bufPrint(&self.torrent, "d4:info{s}e", .{info});
+        _ = try self.seeder.set_rate_limits(0, .{ .upload_limit_bytes_s = payload_bytes / 4 });
+        var output: [engine_module.path_bytes_max]u8 = undefined;
+        const seed = try self.seeder.start_seed(.{
+            .torrent = torrent,
+            .source_path = try self.path("utp", &output),
+            .announce_trackers = false,
+            .transport = .utp,
+        });
+        var hash: [20]u8 = undefined;
+        std.crypto.hash.Sha1.hash(info, &hash, .{});
+        var magnet: [128]u8 = undefined;
+        return self.leecher.start(.{
+            .magnet = try std.fmt.bufPrint(&magnet, "magnet:?xt=urn:btih:{s}&x.pe=127.0.0.1:{d}", .{
+                std.fmt.bytesToHex(hash, .lower),
+                try wait_seeding(self.seeder, seed),
+            }),
+            .torrent = torrent,
+            .output_path = try self.path("out", &output),
+            .transport = .utp,
+            .transport_fallback = false,
+            .timeout_ms = finish_ms_max,
+        });
+    }
+};
+
+fn open_engine() !*Engine {
+    const engine = try std.testing.allocator.create(Engine);
+    errdefer std.testing.allocator.destroy(engine);
+    engine.prepare();
+    try engine.init_with_options(.{ .transfers_limit = 2 });
+    return engine;
+}
+
+fn close_engine(engine: *Engine) void {
+    engine.deinit();
+    std.testing.allocator.destroy(engine);
+}
+
+fn wait_seeding(engine: *Engine, handle: u32) !u16 {
+    for (0..first_send_ms_max / poll_ms) |_| {
+        const snapshot = try engine.snapshot(handle);
+        if (snapshot.state == .failed) return error.UnexpectedTransferFailure;
+        if (snapshot.network.listening and snapshot.progress.phase == .seeding)
+            return snapshot.network.bound_address.?.getPort();
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
+fn wait_verified(engine: *Engine, handle: u32, bytes: u64) !void {
+    for (0..finish_ms_max / poll_ms) |_| {
+        const snapshot = try engine.snapshot(handle);
+        if (snapshot.state == .failed) {
+            std.debug.print("the transfer ended with {s}\n", .{snapshot.error_name});
+            return error.UnexpectedTransferFailure;
+        }
+        if (snapshot.progress.verified_bytes >= bytes) return;
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
+fn expect_dht_answers(target: Io.net.IpAddress) !void {
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const socket = try local.bind(testing_io, .{ .mode = .dgram, .protocol = .udp });
+    defer socket.close(testing_io);
+    const timeout: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(5) } };
+    const query = "d1:ad2:id20:abcdefghijklmnopqrste1:q4:ping1:t2:f01:y1:qe";
+    try socket.sendTimeout(testing_io, &target, query, timeout);
+    var bytes: [1500]u8 = undefined;
+    const reply = try socket.receiveTimeout(testing_io, &bytes, timeout);
+    try std.testing.expect(std.mem.indexOf(u8, reply.data, "1:t2:f0") != null);
+}
+
+const Recovery = enum { finishes, stays_running };
+
+fn survive_outage(failure: Io.net.Socket.SendError, recovery: Recovery) !void {
+    const swarm = try std.testing.allocator.create(Swarm);
+    defer std.testing.allocator.destroy(swarm);
+    try swarm.init(failure);
+    defer swarm.deinit();
+    const dht = try swarm.leecher.dht_start_listen(.{
+        .address_ip4 = .{ .ip4 = .loopback(0) },
+        .bootstrap = .{ .ip4 = .loopback(9) },
+    });
+    const handle = try swarm.start();
+    try wait_verified(swarm.leecher, handle, piece_bytes);
+    swarm.refusal.set_active(true);
+    try testing_io.sleep(.fromMilliseconds(outage_ms), .awake);
+    swarm.refusal.set_active(false);
+    try std.testing.expect(swarm.refusal.refused_count() != 0);
+    switch (recovery) {
+        .finishes => try wait_verified(swarm.leecher, handle, payload_bytes),
+        .stays_running => {
+            const snapshot = try swarm.leecher.snapshot(handle);
+            try std.testing.expect(snapshot.state != .failed);
+        },
+    }
+    try std.testing.expect((try swarm.leecher.dht_snapshot()).listening());
+    try expect_dht_answers(dht.ip4.bound_address.?);
+}
+
+test "engine: a uTP download and the DHT go on after a firewall refused every send" {
+    try survive_outage(error.Unexpected, .finishes);
+}
+
+test "engine: a uTP download and the DHT go on after the system denied every send" {
+    try survive_outage(error.AccessDenied, .finishes);
+}
+
+test "engine: a network cut ends neither the uTP download nor the DHT" {
+    try survive_outage(error.NetworkUnreachable, .stays_running);
 }

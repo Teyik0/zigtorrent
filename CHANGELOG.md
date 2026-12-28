@@ -122,6 +122,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - On Windows, a network error reported for a single UDP datagram, such as a router that answers
   "time to live exceeded", no longer stops the uTP listener, the DHT node, a uTP seed or a uTP
   download. They stayed stopped until the engine was started again
+- A UDP datagram that the system refuses for another reason, such as a firewall or a VPN that
+  blocks traffic on Linux (`EPERM`), a local address that is gone after a network change, or a
+  network that is cut on Windows, also counts as lost. The refusal ended the same connections
+  and services, and the whole transfer when it happened in a uTP download
+- Refused datagrams of the DHT node and of the uTP listener count in their `network_errors`, so
+  that a lasting block is visible
+- A TCP connection that the local system denies (`EPERM` or `EACCES` on Linux and macOS) ends
+  that attempt with `NetworkDown` and does not count against the peer. One denied connection to
+  a peer, an HTTP tracker or a web seed ended the whole transfer with `AccessDenied`
 
 ## [0.1.5] - Unreleased
 

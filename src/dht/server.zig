@@ -333,12 +333,24 @@ const Service = struct {
     ) !void {
         const configured = self.relay orelse {
             if (!reachable(self.socket.address, destination)) return error.NetworkUnreachable;
-            return udp_send.send(self.io, &self.socket, &destination, bytes, timeout);
+            return self.transmit(&destination, bytes, timeout);
         };
         const relay = self.routed_relay(configured) orelse return error.RelayUnavailable;
         const wrapped = relay.wrap_address(&self.workspace.relay_outgoing, destination, bytes) catch
             return error.RelayEncodingFailed;
-        return udp_send.send(self.io, &self.socket, &relay.address, wrapped, timeout);
+        return self.transmit(&relay.address, wrapped, timeout);
+    }
+
+    fn transmit(
+        self: *Service,
+        destination: *const Io.net.IpAddress,
+        bytes: []const u8,
+        timeout: Io.Timeout,
+    ) !void {
+        self.socket.sendTimeout(self.io, destination, bytes, timeout) catch |err| {
+            if (!udp_send.refused(err)) return err;
+            self.snapshot.network_errors +|= 1;
+        };
     }
 
     fn receive_datagram(self: *Service, receive_ms: u64) !?Received {
