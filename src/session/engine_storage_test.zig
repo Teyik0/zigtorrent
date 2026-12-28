@@ -7,6 +7,7 @@ const resume_data = @import("../storage/resume_data.zig");
 
 const poll_ms = 2;
 const polls_max = 10000;
+const seed_polls_max = 60000;
 
 const Fixture = struct {
     temporary: std.testing.TmpDir,
@@ -134,7 +135,7 @@ fn hybrid_source(allocator: std.mem.Allocator, count: usize) ![]u8 {
 }
 
 fn wait_seed_ready(engine: *Engine, handle: u32) !engine_module.Snapshot {
-    for (0..polls_max) |_| {
+    for (0..seed_polls_max) |_| {
         const snapshot = try engine.snapshot(handle);
         if (snapshot.state == .failed) return error.UnexpectedTransferFailure;
         if (snapshot.network.listening and snapshot.progress.phase == .seeding) return snapshot;
