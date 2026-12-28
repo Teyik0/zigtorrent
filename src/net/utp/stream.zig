@@ -430,6 +430,10 @@ pub const Stream = struct {
     fn time(self: *Stream) !u64 {
         if (self.closed) return error.InvalidTransportState;
         if (self.multiplexed) |handle| try handle.owner.check_peer(handle, self.io);
+        return self.bounded_now();
+    }
+
+    fn bounded_now(self: *Stream) !u64 {
         const now = try now_us(self.io);
         if (self.finish_us) |finish_us| {
             if (now >= finish_us) return error.Timeout;
@@ -448,14 +452,16 @@ pub const Stream = struct {
     }
 
     fn flush_output_until(self: *Stream, finish_us: u64) !void {
+        var now = try self.time();
         for (0..64) |_| {
             try self.io.checkCancel();
-            const now = try self.time();
             if (now >= finish_us) return error.Timeout;
             const bytes = (try self.connection.poll(now)) orelse return;
             self.send_output(bytes, finish_us) catch |err| {
-                if (err == error.MessageOversize and
-                    try self.connection.reject_path_probe(try self.time())) continue;
+                if (err == error.MessageOversize) {
+                    now = try self.time();
+                    if (try self.connection.reject_path_probe(now)) continue;
+                }
                 if (err == error.PathMtuRestoreFailed) self.deinit();
                 if (try self.multiplexed_send_dropped(err, finish_us)) {
                     try self.connection.sent(try self.time());
@@ -463,7 +469,8 @@ pub const Stream = struct {
                 }
                 return err;
             };
-            try self.connection.sent(try self.time());
+            now = try self.bounded_now();
+            try self.connection.sent(now);
         }
     }
 
@@ -542,7 +549,7 @@ pub const Stream = struct {
         } else if (decoded.connection_id != self.connection.receive_id) {
             return self.ignore_packet();
         }
-        try self.connection.ingest(received, try self.time());
+        try self.connection.ingest(received, try self.bounded_now());
     }
 
     fn drain_queued(self: *Stream, finish_us: u64) !void {
@@ -1491,7 +1498,7 @@ test "uTP stream: a stalled shared socket drops one datagram instead of failing 
     defer fixture.deinit();
     const io = fixture.runtime.io();
     fixture.multiplexer.mutex.lockUncancelable(io);
-    fixture.multiplexer.transmitting = true;
+    fixture.multiplexer.probing = true;
     fixture.multiplexer.mutex.unlock(io);
     const started_us = try now_us(io);
     try fixture.stream.write_all_until("stalled", started_us + 2000000);
@@ -1499,7 +1506,7 @@ test "uTP stream: a stalled shared socket drops one datagram instead of failing 
     try std.testing.expectEqual(@as(u32, 1), fixture.stream.connection.send_count);
     try std.testing.expectEqual(@as(u32, 7), fixture.stream.connection.in_flight_bytes);
     fixture.multiplexer.mutex.lockUncancelable(io);
-    fixture.multiplexer.transmitting = false;
+    fixture.multiplexer.probing = false;
     fixture.multiplexer.idle.broadcast(io);
     fixture.multiplexer.mutex.unlock(io);
     var bytes: [1501]u8 = undefined;

@@ -2,6 +2,7 @@ const std = @import("std");
 const testing_io = @import("../../io/testing.zig").io();
 const lazy_memory = @import("../../io/lazy_memory.zig");
 const in_place = @import("../../io/in_place.zig");
+const brief_lock = @import("../../io/brief_lock.zig");
 const packet = @import("packet.zig");
 const udp_share = @import("../udp_share.zig");
 const connection_module = @import("connection.zig");
@@ -823,7 +824,9 @@ pub const Multiplexer = struct {
     transmit_free: Io.Condition = .init,
     send_count: u16 = 0,
     read_count: u16 = 0,
-    transmitting: bool = false,
+    transmits: u16 = 0,
+    probes_waiting: u16 = 0,
+    probing: bool = false,
     path_mtu_enabled: bool = false,
     accepting: bool = false,
     draining: bool = false,
@@ -945,7 +948,7 @@ pub const Multiplexer = struct {
     fn require_idle(self: *const Multiplexer) !void {
         if (self.socket != null or self.task != null) return error.UtpMuxAlreadyRunning;
         if (self.accepting or self.draining or self.read_count != 0 or
-            self.send_count != 0 or self.transmitting) return error.UtpMuxBusy;
+            self.send_count != 0 or self.transmits != 0 or self.probing) return error.UtpMuxBusy;
     }
 
     pub fn bound_socket(self: *Multiplexer, io: Io) !Io.net.Socket {
@@ -1047,7 +1050,7 @@ pub const Multiplexer = struct {
     }
 
     pub fn check_peer(self: *Multiplexer, handle: Handle, io: Io) !void {
-        self.mutex.lockUncancelable(io);
+        brief_lock.lock_uncancelable(&self.mutex, io);
         defer self.mutex.unlock(io);
         _ = try self.checked(handle);
         try self.operational();
@@ -1152,75 +1155,116 @@ pub const Multiplexer = struct {
         finish_us: u64,
         peer: ?Handle = null,
         destination: ?*const Io.net.IpAddress = null,
-    };
-    const DatagramSend = struct {
-        destination: *const Io.net.IpAddress,
-        bytes: []const u8,
-        finish_us: u64,
         probe: bool = false,
-        peer: ?Handle = null,
     };
+    const Admitted = struct { outgoing: Outgoing, relay: ?Relay };
 
     fn send_peer(self: *Multiplexer, handle: Handle, io: Io, options: PeerSend) !void {
         if (options.bytes.len > packet.packet_bytes_max) return error.PacketTooLarge;
-        const outgoing = try self.begin_send(handle, io, options.finish_us);
-        defer self.end_send(handle, io);
-        if (options.probe and !outgoing.path_mtu_enabled) return error.PathMtuUnsupported;
-        try self.transmit(io, &outgoing.socket, .{
+        const admitted = try self.begin_transmit(handle, io, options);
+        const outgoing = &admitted.outgoing;
+        const result = deliver(io, &outgoing.socket, admitted.relay, .{
             .destination = &outgoing.address,
             .bytes = options.bytes,
-            .finish_us = outgoing.finish_us,
+            .timeout = deadline(outgoing.finish_us),
             .probe = options.probe,
-            .peer = handle,
         });
+        return self.finish_transmit(handle, io, options.probe, result);
+    }
+
+    fn begin_transmit(self: *Multiplexer, handle: Handle, io: Io, options: PeerSend) !Admitted {
+        brief_lock.lock_uncancelable(&self.mutex, io);
+        defer self.mutex.unlock(io);
+        const outgoing = try self.begin_send(handle, io, options.finish_us);
+        errdefer self.end_send(handle, io);
+        if (options.probe and !outgoing.path_mtu_enabled) return error.PathMtuUnsupported;
+        return .{ .outgoing = outgoing, .relay = try self.enter_transmit(io, .{
+            .finish_us = outgoing.finish_us,
+            .peer = handle,
+            .destination = &outgoing.address,
+            .probe = options.probe,
+        }) };
+    }
+
+    fn finish_transmit(
+        self: *Multiplexer,
+        handle: Handle,
+        io: Io,
+        probe: bool,
+        result: anyerror!void,
+    ) !void {
+        brief_lock.lock_uncancelable(&self.mutex, io);
+        defer self.mutex.unlock(io);
+        self.leave_transmit(io, probe);
+        self.end_send(handle, io);
+        result catch |err| if (err == error.PathMtuRestoreFailed) {
+            self.failure = err;
+            self.stop_requested.store(true, .release);
+            self.wake(io);
+            return err;
+        };
+        _ = try self.checked(handle);
+        try self.operational();
+        return result;
     }
 
     fn transmit(
         self: *Multiplexer,
         io: Io,
         socket: *const Io.net.Socket,
-        options: DatagramSend,
+        options: struct {
+            destination: *const Io.net.IpAddress,
+            bytes: []const u8,
+            finish_us: u64,
+        },
     ) !void {
         const relay = try self.acquire_transmit(io, .{
             .finish_us = options.finish_us,
-            .peer = options.peer,
             .destination = options.destination,
         });
-        defer self.release_transmit(io);
-        if (options.peer) |handle| try self.check_peer(handle, io);
+        defer self.release_transmit(io, false);
+        try deliver(io, socket, relay, .{
+            .destination = options.destination,
+            .bytes = options.bytes,
+            .timeout = deadline(options.finish_us),
+        });
+    }
+
+    fn deliver(
+        io: Io,
+        socket: *const Io.net.Socket,
+        relay: ?Relay,
+        options: socket_mtu.Send,
+    ) !void {
+        const active = relay orelse return socket_mtu.send(io, socket, options);
         var wrapped: [relayed_bytes_max]u8 = undefined;
-        const outgoing: DatagramSend = if (relay) |*active| .{
+        try socket_mtu.send(io, socket, .{
             .destination = &active.address,
             .bytes = try active.wrap_address(&wrapped, options.destination.*, options.bytes),
-            .finish_us = options.finish_us,
-            .probe = false,
-        } else options;
-        socket_mtu.send(io, socket, .{
-            .destination = outgoing.destination,
-            .bytes = outgoing.bytes,
-            .timeout = deadline(options.finish_us),
-            .probe = outgoing.probe,
-        }) catch |err| {
-            if (err == error.PathMtuRestoreFailed) {
-                self.mutex.lockUncancelable(io);
-                self.failure = err;
-                self.stop_requested.store(true, .release);
-                self.wake(io);
-                self.mutex.unlock(io);
-                return err;
-            }
-            if (options.peer) |handle| try self.check_peer(handle, io);
-            return err;
-        };
-        if (options.peer) |handle| try self.check_peer(handle, io);
+            .timeout = options.timeout,
+        });
     }
 
     fn acquire_transmit(self: *Multiplexer, io: Io, options: TransmitWait) !?Relay {
-        self.mutex.lockUncancelable(io);
+        brief_lock.lock_uncancelable(&self.mutex, io);
         defer self.mutex.unlock(io);
-        errdefer if (!self.transmitting) self.transmit_free.signal(io);
+        return self.enter_transmit(io, options);
+    }
+
+    fn release_transmit(self: *Multiplexer, io: Io, probe: bool) void {
+        brief_lock.lock_uncancelable(&self.mutex, io);
+        defer self.mutex.unlock(io);
+        self.leave_transmit(io, probe);
+    }
+
+    fn enter_transmit(self: *Multiplexer, io: Io, options: TransmitWait) !?Relay {
+        errdefer if (!self.probing) self.transmit_free.broadcast(io);
+        if (options.probe) self.probes_waiting += 1;
+        defer if (options.probe) {
+            self.probes_waiting -= 1;
+        };
         const end_us = self.bounded_finish(options.finish_us);
-        while (self.transmitting) {
+        while (self.transmit_blocked(options.probe)) {
             if (options.peer) |handle| _ = try self.checked(handle);
             try self.operational();
             if (try now_us(io) >= end_us) return error.Timeout;
@@ -1233,15 +1277,18 @@ pub const Multiplexer = struct {
         try self.operational();
         if (try now_us(io) >= end_us) return error.Timeout;
         if (options.destination) |destination| self.solicited.note(destination.*);
-        self.transmitting = true;
+        if (options.probe) self.probing = true else self.transmits += 1;
         return self.relay;
     }
 
-    fn release_transmit(self: *Multiplexer, io: Io) void {
-        self.mutex.lockUncancelable(io);
-        defer self.mutex.unlock(io);
-        self.transmitting = false;
-        self.transmit_free.signal(io);
+    fn transmit_blocked(self: *const Multiplexer, probe: bool) bool {
+        if (self.probing) return true;
+        return if (probe) self.transmits != 0 else self.probes_waiting != 0;
+    }
+
+    fn leave_transmit(self: *Multiplexer, io: Io, probe: bool) void {
+        if (probe) self.probing = false else self.transmits -= 1;
+        if (self.transmits == 0) self.transmit_free.broadcast(io);
     }
 
     const Outgoing = struct {
@@ -1252,8 +1299,6 @@ pub const Multiplexer = struct {
     };
 
     fn begin_send(self: *Multiplexer, handle: Handle, io: Io, finish_us: u64) !Outgoing {
-        self.mutex.lockUncancelable(io);
-        defer self.mutex.unlock(io);
         try self.operational();
         const entry = try self.checked(handle);
         if (entry.sending) return error.UtpMuxBusy;
@@ -1273,11 +1318,9 @@ pub const Multiplexer = struct {
     }
 
     fn end_send(self: *Multiplexer, handle: Handle, io: Io) void {
-        self.mutex.lockUncancelable(io);
         if (self.owned(handle)) |entry| entry.sending = false;
         self.send_count -= 1;
         self.idle.broadcast(io);
-        self.mutex.unlock(io);
     }
 
     fn owned(self: *Multiplexer, handle: Handle) ?*Endpoint {
@@ -1565,7 +1608,7 @@ pub const Multiplexer = struct {
         bytes: []const u8,
         admission: Admission,
     ) !?Tombstone {
-        self.mutex.lockUncancelable(io);
+        brief_lock.lock_uncancelable(&self.mutex, io);
         defer self.mutex.unlock(io);
         if (admission != .routed) {
             try self.router.advance(try now_us(io));
@@ -2172,14 +2215,17 @@ test "uTP multiplexer: closing waits for in flight send references without holdi
     const bound = try real.mux.address(io);
     try test_send_syn(io, client, bound, 10);
     const handle = try real.mux.accept(io, try now_us(io) + 500000);
-    const outgoing = try real.mux.begin_send(handle, io, try now_us(io) + 500000);
+    const outgoing = (try real.mux.begin_transmit(handle, io, .{
+        .bytes = &.{},
+        .finish_us = try now_us(io) + 500000,
+    })).outgoing;
     var held = true;
-    errdefer if (held) real.mux.end_send(handle, io);
+    errdefer if (held) real.mux.finish_transmit(handle, io, false, {}) catch {};
     var stopping: StopTask = .{ .mux = real.mux };
     var future = try io.concurrent(StopTask.run, .{ &stopping, io });
     defer {
         if (held) {
-            real.mux.end_send(handle, io);
+            real.mux.finish_transmit(handle, io, false, {}) catch {};
             held = false;
         }
         future.await(io);
@@ -2193,7 +2239,10 @@ test "uTP multiplexer: closing waits for in flight send references without holdi
     var received: [20]u8 = undefined;
     const response = try client.receiveTimeout(io, &received, deadline(try now_us(io) + 500000));
     try std.testing.expectEqualSlices(u8, reply, response.data);
-    real.mux.end_send(handle, io);
+    try std.testing.expectError(
+        error.EndOfStream,
+        real.mux.finish_transmit(handle, io, false, {}),
+    );
     held = false;
     future.await(io);
     try std.testing.expect(stopping.done.load(.acquire));
@@ -3017,9 +3066,12 @@ test "uTP multiplexer: shared transmit gate preserves send deadlines and recover
     const handle = try real.mux.accept(io, try now_us(io) + 500000);
     var initial: [20]u8 = undefined;
     const enabled = (try real.mux.inspect(handle, io, &initial)).path_mtu_enabled;
-    _ = try real.mux.acquire_transmit(io, .{ .finish_us = try now_us(io) + 500000 });
+    _ = try real.mux.acquire_transmit(io, .{
+        .finish_us = try now_us(io) + 500000,
+        .probe = true,
+    });
     var held = true;
-    defer if (held) real.mux.release_transmit(io);
+    defer if (held) real.mux.release_transmit(io, true);
     try std.testing.expectError(error.Timeout, real.mux.send(
         handle,
         io,
@@ -3033,7 +3085,7 @@ test "uTP multiplexer: shared transmit gate preserves send deadlines and recover
         try now_us(io) + 10000,
     ));
     try std.testing.expectEqual(@as(u16, 0), real.mux.send_count);
-    real.mux.release_transmit(io);
+    real.mux.release_transmit(io, true);
     held = false;
     if (enabled) {
         try real.mux.send_probe(handle, io, "probe", try now_us(io) + 100000);
@@ -3041,6 +3093,202 @@ test "uTP multiplexer: shared transmit gate preserves send deadlines and recover
     var output: [64]u8 = undefined;
     const received = try peer.receiveTimeout(io, &output, deadline(try now_us(io) + 100000));
     try std.testing.expectEqualStrings("probe", received.data);
+}
+
+const HeldSends = struct {
+    peers: [4]Io.net.Socket,
+    handles: [4]Handle,
+
+    fn open(real: *const Real, io: Io) !HeldSends {
+        const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+        var result: HeldSends = undefined;
+        for (&result.peers, &result.handles, 0..) |*peer, *handle, index| {
+            peer.* = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+            errdefer peer.close(io);
+            try test_send_syn(io, peer.*, try real.mux.address(io), @intCast(20 + 10 * index));
+            handle.* = try real.mux.accept(io, try now_us(io) + 500000);
+        }
+        return result;
+    }
+};
+
+test "uTP multiplexer: peers send together and a path probe waits for its turn alone" {
+    const real = try Real.init();
+    defer real.deinit();
+    const io = real.runtime.io();
+    const held = try HeldSends.open(&real, io);
+    defer for (held.peers) |peer| peer.close(io);
+    const soon: Multiplexer.PeerSend = .{ .bytes = &.{}, .finish_us = try now_us(io) + 5000000 };
+    _ = try real.mux.begin_transmit(held.handles[0], io, soon);
+    var sending = true;
+    defer if (sending) real.mux.finish_transmit(held.handles[0], io, false, {}) catch {};
+    try real.mux.send(held.handles[1], io, "beside", try now_us(io) + 500000);
+    var output: [64]u8 = undefined;
+    const beside = try held.peers[1].receiveTimeout(io, &output, deadline(soon.finish_us));
+    try std.testing.expectEqualStrings("beside", beside.data);
+    try std.testing.expectError(error.Timeout, real.mux.acquire_transmit(io, .{
+        .finish_us = try now_us(io) + 10000,
+        .probe = true,
+    }));
+    try std.testing.expectEqual(@as(u16, 0), real.mux.probes_waiting);
+    try real.mux.send(held.handles[1], io, "after", try now_us(io) + 500000);
+    const after = try held.peers[1].receiveTimeout(io, &output, deadline(soon.finish_us));
+    try std.testing.expectEqualStrings("after", after.data);
+    sending = false;
+    try real.mux.finish_transmit(held.handles[0], io, false, {});
+    _ = try real.mux.acquire_transmit(io, .{
+        .finish_us = try now_us(io) + 500000,
+        .probe = true,
+    });
+    real.mux.release_transmit(io, true);
+    try std.testing.expectEqual(@as(u16, 0), real.mux.transmits);
+    try std.testing.expectEqual(@as(u16, 0), real.mux.send_count);
+}
+
+fn transmit_turn(mux: *Multiplexer, io: Io, wait: Multiplexer.TransmitWait) anyerror!void {
+    _ = try mux.acquire_transmit(io, wait);
+    mux.release_transmit(io, wait.probe);
+}
+
+fn wait_probe(mux: *Multiplexer, io: Io) !void {
+    for (0..2000) |_| {
+        mux.mutex.lockUncancelable(io);
+        const waiting = mux.probes_waiting;
+        mux.mutex.unlock(io);
+        if (waiting != 0) return;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.Timeout;
+}
+
+test "uTP multiplexer: a waiting probe holds back new sends" {
+    const real = try Real.init();
+    defer real.deinit();
+    const io = real.runtime.io();
+    const held = try HeldSends.open(&real, io);
+    defer for (held.peers) |peer| peer.close(io);
+    const finish_us = try now_us(io) + 5000000;
+    _ = try real.mux.begin_transmit(held.handles[0], io, .{
+        .bytes = &.{},
+        .finish_us = finish_us,
+    });
+    var sending = true;
+    defer if (sending) real.mux.finish_transmit(held.handles[0], io, false, {}) catch {};
+    var probe = try io.concurrent(transmit_turn, .{
+        real.mux, io, Multiplexer.TransmitWait{ .finish_us = finish_us, .probe = true },
+    });
+    defer probe.cancel(io) catch {};
+    try wait_probe(real.mux, io);
+    try std.testing.expectError(
+        error.Timeout,
+        real.mux.send(held.handles[1], io, "late", try now_us(io) + 50000),
+    );
+    sending = false;
+    try real.mux.finish_transmit(held.handles[0], io, false, {});
+    try probe.await(io);
+    try real.mux.send(held.handles[1], io, "after", try now_us(io) + 500000);
+    var output: [64]u8 = undefined;
+    const received = try held.peers[1].receiveTimeout(io, &output, deadline(finish_us));
+    try std.testing.expectEqualStrings("after", received.data);
+}
+
+test "uTP multiplexer: a sleeping probe or send wakes when the port becomes free" {
+    const real = try Real.init();
+    defer real.deinit();
+    const io = real.runtime.io();
+    const finish_us = try now_us(io) + 10000000;
+    for ([_]bool{ true, false }) |probe| {
+        _ = try real.mux.acquire_transmit(io, .{ .finish_us = finish_us, .probe = !probe });
+        var holding = true;
+        defer if (holding) real.mux.release_transmit(io, !probe);
+        var sleeper = try io.concurrent(transmit_turn, .{
+            real.mux, io, Multiplexer.TransmitWait{ .finish_us = finish_us, .probe = probe },
+        });
+        defer sleeper.cancel(io) catch {};
+        try io.sleep(.fromMilliseconds(20), .awake);
+        holding = false;
+        real.mux.release_transmit(io, !probe);
+        try sleeper.await(io);
+    }
+    try std.testing.expectEqual(@as(u16, 0), real.mux.transmits);
+    try std.testing.expect(!real.mux.probing);
+}
+
+const RepeatedSend = struct {
+    real: *const Real,
+    peer: Io.net.Socket,
+    handle: Handle,
+    mark: u8,
+
+    fn until_canceled(self: *const RepeatedSend, io: Io) anyerror!void {
+        var bytes: [1200]u8 = @splat(self.mark);
+        defer std.crypto.secureZero(u8, &bytes);
+        while (true)
+            try self.real.mux.send(self.handle, io, &bytes, try now_us(io) + 2000000);
+    }
+
+    fn numbered(self: *const RepeatedSend, io: Io) anyerror!void {
+        var bytes: [1200]u8 = @splat(self.mark);
+        var output: [1500]u8 = undefined;
+        for (0..100) |round| {
+            std.mem.writeInt(u16, bytes[0..2], @intCast(round), .big);
+            const finish_us = try now_us(io) + 2000000;
+            try self.real.mux.send(self.handle, io, &bytes, finish_us);
+            const received = try self.peer.receiveTimeout(io, &output, deadline(finish_us));
+            try std.testing.expectEqualSlices(u8, &bytes, received.data);
+        }
+    }
+
+    fn drain(self: *const RepeatedSend, io: Io) !u32 {
+        const expected: [1200]u8 = @splat(self.mark);
+        var output: [1500]u8 = undefined;
+        var count: u32 = 0;
+        while (true) {
+            const received = self.peer.receiveTimeout(
+                io,
+                &output,
+                deadline(try now_us(io) + 1000),
+            ) catch |err| return if (err == error.Timeout) count else err;
+            try std.testing.expectEqualSlices(u8, &expected, received.data);
+            count += 1;
+        }
+    }
+};
+
+test "uTP multiplexer: canceling a send leaves the sends beside it whole" {
+    const real = try Real.init();
+    defer real.deinit();
+    const io = real.runtime.io();
+    const held = try HeldSends.open(&real, io);
+    defer for (held.peers) |peer| peer.close(io);
+    var sends: [4]RepeatedSend = undefined;
+    for (&sends, held.peers, held.handles, 0..) |*repeated, peer, handle, index| {
+        repeated.* = .{
+            .real = &real,
+            .peer = peer,
+            .handle = handle,
+            .mark = @intCast(index + 1),
+        };
+    }
+    var beside: [3]Io.Future(anyerror!void) = undefined;
+    var started: usize = 0;
+    defer for (beside[0..started]) |*future| future.cancel(io) catch {};
+    for (&beside, sends[1..]) |*future, *repeated| {
+        future.* = try io.concurrent(RepeatedSend.numbered, .{ repeated, io });
+        started += 1;
+    }
+    var received: u32 = 0;
+    for (0..20) |round| {
+        var canceled = try io.concurrent(RepeatedSend.until_canceled, .{ &sends[0], io });
+        io.sleep(.fromMicroseconds(@intCast(round * 50)), .awake) catch {};
+        try std.testing.expectError(error.Canceled, canceled.cancel(io));
+        received += try sends[0].drain(io);
+    }
+    for (&beside) |*future| try future.await(io);
+    try std.testing.expect(received != 0);
+    try real.mux.send(held.handles[0], io, "again", try now_us(io) + 500000);
+    try std.testing.expectEqual(@as(u16, 0), real.mux.transmits);
+    try std.testing.expectEqual(@as(u16, 0), real.mux.send_count);
 }
 
 test "uTP multiplexer: tombstone replies share the same transmit gate" {
@@ -3061,9 +3309,9 @@ test "uTP multiplexer: tombstone replies share the same transmit gate" {
         .ack = ack,
         .finish_us = finish_us,
     }));
-    _ = try real.mux.acquire_transmit(io, .{ .finish_us = finish_us });
+    _ = try real.mux.acquire_transmit(io, .{ .finish_us = finish_us, .probe = true });
     var held = true;
-    defer if (held) real.mux.release_transmit(io);
+    defer if (held) real.mux.release_transmit(io, true);
     const fin = try test_packet(&bytes, .fin, 0, 0, &.{});
     try peer.sendTimeout(io, &bound, fin, deadline(finish_us));
     var output: [64]u8 = undefined;
@@ -3079,7 +3327,7 @@ test "uTP multiplexer: tombstone replies share the same transmit gate" {
     const snapshot = real.mux.snapshot(io);
     try std.testing.expectEqual(@as(u64, 1), snapshot.tombstone_replies);
     try std.testing.expect(snapshot.network_errors >= 1);
-    real.mux.release_transmit(io);
+    real.mux.release_transmit(io, true);
     held = false;
     try peer.sendTimeout(io, &bound, fin, deadline(finish_us));
     const received = try peer.receiveTimeout(io, &output, deadline(finish_us));

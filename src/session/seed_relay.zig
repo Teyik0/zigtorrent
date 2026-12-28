@@ -175,10 +175,12 @@ const RelayTestPeer = struct {
         }, self.workspace);
         var reserved: [8]u8 = @splat(0);
         reserved[5] = 0x10;
+        var peer_id: [20]u8 = @splat(0);
+        std.mem.writeInt(u16, peer_id[0..2], self.stream.socket.address.getPort(), .big);
         _ = try self.channel().exchange_handshake_features(.{
             .reserved = reserved,
             .info_hash = info_hash,
-            .peer_id = @splat(@truncate(self.stream.socket.address.getPort())),
+            .peer_id = peer_id,
         });
         var hello: [96]u8 = undefined;
         const payload = try std.fmt.bufPrint(
