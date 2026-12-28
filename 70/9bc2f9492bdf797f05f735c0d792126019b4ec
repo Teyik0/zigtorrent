@@ -1,0 +1,31 @@
+.github/workflows/review.yaml
+  s_30bfe1abdccc68::t_8dfdf65a50b6ae 1-106
+bench/utp_upload/count_send_errors.py
+  s_30bfe1abdccc68::t_d11d358f722f94 1-18
+bench/utp_upload/fleet.py
+  s_30bfe1abdccc68::t_5dcf6eecad63d8 1-194
+bench/utp_upload/mutate.py
+  s_30bfe1abdccc68::t_65ad22a0d001e6 1-12
+bench/utp_upload/nobufs.py
+  s_30bfe1abdccc68::t_6e67354278ebca 1-24
+bench/utp_upload/run_macos.py
+  s_30bfe1abdccc68::t_89c770716c6f29 1-83
+bench/utp_upload/seeder.ts
+  s_30bfe1abdccc68::t_6792a36100a159 1-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "709bc2f9492bdf797f05f735c0d792126019b4ec",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
