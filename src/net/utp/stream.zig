@@ -8,6 +8,7 @@ const address_policy = @import("address.zig");
 const mux = @import("multiplexer.zig");
 const peer_failure = @import("../peer_failure.zig");
 const socket_mtu = @import("socket_mtu.zig");
+const udp_send = @import("../udp_send.zig");
 const Io = std.Io;
 pub const close_linger_us_max: u32 = 1500000;
 pub const abandon_reset_us_max: u32 = 5000;
@@ -369,7 +370,7 @@ pub const Stream = struct {
             };
             self.send_output(ack, self.bounded_finish(finish_us)) catch |err| switch (err) {
                 error.Timeout, error.ConnectionReset, error.ConnectionResetByPeer => return false,
-                else => return err,
+                else => |failure| if (!udp_send.refused(failure)) return failure,
             };
         }
         return true;
@@ -437,7 +438,7 @@ pub const Stream = struct {
                 if (err == error.MessageOversize and
                     try self.connection.reject_path_probe(try self.time())) continue;
                 if (err == error.PathMtuRestoreFailed) self.deinit();
-                if (try self.multiplexed_send_dropped(err, finish_us)) {
+                if (udp_send.refused(err) or try self.multiplexed_send_dropped(err, finish_us)) {
                     try self.connection.sent(try self.time());
                     return;
                 }
@@ -1412,6 +1413,68 @@ test "uTP stream: a stalled shared socket drops one datagram instead of failing 
         return;
     }
     return error.TestRetransmissionMissing;
+}
+
+test "uTP stream: a closing ACK refused for lack of system buffers does not fail the close" {
+    const testing = @import("../../io/testing.zig");
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const peer = try local.bind(testing_io, .{ .mode = .dgram, .protocol = .udp });
+    defer peer.close(testing_io);
+    var refusal: testing.SendRefusal = undefined;
+    const io = refusal.install(testing_io, .{ .period = 2 });
+    defer refusal.uninstall();
+    var stream = try test_closed_stream(io, workspace, peer.address);
+    defer stream.deinit();
+    const finish_us = try now_us(io) + 1000000;
+    try std.testing.expect(try stream.repeat_close_ack(finish_us));
+    try std.testing.expectEqual(@as(u32, 1), refusal.refused_count());
+    var output: [64]u8 = undefined;
+    const received = try peer.receiveTimeout(testing_io, &output, deadline(finish_us));
+    try std.testing.expectEqual(packet.Kind.state, (try packet.decode(received.data)).kind);
+}
+
+const refused_finish_us = 1_500_000;
+const refused_sends_max = 16;
+
+test "uTP stream: a peer whose sends are all refused for lack of system buffers times out" {
+    const testing = @import("../../io/testing.zig");
+    var refusal: testing.SendRefusal = undefined;
+    defer refusal.uninstall();
+    var fixture = try PersistentTest.init(3000);
+    defer fixture.deinit();
+    fixture.stream.io = refusal.install(fixture.runtime.io(), .{ .period = 1 });
+    const cpu = testing.CpuUse.start();
+    const started_us = try now_us(testing_io);
+    try fixture.stream.write_all_until("refused", started_us + refused_finish_us);
+    try std.testing.expectError(
+        error.Timeout,
+        fixture.stream.finish_until(started_us + refused_finish_us),
+    );
+    try cpu.expect_mostly_idle();
+    try std.testing.expect(try now_us(testing_io) - started_us < 2 * refused_finish_us);
+    const refused = refusal.refused_count();
+    try std.testing.expect(refused >= 2 and refused <= refused_sends_max);
+}
+
+test "uTP stream: a dial whose sends are all refused for lack of system buffers times out" {
+    const testing = @import("../../io/testing.zig");
+    var refusal: testing.SendRefusal = undefined;
+    const io = refusal.install(testing_io, .{ .period = 1 });
+    defer refusal.uninstall();
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const cpu = testing.CpuUse.start();
+    const started_us = try now_us(io);
+    try std.testing.expectError(error.Timeout, Stream.connect(io, .{
+        .address = .{ .ip4 = .loopback(9) },
+        .timeout_ms = refused_finish_us / 1000,
+    }, workspace));
+    try cpu.expect_mostly_idle();
+    try std.testing.expect(try now_us(io) - started_us < 2 * refused_finish_us);
+    const refused = refusal.refused_count();
+    try std.testing.expect(refused >= 1 and refused <= refused_sends_max);
 }
 
 test "uTP stream: persistent accepted stream renews bounded default reads and finishes" {

@@ -13665,6 +13665,7 @@ test {
     _ = @import("engine_super_seed_test.zig");
     _ = @import("engine_tracker_test.zig");
     _ = @import("engine_udp_dial_test.zig");
+    _ = @import("engine_refused_sends_test.zig");
     _ = @import("engine_utp_close_test.zig");
     _ = @import("trust_store.zig");
     _ = @import("engine_capacity_test.zig");

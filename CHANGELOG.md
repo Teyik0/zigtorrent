@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A UDP datagram that the system refuses for lack of buffers (`ENOBUFS` on macOS) counts as a
+  lost datagram, and the protocol sends it again on its timer. The refusal ended the uTP
+  connection, and the whole transfer when it happened in a download. It also ended a WebRTC
+  connection, a DHT lookup, the DHT service, or a magnet that was asking a UDP tracker or a DNS
+  server, and stopped a seed behind a SOCKS5 proxy from learning its external port
+
 ## [0.1.4] - 2026-12-26
 
 Fixes torrents with long tracker lists and garbled peer client names. The SDK types do not

@@ -3,6 +3,7 @@ const rtc = @import("connection.zig");
 const stream = @import("stream.zig");
 const transport = @import("transport.zig");
 const turn = @import("../turn/client.zig");
+const udp_send = @import("../udp_send.zig");
 const Io = std.Io;
 
 pub const unreachable_max = 65536;
@@ -73,9 +74,9 @@ pub const Driver = struct {
                 .bytes = action.bytes,
                 .now_ms = self.now_ms(),
             }, &self.relay_output);
-            try self.socket.sendTimeout(self.io, &outer.destination, outer.bytes, timeout);
+            try udp_send.send(self.io, &self.socket, &outer.destination, outer.bytes, timeout);
         } else {
-            try self.socket.sendTimeout(self.io, &action.destination, action.bytes, timeout);
+            try udp_send.send(self.io, &self.socket, &action.destination, action.bytes, timeout);
         }
         self.sent +|= 1;
     }
@@ -99,7 +100,7 @@ pub const Driver = struct {
                 if (self.relay_selected()) return err;
                 return;
             } orelse return;
-            try self.socket.sendTimeout(self.io, &control.destination, control.bytes, timeout);
+            try udp_send.send(self.io, &self.socket, &control.destination, control.bytes, timeout);
             self.sent +|= 1;
         }
     }
@@ -176,7 +177,7 @@ pub const Driver = struct {
             self.held_age = 0;
             return;
         }
-        try self.socket.sendTimeout(self.io, &destination, bytes, timeout);
+        try udp_send.send(self.io, &self.socket, &destination, bytes, timeout);
         self.sent +|= 1;
         if (self.held_length != 0) try self.release_held(timeout);
     }
@@ -193,7 +194,7 @@ pub const Driver = struct {
     fn release_held(self: *Driver, timeout: Io.Timeout) !void {
         const bytes = self.held[0..self.held_length];
         self.held_length = 0;
-        try self.socket.sendTimeout(self.io, &self.held_destination, bytes, timeout);
+        try udp_send.send(self.io, &self.socket, &self.held_destination, bytes, timeout);
         self.sent +|= 1;
         self.reordered +|= 1;
     }

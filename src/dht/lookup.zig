@@ -6,6 +6,7 @@ const bencode = @import("../bencode.zig");
 const message = @import("message.zig");
 const identity = @import("identity.zig");
 const candidates_module = @import("candidates.zig");
+const udp_send = @import("../net/udp_send.zig");
 
 pub const nodes_max = candidates_module.nodes_max;
 pub const peers_max = candidates_module.peers_max;
@@ -128,7 +129,7 @@ const Search = struct {
             .transaction = record.transaction,
             .ipv6 = self.options.bootstrap == .ip6,
         }, &output);
-        self.socket.sendTimeout(self.io, &record.address, request, deadline(@min(
+        udp_send.send(self.io, &self.socket, &record.address, request, deadline(@min(
             record.deadline_ms,
             self.options.deadline_ms,
         ))) catch |err| {
@@ -289,6 +290,26 @@ test "DHT lookup: readonly UDP query finds peers or terminates an empty search" 
         try std.testing.expect(tokens[0].valid);
         try std.testing.expectEqualStrings("owned", tokens[0].bytes[0..tokens[0].len]);
     }
+}
+
+test "DHT lookup: a query refused for lack of system buffers expires instead of failing" {
+    const testing = @import("../io/testing.zig");
+    var refusal: testing.SendRefusal = undefined;
+    const io = refusal.install(testing_io, .{ .period = 1 });
+    defer refusal.uninstall();
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const remote = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer remote.close(io);
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    try std.testing.expectError(error.NoPeers, get_peers(io, .{
+        .bootstrap = remote.address,
+        .info_hash = @splat(2),
+        .node_id = @splat(3),
+        .deadline_ms = now_ms(io) + 5000,
+        .timeout_ms = 50,
+    }, &workspace));
+    try std.testing.expectEqual(@as(u32, 1), refusal.refused_count());
 }
 
 test "DHT lookup: a matching packet cannot revive an expired request" {
