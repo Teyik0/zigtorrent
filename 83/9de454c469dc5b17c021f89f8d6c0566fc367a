@@ -1,0 +1,21 @@
+.github/workflows/fin-wait.yaml
+  s_30bfe1abdccc68::t_7fd99947d0cdb2 1-45
+bench/utp_upload/sides.py
+  s_30bfe1abdccc68::t_158531ab0b8699 1-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "839de454c469dc5b17c021f89f8d6c0566fc367a",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
