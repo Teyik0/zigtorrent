@@ -1,0 +1,19 @@
+src/session/seed_relay.zig
+  s_30bfe1abdccc68::t_bc8922b7cefdcd 178-179,183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b0eccc2e1bc4a4bd76a61df5dde4ffd1e44e2df3",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
