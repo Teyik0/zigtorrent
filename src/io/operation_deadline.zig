@@ -6,6 +6,7 @@ const windows = std.os.windows;
 
 pub const Error = Io.Batch.AwaitConcurrentError;
 const ReadError = Io.Operation.NetRead.Error;
+const write_settle_ms: i64 = 25;
 const ReadProbe = if (builtin.os.tag == .windows) AfdPeek else ReceivePeek;
 
 pub fn network_submission(batch: *const Io.Batch) ?Io.Operation.OptionalIndex {
@@ -43,8 +44,18 @@ pub fn operate(io: Io, operation: Io.Operation, timeout: Io.Timeout) Error!Io.Op
             receive_when_ready(io, receive, deadline)
         else
             race_until(io, operation, deadline),
+        .net_write => write_until(io, operation, deadline),
         else => race_until(io, operation, deadline),
     };
+}
+
+fn write_until(
+    io: Io,
+    operation: Io.Operation,
+    deadline: Io.Clock.Timestamp,
+) Error!Io.Operation.Result {
+    try io.checkCancel();
+    return race_until(io, operation, deadline);
 }
 
 fn read_when_ready(
@@ -143,8 +154,11 @@ fn race(io: Io, operation: Io.Operation, deadline: Io.Clock.Timestamp) Error!Io.
     var future = try io.concurrent(operate_task, .{ io, operation, &finished });
     while (!finished.isSet()) {
         finished.waitTimeout(io, .{ .deadline = deadline }) catch |err| switch (err) {
-            error.Timeout => if (expired(io, deadline)) return abandon(io, &future),
+            error.Timeout => if (expired(io, deadline))
+                return abandon(io, operation, &future),
             error.Canceled => {
+                if (operation == .net_write)
+                    return settle_write(io, operation.net_write, &future, &finished);
                 _ = future.cancel(io) catch {};
                 return error.Canceled;
             },
@@ -153,8 +167,38 @@ fn race(io: Io, operation: Io.Operation, deadline: Io.Clock.Timestamp) Error!Io.
     return future.await(io);
 }
 
-fn abandon(io: Io, future: *Io.Future(Io.Cancelable!Io.Operation.Result)) Error!Io.Operation.Result {
-    const late = future.cancel(io) catch return error.Timeout;
+fn settle_write(
+    io: Io,
+    write: Io.Operation.NetWrite,
+    future: *Io.Future(Io.Cancelable!Io.Operation.Result),
+    finished: *Io.Event,
+) Io.Cancelable!Io.Operation.Result {
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    finished.waitTimeout(io, timeout_ms(write_settle_ms)) catch {};
+    const written = future.cancel(io) catch |err| {
+        end_writes(io, write.socket_handle);
+        return err;
+    };
+    io.recancel();
+    return written;
+}
+
+pub fn end_writes(io: Io, handle: Io.net.Socket.Handle) void {
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    io.vtable.netShutdown(io.userdata, handle, .send) catch {};
+}
+
+fn abandon(
+    io: Io,
+    operation: Io.Operation,
+    future: *Io.Future(Io.Cancelable!Io.Operation.Result),
+) Error!Io.Operation.Result {
+    const late = future.cancel(io) catch {
+        if (operation == .net_write) end_writes(io, operation.net_write.socket_handle);
+        return error.Timeout;
+    };
     if (delivered(late)) return late;
     return error.Timeout;
 }
@@ -337,6 +381,47 @@ test "operation deadline: reads expiring every millisecond lose no byte of a pac
     try writer.await(io);
     try std.testing.expectEqualSlices(u8, &sent, &received);
     try std.testing.expect(idle_count != 0);
+}
+
+fn write_until_canceled(io: Io, stream: Io.net.Stream, written_bytes: *usize) !void {
+    while (true) {
+        const result = try operate(io, .{ .net_write = .{
+            .socket_handle = stream.socket.handle,
+            .data = &.{"x"},
+        } }, timeout_ms(5000));
+        written_bytes.* += try result.net_write;
+    }
+}
+
+test "operation deadline: a canceled write reports every byte that left" {
+    const io = testing_io;
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer server.deinit(io);
+    const client = try server.socket.address.connect(io, .{ .mode = .stream, .protocol = .tcp });
+    defer client.close(io);
+    const accepted = try server.accept(io);
+    defer accepted.close(io);
+    var written_bytes: usize = 0;
+    for (0..60) |round| {
+        var writer = try io.concurrent(write_until_canceled, .{ io, client, &written_bytes });
+        if (round % 3 != 0) io.sleep(.fromMicroseconds(@intCast(round * 40)), .awake) catch {};
+        try std.testing.expectError(error.Canceled, writer.cancel(io));
+    }
+    try client.shutdown(io, .send);
+    var received_bytes: usize = 0;
+    while (true) {
+        var bytes: [4096]u8 = undefined;
+        var slices = [_][]u8{&bytes};
+        const result = try operate(io, .{ .net_read = .{
+            .socket_handle = accepted.socket.handle,
+            .data = &slices,
+        } }, timeout_ms(5000));
+        const count = (try result.net_read).data_len;
+        if (count == 0) break;
+        received_bytes += count;
+    }
+    try std.testing.expect(written_bytes != 0);
+    try std.testing.expectEqual(received_bytes, written_bytes);
 }
 
 test "operation deadline: an idle read expires and a closed peer reads as end of stream" {
