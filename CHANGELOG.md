@@ -16,6 +16,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   blocks traffic on Linux (`EPERM`), a local address that is gone after a network change, or a
   network that is cut on Windows, also counts as lost. The refusal ended the same connections
   and services, and the whole transfer when it happened in a uTP download
+- A TCP connection that the local system denies (`EPERM` or `EACCES` on Linux and macOS) ends
+  that attempt with `NetworkUnreachable`. One denied connection to a peer, an HTTP tracker or a
+  web seed ended the whole transfer with `AccessDenied`
 
 ## [0.1.4] - 2026-12-26
 

@@ -68,6 +68,8 @@ pub const remote_samples = [_]anyerror{
     error.TooManyPeers,
     error.ConnectionResetByPeer,
     error.ConnectionRefused,
+    error.NetworkUnreachable,
+    error.HostUnreachable,
     error.BrokenPipe,
     error.EndOfStream,
     error.Timeout,
