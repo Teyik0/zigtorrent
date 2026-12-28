@@ -1,0 +1,276 @@
+name: Package 0.1.4
+
+on:
+  push:
+    branches: ["ci/package-014*"]
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_SHA: 39fe86b21c7a07f51979e66d2151bc13c0d1fe57
+  RELEASE_VERSION: 0.1.4
+  TOFU_SHA: 2cbe826f
+  ZIG_VERSION: 0.17.0
+  BUN_VERSION: 1.4.5
+  NODE_VERSION: 24
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  package:
+    name: Build the package
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          use-cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Install SDK tooling
+        run: cd sdk && bun install --frozen-lockfile
+      - name: Build every addon
+        run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test -z "$(git status --porcelain)"
+          zig build sdk-cross -Doptimize=ReleaseSafe --summary failures
+          cp sdk/native/darwin-arm64/zigtorrent.node sdk/native/zigtorrent.node
+          test -z "$(git status --porcelain)"
+      - name: Pack
+        id: pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cp LICENSE sdk/LICENSE
+          (cd sdk && bun pm pack --filename "$RUNNER_TEMP/out/zigtorrent-sdk-$RELEASE_VERSION.tgz")
+          rm sdk/LICENSE
+          cd "$RUNNER_TEMP/out"
+          sha256sum "zigtorrent-sdk-$RELEASE_VERSION.tgz" > SHA256SUMS
+          cat SHA256SUMS; ls -l
+          echo "sha256=$(cut -d' ' -f1 SHA256SUMS)" >> "$GITHUB_OUTPUT"
+      - name: Compare with 0.1.3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
+          cd "$RUNNER_TEMP"
+          gh release download v0.1.3 -R "$GITHUB_REPOSITORY" -p '*' -D old-assets
+          (cd old-assets && sha256sum -c SHA256SUMS)
+          tar xzf old-assets/zigtorrent-sdk-0.1.3.tgz -C old
+          tar xzf "out/zigtorrent-sdk-$RELEASE_VERSION.tgz" -C new
+          (cd old && find . -type f | sort) > old.txt
+          (cd new && find . -type f | sort) > new.txt
+          echo "files: 0.1.3 $(wc -l < old.txt), $RELEASE_VERSION $(wc -l < new.txt)"
+          diff old.txt new.txt && echo "SAME FILE LIST"
+          echo "changed files:"; diff -rq old new || true
+          diff old/package/package.json new/package/package.json || true
+          find new -path '*native*' -type f -exec sha256sum {} + -exec ls -l {} +
+          grep -c '"version": "0.1.4"' new/package/package.json
+      - name: Keep the Windows symbols
+        run: |
+          size=$(stat -c %s sdk/native/win32-x64/zigtorrent.node)
+          for pdb in $(find .zig-cache -name 'zigtorrent-node.pdb'); do
+            dll="$(dirname "$pdb")/zigtorrent-node.dll"
+            ls -l "$pdb" "$dll" || true
+            if cmp -s "$dll" sdk/native/win32-x64/zigtorrent.node; then
+              cp "$pdb" "$RUNNER_TEMP/out/zigtorrent-sdk-$RELEASE_VERSION-win32-x64.pdb"
+              echo "PDB MATCHES THE PACKAGED ADDON ($size bytes)"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zigtorrent-sdk-0.1.4
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          retention-days: 90
+
+  control:
+    name: Rebuild 0.1.3 the same way
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.1.3
+          persist-credentials: false
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          use-cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Compare with the published 0.1.3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd sdk && bun install --frozen-lockfile)
+          zig build sdk-cross -Doptimize=ReleaseSafe --summary failures
+          mkdir -p "$RUNNER_TEMP/old"
+          gh release download v0.1.3 -R "$GITHUB_REPOSITORY" -p '*.tgz' -D "$RUNNER_TEMP"
+          tar xzf "$RUNNER_TEMP/zigtorrent-sdk-0.1.3.tgz" -C "$RUNNER_TEMP/old"
+          old="$RUNNER_TEMP/old/package"
+          for file in native/{darwin-arm64,darwin-x64,linux-x64,linux-arm64,win32-x64}/zigtorrent.node native/zigtorrent.wasm dist/index.js dist/node.js dist/bun.js; do
+            a=$(sha256sum < "$old/$file"); b=$(sha256sum < "sdk/$file")
+            [ "$a" = "$b" ] && verdict=IDENTICAL || verdict=DIFFERENT
+            echo "$verdict $file $(stat -c %s "$old/$file") $(stat -c %s "sdk/$file")"
+          done
+          sections() { readelf -SW "$1" | sed -E 's/^ *\[ *[0-9]+\] *//' | awk '$1 ~ /^\./ {print $1, $5}'; }
+          for platform in linux-x64 linux-arm64; do
+            echo "sections $platform (published, rebuilt)"
+            diff <(sections "$old/native/$platform/zigtorrent.node") <(sections "sdk/native/$platform/zigtorrent.node") && echo "same section sizes"
+          done
+          strings -a "$old/native/linux-x64/zigtorrent.node" | sort > a.txt
+          strings -a sdk/native/linux-x64/zigtorrent.node | sort > b.txt
+          diff a.txt b.txt | head -40 || true
+          cp -R . "$RUNNER_TEMP/a-longer-folder-name" && cd "$RUNNER_TEMP/a-longer-folder-name" && rm -rf .zig-cache zig-out
+          before=$(sha256sum < sdk/native/linux-x64/zigtorrent.node)
+          zig build sdk-cross -Doptimize=ReleaseSafe --summary failures
+          [ "$before" = "$(sha256sum < sdk/native/linux-x64/zigtorrent.node)" ] && echo "FOLDER DOES NOT MATTER" || echo "FOLDER CHANGES THE BINARY"
+
+  sdk:
+    name: SDK tests from the package (${{ matrix.os }}, ${{ matrix.runtime }})
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-2025]
+        runtime: [bun, node]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: zigtorrent-sdk-0.1.4
+          path: package
+      - name: Install the package
+        env:
+          EXPECTED: ${{ needs.package.outputs.sha256 }}
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          tgz="$PWD/package/zigtorrent-sdk-$RELEASE_VERSION.tgz"
+          node -e '
+            const bytes = require("fs").readFileSync(process.argv[1]);
+            const hash = require("crypto").createHash("sha256").update(bytes).digest("hex");
+            console.log("package", hash);
+            if (hash !== process.env.EXPECTED) process.exit(1);
+          ' "$tgz"
+          mkdir app && cd app
+          echo '{"name":"app","private":true,"type":"module"}' > package.json
+          cp "$tgz" sdk.tgz
+          if [ "$RUNTIME" = bun ]; then bun add ./sdk.tgz; else npm install ./sdk.tgz; fi
+          test ! -L node_modules/@zigtorrent/sdk
+          cp -R ../sdk/tests tests
+          mkdir src && cp -R node_modules/@zigtorrent/sdk/src/. src/
+          diff -r --strip-trailing-cr ../sdk/src node_modules/@zigtorrent/sdk/src && echo "SOURCES MATCH THE COMMIT"
+          cp -R node_modules/@zigtorrent/sdk/dist dist
+          cp -R node_modules/@zigtorrent/sdk/native native
+          platform=$(node -p 'process.platform + "-" + process.arch')
+          echo "ADDON=native/$platform/zigtorrent.node" >> "$GITHUB_ENV"
+          if [ "$platform" = darwin-arm64 ]; then codesign -v "native/$platform/zigtorrent.node" && echo SIGNED; fi
+      - name: Run the tests on the installed package
+        working-directory: app
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          failed=0
+          run() {
+            local started=$SECONDS code=0
+            echo "::group::$*"
+            "$@" || code=$?
+            echo "::endgroup::"
+            echo "RESULT exit=$code $((SECONDS - started))s $*"
+            [ "$code" = 0 ] || failed=1
+          }
+          for script in retarget_storm utp_pair super_seed_pair inbound_during_transfer rtc_pair; do
+            run "$RUNTIME" "tests/${script}_network.ts" "$RUNTIME" --sdk=@zigtorrent/sdk
+          done
+          if [ "$RUNTIME" = bun ]; then
+            tests=$(grep -oE '"sdk/tests/[a-z0-9_]+\.test\.ts"' ../build.zig | tr -d '"' | grep -v node.test | sort -u | sed 's#^sdk/##')
+            run bun tests/run_sdk_tests.ts $tests -- "--addon=$ADDON" --wasm=native/zigtorrent.wasm
+          else
+            run node tests/node.test.ts "--addon=$ADDON" --wasm=native/zigtorrent.wasm
+          fi
+          for script in workspace_reuse engine multifile streaming seeding v2_engine v2_discovery v2_seeding hybrid_engine lower_hash v2_upload v2_selection auto_seed v2_auto_seed auto_seed_tracker webseed long_timeout progress_deadline large_piece large_v2 large_v2_seed tls_profile restart complete_priorities; do
+            run "$RUNTIME" "tests/${script}_network.ts" "$RUNTIME" "--addon=$ADDON"
+          done
+          exit $failed
+
+  tofu:
+    name: Tofu tests with the package (${{ matrix.runner }})
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, windows-2025, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Teyik0/tofu
+          ref: main
+          fetch-depth: 50
+          persist-credentials: false
+      - name: Use the exact Tofu commit
+        run: git checkout --detach "$TOFU_SHA" && git log -1 --oneline
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: native/tailscale/go.mod
+          cache: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Install Linux desktop runtime dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-0t64 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-2
+      - uses: actions/download-artifact@v4
+        with:
+          name: zigtorrent-sdk-0.1.4
+          path: ${{ runner.temp }}/package
+      - run: bun install --frozen-lockfile
+      - name: Replace the SDK with the package
+        env:
+          EXPECTED: ${{ needs.package.outputs.sha256 }}
+          PACKAGE: ${{ runner.temp }}/package/zigtorrent-sdk-0.1.4.tgz
+        run: |
+          cp "$PACKAGE" ./zigtorrent-sdk.tgz
+          bun -e '
+            const hash = new Bun.CryptoHasher("sha256").update(await Bun.file("zigtorrent-sdk.tgz").bytes()).digest("hex");
+            console.log("package", hash);
+            if (hash !== process.env.EXPECTED) process.exit(1);
+          '
+          grep '"version"' node_modules/@zigtorrent/sdk/package.json
+          rm -rf node_modules/@zigtorrent/sdk
+          mkdir -p node_modules/@zigtorrent/sdk
+          tar xzf zigtorrent-sdk.tgz -C node_modules/@zigtorrent/sdk --strip-components=1
+          rm zigtorrent-sdk.tgz
+          grep '"version": "0.1.4"' node_modules/@zigtorrent/sdk/package.json
+      - run: bun run setup
+      - run: bun run build
+      - run: bunx --bun tsc --noEmit
+      - run: bun run test ${{ runner.os == 'Windows' && '--parallel=2 --timeout 60000' || '' }}
+      - name: Confirm the SDK under test
+        if: always()
+        run: |
+          grep '"version": "0.1.4"' node_modules/@zigtorrent/sdk/package.json
