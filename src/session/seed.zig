@@ -210,11 +210,16 @@ test "seed: startup releases only the nodes its metadata can have written" {
     var nodes: [64]bencode.Node = undefined;
     const bytes = std.mem.sliceAsBytes(&nodes);
     @memset(bytes, 0xaa);
-    release_startup_nodes(.{ .source_path = "", .startup_nodes = &nodes }, 20);
+    const options: Options = .{
+        .address = .{ .ip4 = .loopback(0) },
+        .source_path = "",
+        .startup_nodes = &nodes,
+    };
+    release_startup_nodes(options, 20);
     const released = 11 * @sizeOf(bencode.Node);
     try std.testing.expect(std.mem.allEqual(u8, bytes[0..released], 0));
     try std.testing.expect(std.mem.allEqual(u8, bytes[released..], 0xaa));
-    release_startup_nodes(.{ .source_path = "", .startup_nodes = &nodes }, bytes.len);
+    release_startup_nodes(options, bytes.len);
     try std.testing.expect(std.mem.allEqual(u8, bytes, 0));
 }
 

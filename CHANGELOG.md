@@ -98,7 +98,8 @@ change, but resume data with more than 16 trackers does not start on earlier ver
 
 ## [0.1.4] - 2026-12-28
 
-Gives memory back on Windows. The SDK API does not change.
+Gives memory back on Windows, and fixes `snapshot()` on a seed with several peers. The SDK API
+does not change.
 
 ### Fixed
 
@@ -107,6 +108,9 @@ Gives memory back on Windows. The SDK API does not change.
   could hold 13 GB, and pausing them took several seconds
 - On Windows, a torrent that finishes its download no longer keeps the memory it used to
   download while it seeds
+- `snapshot()` works on a torrent that seeds to more than two peers. It returned
+  `InvalidEngineSnapshot`, and so could `connect_peer()`, `pause()` and `resume()` although
+  the engine had done the work
 
 ### Known limitations
 
