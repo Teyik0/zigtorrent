@@ -6,6 +6,7 @@ const lookup_module = @import("lookup.zig");
 const message = @import("message.zig");
 const monitor_module = @import("monitor.zig");
 const announcements = @import("announcements.zig");
+const Resend = @import("resend.zig").Resend;
 const schedule_module = @import("../tracker/schedule.zig");
 
 pub const Workspace = struct {
@@ -157,9 +158,12 @@ const Exchange = struct {
             lookup_module.queries_in_flight_max;
         const remaining_ms = @max(self.finish_ms - now_ms(self.task.io), 1);
         self.query_timeout_ms = @intCast(@max(@divTrunc(remaining_ms, @max(waves, 1)), 1));
+        var resend: Resend = .start(now_ms(self.task.io));
         while (now_ms(self.task.io) < self.finish_ms) {
             try self.task.io.checkCancel();
             try self.expire();
+            if (self.acknowledged == 0 and resend.due(now_ms(self.task.io)))
+                try self.send_again();
             const query_finish_ms = @min(
                 now_ms(self.task.io) + self.query_timeout_ms,
                 self.finish_ms,
@@ -167,10 +171,12 @@ const Exchange = struct {
             while (jobs.take(query_finish_ms)) |index| try self.send(index);
             if (jobs.active == 0) return self.acknowledged != 0;
             if (self.packets == lookup_module.packets_max) return error.TooManyPackets;
+            var wake_ms = jobs.next_deadline(self.finish_ms);
+            if (self.acknowledged == 0) wake_ms = @min(wake_ms, resend.next_ms);
             const response = self.socket.receiveTimeout(
                 self.task.io,
                 &self.task.workspace.lookup.packet,
-                deadline(jobs.next_deadline(self.finish_ms)),
+                deadline(wake_ms),
             ) catch |err| {
                 if (err == error.Canceled) return err;
                 if (!peer_failure(err)) return err;
@@ -197,6 +203,13 @@ const Exchange = struct {
     fn expire(self: *Exchange) !void {
         const count = self.task.workspace.jobs.expire(now_ms(self.task.io));
         for (0..count) |_| try self.record_failure(error.Timeout);
+    }
+
+    fn send_again(self: *Exchange) !void {
+        const jobs = &self.task.workspace.jobs;
+        for (0..jobs.len) |index| {
+            if (jobs.entries[index].state == .active) try self.send(@intCast(index));
+        }
     }
 
     fn send(self: *Exchange, index: u8) !void {
@@ -290,17 +303,20 @@ const Remote = struct {
     source: ?Io.net.IpAddress = null,
     identity: ?[20]u8 = null,
     lookup_transaction: [4]u8 = undefined,
+    lost_packets: u8 = 0,
 
     fn serve(self: *Remote, io: Io) !void {
         var bytes: [512]u8 = undefined;
         var parser_nodes: [128]@import("../bencode.zig").Node = undefined;
         for (0..self.rounds) |round_index| {
+            try self.lose_packets(io, &bytes);
             const request = try self.socket.receiveTimeout(io, &bytes, deadline(now_ms(io) + 5000));
             try self.observe(request.from);
             const parsed = try message.envelope(request.data, &parser_nodes);
             try self.verify_id(parsed);
             self.lookup_transaction = parsed.transaction[0..4].*;
             try self.lookup_reply(io, request.from, parsed.transaction, round_index);
+            try self.lose_packets(io, &bytes);
             const announce = try self.socket.receiveTimeout(
                 io,
                 &bytes,
@@ -326,6 +342,11 @@ const Remote = struct {
             try std.testing.expectEqual(@as(i64, 6881), port.data.integer);
             try self.ack(io, announce.from, query.transaction);
         }
+    }
+
+    fn lose_packets(self: *Remote, io: Io, bytes: []u8) !void {
+        for (0..self.lost_packets) |_|
+            _ = try self.socket.receiveTimeout(io, bytes, deadline(now_ms(io) + 2000));
     }
 
     fn verify_id(self: *Remote, parsed: message.Envelope) !void {
@@ -419,6 +440,45 @@ test "DHT announcer: periodic token refresh keeps socket identity and exact TCP 
         &bytes,
         deadline(now_ms(io) + 25),
     ));
+}
+
+test "DHT announcer: one lost query and one lost announce do not fail the first round" {
+    const io = testing_io;
+    var remote = Remote{
+        .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
+            .mode = .dgram,
+            .protocol = .udp,
+        }),
+        .rounds = 1,
+        .lost_packets = 1,
+    };
+    defer remote.socket.close(io);
+    var server = try io.concurrent(Remote.serve, .{ &remote, io });
+    defer _ = server.cancel(io) catch {};
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    in_place.assign_defaults(@TypeOf(workspace.*), workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var future = try (Task{
+        .io = io,
+        .workspace = workspace,
+        .monitor = &monitor,
+        .info_hash = @splat(2),
+        .node_id = @splat(3),
+        .bootstrap = remote.socket.address,
+        .address = .{ .ip4 = .loopback(6881) },
+        .timeout_ms = 10000,
+    }).start();
+    defer future.cancel(io);
+    try server.await(io);
+    for (0..1000) |_| {
+        if (monitor.announces.load(.acquire) == 1) break;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    const snapshot = monitor.snapshot();
+    try std.testing.expectEqual(@as(u32, 1), snapshot.lookups);
+    try std.testing.expectEqual(@as(u32, 1), snapshot.announces);
+    try std.testing.expectEqual(@as(u32, 0), snapshot.failures);
 }
 
 test "DHT announcer: source transaction identity and deadline gate every ACK" {

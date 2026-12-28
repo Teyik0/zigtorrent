@@ -6,6 +6,7 @@ const bencode = @import("../bencode.zig");
 const message = @import("message.zig");
 const identity = @import("identity.zig");
 const candidates_module = @import("candidates.zig");
+const Resend = @import("resend.zig").Resend;
 
 pub const nodes_max = candidates_module.nodes_max;
 pub const peers_max = candidates_module.peers_max;
@@ -87,9 +88,11 @@ const Search = struct {
 
     fn run(self: *Search) !void {
         const candidates = &self.workspace.candidates;
+        var resend: Resend = .start(now_ms(self.io));
         while (now_ms(self.io) < self.options.deadline_ms) {
             try self.io.checkCancel();
             candidates.expire(now_ms(self.io));
+            if (self.bootstrap_silent() and resend.due(now_ms(self.io))) try self.send(0);
             while (try candidates.take(self.options.info_hash, .{
                 .now_ms = now_ms(self.io),
                 .timeout_ms = self.options.timeout_ms,
@@ -97,7 +100,8 @@ const Search = struct {
             })) |index| try self.send(index);
             if (candidates.active == 0) return;
             if (self.packets == packets_max) return error.TooManyPackets;
-            const finish_ms = candidates.next_deadline(self.options.deadline_ms);
+            var finish_ms = candidates.next_deadline(self.options.deadline_ms);
+            if (self.bootstrap_silent()) finish_ms = @min(finish_ms, resend.next_ms);
             const packet = self.socket.receiveTimeout(self.io, &self.workspace.packet, deadline(
                 finish_ms,
             )) catch |err| {
@@ -112,6 +116,11 @@ const Search = struct {
             if (packet.flags.trunc) continue;
             try self.receive(packet.from, packet.data);
         }
+    }
+
+    fn bootstrap_silent(self: *const Search) bool {
+        const record = self.workspace.candidates.records[0];
+        return record.status == .active and record.id == null;
     }
 
     fn count_packet(self: *Search) !void {
@@ -226,9 +235,12 @@ fn deadline(finish_ms: i64) Io.Timeout {
 const TestTracker = struct {
     socket: Io.net.Socket,
     found: bool,
+    lost_packets: u8 = 0,
 
     fn serve(self: *TestTracker, io: Io) !void {
         var packet: [256]u8 = undefined;
+        for (0..self.lost_packets) |_|
+            _ = try self.socket.receiveTimeout(io, &packet, deadline(now_ms(io) + 2000));
         const request = try self.socket.receiveTimeout(io, &packet, deadline(now_ms(io) + 2000));
         var nodes: [64]bencode.Node = undefined;
         const parsed = try message.envelope(request.data, &nodes);
@@ -289,6 +301,32 @@ test "DHT lookup: readonly UDP query finds peers or terminates an empty search" 
         try std.testing.expect(tokens[0].valid);
         try std.testing.expectEqualStrings("owned", tokens[0].bytes[0..tokens[0].len]);
     }
+}
+
+test "DHT lookup: a lost first query is sent again before the lookup ends" {
+    const io = testing_io;
+    var remote = TestTracker{
+        .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
+            .mode = .dgram,
+            .protocol = .udp,
+        }),
+        .found = true,
+        .lost_packets = 2,
+    };
+    defer remote.socket.close(io);
+    var future = try io.concurrent(TestTracker.serve, .{ &remote, io });
+    defer _ = future.cancel(io) catch {};
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    const peers = try get_peers(io, .{
+        .bootstrap = remote.socket.address,
+        .info_hash = @splat(2),
+        .node_id = @splat(3),
+        .deadline_ms = now_ms(io) + 5000,
+        .timeout_ms = 5000,
+    }, &workspace);
+    try std.testing.expectEqual(@as(usize, 1), peers.len);
+    try future.await(io);
 }
 
 test "DHT lookup: a matching packet cannot revive an expired request" {
