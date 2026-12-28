@@ -71,6 +71,7 @@ pub const Pick = struct {
     urgent_ms: u64 = 0,
     duplicates_max: u8 = duplicates_default,
     pieces_max: u32 = std.math.maxInt(u32),
+    started_max: u32 = std.math.maxInt(u32),
     output: []Block,
 };
 
@@ -302,6 +303,13 @@ pub fn Picker(comptime capacity: Capacity) type {
             self.slot_free[slot] += 1;
         }
 
+        pub fn requested_count(self: *const Self) u32 {
+            var total: u32 = 0;
+            var slots = self.occupied_slots.iterator(.{});
+            while (slots.next()) |slot| total += self.view(slot).count(.requested);
+            return total;
+        }
+
         pub fn downloading_count(self: *const Self) u32 {
             return @intCast(self.occupied_slots.count());
         }
@@ -463,6 +471,8 @@ pub fn Picker(comptime capacity: Capacity) type {
                 const index = deadline.piece_index;
                 if (has_bit(options.have, index) or !has_bit(options.available, index)) continue;
                 if (!self.may_touch(index, options)) continue;
+                const startable = self.downloading_count() < options.started_max;
+                if (!startable and self.entry(index) == null) continue;
                 const slot = self.ensure(index) orelse continue;
                 picked = self.take_limited(slot, options, picked, .free);
                 if (deadline.deadline_ms <= options.now_ms +| options.urgent_ms) {
@@ -478,7 +488,8 @@ pub fn Picker(comptime capacity: Capacity) type {
             var candidate: ??u32 = null;
             while (picked < options.output.len) {
                 const partial = self.best_partial(options, used);
-                const table_full = self.downloading_count() >= self.slots_active;
+                const slots_max = @min(self.slots_active, options.started_max);
+                const table_full = self.downloading_count() >= slots_max;
                 if (table_full or !options.fresh) candidate = @as(?u32, null);
                 if (candidate == null) candidate = self.best_new(options);
                 const fresh = candidate.?;
