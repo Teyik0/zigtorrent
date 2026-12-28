@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const piece_view = @import("../torrent/piece_view.zig");
 const lazy_memory = @import("../io/lazy_memory.zig");
 
@@ -7,6 +8,10 @@ pub const blocks_max = 8192;
 const unmapped = std.math.maxInt(u16);
 const words_max = blocks_max / 64;
 const commit_blocks = 64;
+const headroom_blocks = 1024;
+const probe_interval_ms = 1000;
+pub const spare_bytes_len = 16 * 1024 * 1024;
+pub var refusals_tested: std.atomic.Value(u32) = .init(0);
 
 pub const Memory = struct { bytes: []u8, region: ?lazy_memory.Region = null };
 
@@ -18,7 +23,9 @@ pub const Blocks = struct {
     peak_blocks: u32,
     held_blocks: u32,
     committed_blocks: u32,
-    refused: bool,
+    limited: bool,
+    probe_ms: i64,
+    stalled_ms: ?i64,
 
     pub fn reset(self: *Blocks, options: struct { piece_length_bytes: u64, slots_len: u32 }) void {
         const rounded = (options.piece_length_bytes + block_bytes_len - 1) / block_bytes_len;
@@ -28,7 +35,9 @@ pub const Blocks = struct {
         self.blocks_len = @intCast(total);
         self.peak_blocks = 0;
         self.committed_blocks = 0;
-        self.refused = false;
+        self.limited = false;
+        self.probe_ms = 0;
+        self.stalled_ms = null;
         @atomicStore(u32, &self.held_blocks, 0, .monotonic);
         @memset(self.map[0..self.blocks_len], unmapped);
         @memset(&self.used, 0);
@@ -42,6 +51,7 @@ pub const Blocks = struct {
         self.used[stored / 64] |= bit(stored);
         self.peak_blocks = @max(self.peak_blocks, @as(u32, stored) + 1);
         row[block_index] = stored;
+        self.stalled_ms = null;
         @atomicStore(u32, &self.held_blocks, self.held_blocks + 1, .monotonic);
         return stored;
     }
@@ -55,15 +65,47 @@ pub const Blocks = struct {
         const stored = self.claim(slot, block_index);
         if (memory.region == null or stored < self.committed_blocks) return stored;
         if (self.commit_through(memory, stored)) return stored;
+        self.limited = true;
         self.release_range(slot, block_index, 1);
         self.peak_blocks = @min(self.peak_blocks, self.committed_blocks);
         return error.PeerCapacity;
     }
 
-    pub fn room(self: *Blocks, memory: Memory) u32 {
-        if (!self.refused or self.commit_through(memory, self.committed_blocks))
-            return std.math.maxInt(u32);
-        return self.committed_blocks -| self.held_blocks;
+    pub fn room(self: *const Blocks, requested_blocks: u32) u32 {
+        return self.committed_blocks -| self.held_blocks -| requested_blocks;
+    }
+
+    pub fn pieces_max(self: *const Blocks) u32 {
+        if (!self.limited) return std.math.maxInt(u32);
+        return self.committed_blocks / @max(self.piece_blocks, 1);
+    }
+
+    pub fn probe(self: *Blocks, memory: Memory, current_ms: i64) void {
+        if (current_ms < self.probe_ms) return;
+        self.probe_ms = current_ms + probe_interval_ms;
+        const least = @max(self.piece_blocks -| self.committed_blocks, commit_blocks);
+        const most = @max(headroom_blocks, least);
+        var step = most;
+        while (!self.commit_through(memory, self.committed_blocks + step - 1)) {
+            if (step == least) return;
+            step = @max(step / 2, least);
+        }
+        self.limited = step < most and self.committed_blocks < self.blocks_len;
+    }
+
+    pub fn give_back(self: *Blocks, memory: Memory) void {
+        const region = memory.region orelse return;
+        if (self.held_blocks != 0 or self.committed_blocks == 0) return;
+        const bytes_len = @as(usize, self.committed_blocks) * block_bytes_len;
+        region.empty(memory.bytes[0..bytes_len]);
+        self.committed_blocks = 0;
+        self.peak_blocks = 0;
+    }
+
+    pub fn held_in(self: *Blocks, slot: u8) u32 {
+        var count: u32 = 0;
+        for (self.slot_row(slot)) |stored| count += @intFromBool(stored != unmapped);
+        return count;
     }
 
     fn commit_through(self: *Blocks, memory: Memory, stored: u32) bool {
@@ -72,11 +114,14 @@ pub const Blocks = struct {
         const end = @min(std.mem.alignForward(u32, stored + 1, commit_blocks), fitting);
         const first_bytes = @as(usize, self.committed_blocks) * block_bytes_len;
         const last_bytes = @as(usize, end) * block_bytes_len;
-        region.claim(memory.bytes[first_bytes..last_bytes]) catch {
-            self.refused = true;
+        const spare_end = @min(last_bytes + spare_bytes_len, memory.bytes.len);
+        region.claim_sparing(
+            memory.bytes[first_bytes..last_bytes],
+            memory.bytes[last_bytes..spare_end],
+        ) catch {
+            if (comptime builtin.is_test) _ = refusals_tested.fetchAdd(1, .monotonic);
             return false;
         };
-        self.refused = false;
         self.committed_blocks = end;
         return true;
     }

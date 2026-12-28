@@ -161,6 +161,14 @@ pub const Region = struct {
         if (self.offset_of(part) + part.len > self.base_len) try commit(part);
     }
 
+    pub fn claim_sparing(self: Region, part: []u8, spare: []u8) Allocator.Error!void {
+        if (comptime builtin.os.tag != .windows) return;
+        if (self.offset_of(part) < self.base_len) return self.claim(part);
+        try commit(spare);
+        defer decommit(spare);
+        try commit(part);
+    }
+
     pub fn empty(self: Region, part: []u8) void {
         const base_len = @min(self.base_len -| self.offset_of(part), part.len);
         discard(part[0..base_len]);
