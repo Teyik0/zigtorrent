@@ -1,0 +1,21 @@
+.github/workflows/silent.yaml
+  s_30bfe1abdccc68::t_2156d5e1eeb894 1-19
+src/session/incoming_listener.zig
+  s_30bfe1abdccc68::t_422422def7ff08 1225-1325
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5f567bfe2592a4b2a75c435fdea4a22234a0ded8",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
