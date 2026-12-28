@@ -30,21 +30,57 @@ pub const SlowClock = struct {
 
 pub const ManualClock = struct {
     var advanced_ms: std.atomic.Value(i64) = .init(0);
-    const vtable = clock_vtable(now);
+    var frozen_ms: std.atomic.Value(i64) = .init(0);
+    var reads_waiting: std.atomic.Value(u32) = .init(0);
+    const clocked = clock_vtable(now);
+    const vtable: Io.VTable = observed: {
+        var observed = clocked;
+        observed.batchAwaitConcurrent = await_batch;
+        break :observed observed;
+    };
 
     pub fn advance(elapsed_ms: i64) void {
         _ = advanced_ms.fetchAdd(elapsed_ms, .acq_rel);
     }
 
+    pub fn read_waiting() bool {
+        return reads_waiting.load(.acquire) != 0;
+    }
+
+    fn await_batch(
+        userdata: ?*anyopaque,
+        batch: *Io.Batch,
+        timeout: Io.Timeout,
+    ) Io.Batch.AwaitConcurrentError!void {
+        const reading = network_read(batch);
+        if (reading) _ = reads_waiting.fetchAdd(1, .acq_rel);
+        defer if (reading) {
+            _ = reads_waiting.fetchSub(1, .acq_rel);
+        };
+        const manual: Io = .{ .userdata = userdata, .vtable = &vtable };
+        const remaining = timeout.toDurationFromNow(manual) orelse
+            return clocked.batchAwaitConcurrent(userdata, batch, .none);
+        return clocked.batchAwaitConcurrent(userdata, batch, .{ .duration = remaining });
+    }
+
     pub fn io() Io {
         advanced_ms.store(0, .release);
+        frozen_ms.store(Io.Clock.awake.now(base).toMilliseconds(), .release);
         return .{ .userdata = base.userdata, .vtable = &vtable };
     }
 
     fn now(userdata: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
-        return shifted(userdata, clock, advanced_ms.load(.acquire));
+        const elapsed_ms = advanced_ms.load(.acquire);
+        if (clock != .awake) return shifted(userdata, clock, elapsed_ms);
+        const current_ms = frozen_ms.load(.acquire) + elapsed_ms;
+        return .{ .nanoseconds = @as(i96, current_ms) * std.time.ns_per_ms };
     }
 };
+
+fn network_read(batch: *const Io.Batch) bool {
+    const index = operation_deadline.network_submission(batch) orelse return false;
+    return batch.storage[index.toIndex()].submission.operation == .net_read;
+}
 
 fn clock_vtable(now: *const fn (?*anyopaque, Io.Clock) Io.Timestamp) Io.VTable {
     var vtable = if (network_deadlines_raced) raced_vtable else base.vtable.*;
