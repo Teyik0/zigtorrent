@@ -434,7 +434,7 @@ pub fn Seeder(comptime Format: type) type {
             const nodes = seed.startup_buffer(options, workspace.startup_nodes());
             const service = try Format.create_service(torrent, options, nodes);
             workspace.enter_peers(options.peer_arena);
-            seed.release_startup_nodes(options);
+            seed.release_startup_nodes(options, torrent.source.len);
             return service;
         }
 

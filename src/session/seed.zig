@@ -199,8 +199,23 @@ pub fn tracker_filter(options: Options) ?*@import("../net/ip_filter_controller.z
     return if (options.apply_ip_filter_to_trackers) options.peer_filter else null;
 }
 
-pub fn release_startup_nodes(options: Options) void {
-    lazy_memory.discard(options.startup_nodes);
+const node_source_bytes_min = 2;
+
+pub fn release_startup_nodes(options: Options, source_bytes: usize) void {
+    const written_max = source_bytes / node_source_bytes_min + 1;
+    lazy_memory.discard(options.startup_nodes[0..@min(options.startup_nodes.len, written_max)]);
+}
+
+test "seed: startup releases only the nodes its metadata can have written" {
+    var nodes: [64]bencode.Node = undefined;
+    const bytes = std.mem.sliceAsBytes(&nodes);
+    @memset(bytes, 0xaa);
+    release_startup_nodes(.{ .source_path = "", .startup_nodes = &nodes }, 20);
+    const released = 11 * @sizeOf(bencode.Node);
+    try std.testing.expect(std.mem.allEqual(u8, bytes[0..released], 0));
+    try std.testing.expect(std.mem.allEqual(u8, bytes[released..], 0xaa));
+    release_startup_nodes(.{ .source_path = "", .startup_nodes = &nodes }, bytes.len);
+    try std.testing.expect(std.mem.allEqual(u8, bytes, 0));
 }
 
 pub fn startup_buffer(options: Options, workspace_nodes: []bencode.Node) []bencode.Node {
