@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 
 export const block_bytes = 16_384;
 export const leaves_max = 4096;
+export const request_queue_max = 512;
 export type Tree = Readonly<{
     nodes: Buffer;
     width: number;

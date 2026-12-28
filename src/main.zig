@@ -265,7 +265,7 @@ fn run_file_command(
             .timeout_ms = if (args.len >= 6) try std.fmt.parseInt(u32, args[5], 10) else 30000,
         }, workspace);
     }
-    if (seed_mode) try seed_torrent(io, torrent, args, stdout_writer, .{
+    if (seed_mode) try seed_torrent(arena, io, torrent, args, stdout_writer, .{
         .announce_trackers = tracker_seed_mode,
         .tls_root_der = tls_root_der,
     });
@@ -288,14 +288,16 @@ fn announce_interval_s_min(args: []const []const u8) !u32 {
 }
 
 fn seed_torrent(
+    arena: std.mem.Allocator,
     io: Io,
     torrent: zigtorrent.torrent.Torrent,
     args: []const []const u8,
     writer: *Io.Writer,
     options: SeedOptions,
 ) !void {
+    const workspace = try arena.create(zigtorrent.seed.Workspace);
     var monitor: zigtorrent.seed_monitor.Monitor = .{};
-    const result = zigtorrent.seed.serve(io, torrent, .{
+    const result = zigtorrent.seed.serve_with_workspace(io, torrent, .{
         .address = try Io.net.IpAddress.parseLiteral(args[3]),
         .source_path = args[4],
         .announce_trackers = options.announce_trackers,
@@ -305,7 +307,7 @@ fn seed_torrent(
         .connections_limit = if (args.len >= 7) try std.fmt.parseInt(u16, args[6], 10) else 1,
         .timeout_ms = if (args.len >= 6) try std.fmt.parseInt(u32, args[5], 10) else 30000,
         .tracker_policy = .{ .announce_interval_s_min = try announce_interval_s_min(args) },
-    });
+    }, workspace);
     if (options.announce_trackers) {
         const tracker = monitor.tracker.snapshot();
         try writer.print("tracker: {s}, announces: {d}, failures: {d}, error: {s}\n", .{

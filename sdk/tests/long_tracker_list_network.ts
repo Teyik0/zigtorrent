@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { AnnounceEntry, Engine, TrackerEdit, TransferSnapshot } from "../src/types.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 
 const piece_bytes = 16_384;
@@ -51,6 +52,9 @@ class UdpTracker {
 
     async listen(): Promise<string> {
         this.socket.on("message", (bytes, remote) => this.reply(bytes, remote));
+        report_socket_errors(this.socket, (error) => {
+            throw error;
+        });
         await new Promise<void>((done) => this.socket.bind(0, "127.0.0.1", done));
         return `udp://127.0.0.1:${this.socket.address().port}/announce`;
     }

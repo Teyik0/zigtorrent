@@ -1,8 +1,9 @@
 const std = @import("std");
 const in_place = @import("../io/in_place.zig");
+const View = @import("../torrent/piece_view.zig").View;
 const Sha1 = std.crypto.hash.Sha1;
 
-pub const block_bytes_len = 16 * 1024;
+pub const block_bytes_len = @import("../torrent/piece_view.zig").block_bytes_len;
 pub const digest_bytes_len = Sha1.digest_length;
 
 pub const PeerKey = u32;
@@ -37,7 +38,7 @@ pub const SmartBan = struct {
     pub fn hash_failed(
         self: *Self,
         piece_index: u32,
-        piece_bytes: []const u8,
+        piece_bytes: View,
         contributors: []const ?PeerKey,
     ) Error!?PeerKey {
         const count = try validate(piece_bytes, contributors);
@@ -58,13 +59,13 @@ pub const SmartBan = struct {
     pub fn hash_passed(
         self: *Self,
         piece_index: u32,
-        piece_bytes: []const u8,
+        piece_bytes: View,
         output: []PeerKey,
     ) Error![]const PeerKey {
         const slot = self.find(piece_index) orelse return output[0..0];
         const count = self.block_counts[slot];
-        if (piece_bytes.len == 0) return error.EmptyPiece;
-        if (block_count_of(piece_bytes.len) != count) return error.InvalidContributors;
+        if (piece_bytes.length_bytes == 0) return error.EmptyPiece;
+        if (piece_bytes.blocks_len() != count) return error.InvalidContributors;
         var banned_len: usize = 0;
         for (0..count) |block| {
             const peer = self.block_peers[slot][block] orelse continue;
@@ -79,6 +80,10 @@ pub const SmartBan = struct {
         return output[0..banned_len];
     }
 
+    pub fn tracks(self: *const Self, piece_index: u32) bool {
+        return self.find(piece_index) != null;
+    }
+
     pub fn forget_piece(self: *Self, piece_index: u32) void {
         if (self.find(piece_index)) |slot| self.release(slot);
     }
@@ -89,11 +94,11 @@ pub const SmartBan = struct {
         };
     }
 
-    fn validate(piece_bytes: []const u8, contributors: []const ?PeerKey) Error!u16 {
-        if (piece_bytes.len == 0) return error.EmptyPiece;
-        if (piece_bytes.len > @as(usize, blocks_max) * block_bytes_len)
+    fn validate(piece_bytes: View, contributors: []const ?PeerKey) Error!u16 {
+        if (piece_bytes.length_bytes == 0) return error.EmptyPiece;
+        if (piece_bytes.length_bytes > @as(usize, blocks_max) * block_bytes_len)
             return error.PieceTooLarge;
-        const count = block_count_of(piece_bytes.len);
+        const count = piece_bytes.blocks_len();
         if (contributors.len != count) return error.InvalidContributors;
         return @intCast(count);
     }
@@ -129,16 +134,9 @@ pub const SmartBan = struct {
     }
 };
 
-fn block_count_of(piece_bytes_len: usize) usize {
-    return (piece_bytes_len + block_bytes_len - 1) / block_bytes_len;
-}
-
-fn block_digest(piece_bytes: []const u8, block: usize) [digest_bytes_len]u8 {
-    const begin = block * block_bytes_len;
-    std.debug.assert(begin < piece_bytes.len);
-    const end = @min(piece_bytes.len, begin + block_bytes_len);
+fn block_digest(piece_bytes: View, block: usize) [digest_bytes_len]u8 {
     var digest: [digest_bytes_len]u8 = undefined;
-    Sha1.hash(piece_bytes[begin..end], &digest, .{});
+    Sha1.hash(piece_bytes.block(block), &digest, .{});
     return digest;
 }
 
@@ -168,13 +166,19 @@ test "smart ban: identifies the peer whose block differed from the verified piec
     var bad = good;
     bad[block_bytes_len * 2 + 5] ^= 0xff;
     const contributors = [_]?PeerKey{ 10, 11, 12, 10 };
-    try std.testing.expectEqual(@as(?PeerKey, null), try ban.hash_failed(7, &bad, &contributors));
+    try std.testing.expectEqual(
+        @as(?PeerKey, null),
+        try ban.hash_failed(7, .contiguous(&bad), &contributors),
+    );
     try std.testing.expectEqual(@as(usize, 1), ban.tracked_count());
     var output: [4]PeerKey = undefined;
-    const banned = try ban.hash_passed(7, &good, &output);
+    const banned = try ban.hash_passed(7, .contiguous(&good), &output);
     try std.testing.expectEqualSlices(PeerKey, &.{12}, banned);
     try std.testing.expectEqual(@as(usize, 0), ban.tracked_count());
-    try std.testing.expectEqual(@as(usize, 0), (try ban.hash_passed(7, &good, &output)).len);
+    try std.testing.expectEqual(
+        @as(usize, 0),
+        (try ban.hash_passed(7, .contiguous(&good), &output)).len,
+    );
 }
 
 test "smart ban: a forgotten recycled peer key is never blamed for older blocks" {
@@ -185,10 +189,13 @@ test "smart ban: a forgotten recycled peer key is never blamed for older blocks"
     var bad = good;
     bad[block_bytes_len * 2 + 1] ^= 0xff;
     const contributors = [_]?PeerKey{ 3, 4, 12, 3 };
-    _ = try ban.hash_failed(5, &bad, &contributors);
+    _ = try ban.hash_failed(5, .contiguous(&bad), &contributors);
     ban.forget_peer(12);
     var output: [4]PeerKey = undefined;
-    try std.testing.expectEqual(@as(usize, 0), (try ban.hash_passed(5, &good, &output)).len);
+    try std.testing.expectEqual(
+        @as(usize, 0),
+        (try ban.hash_passed(5, .contiguous(&good), &output)).len,
+    );
 }
 
 test "smart ban: short last block, deduped peers and unknown contributors" {
@@ -201,9 +208,13 @@ test "smart ban: short last block, deduped peers and unknown contributors" {
     bad[test_piece_len - 1] ^= 1;
     bad[block_bytes_len] ^= 1;
     const contributors = [_]?PeerKey{ 5, null, 6, 5 };
-    _ = try ban.hash_failed(1, &bad, &contributors);
+    _ = try ban.hash_failed(1, .contiguous(&bad), &contributors);
     var output: [4]PeerKey = undefined;
-    try std.testing.expectEqualSlices(PeerKey, &.{5}, try ban.hash_passed(1, &good, &output));
+    try std.testing.expectEqualSlices(
+        PeerKey,
+        &.{5},
+        try ban.hash_passed(1, .contiguous(&good), &output),
+    );
 }
 
 test "smart ban: sole contributor is reported immediately and repeat failure updates" {
@@ -214,13 +225,17 @@ test "smart ban: sole contributor is reported immediately and repeat failure upd
     var bad = good;
     bad[3] ^= 1;
     const sole = [_]?PeerKey{ 4, 4, 4, 4 };
-    try std.testing.expectEqual(@as(?PeerKey, 4), try ban.hash_failed(2, &bad, &sole));
+    try std.testing.expectEqual(@as(?PeerKey, 4), try ban.hash_failed(2, .contiguous(&bad), &sole));
     var second = good;
     second[block_bytes_len * 3] ^= 1;
     const mixed = [_]?PeerKey{ 8, 8, 8, 9 };
-    _ = try ban.hash_failed(2, &second, &mixed);
+    _ = try ban.hash_failed(2, .contiguous(&second), &mixed);
     var output: [4]PeerKey = undefined;
-    try std.testing.expectEqualSlices(PeerKey, &.{9}, try ban.hash_passed(2, &good, &output));
+    try std.testing.expectEqualSlices(
+        PeerKey,
+        &.{9},
+        try ban.hash_passed(2, .contiguous(&good), &output),
+    );
 }
 
 test "smart ban: bounded capacity evicts oldest and rejects invalid input" {
@@ -230,26 +245,35 @@ test "smart ban: bounded capacity evicts oldest and rejects invalid input" {
     const piece = test_piece(0);
     const contributors = [_]?PeerKey{ 1, 2, 3, 4 };
     for (0..pieces_max + 1) |index| {
-        _ = try ban.hash_failed(@intCast(index), &piece, &contributors);
+        _ = try ban.hash_failed(@intCast(index), .contiguous(&piece), &contributors);
     }
     try std.testing.expectEqual(@as(usize, pieces_max), ban.tracked_count());
     var output: [1]PeerKey = undefined;
-    try std.testing.expectEqual(@as(usize, 0), (try ban.hash_passed(0, &piece, &output)).len);
+    try std.testing.expectEqual(
+        @as(usize, 0),
+        (try ban.hash_passed(0, .contiguous(&piece), &output)).len,
+    );
     try std.testing.expectError(
         error.InvalidContributors,
-        ban.hash_failed(99, &piece, contributors[0..3]),
+        ban.hash_failed(99, .contiguous(&piece), contributors[0..3]),
     );
-    try std.testing.expectError(error.EmptyPiece, ban.hash_failed(99, &.{}, &.{}));
+    try std.testing.expectError(error.EmptyPiece, ban.hash_failed(99, .contiguous(&.{}), &.{}));
     const large = try std.testing.allocator.alloc(u8, block_bytes_len * blocks_max + 1);
     defer std.testing.allocator.free(large);
-    try std.testing.expectError(error.PieceTooLarge, ban.hash_failed(99, large, &contributors));
+    try std.testing.expectError(
+        error.PieceTooLarge,
+        ban.hash_failed(99, .contiguous(large), &contributors),
+    );
     var different = piece;
     different[0] ^= 1;
     different[block_bytes_len] ^= 1;
-    try std.testing.expectError(error.OutputTooSmall, ban.hash_passed(2, &different, &output));
+    try std.testing.expectError(
+        error.OutputTooSmall,
+        ban.hash_passed(2, .contiguous(&different), &output),
+    );
     try std.testing.expectError(
         error.InvalidContributors,
-        ban.hash_passed(3, piece[0..10], &output),
+        ban.hash_passed(3, .contiguous(piece[0..10]), &output),
     );
     ban.forget_piece(3);
     try std.testing.expectEqual(@as(usize, pieces_max - 1), ban.tracked_count());

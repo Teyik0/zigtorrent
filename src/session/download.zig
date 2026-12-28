@@ -46,7 +46,7 @@ pub const SwarmTuning = struct {
     choking: @import("choker.zig").Config = .{},
     request_queue_time_ms: u32 = @import("../peer/request_window.zig")
         .request_queue_time_ms_default,
-    max_out_request_queue: u32 = @import("../peer/request_window.zig").queue_depth_max,
+    max_out_request_queue: u32 = @import("../peer/request_window.zig").queue_depth_default,
     send_redundant_have: bool = true,
     settings_live: ?@import("swarm_settings.zig").Subscription = null,
     timeouts: @import("swarm_settings.zig").PeerTimeouts = .{},
@@ -289,6 +289,7 @@ pub const Attempts = struct {
     ssl_route: ?@import("ssl_torrents.zig").PeerRoute = null,
     peer_memory: ?@import("download_peers.zig").Arena = null,
     bans: ?*@import("resume_controls.zig").Bans = null,
+    jobs: ?*@import("../io/job_pool.zig").Pool = null,
 };
 
 pub fn fetch_peers(io: Io, torrent: torrent_module.Torrent, attempts: Attempts) !void {
@@ -350,6 +351,7 @@ pub fn fetch_peers(io: Io, torrent: torrent_module.Torrent, attempts: Attempts) 
         .peer_memory = attempts.peer_memory,
         .bans = attempts.bans,
         .dialing = attempts.tuning.dialing,
+        .jobs = attempts.jobs,
     }, attempts.workspace);
 }
 
@@ -453,7 +455,7 @@ test "download: swarm tuning validates choker and request queue bounds" {
     );
     try std.testing.expectError(
         error.InvalidSwarmOptions,
-        (SwarmTuning{ .max_out_request_queue = 65 }).validate(),
+        (SwarmTuning{ .max_out_request_queue = 2049 }).validate(),
     );
     try std.testing.expectError(
         error.InvalidChokerConfig,

@@ -64,7 +64,8 @@ pub const Swarm = struct {
     choking: @import("choker.zig").Config = .{},
     request_queue_time_ms: u32 = @import("../peer/request_window.zig")
         .request_queue_time_ms_default,
-    max_out_request_queue: u32 = download.requests_max,
+    max_out_request_queue: u32 = @import("../peer/request_window.zig")
+        .queue_depth_default,
     send_redundant_have: bool = true,
     settings_live: ?@import("swarm_settings.zig").Subscription = null,
     pex: bool = true,
@@ -124,6 +125,7 @@ pub const Options = struct {
     inbound: ?@import("incoming_tcp.zig").Inbound = null,
     allow_multiple_connections_per_ip: bool = true,
     peer_memory: ?@import("download_peers.zig").Arena = null,
+    jobs: ?*@import("../io/job_pool.zig").Pool = null,
     bans: ?*@import("resume_controls.zig").Bans = null,
     ssl_route: ?@import("ssl_torrents.zig").PeerRoute = null,
     ssl_service: ?*@import("ssl_torrents.zig").Service = null,
@@ -358,6 +360,7 @@ fn fetch_data(
         .settings_live = options.swarm.settings_live,
         .pex = options.swarm.pex,
         .peer_memory = options.peer_memory,
+        .jobs = options.jobs,
         .bans = options.bans,
         .tracker_exchange = if (options.catalogue.private_torrent) null else &scratch.trackers,
         .handoff = handoff_stash(options),

@@ -2,6 +2,7 @@ const std = @import("std");
 const Sha1 = @import("../crypto/sha1.zig").Sha1;
 const torrent_module = @import("metainfo.zig");
 const wire = @import("../peer/message.zig");
+const View = @import("piece_view.zig").View;
 
 pub const Error = error{
     InvalidMetadata,
@@ -44,11 +45,17 @@ pub fn info(torrent: torrent_module.Torrent, index: u32) Error!Info {
 }
 
 pub fn verify(piece_info: Info, bytes: []const u8) Error!void {
-    if (piece_info.length_bytes == 0 or bytes.len != piece_info.length_bytes) {
+    return verify_view(piece_info, .contiguous(bytes));
+}
+
+pub fn verify_view(piece_info: Info, view: View) Error!void {
+    if (piece_info.length_bytes == 0 or view.length_bytes != piece_info.length_bytes) {
         return error.InvalidBlock;
     }
-    var actual: [20]u8 = undefined;
-    Sha1.hash(bytes, &actual, .{});
+    var hasher = Sha1.init(.{});
+    var runs = view.runs();
+    while (runs.next()) |run| hasher.update(run.bytes);
+    const actual = hasher.final_result();
     if (!std.mem.eql(u8, &actual, &piece_info.hash)) return error.HashMismatch;
 }
 

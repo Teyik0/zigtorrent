@@ -3,6 +3,8 @@ const testing_io = @import("../io/testing.zig").io();
 const builtin = @import("builtin");
 const lazy_memory = @import("../io/lazy_memory.zig");
 const in_place = @import("../io/in_place.zig");
+const file_parts = @import("file_parts.zig");
+const piece_view = @import("../torrent/piece_view.zig");
 const Io = std.Io;
 const file_paths = @import("file_paths.zig");
 const file_lock = @import("file_lock.zig");
@@ -278,9 +280,31 @@ pub const Storage = union(enum) {
     }
 
     pub fn write(self: Storage, io: Io, bytes: []const u8, offset_bytes: u64) !void {
+        return self.write_parts(io, &.{bytes}, offset_bytes);
+    }
+
+    pub fn write_parts(
+        self: Storage,
+        io: Io,
+        parts: []const []const u8,
+        offset_bytes: u64,
+    ) !void {
         switch (self) {
-            .single => |file| try file.writePositionalAll(io, bytes, offset_bytes),
-            .multi => |workspace| try write_multi(io, workspace, bytes, offset_bytes),
+            .single => |file| try file_parts.write_all(io, file, parts, offset_bytes),
+            .multi => |workspace| try write_multi(io, workspace, parts, offset_bytes),
+        }
+    }
+
+    pub fn write_view(self: Storage, io: Io, view: piece_view.View, offset_bytes: u64) !void {
+        var runs = view.runs();
+        while (runs.next()) |first| {
+            var parts: [file_parts.parts_max][]const u8 = undefined;
+            parts[0] = first.bytes;
+            var count: usize = 1;
+            while (count < parts.len) : (count += 1) {
+                parts[count] = (runs.next() orelse break).bytes;
+            }
+            try self.write_parts(io, parts[0..count], offset_bytes + first.offset_bytes);
         }
     }
 
@@ -1309,44 +1333,56 @@ fn read_segment(io: Io, workspace: *Workspace, index: usize, chunk: []u8, positi
     return error.FileNotSelected;
 }
 
-fn write_multi(io: Io, workspace: *Workspace, bytes: []const u8, offset_bytes: u64) !void {
+fn write_multi(
+    io: Io,
+    workspace: *Workspace,
+    parts: []const []const u8,
+    offset_bytes: u64,
+) !void {
+    const total = file_parts.total_len(parts);
     if (offset_bytes > workspace.total_bytes or
-        bytes.len > workspace.total_bytes - offset_bytes) return error.InvalidStorageRange;
-    try validate_selected_range(workspace, offset_bytes, bytes.len);
+        total > workspace.total_bytes - offset_bytes) return error.InvalidStorageRange;
+    try validate_selected_range(workspace, offset_bytes, total);
     const guard = lock_pool(io, workspace);
     defer unlock_pool(io, workspace, guard);
     const entries = workspace.active_entries();
-    var copied: usize = 0;
+    var cursor: file_parts.Cursor = .{ .parts = parts };
     var index = first_entry_at(entries, offset_bytes);
-    while (index < entries.len and copied < bytes.len) : (index += 1) {
+    while (index < entries.len and cursor.taken_bytes < total) {
         const entry = entries[index];
-        const position = offset_bytes + copied;
+        const position = offset_bytes + cursor.taken_bytes;
         const end = entry.offset_bytes + entry.length_bytes;
-        if (position >= end) continue;
-        const count: usize = @intCast(@min(bytes.len - copied, end - position));
-        try write_segment(io, workspace, index, bytes[copied..][0..count], position);
-        copied += count;
+        if (position >= end) {
+            index += 1;
+            continue;
+        }
+        var segment: [file_parts.parts_max][]const u8 = undefined;
+        try write_segment(io, workspace, index, cursor.take(&segment, end - position), position);
     }
-    if (copied != bytes.len) return error.InvalidStorageRange;
+    if (cursor.taken_bytes != total) return error.InvalidStorageRange;
 }
 
 fn write_segment(
     io: Io,
     workspace: *Workspace,
     index: usize,
-    chunk: []const u8,
+    parts: []const []const u8,
     position: u64,
 ) !void {
     const entry = workspace.active_entries()[index];
     if (entry.virtual) return;
     if (entry.selected or retained_file(workspace, entry)) {
         const file = try acquire_file(io, workspace, index);
-        return file.writePositionalAll(io, chunk, position - entry.offset_bytes);
+        return file_parts.write_all(io, file, parts, position - entry.offset_bytes);
     }
     if (workspace.sidecar) |sidecar|
-        return sidecar.writePositionalAll(io, chunk, position + sidecar_header_bytes);
-    if (workspace.part) |*part| return write_part(io, part, chunk, position);
-    return error.FileNotSelected;
+        return file_parts.write_all(io, sidecar, parts, position + sidecar_header_bytes);
+    const part = if (workspace.part) |*value| value else return error.FileNotSelected;
+    var written_bytes: u64 = 0;
+    for (parts) |chunk| {
+        try write_part(io, part, chunk, position + written_bytes);
+        written_bytes += chunk.len;
+    }
 }
 
 pub fn write_unselected(io: Io, workspace: *Workspace, bytes: []const u8, position: u64) !void {

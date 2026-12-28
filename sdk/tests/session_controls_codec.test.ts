@@ -164,13 +164,14 @@ test("session controls codec: start extensions wrap inner requests only when nee
     expect(seed.getUint32(8, true)).toBe(4);
     expect(seed.getUint32(84, true)).toBe(3);
     expect(() =>
-        encode_start_extensions(inner, 7, { swarm: { max_out_request_queue: 65 } })
+        encode_start_extensions(inner, 7, { swarm: { max_out_request_queue: 2049 } })
     ).toThrow("InvalidSwarmOptions");
     const tuned = view(
         encode_start_extensions(inner, 7, { swarm: { enable_holepunch: false, peers_max: 32 } })
     );
     expect(tuned.getUint32(48, true)).toBe(1 + 8 + 16);
     expect(tuned.getUint32(88, true)).toBe(32);
+    expect(tuned.getUint32(56, true)).toBe(2000);
     expect(view(encode_start_extensions(inner, 7, { swarm: {} })).getUint32(88, true)).toBe(0);
     const sequential = view(encode_start_extensions(inner, 7, { sequential_download: true }));
     expect(sequential.getUint32(8, true)).toBe(32);

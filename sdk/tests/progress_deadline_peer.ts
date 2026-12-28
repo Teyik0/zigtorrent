@@ -16,6 +16,7 @@ let controls = 0;
 let next_due = 0;
 let trickle: Buffer | undefined;
 let trickle_offset = 0;
+let delayed = Boolean(false);
 
 function frame(payload: Buffer): Buffer {
     const size = Buffer.alloc(4);
@@ -64,7 +65,8 @@ function answer(socket: Socket, request: Buffer): void {
         trickle = response;
         trickle_offset = 5;
         socket.write(response.subarray(0, trickle_offset));
-    } else if (mode === "older_pending" && begin === 16_384) {
+    } else if (mode === "older_pending" && begin === 16_384 && !delayed) {
+        delayed = true;
         schedule(() => {
             useful_bytes += length;
             socket.write(response);

@@ -26,6 +26,9 @@ pub fn WorkspaceFor(comptime capacity: Capacity) type {
         generation: u64 = 0,
         owned_counts: [workers_capacity]u32 = @splat(0),
         shared_count: u32 = 0,
+        summaries: [workers_capacity]Summary = @splat(.{}),
+
+        const Summary = struct { generation: u64 = std.math.maxInt(u64), uniform: bool = false };
 
         pub fn reset(self: *Self, piece_count: u32) !void {
             return self.reset_with(piece_count, &self.inline_peers);
@@ -34,7 +37,7 @@ pub fn WorkspaceFor(comptime capacity: Capacity) type {
         pub fn reset_with(self: *Self, piece_count: u32, bitmaps: []Bitmap) !void {
             if (piece_count > pieces_max) return error.TooManyPieces;
             if (bitmaps.len > workers_capacity) return error.InvalidWorkerIndex;
-            @memset(&self.counts, 0);
+            @memset(self.counts[0..piece_count], 0);
             self.peers = bitmaps;
             self.peers_ready = 0;
             self.piece_count = piece_count;
@@ -42,6 +45,7 @@ pub fn WorkspaceFor(comptime capacity: Capacity) type {
             self.generation = 0;
             self.owned_counts = @splat(0);
             self.shared_count = 0;
+            self.summaries = @splat(.{});
         }
 
         pub fn workers_count(self: *const Self) usize {
@@ -159,8 +163,15 @@ pub fn WorkspaceFor(comptime capacity: Capacity) type {
             self.generation = generation;
         }
 
-        pub fn uniform(self: *const Self, worker: u8) !bool {
+        pub fn uniform(self: *Self, worker: u8) !bool {
             if (worker >= self.peers.len) return error.InvalidWorkerIndex;
+            const summary = &self.summaries[worker];
+            if (summary.generation == self.generation) return summary.uniform;
+            summary.* = .{ .generation = self.generation, .uniform = try self.measure(worker) };
+            return summary.uniform;
+        }
+
+        fn measure(self: *const Self, worker: u8) !bool {
             if (self.owned_counts[worker] == 0 or self.shared_count == 0) return true;
             const bits = try self.view(worker);
             var expected: ?u8 = null;
@@ -273,7 +284,7 @@ test "availability: empty torrents and maximum capacity reset every stored count
     try workspace.remove(0);
     try std.testing.expectError(error.InvalidPieceIndex, workspace.have(1, 0));
     try std.testing.expectError(error.InvalidBitfield, workspace.bitfield(1, &.{0}));
-    for (workspace.counts) |count| try std.testing.expectEqual(@as(u8, 0), count);
+    for (workspace.rarity()) |count| try std.testing.expectEqual(@as(u8, 0), count);
     for (workspace.peers[0..workspace.peers_ready]) |peer| {
         for (peer) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
     }
@@ -439,7 +450,7 @@ fn fuzz_overflow(workspace: *Workspace, model: []const bool, worker: u8) !void {
     workspace.generation = generation;
 }
 
-fn test_model(workspace: *const Workspace, model: [workers_max][128]bool) !void {
+fn test_model(workspace: *Workspace, model: [workers_max][128]bool) !void {
     var owned: [workers_max]u32 = @splat(0);
     var shared: u32 = 0;
     for (workspace.rarity(), 0..) |actual, index| {

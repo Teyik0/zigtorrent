@@ -82,7 +82,8 @@ pub const SwarmCore = struct {
     }
 
     pub fn take_cancel_hint(self: *SwarmCore, worker: u8) bool {
-        return self.cancel_hint[worker].swap(false, .acq_rel);
+        const hint = &self.cancel_hint[worker];
+        return hint.load(.monotonic) and hint.swap(false, .acq_rel);
     }
 
     pub fn clear_cancel_hint(self: *SwarmCore, worker: u8) void {
@@ -187,8 +188,8 @@ fn piece_bit(index: u32) u8 {
 }
 
 pub const Trust = struct {
-    staged: [staged_slots_max]CandidateSet,
-    staged_keys: [staged_slots_max][candidates.peers_max]PeerKey,
+    staged: [slots_max]CandidateSet,
+    staged_keys: [slots_max][candidates.peers_max]PeerKey,
     points: [candidates.peers_max]i8,
     points_keys: [candidates.peers_max]PeerKey,
 
@@ -203,18 +204,18 @@ pub const Trust = struct {
     }
 
     pub fn clear_slot(self: *Trust, slot: u8) void {
-        if (slot < staged_slots_max) self.staged[slot] = .empty;
+        if (slot < slots_max) self.staged[slot] = .empty;
     }
 
     pub fn contribute(self: *Trust, slot: u8, key: PeerKey) void {
-        if (slot >= staged_slots_max) return;
+        if (slot >= slots_max) return;
         const index = key_slot(key);
         self.staged[slot].set(index);
         self.staged_keys[slot][index] = key;
     }
 
     pub fn reward(self: *Trust, slot: u8) void {
-        if (slot >= staged_slots_max) return;
+        if (slot >= slots_max) return;
         var peers = self.staged[slot].iterator(.{});
         while (peers.next()) |position| {
             const points = self.points_of(self.staged_keys[slot][position]);
@@ -228,7 +229,7 @@ pub const Trust = struct {
         slot: u8,
         output: *[staged_bans_max]u8,
     ) []const u8 {
-        if (slot >= staged_slots_max) return output[0..0];
+        if (slot >= slots_max) return output[0..0];
         var count: usize = 0;
         var peers = self.staged[slot].iterator(.{});
         while (peers.next()) |position| {
@@ -281,7 +282,7 @@ pub fn obsolete_requests(
     var count: usize = 0;
     for (pending) |slot| {
         const entry = slot orelse continue;
-        if (!obsolete(picker, entry.request)) continue;
+        if (entry.canceled or !obsolete(picker, entry.request)) continue;
         if (count == output.len) break;
         output[count] = entry.request;
         count += 1;
@@ -293,11 +294,18 @@ pub fn cancel_obsolete(shared: anytype, worker: u8, peer: *state.Peer, channel: 
     if (!shared.core.take_cancel_hint(worker)) return false;
     var requests: [request_window.queue_depth_max]wire.Request = undefined;
     const found = try shared.obsolete_requests(peer.pending, &requests);
-    for (found) |request| {
-        _ = peer.cancel_request(request);
-        try channel.send(.{ .cancel = request });
-    }
+    try cancel_all(peer, channel, found);
     return found.len != 0;
+}
+
+pub fn cancel_all(peer: *state.Peer, channel: tcp.Channel, found: []const wire.Request) !void {
+    for (found) |request| _ = peer.cancel_request(request);
+    var sent: usize = 0;
+    while (sent < found.len) {
+        const count = @min(found.len - sent, request_window.requests_per_send_max);
+        try channel.send_cancels(found[sent..][0..count]);
+        sent += count;
+    }
 }
 
 pub fn can_request_now(peer: *const state.Peer) bool {
@@ -308,8 +316,23 @@ pub fn can_request_now(peer: *const state.Peer) bool {
 pub const QueueLimits = struct {
     request_queue_time_ms: u32,
     depth_max: u32,
+    depth_initial: u32 = request_window.queue_depth_initial,
     remote_limit: ?u16,
 };
+
+pub fn queue_wanted(meter: *rate_meter.Meter, current_ms: i64, limits: QueueLimits) !u32 {
+    const time_ms: u64 = @intCast(@max(current_ms, 0));
+    const depth = try request_window.queue_depth(.{
+        .download_rate_bytes_s = try meter.rate_bytes_s(time_ms),
+        .latest_rate_bytes_s = try meter.latest_rate_bytes_s(time_ms),
+        .received_bytes = meter.total_bytes,
+        .request_queue_time_ms = limits.request_queue_time_ms,
+        .depth_initial = limits.depth_initial,
+        .depth_max = limits.depth_max,
+    });
+    const remote_limit = limits.remote_limit orelse request_window.queue_depth_unannounced_max;
+    return @min(depth, @max(remote_limit, 1));
+}
 
 pub fn resize_queue(
     peer: *state.Peer,
@@ -318,14 +341,8 @@ pub fn resize_queue(
     current_ms: i64,
     limits: QueueLimits,
 ) !void {
-    const time_ms: u64 = @intCast(@max(current_ms, 0));
-    var depth = try request_window.queue_depth(.{
-        .download_rate_bytes_s = try meter.rate_bytes_s(time_ms),
-        .request_queue_time_ms = limits.request_queue_time_ms,
-        .depth_max = limits.depth_max,
-    });
-    if (limits.remote_limit) |limit| depth = @min(depth, @max(limit, 1));
-    peer.pending = try request_window.resize_pending(pending, peer.pending.len, depth);
+    const depth = try queue_wanted(meter, current_ms, limits);
+    peer.reorder_pending(try request_window.resize_pending(pending, peer.pending.len, depth));
 }
 
 pub fn report_stats(
@@ -424,8 +441,8 @@ test "swarm core: a refused commit drops its piece and hints every requester" {
         .last_piece_length_bytes = 2 * wire.block_bytes_max,
     });
     try picker.begin_piece(1, 2);
-    picker.downloading[1].states[1] = .requested;
-    picker.downloading[1].requesters[1] = 0b1010;
+    picker.slot_cells(1).states[1] = .requested;
+    picker.slot_cells(1).requesters[1] = 0b1010;
     var core: SwarmCore = .{};
     try std.testing.expect(!core.discard_piece(picker, 0, 2));
     try std.testing.expect(!core.take_cancel_hint(1));

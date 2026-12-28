@@ -97,6 +97,13 @@ pub const Receiver = struct {
         self.ready = false;
     }
 
+    pub fn frame_buffered(self: *const Receiver) bool {
+        const held = if (self.ready) self.target_bytes else 0;
+        const pending = self.buffer[self.start_bytes + held .. self.buffered_bytes];
+        if (pending.len < 4) return false;
+        return pending.len - 4 >= std.mem.readInt(u32, pending[0..4], .big);
+    }
+
     fn buffered_frame(self: *Receiver) !?[]const u8 {
         const pending = self.buffered_bytes - self.start_bytes;
         if (self.target_bytes == 4 and pending >= 4) try self.read_header();

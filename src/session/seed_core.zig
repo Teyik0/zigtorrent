@@ -427,11 +427,6 @@ pub fn Seeder(comptime Format: type) type {
             return service;
         }
 
-        pub fn serve(io: Io, torrent: Torrent, options: seed.Options) !void {
-            var workspace: Format.Workspace = undefined;
-            return serve_with_workspace(io, torrent, options, &workspace);
-        }
-
         pub fn serve_with_workspace(
             io: Io,
             torrent: Torrent,

@@ -5,6 +5,48 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- v1 downloads keep up to 2000 requests in flight per peer instead of 64 and start at 32
+  instead of 8, within the limit the peer announces, or 500 when it announces none. The
+  depth follows the measured round trip, so a fast distant peer is used fully without
+  building a long queue. `max_out_request_queue` accepts 2 to 2048 and defaults to 2000.
+  One peer 100 ms away went from 9 to 165 MiB/s in a local relay test
+- While a piece deadline or a stream is active, the queue is kept close to one round trip.
+  A new deadline also takes back requests that can wait from peers with the Fast Extension
+- v1 pieces are hashed and written while they arrive instead of when they are complete.
+  A piece still counts, and is announced, only once its hash matches; until then its place
+  in the file can hold unverified bytes
+- v2 downloads use the same request queue as v1 instead of 8 requests per peer, take
+  several pieces per peer and hash SHA-256 leaves on helper threads while pieces arrive.
+  v2 pieces above 1 MiB are assembled in memory instead of a temporary file, and only the
+  blocks received take memory. A hybrid torrent
+  whose v1 and v2 hashes disagree reports `HybridInconsistent` at every piece size, where it
+  reported `HashMismatch` above 1 MiB
+- The uTP receive window grows with the measured path up to 2 MiB (512 KiB on Windows)
+  instead of a fixed 128 KiB. 128 MiB from one peer 50 ms away went from 65 to 5 seconds in
+  a local relay test
+- uTP acknowledges full packets received in order once per 32 packets or 2 ms instead of at
+  each wake-up. A loss is still reported at once
+- Each block a peer sends restarts the time limit of the requests queued behind it, up to what
+  the peer can send in ten time limits at its measured rate. A slow but steady peer is kept,
+  and one that slows to a trickle times out. A request the peer skipped keeps its limit
+- v2 peers that share a download no longer search for new blocks after each block when memory
+  limits their queue, and wait briefly before sleeping on the shared lock. With 4 local peers,
+  a v2 download takes about 8 % less time and 10 % less CPU
+- Peers with a deep queue fill their own pieces first, and extra hashing threads start only
+  when the rate needs them, which lowers memory and CPU use
+
+### Fixed
+
+- uTP datagrams already received are no longer discarded when a short read deadline expires
+  just after they arrive. The sender saw a loss each time and halved its rate
+- Closing a uTP download drops blocks that arrive late instead of keeping up to 2 MiB per peer
+- On macOS, dialing a closed port on the same machine could rarely fail with an unexpected
+  error instead of a refused connection, and the uTP fallback was then not tried
+- A v2 download announces its last pieces before it hands its connection over to seeding,
+  so the other peer no longer misses one
+
 ## [0.1.4] - 2026-12-26
 
 Fixes torrents with long tracker lists and garbled peer client names. The SDK types do not

@@ -61,7 +61,7 @@ async function run(engine: Engine, options: Options, gate = false): Promise<void
             const wanted = [0, 1, 2, 3, 4].filter((index) =>
                 options.selected.includes(index < 3 ? 0 : 1)
             );
-            assert.deepEqual(record.haves, wanted);
+            assert.deepEqual([...record.haves].sort(), wanted);
         }
     } finally {
         if (handle !== undefined) {

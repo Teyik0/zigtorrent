@@ -2,7 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const lazy_memory = @import("lazy_memory.zig");
 
-const margin_bytes = 64 * 1024;
+const margin_bytes = 16 * 1024;
 const pages_max = 256;
 const supported = builtin.os.tag.isDarwin() and !builtin.single_threaded;
 

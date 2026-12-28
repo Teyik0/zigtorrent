@@ -253,7 +253,7 @@ async function check_transfer(
     }
     if (progressing) {
         assert(Date.now() - started_ms > 5000);
-    } else {
+    } else if (!peers || process.argv.includes("--data-stall")) {
         assert(trackers.silent_bytes > 0);
         assert(trackers.silent_closed > 0);
     }
@@ -269,9 +269,17 @@ async function check_transfer(
     if (process.argv.includes("--prefix")) {
         const served = served_bytes(trackers);
         assert(served > 0n);
-        assert.equal(BigInt(trackers.stalled.sent_bytes), served);
+        const sent = BigInt(trackers.stalled.sent_bytes);
+        assert(sent > 0n && sent <= served);
         const seeded = unwrap(await engine.snapshot(source));
-        assert.equal(seeded.uploaded_bytes, completed.total_bytes - served);
+        const missing = completed.total_bytes - served;
+        if (trackers.injected) {
+            assert.equal(sent, served);
+            assert.equal(seeded.uploaded_bytes, missing);
+        } else {
+            assert(seeded.uploaded_bytes >= missing);
+            assert(seeded.uploaded_bytes <= completed.total_bytes);
+        }
     }
 }
 

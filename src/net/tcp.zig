@@ -1,6 +1,7 @@
 const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
+const operation_deadline = @import("../io/operation_deadline.zig");
 const builtin = @import("builtin");
 const download_machine = @import("../peer/download_machine.zig");
 const stage_module = @import("../storage/piece_stage.zig");
@@ -110,14 +111,24 @@ pub const Channel = struct {
     }
 
     pub fn send_requests(self: Channel, requests: []const wire.Request) !void {
-        if (requests.len > request_window.requests_max) return error.RequestsFull;
+        return self.send_batch(.request, requests);
+    }
+
+    pub fn send_cancels(self: Channel, requests: []const wire.Request) !void {
+        return self.send_batch(.cancel, requests);
+    }
+
+    const Batch = enum { request, cancel };
+
+    fn send_batch(self: Channel, batch: Batch, requests: []const wire.Request) !void {
+        if (requests.len > request_window.requests_per_send_max) return error.RequestsFull;
         var length: usize = 0;
         for (requests) |request| {
-            const encoded = try wire.encode(
-                .{ .request = request },
-                self.layout,
-                self.frame[length..],
-            );
+            const message: wire.Message = switch (batch) {
+                .request => .{ .request = request },
+                .cancel => .{ .cancel = request },
+            };
+            const encoded = try wire.encode(message, self.layout, self.frame[length..]);
             length += encoded.len;
         }
         if (length != 0) try self.write_all(self.frame[0..length]);
@@ -164,6 +175,8 @@ pub const Channel = struct {
             return transport.write_all_until(bytes, try self.utp_finish(.none, true));
         if (self.network) |network| {
             var offset: usize = 0;
+            errdefer if (offset != 0 and offset < bytes.len)
+                operation_deadline.end_writes(network.io, network.stream.socket.handle);
             while (offset < bytes.len) {
                 try self.check_ip_filter();
                 const timeout = try selected_timeout(network, .none);
@@ -907,10 +920,10 @@ test "tcp: encrypted frames sealed in place match the chunked keystream" {
 test "tcp: bounded request batches encode exact frames before any write" {
     const layout = wire.Layout{
         .piece_count = 1,
-        .piece_length_bytes = wire.block_bytes_max * request_window.requests_max,
-        .last_piece_length_bytes = wire.block_bytes_max * request_window.requests_max,
+        .piece_length_bytes = wire.block_bytes_max * request_window.requests_per_send_max,
+        .last_piece_length_bytes = wire.block_bytes_max * request_window.requests_per_send_max,
     };
-    var requests: [request_window.requests_max + 1]wire.Request = undefined;
+    var requests: [request_window.requests_per_send_max + 1]wire.Request = undefined;
     for (&requests, 0..) |*request, index| {
         request.* = .{
             .piece_index = 0,
@@ -918,15 +931,21 @@ test "tcp: bounded request batches encode exact frames before any write" {
             .length_bytes = wire.block_bytes_max,
         };
     }
-    var frame: [17 * request_window.requests_max]u8 = undefined;
-    var output: [17 * request_window.requests_max]u8 = undefined;
+    var frame: [17 * request_window.requests_per_send_max]u8 = undefined;
+    var output: [17 * request_window.requests_per_send_max]u8 = undefined;
     var writer: Io.Writer = .fixed(&output);
     var channel = Channel{ .writer = &writer, .frame = &frame, .layout = layout };
-    try channel.send_requests(requests[0..request_window.requests_max]);
+    try channel.send_requests(requests[0..request_window.requests_per_send_max]);
     try std.testing.expectEqual(frame.len, writer.buffered().len);
-    for (requests[0..request_window.requests_max], 0..) |request, index| {
+    for (requests[0..request_window.requests_per_send_max], 0..) |request, index| {
         const decoded = try wire.decode(writer.buffered()[index * 17 ..][0..17], layout);
         try std.testing.expectEqualDeep(request, decoded.message.request);
+    }
+    writer = .fixed(&output);
+    try channel.send_cancels(requests[0..2]);
+    for (requests[0..2], 0..) |request, index| {
+        const decoded = try wire.decode(writer.buffered()[index * 17 ..][0..17], layout);
+        try std.testing.expectEqualDeep(request, decoded.message.cancel);
     }
     writer = .fixed(&output);
     try std.testing.expectError(error.RequestsFull, channel.send_requests(&requests));
@@ -934,7 +953,7 @@ test "tcp: bounded request batches encode exact frames before any write" {
     channel.frame = frame[0 .. frame.len - 1];
     try std.testing.expectError(
         error.BufferTooSmall,
-        channel.send_requests(requests[0..request_window.requests_max]),
+        channel.send_requests(requests[0..request_window.requests_per_send_max]),
     );
     try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
 }
@@ -1447,6 +1466,44 @@ test "tcp: partial socket timeout is recoverable and channel deadlines remain re
     remote_open = false;
     try std.testing.expectEqual(@as(usize, 0), try channel.read_some(&output, timeout));
     try std.testing.expectError(error.EndOfStream, channel.read_all(output[0..1]));
+}
+
+fn write_frames(channel: Channel, frame: []const u8) !void {
+    while (true) try channel.write_all(frame);
+}
+
+test "tcp: a frame cut by a cancellation is the last thing sent" {
+    const io = testing_io;
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer server.deinit(io);
+    const client = try server.socket.address.connect(io, .{ .mode = .stream, .protocol = .tcp });
+    defer client.close(io);
+    const accepted = try server.accept(io);
+    defer accepted.close(io);
+    const payload = try std.testing.allocator.alloc(u8, 1024 * 1024 + 1);
+    defer std.testing.allocator.free(payload);
+    @memset(payload, 0xaa);
+    var frame: [64]u8 = undefined;
+    const channel = Channel{
+        .network = .{ .io = io, .stream = client, .timeout = .none, .idle_timeout_ms = 2000 },
+        .frame = &frame,
+        .layout = .{ .piece_count = 1, .piece_length_bytes = 1, .last_piece_length_bytes = 1 },
+    };
+    var writer = try io.concurrent(write_frames, .{ channel, payload });
+    try io.sleep(.fromMilliseconds(300), .awake);
+    try std.testing.expectError(error.Canceled, writer.cancel(io));
+    if (channel.send(.{ .have = 0 })) |_| return error.TestUnexpectedResult else |_| {}
+    client.shutdown(io, .send) catch {};
+    const reading = Channel{
+        .network = .{ .io = io, .stream = accepted, .timeout = .none, .idle_timeout_ms = 5000 },
+        .frame = &frame,
+        .layout = channel.layout,
+    };
+    while (true) {
+        const count = try reading.read_some(payload, .none);
+        if (count == 0) break;
+        try std.testing.expect(std.mem.allEqual(u8, payload[0..count], 0xaa));
+    }
 }
 
 test "tcp: persistent uTP channel defaults stay finite and explicit setters override them" {

@@ -14,7 +14,7 @@ pub const bridges_inline_max = 4;
 pub const engine_bridges_min = 16;
 pub const engine_bridges_max = 255;
 pub const engine_endpoints_min = 128;
-pub const engine_datagrams_per_endpoint = 16;
+pub const engine_datagrams_per_endpoint = 32;
 
 pub fn engine_bridges(peers_count: u32) u16 {
     return @intCast(std.math.clamp(peers_count, engine_bridges_min, engine_bridges_max));
@@ -524,7 +524,7 @@ test "uTP ingress: endpoint and bridge capacities come from startup regions" {
         .endpoints = 128,
         .pending = 32,
         .tombstones = 32,
-        .datagrams = 128 * 16,
+        .datagrams = 128 * 32,
     };
     var storage = try mux.HeapStorage.init(allocator, capacity);
     defer storage.deinit(allocator);

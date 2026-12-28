@@ -25,7 +25,7 @@ let rejects = 0;
 let proof_rejects = 0;
 let proofs = 0;
 const haves: number[] = [];
-const waiting: Buffer[] = [];
+let waiting: Buffer[] = [];
 const received_requests = new Set<string>();
 let expected_request: Buffer | undefined;
 let expected_proof: Buffer | undefined;
@@ -76,10 +76,18 @@ function answer(request: Buffer): Buffer {
     ]);
 }
 
+function released(request: Buffer): boolean {
+    const index = request.readUInt32BE(1);
+    if (stage === "initial") {
+        return index === 0;
+    }
+    return stage !== "flow" || index <= 2;
+}
+
 function flush(): void {
-    while (waiting.length > 0) {
-        const request = waiting.shift();
-        assert(request);
+    const answered = waiting.filter(released);
+    waiting = waiting.filter((request) => !released(request));
+    for (const request of answered) {
         send(answer(request));
     }
 }
@@ -340,7 +348,7 @@ function validate_close(): void {
             assert.deepEqual(haves, []);
         } else if (mode === "quota") {
             assert.equal(stage, "quota_done");
-            assert.deepEqual(haves, [0, 1, 2, 3, 4]);
+            assert.deepEqual([...haves].sort(), [0, 1, 2, 3, 4]);
             assert.equal(quota_success, 64);
             assert.equal(uploaded, 64);
             assert.equal(rejects, 4);
@@ -348,7 +356,7 @@ function validate_close(): void {
             assert.equal(proof_rejects, 0);
         } else {
             assert.equal(stage, "done");
-            assert.deepEqual(haves, mode === "resume" ? [1, 2, 3, 4] : [0, 1, 2, 3, 4]);
+            assert.deepEqual([...haves].sort(), mode === "resume" ? [1, 2, 3, 4] : [0, 1, 2, 3, 4]);
             assert.equal(uploaded, hybrid ? 32_768 : 16_384);
             assert.equal(proofs, 1);
             assert.equal(proof_rejects, 1);

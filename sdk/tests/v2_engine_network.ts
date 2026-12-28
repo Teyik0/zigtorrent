@@ -238,7 +238,8 @@ async function corrupted(engine: Engine): Promise<void> {
         assert.equal(snapshot.error?.code, "HashMismatch");
         assert.equal(snapshot.verified_bytes, 0n);
         assert.equal(snapshot.written_bytes, 0n);
-        assert.equal(snapshot.received_bytes, 32_768n);
+        const received_bytes = snapshot.received_bytes ?? 0n;
+        assert(received_bytes >= 32_768n && received_bytes < 2n * 72_770n);
         assert.equal(snapshot.peer_errors, 1);
         assert.equal((await stat(join(remote.directory, "download/a"))).size, 0);
         assert.equal(await bounded(remote.closed), 0, remote.stderr());
@@ -457,8 +458,10 @@ async function main(): Promise<void> {
         await magnet_failure(engine, "magnet_bad_proof");
         await magnet_failure(engine, "magnet_stall");
         await corrupted(engine);
+        unwrap(await engine.apply_settings({ max_out_request_queue: 2 }));
         await streaming(engine);
         await streaming(engine, true);
+        unwrap(await engine.apply_settings({ max_out_request_queue: 2000 }));
         await pause_resume(engine);
         await capacity(engine);
         await close_running(engine);

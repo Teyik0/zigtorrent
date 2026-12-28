@@ -699,6 +699,7 @@ fn v1_attempts(
         .ssl_route = options.ssl_route,
         .peer_memory = options.peer_memory,
         .bans = options.bans,
+        .jobs = options.tracker_policy.jobs,
     };
 }
 

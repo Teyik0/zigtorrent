@@ -8,7 +8,7 @@ pub const interval_s_max: u32 = std.math.maxInt(u32) / std.time.ms_per_s;
 pub const peer_connect_timeout_s_max: u32 = 60;
 pub const peer_connect_timeout_s_default: u32 = 3;
 pub const connections_limit_default: u32 = 200;
-pub const max_out_request_queue_default: u32 = 500;
+pub const max_out_request_queue_default: u32 = request_window.queue_depth_default;
 pub const share_mode_target_default: u32 = 3;
 
 pub const PeerTimeouts = struct {
@@ -26,7 +26,7 @@ pub const PeerTimeouts = struct {
 pub const LiveValues = struct {
     choking: choker.Config = .{},
     request_queue_time_ms: u32 = request_window.request_queue_time_ms_default,
-    max_out_request_queue: u32 = request_window.queue_depth_max,
+    max_out_request_queue: u32 = request_window.queue_depth_default,
     send_redundant_have: bool = true,
     timeouts: PeerTimeouts = .{},
 };
@@ -243,7 +243,7 @@ pub const Transports = struct {
 const TestTuning = struct {
     choking: choker.Config = .{},
     request_queue_time_ms: u32 = request_window.request_queue_time_ms_default,
-    max_out_request_queue: u32 = request_window.queue_depth_max,
+    max_out_request_queue: u32 = request_window.queue_depth_default,
     send_redundant_have: bool = true,
     peers_max: u8 = 8,
 };

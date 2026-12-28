@@ -15,8 +15,7 @@ pub fn connect(io: Io, address: Io.net.IpAddress, timeout: Io.Timeout) !Io.net.S
     try configure(io, fd, deadline);
     var storage: Threaded.PosixAddress = undefined;
     var length = Threaded.addressToPosix(&address, &storage);
-    const status = posix.errno(posix.system.connect(fd, &storage.any, length));
-    if (!try connected(status)) try wait_connected(io, fd, deadline);
+    if (!try start(fd, &storage, length)) try wait_connected(io, fd, deadline);
     try checkpoint(io, deadline);
     try set_flags(io, fd, .{}, deadline);
     length = @sizeOf(Threaded.PosixAddress);
@@ -68,6 +67,13 @@ fn set_flags(io: Io, fd: posix.fd_t, flags: posix.O, deadline: Io.Clock.Timestam
         if (posix.errno(rc) == .INTR) continue;
         return require_success(posix.errno(rc));
     }
+}
+
+fn start(fd: posix.fd_t, address: *const Threaded.PosixAddress, length: posix.socklen_t) !bool {
+    const status = posix.errno(posix.system.connect(fd, &address.any, length));
+    const dialed_itself = native_os == .macos and status == .INVAL;
+    if (dialed_itself) return error.ConnectionRefused;
+    return connected(status);
 }
 
 fn wait_connected(io: Io, fd: posix.fd_t, deadline: Io.Clock.Timestamp) !void {
@@ -144,4 +150,18 @@ test "TCP deadline: IPv6 POSIX conversion preserves port flow and scope" {
     try std.testing.expectEqual(@sizeOf(posix.sockaddr.in6), length);
     try std.testing.expectEqual(posix.AF.INET6, storage.any.family);
     try std.testing.expectEqualDeep(address, Threaded.addressFromPosix(&storage));
+}
+
+test "TCP connect: a source port equal to the destination port is a refused connection" {
+    if (native_os != .macos) return error.SkipZigTest;
+    const rc = posix.system.socket(posix.AF.INET, posix.SOCK.STREAM, posix.IPPROTO.TCP);
+    try require_success(posix.errno(rc));
+    const fd: posix.fd_t = @intCast(rc);
+    defer Threaded.closeFd(fd);
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var storage: Threaded.PosixAddress = undefined;
+    var length = Threaded.addressToPosix(&address, &storage);
+    try require_success(posix.errno(posix.system.bind(fd, &storage.any, length)));
+    try require_success(posix.errno(posix.system.getsockname(fd, &storage.any, &length)));
+    try std.testing.expectError(error.ConnectionRefused, start(fd, &storage, length));
 }

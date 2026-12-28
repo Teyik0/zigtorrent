@@ -31,7 +31,7 @@ pub fn main(init: std.process.Init) !void {
     try runtime.init();
     defer runtime.deinit();
     const io = runtime.io();
-    var workspace: zt.utp_download.Workspace = undefined;
+    const workspace = try init.arena.allocator().create(zt.utp_download.Workspace);
     var job: Job = .{
         .io = io,
         .torrent = try read_torrent(init.arena.allocator(), io, args[2]),
@@ -41,7 +41,7 @@ pub fn main(init: std.process.Init) !void {
             .timeout_ms = try std.fmt.parseInt(u32, args[5], 10),
             .resume_existing = resume_existing,
         },
-        .workspace = &workspace,
+        .workspace = workspace,
     };
     var future = try io.concurrent(Job.run, .{&job});
     errdefer future.cancel(io) catch {};

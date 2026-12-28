@@ -1,8 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Standard = std.crypto.hash.Sha1;
-const Words = @Vector(4, u32);
-const Working = struct { abcd: Words, e: Words };
 
 pub const hardware_enabled = builtin.cpu.arch == .aarch64 and
     builtin.zig_backend == .stage2_llvm and builtin.cpu.has(.aarch64, .sha2);
@@ -33,13 +31,13 @@ pub const Sha1 = struct {
             self.state.buf_len += @intCast(count);
             offset = count;
             if (self.state.buf_len == block_length) {
-                round_hardware(&self.state.s, &self.state.buf);
+                rounds_hardware(&self.state.s, &self.state.buf);
                 self.state.buf_len = 0;
             }
         }
-        while (bytes.len - offset >= block_length) : (offset += block_length) {
-            round_hardware(&self.state.s, bytes[offset..][0..block_length]);
-        }
+        const whole_len = (bytes.len - offset) / block_length * block_length;
+        if (whole_len != 0) rounds_hardware(&self.state.s, bytes[offset..][0..whole_len]);
+        offset += whole_len;
         const tail = bytes[offset..];
         @memcpy(self.state.buf[self.state.buf_len..][0..tail.len], tail);
         self.state.buf_len += @intCast(tail.len);
@@ -62,66 +60,88 @@ pub const Sha1 = struct {
     }
 };
 
-fn round_hardware(state: *[5]u32, block: *const [64]u8) void {
-    var words: [4]Words = undefined;
-    inline for (0..16) |index| {
-        words[index / 4][index % 4] = std.mem.readInt(u32, block[index * 4 ..][0..4], .big);
-    }
-    var working = Working{ .abcd = state[0..4].*, .e = .{ state[4], 0, 0, 0 } };
-    inline for (0..20) |group| {
-        const index = group % 4;
-        if (group >= 4) {
-            words[index] = asm (
-                \\sha1su0.4s %[result], %[next], %[middle]
-                \\sha1su1.4s %[result], %[last]
-                : [result] "=&w" (-> Words),
-                : [_] "0" (words[index]),
-                  [next] "w" (words[(index + 1) % 4]),
-                  [middle] "w" (words[(index + 2) % 4]),
-                  [last] "w" (words[(index + 3) % 4]),
-            );
-        }
-        const constants = [_]u32{ 0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xca62c1d6 };
-        const constant = constants[group / 5];
+fn rounds_hardware(state: *[5]u32, bytes: []const u8) void {
+    std.debug.assert(bytes.len != 0 and bytes.len % Standard.block_length == 0);
+    const constants = [4]u32{ 0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xca62c1d6 };
+    var source = bytes.ptr;
+    var blocks_left = bytes.len / Standard.block_length;
+    asm volatile (rounds_enter ++ rounds_body ++ rounds_leave
+        : [source] "+r" (source),
+          [blocks] "+r" (blocks_left),
+        : [state] "r" (state),
+          [constants] "r" (&constants),
+        : rounds_clobbers);
+}
+
+const rounds_clobbers: std.builtin.assembly.Clobbers = .{
+    .memory = true,
+    .nzcv = true,
+    .v0 = true,
+    .v1 = true,
+    .v2 = true,
+    .v4 = true,
+    .v5 = true,
+    .v6 = true,
+    .v7 = true,
+    .v16 = true,
+    .v17 = true,
+    .v18 = true,
+    .v19 = true,
+    .v20 = true,
+    .v22 = true,
+    .v23 = true,
+};
+
+const rounds_enter =
+    \\ldr q0, [%[state]]
+    \\ldr s1, [%[state], #16]
+    \\ld4r {v16.4s, v17.4s, v18.4s, v19.4s}, [%[constants]]
+    \\1:
+    \\ld1 {v4.16b, v5.16b, v6.16b, v7.16b}, [%[source]], #64
+    \\mov v22.16b, v0.16b
+    \\mov v23.16b, v1.16b
+    \\rev32 v4.16b, v4.16b
+    \\rev32 v5.16b, v5.16b
+    \\rev32 v6.16b, v6.16b
+    \\rev32 v7.16b, v7.16b
+    \\
+;
+
+const rounds_leave =
+    \\add v0.4s, v0.4s, v22.4s
+    \\add v1.4s, v1.4s, v23.4s
+    \\subs %[blocks], %[blocks], #1
+    \\b.ne 1b
+    \\str q0, [%[state]]
+    \\str s1, [%[state], #16]
+;
+
+const rounds_body = body: {
+    @setEvalBranchQuota(1_000_000);
+    var text: []const u8 = "";
+    for (0..20) |group| {
         const operation = if (group < 5) "sha1c" else if (group < 10 or group >= 15)
             "sha1p"
         else
             "sha1m";
-        update_four(operation, group, &working, words[index] +% @as(Words, @splat(constant)));
-    }
-    state[0..4].* = working.abcd +% @as(Words, state[0..4].*);
-    state[4] +%= working.e[0];
-}
-
-fn update_four(
-    comptime operation: []const u8,
-    comptime group: usize,
-    working: *Working,
-    words: Words,
-) void {
-    var abcd = working.abcd;
-    var e = working.e;
-    if (group % 2 == 0) {
-        asm volatile ("mov.16b v0, v1\n" ++ operation ++
-                ".4s v1, s2, %[words]\nsha1h s0, s0"
-            : [abcd] "=&{v1}" (abcd),
-              [e] "=&{v0}" (e),
-            : [_] "0" (abcd),
-              [old_e] "{v2}" (e),
-              [words] "w" (words),
+        text = text ++ std.fmt.comptimePrint(
+            "add v20.4s, v{d}.4s, v{d}.4s\nsha1h s{d}, s0\n{s} q0, s{d}, v20.4s\n",
+            .{ 4 + group % 4, 16 + group / 5, 2 - group % 2, operation, 1 + group % 2 },
         );
-    } else {
-        asm volatile ("mov.16b v2, v1\n" ++ operation ++
-                ".4s v1, s0, %[words]\nsha1h s2, s2"
-            : [abcd] "=&{v1}" (abcd),
-              [e] "=&{v2}" (e),
-            : [_] "0" (abcd),
-              [old_e] "{v0}" (e),
-              [words] "w" (words),
+        if (group >= 16) continue;
+        text = text ++ std.fmt.comptimePrint(
+            "sha1su0 v{d}.4s, v{d}.4s, v{d}.4s\nsha1su1 v{d}.4s, v{d}.4s\n",
+            .{
+                4 + group % 4,
+                4 + (group + 1) % 4,
+                4 + (group + 2) % 4,
+                4 + group % 4,
+                4 + (group + 3) % 4,
+            },
         );
     }
-    working.* = .{ .abcd = abcd, .e = e };
-}
+    break :body text;
+};
 
 test "SHA1: empty abc and million-byte vectors match standard digests" {
     try check_digest("");

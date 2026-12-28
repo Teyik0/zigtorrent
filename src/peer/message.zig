@@ -294,23 +294,51 @@ pub const Receiver = struct {
         };
     }
 
-    fn feed_frame(self: *Receiver, source: []const u8) Error!Feed {
-        var consumed: usize = 0;
-        self.copy_until(source, &consumed, 4);
-        if (self.buffered_bytes < 4) return .{ .consumed_bytes = consumed, .message = null };
-        const length = read_u32(self.buffer[0..4]);
+    pub fn borrow(self: *Receiver, source: []const u8) (Error || error{
+        MessagePending,
+        ReceiverFailed,
+    })!Feed {
+        if (self.failed) return error.ReceiverFailed;
+        if (self.ready or self.buffered_bytes != 0) return error.MessagePending;
+        return self.borrow_frame(source) catch |err| {
+            self.failed = true;
+            return err;
+        };
+    }
+
+    fn borrow_frame(self: *const Receiver, source: []const u8) Error!Feed {
+        const partial: Feed = .{ .consumed_bytes = 0, .message = null };
+        const frame_bytes = try self.frame_length(source) orelse return partial;
+        if (source.len < frame_bytes) return partial;
+        const decoded = try decode_with_options(source[0..frame_bytes], self.layout, .{
+            .fast_enabled = self.fast_enabled,
+        });
+        return .{ .consumed_bytes = frame_bytes, .message = decoded.message };
+    }
+
+    fn frame_length(self: *const Receiver, header: []const u8) Error!?usize {
+        if (header.len < 4) return null;
+        const length = read_u32(header[0..4]);
         const length_max = @max(2 + extension_bytes_max, 1 + self.layout.bitfield_bytes_len());
         if (length > length_max) return error.MessageTooLarge;
         const frame_bytes: usize = @as(usize, length) + 4;
         if (frame_bytes > self.buffer.len) return error.BufferTooSmall;
-        if (length != 0) {
+        if (length == 0) return frame_bytes;
+        if (header.len < 5) return null;
+        try validate_negotiation(header[4], .{ .fast_enabled = self.fast_enabled });
+        try validate_length(header[4], length, self.layout);
+        return frame_bytes;
+    }
+
+    fn feed_frame(self: *Receiver, source: []const u8) Error!Feed {
+        var consumed: usize = 0;
+        self.copy_until(source, &consumed, 4);
+        if (self.buffered_bytes >= 4 and read_u32(self.buffer[0..4]) != 0) {
+            _ = try self.frame_length(self.buffer[0..4]);
             self.copy_until(source, &consumed, 5);
-            if (self.buffered_bytes < 5) {
-                return .{ .consumed_bytes = consumed, .message = null };
-            }
-            try validate_negotiation(self.buffer[4], .{ .fast_enabled = self.fast_enabled });
-            try validate_length(self.buffer[4], length, self.layout);
         }
+        const frame_bytes = try self.frame_length(self.buffer[0..self.buffered_bytes]) orelse
+            return .{ .consumed_bytes = consumed, .message = null };
         self.copy_until(source, &consumed, frame_bytes);
         if (self.buffered_bytes != frame_bytes) {
             return .{ .consumed_bytes = consumed, .message = null };
@@ -545,6 +573,8 @@ test "peer messages: receiver fails closed on capacity and malicious prefix" {
     var buffer: [4]u8 = undefined;
     var receiver = try Receiver.init(&buffer, test_layout);
     try std.testing.expectError(error.BufferTooSmall, receiver.feed("\x00\x00\x00\x01"));
+    var joined = try Receiver.init(&buffer, test_layout);
+    try std.testing.expectError(error.BufferTooSmall, joined.feed("\x00\x00\x00\x01\x00"));
     receiver.release();
     try std.testing.expectError(error.ReceiverFailed, receiver.feed("\x00\x00\x00\x00"));
     receiver = try Receiver.init(&buffer, test_layout);

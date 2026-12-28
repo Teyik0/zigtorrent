@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import type { RemoteInfo } from "node:dgram";
+import { AnswerGate } from "./answer_gate.ts";
 import type { Pair } from "./file_policy_fixture.ts";
 
 type Proxy = Pair["udp"][number];
 type Flow = Proxy["flows"][number];
-type Gate = { proxy: Proxy; flow: Flow; piece?: number; waiting: Buffer[] };
+type Gate = { proxy: Proxy; flow: Flow; connection: number; answers: AnswerGate };
+
+function follow(entry: Gate): void {
+    if (entry.connection !== entry.flow.id) {
+        entry.connection = entry.flow.id;
+        entry.answers.reset();
+    }
+}
 
 export class PieceGate {
     readonly pair: Pair;
@@ -27,13 +35,18 @@ export class PieceGate {
             proxy.gate = false;
             for (const flow of proxy.flows) {
                 assert(result.entries.length < 16);
-                const entry: Gate = { flow, proxy, waiting: [] };
+                const entry: Gate = {
+                    answers: new AnswerGate(result.allowed),
+                    connection: flow.id,
+                    flow,
+                    proxy,
+                };
                 result.entries.push(entry);
                 PieceGate.observe(entry);
                 flow.socket.removeAllListeners("message");
                 flow.socket.on("message", (bytes: Buffer, remote: RemoteInfo) => {
                     try {
-                        result.receive(entry, bytes, remote, port);
+                        PieceGate.receive(entry, bytes, remote, port);
                     } catch (error) {
                         pair.model.failure ??= error;
                     }
@@ -47,33 +60,27 @@ export class PieceGate {
         const { callbacks } = entry.flow.decoder;
         const { hello, message } = callbacks;
         callbacks.hello = (bytes, metadata) => {
-            entry.piece = undefined;
-            entry.waiting.length = 0;
+            follow(entry);
             hello(bytes, metadata);
         };
         callbacks.message = (bytes) => {
             message(bytes);
             if (bytes[0] === 6) {
                 assert.equal(bytes.length, 13);
-                entry.piece = bytes.readUInt32BE(1);
-                assert(entry.piece < 5);
+                assert(bytes.readUInt32BE(1) < 5);
             }
         };
     }
 
-    private receive(entry: Gate, bytes: Buffer, remote: RemoteInfo, port: number): void {
+    private static receive(entry: Gate, bytes: Buffer, remote: RemoteInfo, port: number): void {
         assert.equal(remote.address, "127.0.0.1");
         assert.equal(remote.port, port);
         assert(bytes.length >= 20 && bytes.length <= 1500);
         assert(++entry.proxy.packets <= 65_536);
-        if (bytes[0] === 1 && entry.piece !== undefined && !this.allowed.has(entry.piece)) {
-            if (entry.flow.active) {
-                assert(entry.waiting.length < 512, "PieceGateCapacity");
-                entry.waiting.push(Buffer.from(bytes));
-            }
-            return;
-        }
-        entry.proxy.socket.send(bytes, entry.flow.client_port, "127.0.0.1");
+        follow(entry);
+        entry.answers.offer(bytes, entry.flow.active, (passed) => {
+            entry.proxy.socket.send(passed, entry.flow.client_port, "127.0.0.1");
+        });
     }
 
     allow(pieces: readonly number[]): void {
@@ -85,14 +92,11 @@ export class PieceGate {
         }
         for (const entry of this.entries) {
             if (!entry.flow.active) {
-                entry.waiting.length = 0;
+                entry.answers.discard();
             }
-            if (entry.piece === undefined || !this.allowed.has(entry.piece)) {
-                continue;
-            }
-            for (const bytes of entry.waiting.splice(0)) {
+            entry.answers.release((bytes) => {
                 entry.proxy.socket.send(bytes, entry.flow.client_port, "127.0.0.1");
-            }
+            });
         }
     }
 }

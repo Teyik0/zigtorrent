@@ -1,11 +1,16 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const packet = @import("packet.zig");
 const congestion = @import("congestion.zig");
 const path_mtu_module = @import("path_mtu.zig");
+const reorder = @import("reorder.zig");
+const packet_buffers = @import("packet_buffers.zig");
+const receive_window = @import("receive_window.zig");
 
-pub const slots_max = 128;
+pub const slots_max = receive_bytes_max / 1024;
 pub const send_slots_max = 256;
-pub const receive_bytes_max = 128 * 1024;
+pub const receive_bytes_max = if (builtin.os.tag == .windows) 512 * 1024 else 2 * 1024 * 1024;
+pub const receive_window_bytes_min = 512 * 1024;
 pub const payload_bytes_default = congestion.payload_bytes_max;
 pub const payload_bytes_max = path_mtu_module.payload_bytes_max;
 pub const transmissions_max = 8;
@@ -13,8 +18,15 @@ pub const zero_window_probe_us = 15000000;
 pub const State = enum { syn_sent, connected, closing, closed, failed };
 pub const Failure = error{ ConnectionReset, Timeout, ClockWentBackwards };
 const SlotIndex = std.math.IntFittingRange(0, send_slots_max - 1);
-const ReceiveIndex = std.math.IntFittingRange(0, slots_max - 1);
-const IncomingBits = @Int(.unsigned, slots_max);
+const IncomingSlots = reorder.Slots(slots_max);
+const ReceiveIndex = IncomingSlots.Index;
+const sack_piggyback_bytes = 8;
+pub const ack_held_packets_max = 32;
+const ack_held_payload_bytes_min = 1024;
+const ReceiveWindow = receive_window.Window(.{
+    .bytes_min = receive_window_bytes_min,
+    .bytes_max = receive_bytes_max,
+});
 pub const resends_default = transmissions_max - 1;
 pub const connect_timeout_us_default = 1000000;
 pub const connect_timeout_us_max = 60000000;
@@ -78,6 +90,7 @@ pub const Options = struct {
 const incoming_payload_bytes_max = packet.packet_bytes_max - packet.header_bytes;
 
 const Outgoing = struct {
+    buffer: SlotIndex,
     length: u16,
     seq_nr: u16,
     kind: packet.Kind,
@@ -90,6 +103,7 @@ const Outgoing = struct {
 };
 
 const Incoming = struct {
+    buffer: ReceiveIndex,
     length: u16,
     seq_nr: u16,
     fin: bool,
@@ -98,13 +112,17 @@ const Incoming = struct {
 pub const Workspace = struct {
     outgoing: [send_slots_max]Outgoing,
     incoming: [slots_max]Incoming,
+    outgoing_buffers: packet_buffers.Buffers(send_slots_max),
     outgoing_bytes: [send_slots_max][payload_bytes_max]u8,
+    incoming_buffers: packet_buffers.Buffers(slots_max),
     incoming_bytes: [slots_max][incoming_payload_bytes_max]u8,
     application: [receive_bytes_max]u8,
     datagram: [packet.packet_bytes_max]u8,
 
     fn reset(self: *Workspace) void {
         for (&self.outgoing) |*entry| entry.transmissions = 0;
+        self.outgoing_buffers.reset();
+        self.incoming_buffers.reset();
     }
 };
 
@@ -121,13 +139,14 @@ pub const Connection = struct {
     send_count: u16 = 0,
     delivery_progress_us: u64 = 0,
     in_flight_bytes: u32 = 0,
-    incoming_active_bits: IncomingBits = 0,
+    incoming_slots: IncomingSlots = .{},
     receive_ack: u16 = 0,
     received_syn: ?u16 = null,
     synack_sequence: ?u16 = null,
     read_start: u32 = 0,
     read_length: u32 = 0,
     reorder_bytes: u32 = 0,
+    receive_window: ReceiveWindow = .{},
     remote_window: u32 = receive_bytes_max,
     reply_delay_us: u32 = 0,
     last_now_us: u64,
@@ -135,6 +154,9 @@ pub const Connection = struct {
     pacing_updated_us: u64 = 0,
     pacing_credit_q32: u64 = congestion.pacing_credit_max,
     ack_due: bool = false,
+    ack_delay_us: u32 = 0,
+    ack_deadline_us: ?u64 = null,
+    ack_held_packets: u16 = 0,
     finish_requested: bool = false,
     fin_queued: bool = false,
     fin_acknowledged: bool = false,
@@ -231,7 +253,7 @@ pub const Connection = struct {
         self.remote_window = incoming.window_size;
         if (incoming.kind == .data or incoming.kind == .fin) {
             self.payload_bytes_received +|= incoming.payload.len;
-            try self.receive(incoming);
+            self.receive(incoming, now_us);
         }
         self.update_state();
     }
@@ -266,6 +288,7 @@ pub const Connection = struct {
         if (self.output_length != 0) return self.workspace.datagram[0..self.output_length];
         try self.tick(now_us);
         self.queue_fin();
+        if (self.ack_deadline_us) |deadline_us| if (now_us >= deadline_us) self.require_ack();
         const prefer_fin = self.defer_fin_ack and self.remote_fin and self.fin_queued and
             !self.fin_acknowledged;
         const standalone_ack = self.synack_sequence != null or self.remote_fin;
@@ -296,7 +319,8 @@ pub const Connection = struct {
         try self.clock(now_us);
         if (finish_us <= now_us) return finish_us;
         if (self.output_length != 0 or self.ack_due) return now_us;
-        var wake_us = finish_us;
+        var wake_us = @min(finish_us, self.ack_deadline_us orelse finish_us);
+        if (wake_us <= now_us) return now_us;
         for (0..self.send_count) |offset| {
             const entry = self.outgoing(offset);
             if (entry.acknowledged or entry.transmissions == 0 or entry.resend) continue;
@@ -361,6 +385,8 @@ pub const Connection = struct {
         }
         if (self.output_probe) self.last_probe_us = now_us;
         self.ack_due = false;
+        self.ack_deadline_us = null;
+        self.ack_held_packets = 0;
         self.output_length = 0;
         self.output_slot = null;
         self.output_probe = false;
@@ -410,13 +436,27 @@ pub const Connection = struct {
         @memcpy(output[first..count], self.workspace.application[0 .. count - first]);
         self.read_start = @intCast((self.read_start + count) % receive_bytes_max);
         self.read_length -= @intCast(count);
-        if (count != 0) {
-            self.promote();
-            if (window_before < packet.packet_bytes_max - packet.header_bytes or
-                (window_before < receive_bytes_max / 2 and self.window() >= receive_bytes_max / 2))
-                self.ack_due = true;
-        }
+        if (self.read_length == 0) self.read_start = 0;
+        if (count != 0) self.consumed(window_before);
         return count;
+    }
+
+    pub fn discard_received(self: *Connection) void {
+        if (self.output_length != 0 or self.failure != null) return;
+        while (self.read_length != 0) {
+            const window_before = self.window();
+            self.read_start = 0;
+            self.read_length = 0;
+            self.consumed(window_before);
+        }
+    }
+
+    fn consumed(self: *Connection, window_before: u32) void {
+        const half_bytes = self.receive_window.limit_bytes / 2;
+        self.promote();
+        if (window_before < packet.packet_bytes_max - packet.header_bytes or
+            (window_before < half_bytes and self.window() >= half_bytes))
+            self.ack_due = true;
     }
 
     pub fn finish(self: *Connection, now_us: u64) !void {
@@ -493,7 +533,8 @@ pub const Connection = struct {
         std.debug.assert(self.send_count < send_slots_max);
         const slot: SlotIndex = @truncate(self.send_next);
         const entry = &self.workspace.outgoing[slot];
-        @memcpy(self.workspace.outgoing_bytes[slot][0..bytes.len], bytes);
+        entry.buffer = self.workspace.outgoing_buffers.take();
+        @memcpy(self.outgoing_payload(entry)[0..bytes.len], bytes);
         entry.length = @intCast(bytes.len);
         entry.seq_nr = self.send_next;
         entry.kind = kind;
@@ -521,11 +562,11 @@ pub const Connection = struct {
     }
 
     fn outgoing_payload(self: *Connection, entry: *const Outgoing) *[payload_bytes_max]u8 {
-        return &self.workspace.outgoing_bytes[entry.seq_nr % send_slots_max];
+        return &self.workspace.outgoing_bytes[entry.buffer];
     }
 
     fn incoming_active(self: *const Connection, slot: ReceiveIndex) bool {
-        return self.incoming_active_bits & (@as(IncomingBits, 1) << slot) != 0;
+        return self.incoming_slots.active(slot);
     }
 
     fn outgoing_allowed(
@@ -620,8 +661,9 @@ pub const Connection = struct {
 
     fn emit(self: *Connection, index: ?SlotIndex, now_us: u64, probe: bool) ![]const u8 {
         const entry: ?*Outgoing = if (index) |value| &self.workspace.outgoing[value] else null;
-        var sack: [8]u8 = @splat(0);
-        const sack_bytes = self.selective_ack(&sack);
+        var sack: [IncomingSlots.sack_bytes_max]u8 = undefined;
+        const sack_view = if (entry == null) &sack else sack[0..sack_piggyback_bytes];
+        const sack_bytes = self.selective_ack(sack_view);
         const message: packet.Packet = .{
             .kind = if (entry) |value| value.kind else .state,
             .connection_id = if (entry) |value|
@@ -659,16 +701,11 @@ pub const Connection = struct {
     }
 
     fn window(self: *const Connection) u32 {
-        return receive_bytes_max - self.read_length - self.reorder_bytes;
+        return self.receive_window.advertised(self.read_length + self.reorder_bytes);
     }
 
-    fn selective_ack(self: *Connection, output: *[8]u8) []const u8 {
-        const expected_slot: ReceiveIndex = @truncate(self.receive_ack +% 1);
-        const from_expected = std.math.rotr(IncomingBits, self.incoming_active_bits, expected_slot);
-        const sack_bits: u64 = @truncate(from_expected >> 1);
-        if (sack_bits == 0) return &.{};
-        std.mem.writeInt(u64, output, sack_bits, .little);
-        return output;
+    fn selective_ack(self: *const Connection, output: []u8) []const u8 {
+        return self.incoming_slots.selective_ack(@truncate(self.receive_ack +% 2), output);
     }
 
     fn acknowledge(self: *Connection, incoming: packet.Packet, now_us: u64) !void {
@@ -728,10 +765,12 @@ pub const Connection = struct {
         _ = try self.path_mtu.acknowledged(entry.seq_nr, now_us);
         if (!entry.resend) self.release_flight(entry);
         entry.acknowledged = true;
+        self.workspace.outgoing_buffers.release(entry.buffer);
         entry.resend = false;
         entry.fast_resend_pending = false;
         if (entry.kind == .fin) self.fin_acknowledged = true;
         self.settle_pacing(now_us);
+        if (entry.transmissions == 1) self.receive_window.measured(now_us - entry.sent_at_us);
         try self.congestion.acked(.{
             .now_us = now_us,
             .bytes = @max(entry.length, 1),
@@ -766,52 +805,82 @@ pub const Connection = struct {
         }
     }
 
-    fn receive(self: *Connection, incoming: packet.Packet) !void {
+    fn require_ack(self: *Connection) void {
         self.ack_due = true;
+        self.ack_deadline_us = null;
+    }
+
+    fn hold_ack(self: *Connection, incoming: packet.Packet, now_us: u64) bool {
+        if (self.ack_delay_us == 0 or self.ack_due or self.remote_fin) return false;
+        if (incoming.kind != .data or incoming.payload.len < ack_held_payload_bytes_min)
+            return false;
+        if (incoming.seq_nr != self.receive_ack +% 1 or self.incoming_slots.count != 0)
+            return false;
+        if (self.window() < self.receive_window.limit_bytes / 2) return false;
+        self.ack_held_packets += 1;
+        if (self.ack_held_packets >= ack_held_packets_max) return false;
+        if (self.ack_deadline_us == null) self.ack_deadline_us = now_us +| self.ack_delay_us;
+        return true;
+    }
+
+    fn receive(self: *Connection, incoming: packet.Packet, now_us: u64) void {
+        if (!self.hold_ack(incoming, now_us)) self.require_ack();
         if (self.remote_fin) return;
         const distance = incoming.seq_nr -% (self.receive_ack +% 1);
         if (distance >= slots_max) return;
         const slot: ReceiveIndex = @truncate(incoming.seq_nr);
         if (self.incoming_active(slot)) return;
-        const entry = &self.workspace.incoming[slot];
-        if (incoming.payload.len > self.window()) return;
+        const free_bytes = receive_bytes_max - self.read_length - self.reorder_bytes;
+        if (incoming.payload.len > free_bytes) return;
         if (distance != 0 and incoming.payload.len != 0 and
-            self.window() - incoming.payload.len < packet.packet_bytes_max - packet.header_bytes)
+            free_bytes - incoming.payload.len < packet.packet_bytes_max - packet.header_bytes)
             return;
-        @memcpy(self.workspace.incoming_bytes[slot][0..incoming.payload.len], incoming.payload);
+        self.receive_window.received(now_us, @intCast(incoming.payload.len));
+        if (distance == 0) {
+            self.append(incoming.payload, incoming.kind == .fin);
+            return self.promote();
+        }
+        const entry = &self.workspace.incoming[slot];
+        entry.buffer = self.workspace.incoming_buffers.take();
+        const buffer = &self.workspace.incoming_bytes[entry.buffer];
+        @memcpy(buffer[0..incoming.payload.len], incoming.payload);
         entry.length = @intCast(incoming.payload.len);
         entry.seq_nr = incoming.seq_nr;
-        self.incoming_active_bits |= @as(IncomingBits, 1) << slot;
         entry.fin = incoming.kind == .fin;
+        self.incoming_slots.insert(slot);
         self.reorder_bytes += entry.length;
         self.promote();
     }
 
     fn promote(self: *Connection) void {
-        for (0..slots_max) |_| {
+        while (self.incoming_slots.count != 0) {
             const slot: ReceiveIndex = @truncate(self.receive_ack +% 1);
-            const entry = &self.workspace.incoming[slot];
             if (!self.incoming_active(slot)) break;
+            const entry = &self.workspace.incoming[slot];
             if (entry.length > receive_bytes_max - self.read_length) break;
             std.debug.assert(entry.seq_nr == self.receive_ack +% 1);
             std.debug.assert(self.reorder_bytes >= entry.length);
-            const payload = self.workspace.incoming_bytes[slot][0..entry.length];
-            const start = (self.read_start + self.read_length) % receive_bytes_max;
-            const first = @min(entry.length, receive_bytes_max - start);
-            @memcpy(self.workspace.application[start..][0..first], payload[0..first]);
-            @memcpy(self.workspace.application[0 .. entry.length - first], payload[first..]);
-            self.read_length += entry.length;
             self.reorder_bytes -= entry.length;
-            self.incoming_active_bits &= ~(@as(IncomingBits, 1) << slot);
-            self.receive_ack +%= 1;
-            if (entry.fin) {
-                self.remote_fin = true;
-                self.reorder_bytes = 0;
-                self.incoming_active_bits = 0;
-                break;
-            }
+            self.incoming_slots.remove(slot);
+            const buffer = &self.workspace.incoming_bytes[entry.buffer];
+            self.append(buffer[0..entry.length], entry.fin);
+            self.workspace.incoming_buffers.release(entry.buffer);
         }
         self.update_state();
+    }
+
+    fn append(self: *Connection, payload: []const u8, fin: bool) void {
+        std.debug.assert(payload.len <= receive_bytes_max - self.read_length);
+        const start = (self.read_start + self.read_length) % receive_bytes_max;
+        const first = @min(payload.len, receive_bytes_max - start);
+        @memcpy(self.workspace.application[start..][0..first], payload[0..first]);
+        @memcpy(self.workspace.application[0 .. payload.len - first], payload[first..]);
+        self.read_length += @intCast(payload.len);
+        self.receive_ack +%= 1;
+        if (!fin) return;
+        self.remote_fin = true;
+        self.reorder_bytes = 0;
+        self.incoming_slots = .{};
     }
 
     fn update_state(self: *Connection) void {
@@ -840,6 +909,8 @@ fn timestamp_delay(now_us: u64, remote_us: u32) u32 {
     return @as(u32, @truncate(now_us)) -% remote_us;
 }
 
+const fuzz_window_bytes = 128 * 1024;
+
 const TestPair = struct {
     client: Connection,
     server: Connection,
@@ -864,7 +935,18 @@ const TestPair = struct {
         const ack = (try server.poll(1000)) orelse return error.TestUnexpectedResult;
         try server.sent(1000);
         try client.ingest(ack, 2000);
+        client.receive_window.limit_bytes = receive_bytes_max;
+        server.receive_window.limit_bytes = receive_bytes_max;
+        client.remote_window = receive_bytes_max;
+        server.remote_window = receive_bytes_max;
         return .{ .client = client, .server = server };
+    }
+
+    fn narrow(self: *TestPair, window_bytes: u32) void {
+        self.client.receive_window.limit_bytes = window_bytes;
+        self.server.receive_window.limit_bytes = window_bytes;
+        self.client.remote_window = window_bytes;
+        self.server.remote_window = window_bytes;
     }
 
     fn deinit(self: *TestPair) void {
@@ -882,6 +964,16 @@ const TestPair = struct {
         try to.ingest(bytes, self.now_us);
         try expect_packet_caches(to);
         return true;
+    }
+
+    fn fill(self: *TestPair, source: []const u8) !void {
+        var written: usize = 0;
+        for (0..4096) |_| {
+            written += try self.client.write(source[written..], self.now_us);
+            try self.cycle();
+            if (written == source.len and self.client.send_count == 0) return;
+        }
+        return error.TestUnexpectedResult;
     }
 
     fn cycle(self: *TestPair) !void {
@@ -1053,7 +1145,72 @@ test "uTP connection: libutp handshake IDs sequence rollover bidirectional data 
     try std.testing.expect(pair.client.eof() and pair.server.eof());
     try std.testing.expectEqual(State.closed, pair.client.state);
     try std.testing.expectEqual(State.closed, pair.server.state);
-    try std.testing.expect(@sizeOf(Workspace) + @sizeOf(Connection) <= 768 * 1024);
+    try std.testing.expect(@sizeOf(Workspace) + @sizeOf(Connection) <= 6 * 1024 * 1024);
+}
+
+fn deliver_data(pair: *TestPair) !void {
+    const bytes = (try pair.client.poll(pair.now_us)) orelse return error.TestUnexpectedResult;
+    try pair.client.sent(pair.now_us);
+    try pair.server.ingest(bytes, pair.now_us);
+}
+
+fn held_ack_pair(source: []const u8) !TestPair {
+    var pair = try TestPair.init();
+    errdefer pair.deinit();
+    pair.client.congestion.window_bytes = congestion.window_bytes_max;
+    pair.server.ack_delay_us = 500;
+    try std.testing.expectEqual(source.len, try pair.client.write(source, pair.now_us));
+    return pair;
+}
+
+test "uTP connection: ordered full packets share one ACK until the count or the delay" {
+    const source: [(ack_held_packets_max + 2) * payload_bytes_default]u8 = @splat(0x3c);
+    var pair = try held_ack_pair(&source);
+    defer pair.deinit();
+    const server = &pair.server;
+    for (1..ack_held_packets_max) |_| {
+        try deliver_data(&pair);
+        try std.testing.expectEqual(@as(?[]const u8, null), try server.poll(pair.now_us));
+    }
+    try deliver_data(&pair);
+    const counted = try packet.decode((try server.poll(pair.now_us)).?);
+    try std.testing.expectEqual(packet.Kind.state, counted.kind);
+    try std.testing.expectEqual(server.receive_ack, counted.ack_nr);
+    try server.sent(pair.now_us);
+    try deliver_data(&pair);
+    const start_us = pair.now_us;
+    try std.testing.expectEqual(
+        start_us + 500,
+        try server.wait_deadline(start_us, start_us + 100000),
+    );
+    try std.testing.expectEqual(@as(?[]const u8, null), try server.poll(start_us + 499));
+    const delayed = try packet.decode((try server.poll(start_us + 500)).?);
+    try std.testing.expectEqual(server.receive_ack, delayed.ack_nr);
+    try server.sent(start_us + 500);
+    try std.testing.expectEqual(@as(?[]const u8, null), try server.poll(start_us + 2000));
+}
+
+test "uTP connection: a held ACK leaves at once on a gap or with outgoing DATA" {
+    const source: [4 * payload_bytes_default]u8 = @splat(0x5d);
+    var pair = try held_ack_pair(&source);
+    defer pair.deinit();
+    const server = &pair.server;
+    try deliver_data(&pair);
+    _ = try server.write("request", pair.now_us);
+    const reply = try packet.decode((try server.poll(pair.now_us)).?);
+    try std.testing.expectEqual(packet.Kind.data, reply.kind);
+    try std.testing.expectEqual(server.receive_ack, reply.ack_nr);
+    try server.sent(pair.now_us);
+    try std.testing.expectEqual(@as(?u64, null), server.ack_deadline_us);
+    try deliver_data(&pair);
+    try std.testing.expectEqual(@as(?[]const u8, null), try server.poll(pair.now_us));
+    _ = (try pair.client.poll(pair.now_us)).?;
+    try pair.client.sent(pair.now_us);
+    try deliver_data(&pair);
+    const gap = try packet.decode((try server.poll(pair.now_us)).?);
+    try std.testing.expectEqual(packet.Kind.state, gap.kind);
+    try std.testing.expect(gap.sack.len >= 4);
+    try server.sent(pair.now_us);
 }
 
 test "uTP connection: piggyback DATA acknowledges requests without a redundant STATE" {
@@ -1542,8 +1699,7 @@ test "uTP connection: reopening advertises capacity for the largest accepted pee
     var pair = try TestPair.init();
     defer pair.deinit();
     const source: [receive_bytes_max]u8 = @splat(42);
-    try std.testing.expectEqual(source.len, try pair.client.write(&source, pair.now_us));
-    for (0..128) |_| try pair.cycle();
+    try pair.fill(&source);
     try std.testing.expectEqual(@as(u32, 0), pair.client.remote_window);
     var output: [packet.packet_bytes_max - packet.header_bytes]u8 = undefined;
     try std.testing.expectEqual(
@@ -1586,10 +1742,29 @@ test "uTP connection: reopening advertises capacity for the largest accepted pee
     try std.testing.expectEqual(@as(u32, receive_bytes_max), pair.server.window());
 }
 
+test "uTP connection: discarding unread data reopens the full window without keeping a byte" {
+    var pair = try TestPair.init();
+    defer pair.deinit();
+    const source: [receive_bytes_max]u8 = @splat(42);
+    try pair.fill(&source);
+    try std.testing.expectEqual(@as(u32, 0), pair.client.remote_window);
+    pair.server.discard_received();
+    try std.testing.expect(pair.server.ack_due);
+    try std.testing.expect(try pair.move(&pair.server, &pair.client));
+    try std.testing.expectEqual(@as(u32, receive_bytes_max), pair.client.remote_window);
+    var output: [4]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), try pair.server.read(&output));
+    _ = try pair.client.write("next", pair.now_us);
+    try std.testing.expect(try pair.move(&pair.client, &pair.server));
+    try std.testing.expectEqual(output.len, try pair.server.read(&output));
+    try std.testing.expectEqualStrings("next", &output);
+}
+
 fn fuzz_reader_progress(_: void, smith: *std.testing.Smith) !void {
     var pair = try TestPair.init();
     defer pair.deinit();
-    const source = try std.testing.allocator.alloc(u8, 2 * receive_bytes_max);
+    pair.narrow(fuzz_window_bytes);
+    const source = try std.testing.allocator.alloc(u8, 2 * fuzz_window_bytes);
     defer std.testing.allocator.free(source);
     const output = try std.testing.allocator.alloc(u8, source.len);
     defer std.testing.allocator.free(output);
@@ -1598,7 +1773,8 @@ fn fuzz_reader_progress(_: void, smith: *std.testing.Smith) !void {
     const period = 1 + smith.index(4);
     var written: usize = 0;
     var received: usize = 0;
-    for (0..4096) |iteration| {
+    const reads = (source.len + quantum - 1) / quantum;
+    for (0..reads * period + 4096) |iteration| {
         written += try pair.client.write(source[written..], pair.now_us);
         try pair.cycle();
         if (iteration % period == 0) {
@@ -1622,8 +1798,7 @@ fn test_window_recovery(length_bytes: usize) !void {
     defer pair.deinit();
     const input: [receive_bytes_max]u8 = @splat(0x41);
     const source = input[0..length_bytes];
-    try std.testing.expectEqual(source.len, try pair.client.write(source, pair.now_us));
-    for (0..4) |_| try pair.cycle();
+    try pair.fill(source);
     try std.testing.expectEqual(@as(u32, @intCast(length_bytes)), pair.server.read_length);
     try std.testing.expectEqual(receive_bytes_max - length_bytes, pair.client.remote_window);
     _ = try pair.client.write("tail", pair.now_us);
@@ -1868,6 +2043,7 @@ fn fuzz_ack_batches(_: void, smith: *std.testing.Smith) !void {
         .quantum = 256 + smith.index(4096 - 256 + 1),
         .period = 1 + smith.index(4),
         .seed = smith.value(u64) | 1,
+        .ack_delay_us = @as(u32, @intCast(smith.index(5))) * 500,
     };
     test_ack_batches(options) catch |err| {
         std.debug.print("ACK batch fixture: {any}\n", .{options});
@@ -1881,12 +2057,16 @@ const AckBatchFixture = struct {
     quantum: usize,
     period: usize,
     seed: u64,
+    window_bytes: u32 = fuzz_window_bytes,
+    ack_delay_us: u32 = 0,
 };
 
 fn test_ack_batches(options: AckBatchFixture) !void {
     var pair = try TestPair.init();
     defer pair.deinit();
-    const source = try std.testing.allocator.alloc(u8, 2 * receive_bytes_max);
+    pair.narrow(options.window_bytes);
+    pair.server.ack_delay_us = options.ack_delay_us;
+    const source = try std.testing.allocator.alloc(u8, 2 * options.window_bytes);
     defer std.testing.allocator.free(source);
     const output = try std.testing.allocator.alloc(u8, source.len);
     defer std.testing.allocator.free(output);
@@ -1960,6 +2140,7 @@ fn fuzz_connection(workspace: *Workspace, smith: *std.testing.Smith) !void {
         .enable_path_mtu = smith.value(bool),
     });
     connection.defer_fin_ack = smith.value(bool);
+    connection.ack_delay_us = if (smith.value(bool)) 500 else 0;
     const data: [4 * payload_bytes_default]u8 = @splat(0x55);
     _ = try connection.write(&data, 0);
     var payload: [128]u8 = undefined;
@@ -2620,7 +2801,7 @@ test "uTP connection: reorder capacity retains the largest missing peer payload"
         .payload = &payload,
     };
     for (0..reorder_count) |index| {
-        @memset(&payload, @intCast(index + 1));
+        @memset(&payload, @truncate(index + 1));
         incoming.seq_nr = expected +% @as(u16, @intCast(index + 1));
         pair.now_us += 1;
         try pair.server.ingest(try packet.encode(incoming, &encoded), pair.now_us);
@@ -2635,11 +2816,11 @@ test "uTP connection: reorder capacity retains the largest missing peer payload"
     try std.testing.expectEqualSlices(u8, &head, output[0..head.len]);
     for (0..reorder_count - 1) |index| {
         for (output[head.len + index * payload.len ..][0..payload.len]) |byte| {
-            try std.testing.expectEqual(@as(u8, @intCast(index + 1)), byte);
+            try std.testing.expectEqual(@as(u8, @truncate(index + 1)), byte);
         }
     }
     try std.testing.expect(pair.server.read_length + pair.server.reorder_bytes <= receive_bytes_max);
-    @memset(&payload, @intCast(reorder_count));
+    @memset(&payload, @truncate(reorder_count));
     incoming.seq_nr = expected +% @as(u16, @intCast(reorder_count));
     incoming.payload = &payload;
     try pair.server.ingest(try packet.encode(incoming, &encoded), pair.now_us);
@@ -2784,8 +2965,8 @@ fn expect_packet_caches(connection: *Connection) !void {
         if (entry.transmissions != 0 and !entry.acknowledged and !entry.resend)
             expected_flight_bytes += @max(entry.length, 1);
     }
-    var expected_sack: [8]u8 = @splat(0);
-    var sack_present = false;
+    var expected_sack: [IncomingSlots.sack_bytes_max]u8 = @splat(0);
+    var sack_len: usize = 0;
     var reorder_bytes: u32 = 0;
     for (&connection.workspace.incoming, 0..) |*entry, index| {
         if (!connection.incoming_active(@intCast(index))) continue;
@@ -2793,16 +2974,16 @@ fn expect_packet_caches(connection: *Connection) !void {
         try std.testing.expect(entry.seq_nr -% (connection.receive_ack +% 1) < slots_max);
         reorder_bytes += entry.length;
         const offset = entry.seq_nr -% (connection.receive_ack +% 2);
-        if (offset >= 64) continue;
+        if (offset >= expected_sack.len * 8) continue;
         expected_sack[offset / 8] |= @as(u8, 1) << @intCast(offset % 8);
-        sack_present = true;
+        sack_len = @max(sack_len, (offset / 64 + 1) * 8);
     }
     try std.testing.expectEqual(expected_flight_bytes, connection.in_flight_bytes);
     try std.testing.expectEqual(reorder_bytes, connection.reorder_bytes);
-    var actual_sack: [8]u8 = @splat(0);
+    var actual_sack: [IncomingSlots.sack_bytes_max]u8 = undefined;
     try std.testing.expectEqualSlices(
         u8,
-        expected_sack[0..if (sack_present) 8 else 0],
+        expected_sack[0..sack_len],
         connection.selective_ack(&actual_sack),
     );
 }
@@ -2883,7 +3064,7 @@ test "uTP connection: cached SACK retains an empty FIN through sequence rollover
     message.payload = "x";
     try pair.server.ingest(try packet.encode(message, &bytes), pair.now_us);
     try expect_packet_caches(&pair.server);
-    try std.testing.expectEqual(@as(IncomingBits, 0), pair.server.incoming_active_bits);
+    try std.testing.expectEqual(@as(u16, 0), pair.server.incoming_slots.count);
     var output: [1]u8 = undefined;
     try std.testing.expectEqual(output.len, try pair.server.read(&output));
     try std.testing.expectEqualStrings("x", &output);
@@ -3191,20 +3372,24 @@ test "uTP connection: fast recovery preserves pacing when its reduced window is 
 }
 
 test "uTP connection: minimum reader quantum retains both boundary fuzz seeds" {
-    try test_ack_batches(.{
-        .batch_max = 6,
-        .ack_drop_at = 0,
-        .quantum = 256,
-        .period = 4,
-        .seed = 3235947692226036559,
-    });
-    try test_ack_batches(.{
-        .batch_max = 6,
-        .ack_drop_at = 4,
-        .quantum = 256,
-        .period = 4,
-        .seed = 11459788187815934609,
-    });
+    for ([_]u32{ fuzz_window_bytes, receive_bytes_max }) |window_bytes| {
+        try test_ack_batches(.{
+            .batch_max = 6,
+            .ack_drop_at = 0,
+            .quantum = 256,
+            .period = 4,
+            .seed = 3235947692226036559,
+            .window_bytes = window_bytes,
+        });
+        try test_ack_batches(.{
+            .batch_max = 6,
+            .ack_drop_at = 4,
+            .quantum = 256,
+            .period = 4,
+            .seed = 11459788187815934609,
+            .window_bytes = window_bytes,
+        });
+    }
 }
 
 const PassiveLoss = enum { none, fin, ack };

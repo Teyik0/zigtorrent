@@ -29,6 +29,7 @@ const held: { socket: Socket; response: Buffer }[] = [];
 let released = false;
 let failure: unknown = null;
 let upload_probe = false;
+let upload_probed = mode !== "gate";
 const sockets = new Set<Socket>();
 const received_requests = new Map<Socket, Set<string>>();
 
@@ -171,7 +172,8 @@ function block(socket: Socket, payload: Buffer, connection: number): void {
             bytes.subarray(begin, begin + length),
         ])
     );
-    if ((["gate", "resume", "pause"].includes(mode) && !released) || upload_probe) {
+    const gated = ["gate", "resume", "pause"].includes(mode) && !released;
+    if (gated || upload_probe || (index === 4 && !upload_probed)) {
         assert(held.length < 8);
         held.push({ response, socket });
         writeFileSync(connection === 4 ? "peer.resumed" : "peer.pending", "ready");
@@ -209,6 +211,7 @@ function download(
         assert(upload_probe);
         assert.deepEqual(payload, Buffer.from([16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]));
         upload_probe = false;
+        upload_probed = true;
         stats.upload_rejects++;
         for (const item of held) {
             item.socket.write(item.response);
@@ -328,10 +331,13 @@ process.stdin.on("data", (bytes: Buffer) => {
     assert.equal(command, "data\n");
     assert(["gate", "resume", "pause"].includes(mode));
     released = true;
-    for (const item of held) {
-        item.socket.write(item.response);
+    for (const item of held.splice(0)) {
+        if (item.response.readUInt32BE(5) === 4 && !upload_probed) {
+            held.push(item);
+        } else {
+            item.socket.write(item.response);
+        }
     }
-    held.length = 0;
 });
 
 server.listen(0, "127.0.0.1", () => {

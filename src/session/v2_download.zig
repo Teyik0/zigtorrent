@@ -1,6 +1,9 @@
 const std = @import("std");
+const job_pool = @import("../io/job_pool.zig");
 const builtin = @import("builtin");
-const testing_io = @import("../io/testing.zig").io();
+const testing_module = @import("../io/testing.zig");
+const testing_io = testing_module.io();
+const SlowClock = testing_module.SlowClock;
 const file_selection = @import("../torrent/selection.zig");
 const in_place = @import("../io/in_place.zig");
 const transport_attempt = @import("../net/transport_attempt.zig");
@@ -29,6 +32,8 @@ const verified_storage = @import("../storage/v2_verified.zig");
 const v2_piece = @import("../storage/v2_piece.zig");
 const piece_stage = @import("../storage/piece_stage.zig");
 const request_window = @import("../peer/request_window.zig");
+const queue_latency = @import("../peer/queue_latency.zig");
+const receive_pace = @import("receive_pace.zig");
 const swarm_settings = @import("swarm_settings.zig");
 const merkle = @import("../torrent/merkle.zig");
 const files = @import("../storage/files.zig");
@@ -66,7 +71,17 @@ const tracker_exchange = @import("../peer/tracker_exchange.zig");
 const TrackerExchange = @import("swarm.zig").TrackerExchange;
 const local_failure = @import("swarm.zig").local_failure;
 
-pub const requests_max = 8;
+const refill_fraction = 8;
+const refill_retry_ms = 5;
+const queue_depth_cautious = 8;
+const queue_depth_nearby = 128;
+const nearby_ms_max = 5;
+const held_bytes_nearby = 5 * 1024 * 1024;
+const assisted_poll_ms = 1;
+const engaged_poll_us = 100;
+const pending_scan_interval_ms = 250;
+const maintenance_wait_ms_max = 10;
+const pending_close_ms = 1000;
 pub const upload_requests_max = 64;
 pub const upload_window_ms = 1000;
 pub const hash_window_ms = 1000;
@@ -83,7 +98,6 @@ pub const packets_max = 8388608;
 
 comptime {
     std.debug.assert(utp_transports_max <= peers_capacity);
-    std.debug.assert(requests_max <= request_window.queue_depth_max);
     std.debug.assert(peers_capacity < pex_publish.connections_max);
 }
 
@@ -92,7 +106,7 @@ pub const PeerWorkspace = struct {
     advertised: [tcp.pieces_max / 8]u8,
     claimable: [tcp.pieces_max / 8]u8,
     pending: [request_window.queue_depth_max]?state.Pending,
-    incoming: [wire.block_bytes_max + 13]u8,
+    incoming: [receive_pace.read_bytes_max]u8,
     outgoing: [hash_wire.frame_bytes_max]u8,
     read: [wire.block_bytes_max]u8,
     encryption: mse.duplex.Duplex,
@@ -162,10 +176,10 @@ pub const Options = struct {
     sequential: bool = false,
     send_redundant_have: bool = true,
     request_queue_time_ms: u32 = request_window.request_queue_time_ms_default,
-    max_out_request_queue: u32 = requests_max,
+    max_out_request_queue: u32 = request_window.queue_depth_default,
     settings_live: ?swarm_settings.Subscription = null,
     client_version: extension_module.ClientVersion = .{},
-    peer_pieces_max: u8 = 1,
+    peer_pieces_max: u8 = v2_swarm.piece_slots_max,
     holepunch: ?@import("swarm.zig").Holepunch = null,
     utp_relay: ?*@import("../net/utp/multiplexer.zig").Multiplexer = null,
     utp_tuning: ?*@import("../net/utp/multiplexer.zig").TuningSource = null,
@@ -182,6 +196,7 @@ pub const Options = struct {
     handoff: ?*seed_handoff.Stash = null,
     ssl_route: ?@import("ssl_torrents.zig").PeerRoute = null,
     peer_memory: ?download_peers.Arena = null,
+    jobs: ?*job_pool.Pool = null,
     bans: ?*@import("resume_controls.zig").Bans = null,
 };
 
@@ -872,7 +887,7 @@ const Connection = struct {
             .space = self.space(),
             .send_redundant_have = requests.send_redundant_have,
             .request_queue_time_ms = requests.request_queue_time_ms,
-            .max_out_request_queue = @min(requests.max_out_request_queue, requests_max),
+            .max_out_request_queue = requests.max_out_request_queue,
             .candidate_index = self.current_candidate,
             .peer_revision = self.peer_revision,
             .strict_utp = self.options.transport == .utp and !self.options.transport_fallback,
@@ -899,7 +914,7 @@ const Connection = struct {
             .peer = try state.Peer.init(
                 self.layout,
                 &self.space().available,
-                self.space().pending[0..requests_max],
+                self.space().pending[0..request_window.queue_depth_initial],
             ),
             .handoff = self.handoff_stash(),
             .established = established,
@@ -960,6 +975,8 @@ const Connection = struct {
         self.shared = &shared;
         defer self.shared = null;
         if (try shared.complete()) return;
+        shared.open_verifying(self.options.jobs);
+        defer shared.close_verifying();
         var swarm: SwarmRun = .{ .primary = self };
         return swarm.run(storage, selected);
     }
@@ -1954,7 +1971,7 @@ const IpFilter = struct {
 const SwarmRun = struct {
     primary: *Connection,
     helpers: [peers_inline_max]Connection = undefined,
-    futures: [peers_capacity]?Io.Future(void) = @splat(null),
+    workers: Io.Group = .init,
     primary_done: Io.Event = .unset,
     primary_failure: ?anyerror = null,
     running: std.atomic.Value(u32) = .init(0),
@@ -1965,7 +1982,7 @@ const SwarmRun = struct {
         defer self.stop();
         try self.primary.claim_direct();
         _ = self.running.fetchAdd(1, .acq_rel);
-        self.futures[0] = io.concurrent(run_primary, .{ self, storage, selected }) catch |err| {
+        self.workers.concurrent(io, run_primary, .{ self, storage, selected }) catch |err| {
             _ = self.running.fetchSub(1, .acq_rel);
             return err;
         };
@@ -1973,7 +1990,8 @@ const SwarmRun = struct {
             if (!try self.start_helper(@intCast(index), storage, selected)) break;
         }
         try self.wait(shared);
-        if (self.primary.handoff_stash() != null) try self.settle();
+        if (self.primary.handoff_stash() != null) return self.settle();
+        try self.finish_engaged(shared);
     }
 
     fn helper_slot(self: *SwarmRun, index: u8) *Connection {
@@ -1986,7 +2004,8 @@ const SwarmRun = struct {
         const connection = self.helper_slot(index);
         connection.* = self.primary.helper(index);
         _ = self.running.fetchAdd(1, .acq_rel);
-        self.futures[index] = io.concurrent(
+        self.workers.concurrent(
+            io,
             run_helper,
             .{ self, connection, storage, selected },
         ) catch |err| {
@@ -2004,6 +2023,15 @@ const SwarmRun = struct {
             const current_ms = now_ms(io);
             if (current_ms >= finish_ms) return;
             try io.sleep(.fromMilliseconds(@min(finish_ms - current_ms, 5)), .awake);
+        }
+    }
+
+    fn finish_engaged(self: *SwarmRun, shared: *v2_swarm.Shared) !void {
+        const io = self.primary.io;
+        const finish_ms = now_ms(io) + seed_receive.poll_ms;
+        while (shared.engaged_peers.load(.acquire) != 0) {
+            if (now_ms(io) >= finish_ms) return;
+            try io.sleep(.fromMicroseconds(engaged_poll_us), .awake);
         }
     }
 
@@ -2037,7 +2065,10 @@ const SwarmRun = struct {
             if (self.primary_done.isSet()) {
                 if (self.primary_failure) |failure| {
                     if (session_scope(failure) == .transfer) return failure;
-                    if (!try self.helpers_busy(shared)) return failure;
+                    if (!try self.helpers_busy(shared) and !shared.verify_jobs.busy(io)) {
+                        if (try shared.complete()) return;
+                        return failure;
+                    }
                 }
             }
             const current_ms = now_ms(io);
@@ -2045,9 +2076,21 @@ const SwarmRun = struct {
                 if (self.primary_done.isSet()) if (self.primary_failure) |failure| return failure;
                 return error.Timeout;
             }
-            const wait_ms = @min(self.primary.finish_ms - current_ms, seed_receive.poll_ms);
-            try io.sleep(.fromMilliseconds(wait_ms), .awake);
+            try self.wait_settled(shared, current_ms);
         }
+    }
+
+    fn wait_settled(self: *SwarmRun, shared: *v2_swarm.Shared, current_ms: i64) !void {
+        const wait_ms = @min(self.primary.finish_ms - current_ms, seed_receive.poll_ms);
+        const io = self.primary.io;
+        if (shared.settled.isSet()) shared.settled.reset();
+        if (try shared.complete()) return;
+        shared.settled.waitTimeout(io, .{ .duration = .{
+            .raw = .fromMilliseconds(wait_ms),
+            .clock = .awake,
+        } }) catch |err| {
+            if (err != error.Timeout) return err;
+        };
     }
 
     fn make_inbound_room(self: *SwarmRun, shared: *v2_swarm.Shared) !void {
@@ -2076,11 +2119,7 @@ const SwarmRun = struct {
     }
 
     fn stop(self: *SwarmRun) void {
-        const io = self.primary.io;
-        for (&self.futures) |*slot| {
-            if (slot.*) |*future| future.cancel(io);
-            slot.* = null;
-        }
+        self.workers.cancel(self.primary.io);
     }
 };
 
@@ -2298,6 +2337,35 @@ fn receive_live_candidates(options: LiveCandidates) !void {
     options.revision.* = next_revision;
 }
 
+fn assisted_wake_ns(io: Io) i96 {
+    return Io.Clock.awake.now(io).nanoseconds + assisted_poll_ms * std.time.ns_per_ms;
+}
+
+const ShortRefill = struct {
+    live_blocks: usize,
+    started_ms: i64,
+
+    fn elapsed(self: ShortRefill, live_blocks: usize, current_ms: i64) bool {
+        const answered_blocks = self.live_blocks -| live_blocks;
+        if (answered_blocks >= @max(self.live_blocks / refill_fraction, 1)) return true;
+        return current_ms -| self.started_ms >= refill_retry_ms;
+    }
+};
+
+test "v2 download: a refill cut short waits for an eighth of its queue or a short delay" {
+    const short: ShortRefill = .{ .live_blocks = 64, .started_ms = 100 };
+    try std.testing.expect(!short.elapsed(64, 100));
+    try std.testing.expect(!short.elapsed(57, 104));
+    try std.testing.expect(short.elapsed(56, 100));
+    try std.testing.expect(short.elapsed(64, 105));
+    const nearly_idle: ShortRefill = .{ .live_blocks = 1, .started_ms = 100 };
+    try std.testing.expect(!nearly_idle.elapsed(1, 100));
+    try std.testing.expect(nearly_idle.elapsed(0, 100));
+    const idle: ShortRefill = .{ .live_blocks = 0, .started_ms = 100 };
+    try std.testing.expect(!idle.elapsed(0, 100));
+    try std.testing.expect(idle.elapsed(0, 105));
+}
+
 const Transfer = struct {
     initial_finish_ms: ?i64 = null,
     initial_budget_released: bool = false,
@@ -2314,6 +2382,7 @@ const Transfer = struct {
     uploads: upload_rates.Queue = .{},
     rate_gate: transfer_rates.Gate = .{},
     rate_receiver: ?seed_receive.Receiver = null,
+    short_refill: ?ShortRefill = null,
     extensions_enabled: bool = false,
     pex_nodes: ?[]bencode.Node = null,
     pex_enabled: bool = true,
@@ -2325,11 +2394,18 @@ const Transfer = struct {
     lease_waiting: bool = false,
     rejected_piece: ?u32 = null,
     download_meter: rate_meter.Meter = .{},
+    latency: queue_latency.Latency = .{},
+    queue_wanted_blocks: u32 = 0,
+    pending_finish_ms: i64 = std.math.maxInt(i64),
+    maintained_ms: i64 = 0,
+    assisted: bool = false,
+    engaged: bool = false,
+    pending_scan_ms: i64 = 0,
     choke_uploaded_bytes: u64 = 0,
     choke_downloaded_bytes: u64 = 0,
     send_redundant_have: bool = true,
     request_queue_time_ms: u32 = request_window.request_queue_time_ms_default,
-    max_out_request_queue: u32 = requests_max,
+    max_out_request_queue: u32 = request_window.queue_depth_default,
     io: Io,
     torrent: torrent_module.Torrent,
     storage: files.Storage,
@@ -2377,9 +2453,11 @@ const Transfer = struct {
         defer _ = self.io.swapCancelProtection(protection);
         const end_ms = @min(self.finish_ms, now_ms(self.io) + 25);
         self.channel.set_timeout(deadline(@max(now_ms(self.io), end_ms - 5)));
+        self.publish_queue(0);
+        self.advertise_final();
         for (self.peer.pending) |*entry| {
             const pending = entry.* orelse continue;
-            entry.* = null;
+            self.peer.clear_request(entry);
             self.channel.send(.{ .cancel = pending.request }) catch break;
         }
         self.channel.finish_or_abort(deadline(end_ms)) catch {};
@@ -2486,32 +2564,72 @@ const Transfer = struct {
 
     fn run(self: *Transfer) !void {
         const shared = self.shared orelse return error.InvalidSwarmState;
+        self.engage(shared, true);
+        defer self.engage(shared, false);
         while (true) {
+            if (shared.take_mismatch(self.worker)) return error.HashMismatch;
             if (shared.evicted(self.worker)) return error.PeerBanned;
             if (self.worker >= shared.peers_allowed()) return error.PeerEvicted;
-            try self.check_policy();
+            const maintained = self.maintenance_due();
             try self.cancel_obsolete();
-            try self.advertise_verified();
-            if (try shared.complete()) return self.complete_handoff(shared);
-            try self.sync_interest();
-            try self.update_choke();
-            try self.report_stats(shared);
-            try self.flush_holepunch();
-            try self.send_query();
-            try self.request_blocks();
-            const message = try self.receive() orelse continue;
+            if (maintained) {
+                try self.check_policy();
+                try self.advertise_verified();
+                if (try shared.complete()) return self.complete_handoff(shared);
+                try self.maintain(shared);
+            }
+            if (maintained or self.refill_due()) try self.request_blocks();
+            if (self.assist_verifying(shared)) continue;
+            if (self.resting(shared)) self.engage(shared, false);
+            const received = try self.receive();
+            self.engage(shared, true);
+            const message = received orelse continue;
             if (message == .piece) {
                 try self.accept(message.piece);
             } else try self.control(message);
         }
     }
 
+    fn engage(self: *Transfer, shared: *v2_swarm.Shared, engaged: bool) void {
+        if (self.engaged == engaged) return;
+        self.engaged = engaged;
+        if (engaged) {
+            _ = shared.engaged_peers.fetchAdd(1, .acq_rel);
+        } else _ = shared.engaged_peers.fetchSub(1, .acq_rel);
+    }
+
+    fn resting(self: *const Transfer, shared: *v2_swarm.Shared) bool {
+        if (!self.input_drained()) return false;
+        return self.peer.pending_live != 0 or !shared.verify_jobs.busy(self.io);
+    }
+
+    fn input_drained(self: *const Transfer) bool {
+        const receiver = if (self.rate_receiver) |*active| active else return true;
+        return !receiver.frame_buffered();
+    }
+
+    fn maintenance_due(self: *Transfer) bool {
+        const current_ms = now_ms(self.io);
+        const elapsed_ms = current_ms -| self.maintained_ms;
+        if (!self.input_drained() and elapsed_ms < maintenance_wait_ms_max) return false;
+        self.maintained_ms = current_ms;
+        return true;
+    }
+
+    fn maintain(self: *Transfer, shared: *v2_swarm.Shared) !void {
+        try self.sync_interest();
+        try self.update_choke();
+        try self.report_stats(shared);
+        try self.flush_holepunch();
+        try self.send_query();
+    }
+
     fn complete_handoff(self: *Transfer, shared: *v2_swarm.Shared) !void {
+        try self.advertise_all();
         const stash = self.handoff orelse return;
         const established = self.established orelse return;
         const address = self.address orelse return;
         const remote = established.remote_handshake orelse return;
-        try self.advertise_all();
         const remote_upload_only = self.pex_state.remote.upload_only;
         if (self.peer.is_seed() or self.peer.remote_upload_only or remote_upload_only) return;
         if (self.peer.local_interested) {
@@ -2522,7 +2640,7 @@ const Transfer = struct {
         const link = established.handoff_link() orelse return;
         if (link == .utp and self.policy_context != null) return;
         var peer = self.peer;
-        peer.pending = self.space.pending[0..0];
+        peer.adopt_pending(self.space.pending[0..0]);
         stash.put(self.io, .{
             .link = link,
             .address = address,
@@ -2551,10 +2669,16 @@ const Transfer = struct {
         }
     }
 
+    fn advertise_final(self: *Transfer) void {
+        const shared = self.shared orelse return;
+        if (self.advertised_generation == null) return;
+        if (shared.complete() catch false) self.advertise_all() catch {};
+    }
+
     fn settle_handoff(self: *Transfer, shared: *v2_swarm.Shared) !bool {
         for (self.peer.pending) |*entry| {
             const pending = entry.* orelse continue;
-            if (!self.peer.fast_enabled) entry.* = null;
+            if (!self.peer.fast_enabled) self.peer.clear_request(entry);
             try self.channel.send(.{ .cancel = pending.request });
         }
         const finish_ms = @min(self.finish_ms, now_ms(self.io) + seed_handoff.settle_ms_max);
@@ -2658,6 +2782,7 @@ const Transfer = struct {
         try self.check_activity(current_ms);
         if (!swarm_core.can_request_now(&self.peer)) return;
         const shared = self.shared orelse return error.InvalidSwarmState;
+        if (self.peer.pending_live != 0 and !self.refill_due()) return;
         try self.resize_queue(current_ms);
         const free = self.free_pending();
         if (free == 0) {
@@ -2666,13 +2791,29 @@ const Transfer = struct {
             return;
         }
         var blocks: [request_window.queue_depth_max]block_picker.Block = undefined;
-        const picked = try shared.pick(self.worker, self.claim_mask(), blocks[0..free]);
+        const held_bytes_max: u64 = if (self.nearby()) held_bytes_nearby else std.math.maxInt(u64);
+        const picked = try shared.pick_within(
+            self.worker,
+            self.claim_mask(),
+            blocks[0..free],
+            held_bytes_max,
+        );
+        defer self.short_refill = if (picked.len == free) null else .{
+            .live_blocks = self.peer.pending_live,
+            .started_ms = current_ms,
+        };
         if (picked.len == 0) return self.wait_for_blocks(shared);
         if (self.lease_waiting) {
             self.lease_waiting = false;
             try self.arm_useful_deadline(current_ms);
         }
         try self.send_blocks(shared, picked, current_ms);
+    }
+
+    fn refill_due(self: *const Transfer) bool {
+        if (self.free_pending() < @max(self.peer.pending.len / refill_fraction, 1)) return false;
+        const short = self.short_refill orelse return true;
+        return short.elapsed(self.peer.pending_live, now_ms(self.io));
     }
 
     fn wait_for_blocks(self: *Transfer, shared: *v2_swarm.Shared) !void {
@@ -2689,22 +2830,32 @@ const Transfer = struct {
         blocks: []const block_picker.Block,
         current_ms: i64,
     ) !void {
-        var requests: [requests_max]wire.Request = undefined;
+        var requests: [request_window.requests_per_send_max]wire.Request = undefined;
         var count: usize = 0;
         var next: usize = 0;
         defer if (next < blocks.len) shared.abort(self.worker, blocks[next..]);
+        const ahead_blocks = self.peer.pending_live;
         const timing: state.Timing = .{
             .now_ms = @intCast(@max(current_ms, 0)),
-            .timeout_ms = self.useful_timeout_ms() orelse 60000,
+            .timeout_ms = try self.request_timeout_ms(current_ms, ahead_blocks + blocks.len),
         };
+        const duplicates = request_window.duplicates_of(self.peer.pending, blocks);
+        const gate = &self.rate_gate;
         while (next < blocks.len) {
-            const request = try v2_swarm.block_request(self.torrent, blocks[next]);
-            if (pending_contains(self.peer.pending, request)) {
+            if (duplicates.isSet(next)) {
                 next += 1;
                 continue;
             }
-            if (!try request_window.start_limited(&self.peer, request, timing, &self.rate_gate))
+            const request = try v2_swarm.block_request(self.torrent, blocks[next]);
+            if (!try request_window.start_distinct_limited(&self.peer, request, timing, gate))
                 break;
+            self.latency.sent(.{
+                .request = request,
+                .sent_ms = timing.now_ms,
+                .ahead_blocks = ahead_blocks,
+                .depth_blocks = @intCast(self.peer.pending.len),
+            });
+            self.track_pending(current_ms +| timing.timeout_ms);
             requests[count] = request;
             count += 1;
             next += 1;
@@ -2718,13 +2869,70 @@ const Transfer = struct {
         if (count != 0) try self.channel.send_requests(requests[0..count]);
     }
 
+    fn request_timeout_ms(self: *Transfer, current_ms: i64, queued_blocks: usize) !u32 {
+        const useful_ms = self.useful_timeout_ms() orelse 60000;
+        const time_ms: u64 = @intCast(@max(current_ms, 0));
+        const rate_bytes_s = try self.download_meter.rate_bytes_s(time_ms) orelse return useful_ms;
+        const queued_bytes = queued_blocks * wire.block_bytes_max;
+        const wait_ms = queued_bytes * std.time.ms_per_s / @max(rate_bytes_s, 1);
+        return useful_ms +| @as(u32, @intCast(@min(wait_ms, self.request_queue_time_ms)));
+    }
+
     fn resize_queue(self: *Transfer, current_ms: i64) !void {
-        const meter = &self.download_meter;
-        try swarm_core.resize_queue(&self.peer, &self.space.pending, meter, current_ms, .{
+        const shared = self.shared orelse return error.InvalidSwarmState;
+        const rated = try swarm_core.queue_wanted(&self.download_meter, current_ms, .{
             .request_queue_time_ms = self.request_queue_time_ms,
             .depth_max = self.max_out_request_queue,
+            .depth_initial = self.initial_depth(),
             .remote_limit = self.pex_state.remote.request_queue_max,
         });
+        const bounded = self.latency.bound(rated, shared.queue_mode(current_ms));
+        const close = self.nearby();
+        const wanted = if (close) @min(bounded, queue_depth_nearby) else bounded;
+        self.publish_queue(wanted);
+        const limit: u32 = if (close) queue_depth_nearby else std.math.maxInt(u32);
+        const depth = shared.queue_demand.share_within(wanted, limit);
+        const current_len = self.peer.pending.len;
+        if (depth == current_len) return;
+        const pending = &self.space.pending;
+        const resized = try request_window.resize_pending(pending, current_len, depth);
+        self.peer.reorder_pending(resized);
+    }
+
+    fn nearby(self: *const Transfer) bool {
+        return self.latency.fastest_ms <= nearby_ms_max;
+    }
+
+    fn assist_verifying(self: *Transfer, shared: *v2_swarm.Shared) bool {
+        if (self.peer.pending_live != 0 or !self.input_drained()) return false;
+        if (self.assisted) {
+            self.assisted = false;
+            if (self.rate_receiver) |*receiver| receiver.schedule(assisted_wake_ns(self.io));
+            return false;
+        }
+        const started_ms = now_ms(self.io);
+        self.assisted = shared.verify_jobs.assist(self.io);
+        self.exclude_local_work(now_ms(self.io) -| started_ms);
+        return self.assisted;
+    }
+
+    fn initial_depth(self: *const Transfer) u32 {
+        if (self.candidate_idle_ms != null) return queue_depth_cautious;
+        return request_window.queue_depth_initial;
+    }
+
+    fn publish_queue(self: *Transfer, wanted_blocks: u32) void {
+        const shared = self.shared orelse return;
+        shared.queue_demand.publish(&self.queue_wanted_blocks, wanted_blocks);
+    }
+
+    fn measure_latency(self: *Transfer, block: wire.Piece, current_ms: i64) void {
+        if (self.shared == null) return;
+        self.latency.received(.{
+            .piece_index = block.piece_index,
+            .begin_bytes = block.begin_bytes,
+            .length_bytes = @intCast(block.block.len),
+        }, @intCast(@max(current_ms, 0)));
     }
 
     fn claim_mask(self: *Transfer) []const u8 {
@@ -2750,26 +2958,46 @@ const Transfer = struct {
 
     fn idle_relay(self: *const Transfer) bool {
         if (self.hub == null or self.pex_state.remote.holepunch_id == 0) return false;
-        for (self.peer.pending) |slot| if (slot != null) return false;
-        return true;
+        return self.peer.pending_live == 0;
     }
 
-    fn active_finish_ms(self: *const Transfer) i64 {
+    fn track_pending(self: *Transfer, finish_ms: i64) void {
+        self.pending_finish_ms = @min(self.pending_finish_ms, finish_ms);
+    }
+
+    fn scan_pending(self: *Transfer, current_ms: i64) void {
+        const fresh = current_ms < self.pending_scan_ms;
+        if (fresh and self.pending_finish_ms -| current_ms > pending_close_ms) return;
+        self.pending_scan_ms = current_ms +| pending_scan_interval_ms;
+        self.pending_finish_ms = std.math.maxInt(i64);
+        for (self.peer.pending) |entry| {
+            const pending = entry orelse continue;
+            self.track_pending(std.math.lossyCast(i64, pending.deadline_ms));
+        }
+    }
+
+    fn active_finish_ms(self: *Transfer) i64 {
+        return self.active_finish_at(now_ms(self.io));
+    }
+
+    fn active_finish_at(self: *Transfer, current_ms: i64) i64 {
         if (self.rate_gate.idle(self.peer.pending) or self.lease_waiting) return self.finish_ms;
         if (self.idle_relay()) return self.finish_ms;
         var finish: i96 = self.finish_ms;
         if (self.initial_finish_ms) |initial| finish = @min(finish, initial);
         if (self.peer_timeout_ms() == null) return @intCast(finish);
         if (self.useful_finish_ms) |useful| finish = @min(finish, useful);
-        for (self.peer.pending) |entry| {
-            if (entry) |pending| finish = @min(finish, pending.deadline_ms);
-        }
-        return @intCast(finish);
+        if (self.peer.pending_live == 0) return @intCast(finish);
+        self.scan_pending(current_ms);
+        return @intCast(@min(finish, self.pending_finish_ms));
     }
 
     fn update_channel_timeout(self: *Transfer) void {
-        const finish = self.active_finish_ms();
-        self.channel.set_timeout(deadline(finish));
+        self.update_channel_timeout_at(now_ms(self.io));
+    }
+
+    fn update_channel_timeout_at(self: *Transfer, current_ms: i64) void {
+        self.channel.set_timeout(deadline(self.active_finish_at(current_ms)));
     }
 
     fn arm_useful_deadline(self: *Transfer, current_ms: i64) !void {
@@ -2780,7 +3008,7 @@ const Transfer = struct {
                 .timeout_ms = peer_ms,
             });
         }
-        self.update_channel_timeout();
+        self.update_channel_timeout_at(current_ms);
     }
 
     fn lock_pool(self: *Transfer) !void {
@@ -2846,18 +3074,21 @@ const Transfer = struct {
                 request_finish_ms,
             );
         }
+        self.track_pending(finish_ms);
     }
 
     fn check_activity(self: *Transfer, current_ms: i64) !void {
         try self.io.checkCancel();
         if (current_ms >= self.finish_ms) return error.Timeout;
         try self.scan_candidates(current_ms);
-        if (self.peer_timeout_ms() != null) {
+        self.scan_pending(current_ms);
+        if (self.peer_timeout_ms() != null and current_ms >= self.pending_finish_ms) {
             const expired = try self.peer.expire(@intCast(@max(current_ms, 0)));
             if (expired != 0) return error.PeerTimeout;
         }
-        if (current_ms >= self.active_finish_ms()) return error.PeerTimeout;
-        self.update_channel_timeout();
+        const finish_ms = self.active_finish_at(current_ms);
+        if (current_ms >= finish_ms) return error.PeerTimeout;
+        self.channel.set_timeout(deadline(finish_ms));
     }
 
     fn session_failure(self: *const Transfer, err: anyerror) anyerror {
@@ -2866,9 +3097,7 @@ const Transfer = struct {
     }
 
     fn free_pending(self: *const Transfer) usize {
-        var count: usize = 0;
-        for (self.peer.pending) |slot| count += @intFromBool(slot == null);
-        return count;
+        return self.peer.pending.len -| self.peer.pending_live;
     }
 
     fn accept(self: *Transfer, block: wire.Piece) !void {
@@ -2885,6 +3114,17 @@ const Transfer = struct {
         self.update_channel_timeout();
     }
 
+    fn extend_queued(self: *Transfer, accepted_ms: i64) !void {
+        const useful_ms = self.useful_timeout_ms() orelse return;
+        const time_ms: u64 = @intCast(@max(accepted_ms, 0));
+        const rate_bytes_s = try self.download_meter.rate_bytes_s(time_ms);
+        self.peer.extend_queued(.{
+            .now_ms = time_ms,
+            .timeout_ms = useful_ms,
+            .blocks_max = request_window.drainable_blocks(rate_bytes_s, useful_ms),
+        });
+    }
+
     fn accept_at(self: *Transfer, block: wire.Piece, accepted_ms: i64) !void {
         try self.check_activity(accepted_ms);
         if (block.piece_index >= self.torrent.piece_count or
@@ -2895,6 +3135,7 @@ const Transfer = struct {
         if (block.block.len != length) return error.InvalidBlock;
         if (try self.peer.receive(.{ .piece = block }) != .block) return;
         const shared = self.shared orelse return error.InvalidSwarmState;
+        self.measure_latency(block, accepted_ms);
         const received = try shared.accept(self.worker, block);
         try self.download_meter.record(@intCast(@max(accepted_ms, 0)), block.block.len);
         self.choke_downloaded_bytes +|= block.block.len;
@@ -2902,6 +3143,7 @@ const Transfer = struct {
         if (received == .failed or received == .banned_self)
             self.hooks.hash_failed(self.io, block.piece_index);
         self.release_initial_budget();
+        try self.extend_queued(accepted_ms);
         try self.arm_useful_deadline(accepted_ms);
         if (received == .banned_self) return error.HashMismatch;
     }
@@ -2914,6 +3156,8 @@ const Transfer = struct {
             return;
         }
         if (message == .choke) {
+            self.publish_queue(0);
+            self.latency.interrupted();
             const rate_idle = self.rate_gate.idle(self.peer.pending);
             self.rate_gate.waiting = false;
             _ = try self.peer.receive(message);
@@ -2923,6 +3167,7 @@ const Transfer = struct {
             return;
         }
         _ = try self.peer.receive(message);
+        self.short_refill = null;
         if (message == .unchoke) self.rejected_piece = null;
         if (self.shared) |shared| try shared.observe(self.worker, message, self.peer.available);
         if (message == .not_interested or message == .interested) try self.update_choke();
@@ -3140,9 +3385,11 @@ const Transfer = struct {
     }
 
     fn receive(self: *Transfer) !?wire.Message {
-        try self.publish_pex();
-        try self.publish_tex();
-        try self.check_activity(now_ms(self.io));
+        if (self.input_drained()) {
+            try self.publish_pex();
+            try self.publish_tex();
+            try self.check_activity(now_ms(self.io));
+        }
         if (self.packets == self.packet_limit) return error.TooManyPackets;
         var input = self.channel;
         input.frame = &self.space.incoming;
@@ -3156,7 +3403,6 @@ const Transfer = struct {
         if (frame.len > 4 and frame[4] == 7) {
             const message = (try wire.decode(frame, self.channel.layout)).message;
             if (self.network) |monitor| try monitor.received(self.io, message.piece.block.len);
-            try self.check_activity(now_ms(self.io));
             return message;
         }
         try self.check_activity(now_ms(self.io));
@@ -3380,14 +3626,6 @@ fn collect_tex(
     return tracker_exchange.encode(urls, payload);
 }
 
-fn pending_contains(pending: []const ?state.Pending, request: wire.Request) bool {
-    for (pending) |slot| {
-        const entry = slot orelse continue;
-        if (std.meta.eql(entry.request, request)) return true;
-    }
-    return false;
-}
-
 fn write_raw(channel: tcp.Channel, bytes: []const u8) !void {
     return channel.write_all(bytes);
 }
@@ -3573,6 +3811,8 @@ test "v2 download: invalid options fail before torrent storage or transport acce
     }, undefined));
 }
 
+const test_requests_max = 8;
+
 const TestSwarm = struct {
     source: [256]u8 = undefined,
     nodes: [32]bencode.Node = undefined,
@@ -3622,7 +3862,8 @@ fn test_transfer(scratch: *Workspace, writer: *Io.Writer) !Transfer {
         .shared = &test_swarm.shared,
         .finish_ms = now_ms(testing_io) + 3000,
         .channel = .{ .writer = writer, .frame = &space.outgoing, .layout = layout },
-        .peer = try state.Peer.init(layout, &space.available, space.pending[0..requests_max]),
+        .peer = try state.Peer.init(layout, &space.available, space.pending[0..test_requests_max]),
+        .max_out_request_queue = test_requests_max,
     };
     _ = try result.peer.receive(.{ .bitfield = "\x80" });
     _ = try result.peer.receive(.unchoke);
@@ -3631,7 +3872,7 @@ fn test_transfer(scratch: *Workspace, writer: *Io.Writer) !Transfer {
 }
 
 fn test_reserve_blocks(count: usize) !void {
-    var blocks: [requests_max]block_picker.Block = undefined;
+    var blocks: [test_requests_max]block_picker.Block = undefined;
     const picked = try test_swarm.shared.pick(0, "\x80", blocks[0..count]);
     try std.testing.expectEqual(count, picked.len);
 }
@@ -3857,7 +4098,12 @@ const FallbackPeer = struct {
                 .peer_id = @splat(0x19),
             }, &encoded));
             try self.transfer(channel);
+            if (self.scenario == .bad_sha1) drain(channel);
         }
+    }
+
+    fn drain(channel: tcp.Channel) void {
+        while (true) _ = channel.receive() catch return;
     }
 
     fn transfer(self: *FallbackPeer, channel: tcp.Channel) !void {
@@ -4081,7 +4327,7 @@ const UploadFixture = struct {
             .peer = try state.Peer.init(
                 layout,
                 &self.scratch.peers[0].available,
-                self.scratch.peers[0].pending[0..requests_max],
+                self.scratch.peers[0].pending[0..test_requests_max],
             ),
             .network = &self.monitor,
             .progress = &self.progress,
@@ -4484,6 +4730,52 @@ const SelectionFixture = struct {
     }
 };
 
+const LateVerification = struct {
+    shared: *v2_swarm.Shared,
+
+    fn run(self: LateVerification) !void {
+        try testing_io.sleep(.fromMilliseconds(2 * seed_receive.poll_ms), .awake);
+        try self.shared.lock();
+        defer self.shared.unlock();
+        self.shared.remaining = 0;
+        self.shared.verify_jobs.running = 0;
+        self.shared.settled.set(testing_io);
+    }
+};
+
+fn wait_after_disconnect(verified_late: bool) !void {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var output: [32]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    const transfer = try test_transfer(scratch, &writer);
+    const shared = &test_swarm.shared;
+    shared.config.peers_max = 1;
+    var connection: Connection = .{
+        .io = testing_io,
+        .torrent = transfer.torrent,
+        .scratch = scratch,
+        .finish_ms = transfer.finish_ms,
+        .peer_id = @splat(3),
+        .layout = transfer.channel.layout,
+        .options = .{ .address = .{ .ip4 = .loopback(1) }, .output_path = "unused-wait" },
+        .shared = shared,
+    };
+    var swarm: SwarmRun = .{ .primary = &connection, .primary_failure = error.EndOfStream };
+    swarm.primary_done.set(testing_io);
+    if (!verified_late) return swarm.wait(shared);
+    shared.verify_jobs.running = 1;
+    const late: LateVerification = .{ .shared = shared };
+    var future = try testing_io.concurrent(LateVerification.run, .{late});
+    defer future.cancel(testing_io) catch {};
+    try swarm.wait(shared);
+}
+
+test "v2 download: a peer that leaves while its last piece is verified does not fail" {
+    try wait_after_disconnect(true);
+    try std.testing.expectError(error.EndOfStream, wait_after_disconnect(false));
+}
+
 test "v2 download: selection requests only wanted pieces omits files and resumes offline" {
     const io = testing_io;
     var fixture: SelectionFixture = undefined;
@@ -4684,7 +4976,7 @@ test "v2 download: duplicate roots use a selected verified copy without reading 
         .peer = try state.Peer.init(
             layout,
             &fixture.scratch.peers[0].available,
-            fixture.scratch.peers[0].pending[0..requests_max],
+            fixture.scratch.peers[0].pending[0..test_requests_max],
         ),
         .selected_files = 2,
     };
@@ -4848,19 +5140,8 @@ test "v2 download: oldest pending expires despite another requested block making
         block_picker.BlockState.requested,
         picker.block_state(.{ .piece_index = 0, .block_index = 0 }),
     );
-    try std.testing.expectEqual(@as(usize, requests_max), transfer.free_pending());
+    try std.testing.expectEqual(@as(usize, test_requests_max), transfer.free_pending());
 }
-
-const SlowClock = struct {
-    const step_ms = 5000;
-    var elapsed_ms: i64 = 0;
-
-    fn now(userdata: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
-        const actual = testing_io.vtable.now(userdata, clock);
-        defer elapsed_ms += step_ms;
-        return .{ .nanoseconds = actual.nanoseconds + elapsed_ms * std.time.ns_per_ms };
-    }
-};
 
 test "v2 download: slow local work does not expire the requests still in flight" {
     const scratch = try std.testing.allocator.create(Workspace);
@@ -4879,10 +5160,7 @@ test "v2 download: slow local work does not expire the requests still in flight"
         .length_bytes = wire.block_bytes_max,
     }, .{ .now_ms = @intCast(start_ms), .timeout_ms = 3000 });
     const block: [wire.block_bytes_max]u8 = @splat(0x31);
-    SlowClock.elapsed_ms = 0;
-    var vtable = testing_io.vtable.*;
-    vtable.now = SlowClock.now;
-    transfer.io = .{ .userdata = testing_io.userdata, .vtable = &vtable };
+    transfer.io = SlowClock.io();
     try transfer.accept(.{ .piece_index = 0, .begin_bytes = 0, .block = &block });
     transfer.io = testing_io;
     try std.testing.expect(SlowClock.elapsed_ms >= 2 * SlowClock.step_ms);
@@ -4893,6 +5171,26 @@ test "v2 download: slow local work does not expire the requests still in flight"
     );
     transfer.exclude_local_work(std.math.maxInt(i64));
     try std.testing.expectEqual(transfer.finish_ms, transfer.useful_finish_ms.?);
+}
+
+test "v2 download: helping verification is never charged to the peer" {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var output: [32]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    const start_ms = now_ms(testing_io);
+    var transfer = try activity_transfer(scratch, &writer, .{
+        .now_ms = start_ms,
+        .global_finish_ms = start_ms + 60000,
+    });
+    const shared = transfer.shared.?;
+    shared.verify_jobs.running = 1;
+    defer shared.verify_jobs.running = 0;
+    transfer.io = SlowClock.io();
+    try std.testing.expect(transfer.assist_verifying(shared));
+    transfer.io = testing_io;
+    const shifted_ms = start_ms + 3000 + SlowClock.step_ms;
+    try std.testing.expect(transfer.useful_finish_ms.? >= shifted_ms);
 }
 
 test "v2 download: keepalive availability and choke never renew useful data deadline" {
@@ -4928,7 +5226,7 @@ test "v2 download: nullable peer timeout preserves the legacy overall and pendin
     }, .{ .now_ms = 0, .timeout_ms = 60000 });
     try transfer.check_activity(60001);
     try std.testing.expectEqual(@as(?i64, null), transfer.useful_finish_ms);
-    try std.testing.expectEqual(@as(usize, requests_max - 1), transfer.free_pending());
+    try std.testing.expectEqual(@as(usize, test_requests_max - 1), transfer.free_pending());
     try std.testing.expectEqual(@as(i64, std.math.maxInt(u32)), transfer.active_finish_ms());
 }
 
@@ -5318,7 +5616,7 @@ test "v2 download: uTP channel preserves useful and oldest pending deadlines" {
     const timeout = transfer.channel.utp_timeout orelse return error.TestDeadlineMissing;
     try std.testing.expectEqual(@as(i64, 4000), timeout.deadline.raw.toMilliseconds());
     try std.testing.expectError(error.PeerTimeout, transfer.check_activity(4000));
-    try std.testing.expectEqual(@as(usize, requests_max), transfer.free_pending());
+    try std.testing.expectEqual(@as(usize, test_requests_max), transfer.free_pending());
 }
 
 test "v2 download: uTP rejects scoped address before storage and transport access" {
@@ -6198,7 +6496,7 @@ test "v2 peer budget: local rate waiting releases initial inactivity before requ
     transfer.rate_gate.waiting = true;
     try transfer.request_blocks();
     try std.testing.expect(transfer.initial_finish_ms == null);
-    try std.testing.expectEqual(@as(usize, requests_max * 17), writer.buffered().len);
+    try std.testing.expectEqual(@as(usize, test_requests_max * 17), writer.buffered().len);
 }
 
 test "v2 peer budget: alternate transport cannot extend the current candidate ceiling" {
@@ -6485,7 +6783,15 @@ test "v2 dynamic candidates: late replacement bounds a stall after useful progre
     try std.testing.expectError(error.PeerTimeout, transfer.check_activity(2400));
 }
 
-test "v2 dynamic candidates: existing requests cannot outlive the reserved inactivity" {
+test "v2 dynamic candidates: a skipped request cannot outlive the reserved inactivity" {
+    try expect_reserved_finish(1, 1300);
+}
+
+test "v2 dynamic candidates: a request queued behind useful progress renews its inactivity" {
+    try expect_reserved_finish(0, 2100);
+}
+
+fn expect_reserved_finish(answered_block: u32, finish_ms: i64) !void {
     const scratch = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(scratch);
     var output: [32]u8 = undefined;
@@ -6510,12 +6816,12 @@ test "v2 dynamic candidates: existing requests cannot outlive the reserved inact
     const block: [wire.block_bytes_max]u8 = @splat(0x32);
     try transfer.accept_at(.{
         .piece_index = 0,
-        .begin_bytes = 0,
+        .begin_bytes = answered_block * wire.block_bytes_max,
         .block = &block,
     }, 900);
     try std.testing.expectEqual(@as(?i64, 2100), transfer.useful_finish_ms);
-    try std.testing.expectEqual(@as(i64, 1300), transfer.active_finish_ms());
-    try std.testing.expectError(error.PeerTimeout, transfer.check_activity(1300));
+    try std.testing.expectEqual(finish_ms, transfer.active_finish_ms());
+    try std.testing.expectError(error.PeerTimeout, transfer.check_activity(finish_ms));
 }
 
 test "v2 dynamic candidates: local quota wait does not consume replacement inactivity" {
@@ -6883,4 +7189,52 @@ test "v2 download: lost verified pieces send lt_donthave and received donthave c
         transfer.receive_extension(.{ .id = local_dont_have_id, .payload = &.{0} }),
     );
     try std.testing.expectEqual(peer_failure.Scope.peer, session_scope(error.InvalidDontHave));
+}
+
+test "v2 download: a peer stopped before a HAVE leaves announces that piece once" {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var output: [128]u8 = undefined;
+    var writer: Io.Writer = .fixed(output[0..0]);
+    var transfer = try test_transfer(scratch, &writer);
+    const shared = &test_swarm.shared;
+    @memset(&transfer.space.advertised, 0);
+    mark(shared.verified, 0);
+    shared.remaining = 0;
+    transfer.advertised_generation = shared.verified_generation.load(.acquire);
+    _ = shared.verified_generation.fetchAdd(1, .acq_rel);
+    try std.testing.expectError(error.WriteFailed, transfer.advertise_verified());
+    writer = .fixed(&output);
+    transfer.advertise_final();
+    const sent = (try wire.decode(writer.buffered(), transfer.channel.layout)).message;
+    try std.testing.expectEqual(@as(u32, 0), sent.have);
+    const sent_len = writer.buffered().len;
+    transfer.advertise_final();
+    try std.testing.expectEqual(sent_len, writer.buffered().len);
+}
+
+test "v2 download: a peer stopped at completion still announces the last verified piece" {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var output: [128]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    var transfer = try test_transfer(scratch, &writer);
+    const shared = &test_swarm.shared;
+    @memset(&transfer.space.advertised, 0);
+    mark(shared.verified, 0);
+    shared.remaining = 0;
+    transfer.advertise_final();
+    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
+    transfer.advertised_generation = shared.verified_generation.load(.acquire);
+    _ = shared.verified_generation.fetchAdd(1, .acq_rel);
+    shared.remaining = 1;
+    transfer.advertise_final();
+    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
+    shared.remaining = 0;
+    transfer.advertise_final();
+    const sent = (try wire.decode(writer.buffered(), transfer.channel.layout)).message;
+    try std.testing.expectEqual(@as(u32, 0), sent.have);
+    const sent_len = writer.buffered().len;
+    transfer.advertise_final();
+    try std.testing.expectEqual(sent_len, writer.buffered().len);
 }

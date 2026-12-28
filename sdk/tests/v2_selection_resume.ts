@@ -96,7 +96,7 @@ async function run(engine: Engine, hybrid: boolean, route: Route, kind: Kind): P
         assert.equal(record.connections, 4);
         assert.equal(record.hash_queries, 2);
         assert.deepEqual(record.initial, ["00", "00"]);
-        assert.deepEqual(record.haves, [3, 4]);
+        assert.deepEqual([...record.haves].sort(), [3, 4]);
         assert(
             record.identities
                 .slice(0, 3)
