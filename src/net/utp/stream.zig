@@ -53,6 +53,7 @@ pub const Stream = struct {
     ignored_packets: u32 = 0,
     multiplexed: ?mux.Handle = null,
     closed: bool = false,
+    write_cut: bool = false,
     close_on_eof: bool = false,
     operation_finish_us: ?u64 = null,
     operation_timeout_ms: ?u32 = null,
@@ -218,11 +219,15 @@ pub const Stream = struct {
     }
 
     pub fn write_all_until(self: *Stream, bytes: []const u8, operation_finish_us: u64) !void {
-        if (self.closed) return error.InvalidTransportState;
+        if (self.closed or self.write_cut) return error.InvalidTransportState;
         const end_us = self.bounded_finish(operation_finish_us);
         var offset: usize = 0;
+        errdefer if (offset != 0 and offset < bytes.len) {
+            self.write_cut = true;
+        };
         while (offset < bytes.len) {
             if (self.connection.output_length != 0) try self.flush_output_until(end_us);
+            try self.io.checkCancel();
             const count = try self.connection.write(
                 bytes[offset..],
                 try self.operation_time(end_us),
