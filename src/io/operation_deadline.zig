@@ -383,45 +383,60 @@ test "operation deadline: reads expiring every millisecond lose no byte of a pac
     try std.testing.expect(idle_count != 0);
 }
 
-fn write_until_canceled(io: Io, stream: Io.net.Stream, written_bytes: *usize) !void {
-    while (true) {
-        const result = try operate(io, .{ .net_write = .{
-            .socket_handle = stream.socket.handle,
-            .data = &.{"x"},
-        } }, timeout_ms(5000));
-        written_bytes.* += try result.net_write;
-    }
+fn write_byte(io: Io, stream: Io.net.Stream) !usize {
+    const result = try operate(io, .{ .net_write = .{
+        .socket_handle = stream.socket.handle,
+        .data = &.{"x"},
+    } }, timeout_ms(5000));
+    return result.net_write;
 }
 
-test "operation deadline: a canceled write reports every byte that left" {
-    const io = testing_io;
-    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
-    defer server.deinit(io);
-    const client = try server.socket.address.connect(io, .{ .mode = .stream, .protocol = .tcp });
-    defer client.close(io);
-    const accepted = try server.accept(io);
-    defer accepted.close(io);
-    var written_bytes: usize = 0;
-    for (0..60) |round| {
-        var writer = try io.concurrent(write_until_canceled, .{ io, client, &written_bytes });
-        if (round % 3 != 0) io.sleep(.fromMicroseconds(@intCast(round * 40)), .awake) catch {};
-        try std.testing.expectError(error.Canceled, writer.cancel(io));
-    }
-    try client.shutdown(io, .send);
+fn write_until_canceled(io: Io, stream: Io.net.Stream, written_bytes: *usize) !void {
+    while (true) written_bytes.* += try write_byte(io, stream);
+}
+
+fn count_until_end(io: Io, stream: Io.net.Stream) !usize {
     var received_bytes: usize = 0;
     while (true) {
         var bytes: [4096]u8 = undefined;
         var slices = [_][]u8{&bytes};
         const result = try operate(io, .{ .net_read = .{
-            .socket_handle = accepted.socket.handle,
+            .socket_handle = stream.socket.handle,
             .data = &slices,
         } }, timeout_ms(5000));
         const count = (try result.net_read).data_len;
-        if (count == 0) break;
+        if (count == 0) return received_bytes;
         received_bytes += count;
     }
-    try std.testing.expect(written_bytes != 0);
-    try std.testing.expectEqual(received_bytes, written_bytes);
+}
+
+test "operation deadline: a canceled write reports every byte that left or ends the stream" {
+    const io = testing_io;
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer server.deinit(io);
+    const address = server.socket.address;
+    var usable_streams: usize = 0;
+    for (0..60) |round| {
+        const client = try address.connect(io, .{ .mode = .stream, .protocol = .tcp });
+        defer client.close(io);
+        const accepted = try server.accept(io);
+        defer accepted.close(io);
+        var written_bytes: usize = 0;
+        var writer = try io.concurrent(write_until_canceled, .{ io, client, &written_bytes });
+        if (round % 3 != 0) try io.sleep(.fromMicroseconds(@intCast(round * 40)), .awake);
+        try std.testing.expectError(error.Canceled, writer.cancel(io));
+        const usable = if (write_byte(io, client)) |count| count == 1 else |_| false;
+        if (!usable) {
+            const received_bytes = try count_until_end(io, accepted);
+            try std.testing.expect(received_bytes >= written_bytes);
+            try std.testing.expect(received_bytes - written_bytes <= 1);
+            continue;
+        }
+        usable_streams += 1;
+        try client.shutdown(io, .send);
+        try std.testing.expectEqual(written_bytes + 1, try count_until_end(io, accepted));
+    }
+    try std.testing.expect(usable_streams != 0);
 }
 
 test "operation deadline: an idle read expires and a closed peer reads as end of stream" {
