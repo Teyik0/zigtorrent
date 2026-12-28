@@ -1,0 +1,24 @@
+CHANGELOG.md
+  s_7be80827c127fe::t_f1e5c25d47f520 41-42
+src/session/v2_download.zig
+  s_7be80827c127fe::t_6609a868dc54ea 4811-4816,4818-4845
+  s_7be80827c127fe::t_cf7ff3011cb8ba 4817
+  s_7be80827c127fe::t_3d678079648d9f 1129,1131-1132,1135-1136,1141-1142,1148-1149,1156,1987-1988,1991-1995,2007-2009,2028-2034,2036-2053,2083,2085
+  s_7be80827c127fe::t_58459cda7fbacf 2015-2017
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a7ed393f949df9cfec732f128420a98401c72b91",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
