@@ -1,0 +1,58 @@
+src/session/v2_download.zig
+  s_7be80827c127fe::t_33b766d729fa3f 31,248-252,423-426,455-459,462-477,480-488,3829
+  s_7be80827c127fe::t_be63911b71ced7 1311-1316
+  s_7be80827c127fe::t_c25324fbf169eb 489
+src/session/engine.zig
+  s_7be80827c127fe::t_97024747861bdd 13665
+src/storage/verified_files.zig
+  s_7be80827c127fe::t_33b766d729fa3f 56-57,63-66
+  s_7be80827c127fe::t_1f2993d9688594 98-103,127-130,132-133,135,226
+  s_7be80827c127fe::t_9bece5376ea4ab 1-55,58-62,67-68,73-97
+  s_7be80827c127fe::t_51ccfc64284d5c 104-126,131,134,136-225,227-345
+  s_7be80827c127fe::t_376112ed85766e 69-72
+CHANGELOG.md
+  s_7be80827c127fe::t_85c07dc7026719 46-50
+  s_7be80827c127fe::t_7f491305e6ff5d 51
+src/session/file_sharing_test.zig
+  s_7be80827c127fe::t_97024747861bdd 217-218
+  s_7be80827c127fe::t_ffe1a0844ba497 1-216,219-279
+src/net/tcp.zig
+  s_7be80827c127fe::t_33b766d729fa3f 698
+src/storage/files.zig
+  s_7be80827c127fe::t_9bece5376ea4ab 27-28,37,256,408-409,412-413,415,417,427-429,434-444,449-456,458-464,469-501,511-540,544-545,919-922,927,967-968,970,972,985,1001-1008,1014,1021-1022,1132,1136,1149,1160,1379,1383-1391,1544,1653,1655,1667-1669,1672,1691,1724,1729,1736,2987,3057
+  s_7be80827c127fe::t_376112ed85766e 38,418,430-433,502-510
+  s_7be80827c127fe::t_451a8ab75362ec 323,375-378,465-468,541-543,556,563-569,858
+  s_7be80827c127fe::t_899e4625cf5eb5 445-448,457
+  s_7be80827c127fe::t_b5dec38a10d4d6 546
+src/session/v2_swarm.zig
+  s_7be80827c127fe::t_33b766d729fa3f 25,1217,1222-1230
+  s_7be80827c127fe::t_3ade1cc9ca78b7 1231-1232
+src/root.zig
+  s_7be80827c127fe::t_376112ed85766e 372
+  s_7be80827c127fe::t_899e4625cf5eb5 118
+src/session/swarm.zig
+  s_7be80827c127fe::t_33b766d729fa3f 36,1658,2102,2106-2129,2856-2859,3024-3027,3055-3058,3071-3074
+  s_7be80827c127fe::t_7e774d53448ecf 3075-3076
+src/session/magnet.zig
+  s_7be80827c127fe::t_33b766d729fa3f 730
+src/storage/file_lock.zig
+  s_7be80827c127fe::t_9bece5376ea4ab 9,52-62,133-153
+docs/multi-file-storage.md
+  s_7be80827c127fe::t_ba9dba6e989a75 92-110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f7e0bc571bfc458c0b9eddc913a011f5add89c05",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
