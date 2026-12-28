@@ -164,7 +164,7 @@ async function run(engine: Engine, options: Options): Promise<void> {
             const intact_bytes = BigInt(peer.data.trees[1].length);
             assert([0n, intact_bytes].includes(result.verified_bytes));
             assert.equal(result.written_bytes, result.verified_bytes);
-            await rejected(peer);
+            await rejected(peer, options.hybrid);
             const filter = unwrap(await engine.ip_filter_snapshot());
             assert.equal(filter.ranges_count, 0);
             assert.equal(filter.revision, 0n);

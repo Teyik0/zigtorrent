@@ -208,6 +208,7 @@ pub const Workspace = struct {
     trackers: TrackerExchange,
     smart_ban: smart_ban.SmartBan,
     trust: swarm_core.Trust,
+    restored: piece_controls.RestoredBlocks,
     share_allowed: [tcp.pieces_max / 8]u8,
     share_masks: [peers_inline_max][tcp.pieces_max / 8]u8,
     holepunch: holepunch_driver.Driver,
@@ -1184,7 +1185,7 @@ const Shared = struct {
         if (self.live_sync.explicit) self.reap_unwanted();
         if (!self.live_sync.publish_due(now_ms(self.io), force_publish)) return;
         const queue = piece_controls.collect_queue(
-            &self.workspace.picker,
+            self,
             piece_slots_max,
             &self.workspace.live_queue,
         );
@@ -1194,6 +1195,10 @@ const Shared = struct {
             self.workspace.availability.rarity(),
             queue,
         );
+    }
+
+    pub fn block_stored(self: *const Shared, slot: usize, block_index: usize) bool {
+        return block_index < self.workspace.streams.next_blocks[slot];
     }
 
     fn retarget_live(self: *Shared) !void {
@@ -1348,6 +1353,7 @@ const Shared = struct {
                 .block_index = @intCast(block_index),
             });
             self.record_contributor(slot, @intCast(block_index), null);
+            self.workspace.restored.add(slot, block_index);
         }
     }
 
@@ -1385,13 +1391,12 @@ const Shared = struct {
                 .data_length_bytes = info.length_bytes,
                 .sha1 = info.hash,
             });
-        } else {
-            self.workspace.blocks.release(slot);
-            self.workspace.streams.begin(slot);
-        }
+        } else self.workspace.blocks.release(slot);
+        self.workspace.streams.begin(slot);
         try self.workspace.picker.begin_piece(slot, index);
         self.core.reset_slot(&self.workspace.contributors[slot], slot);
         self.workspace.trust.clear_slot(slot);
+        self.workspace.restored.clear_slot(slot);
     }
 
     fn abort_blocks(self: *Shared, worker: u8, blocks: []const block_picker.Block) void {
@@ -1447,7 +1452,7 @@ const Shared = struct {
 
     fn record_contributor(self: *Shared, slot: u8, block_index: u32, candidate: ?u8) void {
         const key = swarm_core.contributor_key(&self.workspace.candidates, candidate);
-        if (key) |value| self.workspace.trust.contribute(slot, value);
+        self.workspace.trust.contribute(slot, key);
         self.core.record_contributor(&self.workspace.contributors[slot], slot, block_index, key);
     }
 
@@ -1788,12 +1793,13 @@ const Shared = struct {
             try self.workspace.picker.piece_failed(index);
             if (!self.staged) {
                 _ = self.workspace.streams.stop(slot);
-                self.workspace.streams.begin(slot);
                 self.workspace.blocks.release(slot);
             }
+            self.workspace.streams.begin(slot);
             if (culprit == null and bytes == null) try self.strike_staged(slot, worker, &struck);
             self.core.reset_slot(&self.workspace.contributors[slot], slot);
             self.workspace.trust.clear_slot(slot);
+            self.workspace.restored.clear_slot(slot);
             const key = culprit orelse break :ban null;
             const candidate = self.workspace.candidates.key_index(key) orelse break :ban null;
             self.evict_candidate(candidate, worker);
@@ -8659,13 +8665,13 @@ test "swarm resume: unfinished blocks load from storage and are never requested 
     const file = try temporary.dir.createFile(io, "partial", .{ .read = true });
     defer file.close(io);
     const block: [wire.block_bytes_max]u8 = @splat(0x5a);
-    try file.writePositionalAll(io, &block, 3 * 32768);
+    try file.writePositionalAll(io, &block, 3 * 32768 + wire.block_bytes_max);
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     const live = try TestLive.create();
     defer live.destroy();
     try live.live.pieces.restore_unfinished(io, &.{
-        .{ .piece = 3, .bitmask = "\x80" },
+        .{ .piece = 3, .bitmask = "\x40" },
         .{ .piece = 5, .bitmask = "\xc0" },
         .{ .piece = 9, .bitmask = "\x80" },
     });
@@ -8678,13 +8684,53 @@ test "swarm resume: unfinished blocks load from storage and are never requested 
     try std.testing.expect(shared.workspace.picker.slot_index(5) == null);
     const slot: u8 = @intCast(shared.workspace.picker.slot_index(3).?);
     try std.testing.expectEqual(block_picker.BlockState.finished, shared.workspace.picker
-        .block_state(.{ .piece_index = 3, .block_index = 0 }));
-    try std.testing.expectEqualSlices(u8, &block, shared.slot_view(slot, 32768).block(0));
+        .block_state(.{ .piece_index = 3, .block_index = 1 }));
+    try std.testing.expectEqualSlices(u8, &block, shared.slot_view(slot, 32768).block(1));
+    try shared.sync_live(true);
+    var queue: [piece_slots_max]piece_controls.QueueEntry = undefined;
+    const entries = (try live.live.pieces.copy_queue(io, &queue)).?;
+    try std.testing.expectEqual(@as(usize, 1), entries.len);
+    var mask: [1]u8 = undefined;
+    const exported = try piece_controls.unfinished_bitmask(&entries[0], &mask);
+    try std.testing.expectEqualSlices(u8, "\x40", exported);
     var output: [4]block_picker.Block = undefined;
     const picked = try shared.pick(0, .{ .offered = &.{0x10}, .output = &output });
     try std.testing.expectEqual(@as(usize, 1), picked.blocks.len);
     try std.testing.expectEqual(@as(u32, 3), picked.blocks[0].piece_index);
-    try std.testing.expectEqual(@as(u32, 1), picked.blocks[0].block_index);
+    try std.testing.expectEqual(@as(u32, 0), picked.blocks[0].block_index);
+}
+
+test "swarm resume: only the blocks already in the file are exported and restored" {
+    const io = testing_io;
+    var stream: TestStream = undefined;
+    try stream.init(&.{});
+    defer stream.deinit();
+    const shared = &stream.swarm.shared;
+    const live = try TestLive.create();
+    defer live.destroy();
+    shared.options.live = &live.live;
+    for (0..piece_stream.chunk_blocks_max + 4) |block|
+        try std.testing.expect(!try stream.deliver(0, @intCast(block), false));
+    var expected: [streamed_blocks_len / 8]u8 = @splat(0);
+    @memset(expected[0 .. piece_stream.chunk_blocks_max / 8], 0xff);
+    for (0..2) |_| {
+        try shared.sync_live(true);
+        var queue: [piece_slots_max]piece_controls.QueueEntry = undefined;
+        const entries = (try live.live.pieces.copy_queue(io, &queue)).?;
+        try std.testing.expectEqual(@as(usize, 1), entries.len);
+        var mask: [streamed_blocks_len / 8]u8 = undefined;
+        const exported = try piece_controls.unfinished_bitmask(&entries[0], &mask);
+        try std.testing.expectEqualSlices(u8, &expected, exported);
+        try shared.capture_unfinished();
+        shared.prepare_pieces();
+        try shared.restore_unfinished();
+    }
+    for (piece_stream.chunk_blocks_max..streamed_blocks_len) |index| {
+        const block: u32 = @intCast(index);
+        const completed = try stream.deliver(0, block, false);
+        try std.testing.expectEqual(block + 1 == streamed_blocks_len, completed);
+    }
+    try stream.expect_stored();
 }
 
 test "swarm live pieces: sequential download toggles while pieces are in flight" {

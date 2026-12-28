@@ -95,6 +95,7 @@ pub const Workspace = struct {
     live_queue: [piece_slots_max]piece_controls.QueueEntry,
     unfinished: [piece_slots_max]UnfinishedPiece,
     trust: swarm_core.Trust,
+    restored: piece_controls.RestoredBlocks,
     leaves: v2_leaves.Streams(piece_slots_max, piece_slots_max * leaves_max),
 
     pub fn scratch_piece(self: *Workspace) *[tcp.piece_bytes_max]u8 {
@@ -266,7 +267,7 @@ pub const Shared = struct {
         return shared;
     }
 
-    fn capture_unfinished(self: *Shared) !void {
+    pub fn capture_unfinished(self: *Shared) !void {
         self.unfinished_len = 0;
         const live = self.config.live orelse return;
         const queue = live.pieces.copy_queue(self.io, &self.workspace.live_queue) catch |err| {
@@ -327,6 +328,7 @@ pub const Shared = struct {
                 .block_index = @intCast(block_index),
             });
             self.record_contributor(slot, @intCast(block_index), null);
+            self.workspace.restored.add(slot, block_index);
             self.restored_blocks +|= 1;
         }
     }
@@ -379,7 +381,7 @@ pub const Shared = struct {
         if (self.live_sync.explicit) self.reap_unwanted();
         if (!self.live_sync.publish_due(@intCast(clock_ms(self.io)), force_publish)) return;
         const queue = piece_controls.collect_queue(
-            &self.workspace.picker,
+            self,
             piece_slots_max,
             &self.workspace.live_queue,
         );
@@ -389,6 +391,10 @@ pub const Shared = struct {
             self.workspace.availability.rarity(),
             queue,
         );
+    }
+
+    pub fn block_stored(self: *const Shared, slot: usize, block_index: usize) bool {
+        return self.workspace.leaves.block_stored(slot, block_index);
     }
 
     fn retarget_live(self: *Shared) void {
@@ -927,6 +933,7 @@ pub const Shared = struct {
     fn reset_attribution(self: *Shared, slot: u8) void {
         self.core.reset_slot(&self.workspace.contributors[slot], slot);
         self.workspace.trust.clear_slot(slot);
+        self.workspace.restored.clear_slot(slot);
     }
 
     fn slot_stage(self: *Shared, slot: u8) !*piece_stage.Stage {
@@ -982,10 +989,67 @@ pub const Shared = struct {
         if (writing.chunk) |chunk| {
             const view = self.slot_view(writing.slot, writing.piece.length_bytes);
             self.workspace.leaves.hash(writing.slot, chunk, view);
-            if (!self.chunk_hashed(writing.slot, chunk)) return .stored;
+            const hashed = self.store_early(writing, chunk) catch |err|
+                return self.local_failure(err);
+            if (!hashed) return .stored;
         }
         defer self.end_verifying(writing);
         return self.finish_piece(writing.worker, writing);
+    }
+
+    fn store_early(self: *Shared, writing: Writing, chunk: v2_leaves.Chunk) !bool {
+        if (self.torrent.hybrid != null) return self.chunk_hashed(writing.slot, chunk);
+        self.commit_mutex.lockUncancelable(self.io);
+        defer self.commit_mutex.unlock(self.io);
+        if (self.early_allowed(writing, chunk)) try self.write_early(writing, chunk);
+        return self.chunk_hashed(writing.slot, chunk);
+    }
+
+    fn write_early(self: *Shared, writing: Writing, chunk: v2_leaves.Chunk) !void {
+        const previous = self.io.swapCancelProtection(.blocked);
+        defer _ = self.io.swapCancelProtection(previous);
+        try self.store_chunk(writing.slot, writing.piece, chunk);
+        self.lock_uncancelable();
+        defer self.unlock();
+        self.workspace.leaves.chunk_stored(writing.slot, chunk);
+        self.workspace.blocks.release_range(writing.slot, chunk.first_block, chunk.blocks_len);
+    }
+
+    fn early_allowed(self: *Shared, writing: Writing, chunk: v2_leaves.Chunk) bool {
+        self.lock_uncancelable();
+        defer self.unlock();
+        const index = writing.piece.index;
+        if (self.failure != null or has(self.verified, index)) return false;
+        if (!self.piece_wanted(index)) return false;
+        return !self.workspace.leaves.completes(writing.slot, chunk);
+    }
+
+    fn store_chunk(
+        self: *Shared,
+        slot: u8,
+        piece: layout_module.Piece,
+        chunk: v2_leaves.Chunk,
+    ) !void {
+        const view = self.slot_view(slot, piece.length_bytes);
+        const bytes = view.section(chunk.first_block, chunk.blocks_len);
+        const begin_bytes = @as(u64, chunk.first_block) * wire.block_bytes_max;
+        try self.storage.write_view(self.io, bytes, piece.storage_offset_bytes + begin_bytes);
+    }
+
+    fn store_piece(
+        self: *Shared,
+        slot: u8,
+        piece: layout_module.Piece,
+        view: piece_view.View,
+    ) !void {
+        const leaves = &self.workspace.leaves;
+        if (!leaves.streamed(slot))
+            return self.storage.write_view(self.io, view, piece.storage_offset_bytes);
+        var next_block: u32 = 0;
+        while (leaves.next_unstored(slot, next_block)) |chunk| {
+            try self.store_chunk(slot, piece, chunk);
+            next_block = chunk.first_block + chunk.blocks_len;
+        }
     }
 
     fn chunk_hashed(self: *Shared, slot: u8, chunk: v2_leaves.Chunk) bool {
@@ -1074,7 +1138,7 @@ pub const Shared = struct {
         key: ?candidates_module.PeerKey,
     ) void {
         self.core.record_contributor(&self.workspace.contributors[slot], slot, block_index, key);
-        if (key) |value| self.workspace.trust.contribute(slot, value);
+        self.workspace.trust.contribute(slot, key);
     }
 
     fn write_block(self: *Shared, writing: Writing, block: wire.Piece) !void {
@@ -1144,7 +1208,7 @@ pub const Shared = struct {
         defer self.commit_mutex.unlock(self.io);
         if (!try self.commit_required(slot, piece.index)) return .stored;
         if (view) |data| {
-            try self.storage.write_view(self.io, data, piece.storage_offset_bytes);
+            try self.store_piece(slot, piece, data);
         } else {
             const stage = try self.slot_stage(slot);
             try stage.commit(self.storage, piece.storage_offset_bytes, self.finish_ms);
@@ -1199,7 +1263,7 @@ pub const Shared = struct {
             try self.lock();
             defer self.unlock();
             try self.workspace.picker.piece_failed(piece.index);
-            self.open_leaves(slot, piece);
+            defer self.open_leaves(slot, piece);
             if (self.core.slot_mixed[slot]) {
                 if (view == null or !traced(piece)) {
                     self.strike_staged(slot, &bans);
@@ -1238,6 +1302,9 @@ pub const Shared = struct {
             .opened_ms = time_ms,
         };
         const query = &target.*.?;
+        const leaves = &self.workspace.leaves;
+        if (leaves.streamed(slot))
+            return @memcpy(query.leaves[0..block_count], leaves.leaves(slot));
         for (0..block_count) |index| {
             Sha256.hash(view.block(index), &query.leaves[index], .{});
         }
