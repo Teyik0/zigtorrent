@@ -3096,8 +3096,8 @@ test "uTP multiplexer: shared transmit gate preserves send deadlines and recover
 }
 
 const HeldSends = struct {
-    peers: [2]Io.net.Socket,
-    handles: [2]Handle,
+    peers: [4]Io.net.Socket,
+    handles: [4]Handle,
 
     fn open(real: *const Real, io: Io) !HeldSends {
         const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -3138,6 +3138,83 @@ test "uTP multiplexer: peers send together and a path probe waits for its turn a
         .probe = true,
     });
     real.mux.release_transmit(io, true);
+    try std.testing.expectEqual(@as(u16, 0), real.mux.transmits);
+    try std.testing.expectEqual(@as(u16, 0), real.mux.send_count);
+}
+
+const RepeatedSend = struct {
+    real: *const Real,
+    peer: Io.net.Socket,
+    handle: Handle,
+    mark: u8,
+
+    fn until_canceled(self: *const RepeatedSend, io: Io) anyerror!void {
+        var bytes: [1200]u8 = @splat(self.mark);
+        defer std.crypto.secureZero(u8, &bytes);
+        while (true)
+            try self.real.mux.send(self.handle, io, &bytes, try now_us(io) + 2000000);
+    }
+
+    fn numbered(self: *const RepeatedSend, io: Io) anyerror!void {
+        var bytes: [1200]u8 = @splat(self.mark);
+        var output: [1500]u8 = undefined;
+        for (0..100) |round| {
+            std.mem.writeInt(u16, bytes[0..2], @intCast(round), .big);
+            const finish_us = try now_us(io) + 2000000;
+            try self.real.mux.send(self.handle, io, &bytes, finish_us);
+            const received = try self.peer.receiveTimeout(io, &output, deadline(finish_us));
+            try std.testing.expectEqualSlices(u8, &bytes, received.data);
+        }
+    }
+
+    fn drain(self: *const RepeatedSend, io: Io) !u32 {
+        const expected: [1200]u8 = @splat(self.mark);
+        var output: [1500]u8 = undefined;
+        var count: u32 = 0;
+        while (true) {
+            const received = self.peer.receiveTimeout(
+                io,
+                &output,
+                deadline(try now_us(io) + 1000),
+            ) catch |err| return if (err == error.Timeout) count else err;
+            try std.testing.expectEqualSlices(u8, &expected, received.data);
+            count += 1;
+        }
+    }
+};
+
+test "uTP multiplexer: canceling a send leaves the sends beside it whole" {
+    const real = try Real.init();
+    defer real.deinit();
+    const io = real.runtime.io();
+    const held = try HeldSends.open(&real, io);
+    defer for (held.peers) |peer| peer.close(io);
+    var sends: [4]RepeatedSend = undefined;
+    for (&sends, held.peers, held.handles, 0..) |*repeated, peer, handle, index| {
+        repeated.* = .{
+            .real = &real,
+            .peer = peer,
+            .handle = handle,
+            .mark = @intCast(index + 1),
+        };
+    }
+    var beside: [3]Io.Future(anyerror!void) = undefined;
+    var started: usize = 0;
+    defer for (beside[0..started]) |*future| future.cancel(io) catch {};
+    for (&beside, sends[1..]) |*future, *repeated| {
+        future.* = try io.concurrent(RepeatedSend.numbered, .{ repeated, io });
+        started += 1;
+    }
+    var received: u32 = 0;
+    for (0..20) |round| {
+        var canceled = try io.concurrent(RepeatedSend.until_canceled, .{ &sends[0], io });
+        io.sleep(.fromMicroseconds(@intCast(round * 50)), .awake) catch {};
+        try std.testing.expectError(error.Canceled, canceled.cancel(io));
+        received += try sends[0].drain(io);
+    }
+    for (&beside) |*future| try future.await(io);
+    try std.testing.expect(received != 0);
+    try real.mux.send(held.handles[0], io, "again", try now_us(io) + 500000);
     try std.testing.expectEqual(@as(u16, 0), real.mux.transmits);
     try std.testing.expectEqual(@as(u16, 0), real.mux.send_count);
 }
