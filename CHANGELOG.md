@@ -60,7 +60,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [0.1.5] - Unreleased
 
 Fixes torrents with long tracker lists and garbled peer client names. The SDK types do not
-change, but resume data with more than 16 trackers does not start on earlier versions.
+change, but resume data with more than 16 trackers does not start on 0.1.4 or earlier.
 
 ### Fixed
 
