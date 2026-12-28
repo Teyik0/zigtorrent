@@ -22,6 +22,8 @@ const class_rates = @import("class_rates.zig");
 const peer_classes = @import("peer_classes.zig");
 const download_peers = @import("download_peers.zig");
 const resume_controls = @import("resume_controls.zig");
+const discovery = @import("discovery.zig");
+const discovery_work = @import("v2_discovery_work.zig");
 
 const piece_bytes = 32768;
 const file_a_bytes = 20 * piece_bytes + 8192;
@@ -150,6 +152,21 @@ const Presence = struct {
     }
 };
 
+const Outage = struct {
+    refusals: u32 = 0,
+    blocks_before: u32,
+    dropped_ms: ?i64 = null,
+    returned_ms: ?i64 = null,
+
+    fn due(self: *const Outage, blocks_served: u32) bool {
+        return self.dropped_ms == null and blocks_served >= self.blocks_before;
+    }
+};
+
+fn now_ms(io: Io) i64 {
+    return Io.Clock.awake.now(io).toMilliseconds();
+}
+
 fn timeout_ms(value: u32) Io.Timeout {
     return .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(value) } };
 }
@@ -168,8 +185,11 @@ const Seed = struct {
     legacy: bool = false,
     pieces_mask: ?[3]u8 = null,
     presence: ?*Presence = null,
+    connections: u32 = 0,
+    outage: ?Outage = null,
 
     fn run(self: *Seed) anyerror!void {
+        try self.refuse_connections();
         for (0..accepts_max) |attempt| {
             const stream = if (self.dial) |address|
                 try connect.connect(self.io, address, timeout_ms(8000))
@@ -187,12 +207,25 @@ const Seed = struct {
                 if (err != error.InfoHashMismatch or attempt + 1 == accepts_max) return err;
                 continue;
             };
+            self.connections += 1;
+            if (self.outage) |*outage| if (outage.dropped_ms != null) {
+                outage.returned_ms = now_ms(self.io);
+            };
             if (self.presence) |presence| try presence.enter(self.io);
             defer if (self.presence) |presence| presence.leave();
             self.serve(channel) catch |err| {
                 if (!closed(err)) return err;
+                return;
             };
-            return;
+            self.outage.?.dropped_ms = now_ms(self.io);
+        }
+    }
+
+    fn refuse_connections(self: *Seed) !void {
+        const outage = self.outage orelse return;
+        for (0..outage.refusals) |_| {
+            const stream = try connect.accept(self.io, &self.server, timeout_ms(8000));
+            stream.close(self.io);
         }
     }
 
@@ -234,6 +267,7 @@ const Seed = struct {
                 revealed = true;
                 try channel.send(.{ .have = self.hidden_piece.? });
             }
+            if (self.outage) |outage| if (outage.due(self.blocks_served)) return;
             const bytes = try channel.receive_frame();
             if (bytes.len < 5) continue;
             switch (bytes[4]) {
@@ -353,6 +387,7 @@ const FetchPatch = struct {
     peers_max: u8 = 4,
     inbound: ?incoming_tcp.Inbound = null,
     class_limiter: ?*class_rates.Limiter = null,
+    work: ?*discovery_work.Work = null,
 };
 
 const Run = struct {
@@ -396,6 +431,7 @@ const Run = struct {
             .peers_max = patch.peers_max,
             .inbound = patch.inbound,
             .class_limiter = patch.class_limiter,
+            .work = patch.work,
         }, self.scratch);
     }
 
@@ -1043,6 +1079,77 @@ const BackgroundFetch = struct {
         return self.run.fetch_with(self.patch);
     }
 };
+
+fn fetch_discovered(run: *Run, swarm: *const Swarm, peers_max: u8) !void {
+    const io = testing_io;
+    const workspace = try std.testing.allocator.create(discovery.Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    for (0..swarm.count) |index| workspace.peers[index] = swarm.address(index);
+    run.live.bind_inboxes(&run.live_inboxes);
+    var source: discovery.Source = .{
+        .workspace = workspace,
+        .peers_len = swarm.count,
+        .peer_inbox = &run.live.peers,
+        .wait_for_peers = true,
+    };
+    var work: discovery_work.Work = .{
+        .source = &source,
+        .tracker_mask = 0,
+        .replay_required = false,
+        .context = .{
+            .info_hash = run.fixture.torrent.info_hash[0..20].*,
+            .peer_id = @splat(0x71),
+            .key = 3,
+            .deadline_ms = now_ms(io) + 15000,
+            .operation_timeout_ms = 1000,
+        },
+    };
+    defer work.stop(io);
+    try run.fetch_with(.{ .peers_max = peers_max, .work = &work });
+}
+
+test "v2 swarm redial: a peer that gave data then left is dialed one second later" {
+    const io = testing_io;
+    var run = try Run.init(false);
+    defer run.deinit();
+    var swarm: Swarm = .{};
+    defer swarm.deinit(io);
+    try swarm.start(io, run.fixture, 1);
+    const seed = &swarm.seeds[0];
+    seed.outage = .{ .refusals = 2, .blocks_before = 4 };
+    try swarm.launch(io);
+    try fetch_discovered(&run, &swarm, 4);
+    try run.expect_files();
+    const outage = seed.outage.?;
+    const absent_ms = outage.returned_ms.? - outage.dropped_ms.?;
+    try std.testing.expect(absent_ms >= 950);
+    try std.testing.expect(absent_ms < 3000);
+    try std.testing.expectEqual(@as(u32, 2), seed.connections);
+}
+
+test "v2 swarm redial: a returning peer respects the limit and keeps healthy peers" {
+    const io = testing_io;
+    for ([_]usize{ 2, 3 }) |known| {
+        var run = try Run.init(false);
+        defer run.deinit();
+        var swarm: Swarm = .{};
+        defer swarm.deinit(io);
+        var presence: Presence = .{ .expected = 0 };
+        try swarm.start(io, run.fixture, known);
+        for (swarm.seeds[0..known]) |*seed| {
+            seed.delay_ms = 100;
+            seed.presence = &presence;
+        }
+        swarm.seeds[0].outage = .{ .blocks_before = 4 };
+        try swarm.launch(io);
+        try fetch_discovered(&run, &swarm, 2);
+        try run.expect_files();
+        try std.testing.expectEqual(@as(u32, 2), presence.peak.load(.acquire));
+        for (swarm.seeds[1..known]) |seed|
+            try std.testing.expectEqual(@as(u32, 1), seed.connections);
+        if (known == 2) try std.testing.expectEqual(@as(u32, 2), swarm.seeds[0].connections);
+    }
+}
 
 test "v2 swarm classes: a zero TCP download class stalls requests until it is lifted" {
     const io = testing_io;
