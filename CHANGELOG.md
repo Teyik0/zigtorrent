@@ -100,6 +100,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   bootstrap node is sent again after 250 ms, then after twice as long each time, until the
   node answers or the lookup ends. Each announce is sent again the same way until one is
   acknowledged
+- More than 16 incoming peers can use encryption at once. The limit now follows
+  `connections_limit`. Peers beyond the 16th were refused, had to retry without encryption,
+  and could not connect at all when they required it
+- Many peers connecting at the same moment no longer evict each other: a handshake is
+  dropped to make room only once it is one second old. A seed with free places also keeps
+  up to 32 new peers waiting instead of 2, and refuses the others only when it is full
 
 ## [0.1.5] - Unreleased
 
