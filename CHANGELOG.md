@@ -41,7 +41,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Peers with a deep queue fill their own pieces first, and extra hashing threads start only
   when the rate needs them, which lowers memory and CPU use
 - File checks run in their own workspaces, beside `active_transfers_max`: `active_checking`
-  (default 1) alone sets how many run at once. Memory is charged only while a check runs
+  (default 1) sets how many queued checks run at once. Memory is charged only while a check runs
 - `torrent_status` reports `checking_files` and `is_finished: false` from the moment a check is
   requested until it ends. A `resume_existing` download without a free slot also reports it
   until its files are read. A finished torrent posts `torrent_finished` again after a
@@ -59,8 +59,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   by itself
 - `cancel_check` pauses again a torrent that was paused before its check
 - A forced recheck of a torrent that never had a slot no longer trusts its resume data
-- Resume data saved while a check waits or runs claims no verified piece and keeps the paused
-  flag, and the files are checked again on reload
+- Resume data saved while a check waits or runs keeps the paused flag, and its pieces are not
+  trusted: the files are checked again on reload
 - The end of a file check posts `torrent_checked` and starts the next one at once instead of
   up to a second later: 20 small checks took about 20 s
 - Resume data and `download_queue` report a block as `finished` only once it is in the file. A

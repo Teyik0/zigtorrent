@@ -4752,12 +4752,14 @@ pub const Engine = struct {
         data: resume_data.ResumeData,
     ) resume_data.ResumeData {
         if (self.check_queue.find(slot.handle) == null) return data;
+        var result = data;
+        result.seed_mode = false;
+        const untrusted_on_reload = data.file_stamps.len == 0;
+        if (untrusted_on_reload) return result;
         const pieces = &self.resume_workspace.pieces;
         const unchecked = pieces[0..if (data.pieces.len > pieces.len) 0 else data.pieces.len];
         @memset(unchecked, 0);
-        var result = data;
         result.pieces = unchecked;
-        result.seed_mode = false;
         return result;
     }
 

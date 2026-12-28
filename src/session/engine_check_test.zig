@@ -60,6 +60,7 @@ const Fixture = struct {
         check_full: bool = false,
         resume_existing: bool = true,
         keep_discovering: bool = true,
+        defer_storage: bool = true,
         resume_data: []const u8 = &.{},
     };
 
@@ -102,7 +103,7 @@ const Fixture = struct {
             .torrent = torrent,
             .output_path = try self.write_content(case, &path),
             .resume_existing = case.resume_existing,
-            .defer_storage = true,
+            .defer_storage = case.defer_storage,
             .dynamic_selection = true,
             .keep_discovering = case.keep_discovering,
             .timeout_ms = std.math.maxInt(u32),
@@ -329,7 +330,7 @@ test "engine check: a waiting check survives pause and resume and is cancelled b
     );
 }
 
-test "engine check: resume data saved before a check claims no piece and is checked on reload" {
+test "engine check: resume data saved before a check is not trusted and is checked on reload" {
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -351,7 +352,8 @@ test "engine check: resume data saved before a check claims no piece and is chec
         try engine.check_queue.set_paused(handle, true);
         const queued = try fixture.saved(handle, bytes);
         const decoded = try resume_data.decode(queued, workspace);
-        try std.testing.expect(!resume_data.any_piece(decoded));
+        const unstamped = decoded.file_stamps.len == 0;
+        try std.testing.expect(unstamped or !resume_data.any_piece(decoded));
         try std.testing.expect(!decoded.seed_mode);
         try std.testing.expect(decoded.paused);
         try engine.remove(handle);
@@ -364,6 +366,53 @@ test "engine check: resume data saved before a check claims no piece and is chec
         try std.testing.expectEqual(@as(u32, 1), result.pieces_verified);
         try std.testing.expect(result.paused);
         try engine.remove(restored);
+    }
+}
+
+fn wait_verified(engine: *Engine, handle: u32) !void {
+    for (0..polls_max) |_| {
+        engine.tick();
+        const status = try engine.torrent_status(handle);
+        if (status.error_name.len != 0) return error.UnexpectedTransferFailure;
+        if (status.pieces_verified == 1) return;
+        try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
+test "engine check: a plain reload opens the files of a paused torrent saved before a recheck" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    const bytes = try std.testing.allocator.alloc(u8, 64 * 1024);
+    defer std.testing.allocator.free(bytes);
+    const workspace = try std.testing.allocator.create(resume_data.Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    for (formats, 0..) |format, index| {
+        const case: Fixture.Case = .{ .index = index, .format = format };
+        const handle = try fixture.add_download(case);
+        _ = try engine.request_pause(handle);
+        _ = try engine.admit_storage(handle);
+        _ = try wait_checked(engine, handle);
+        try engine.check_queue.enqueue(handle, 0);
+        try engine.check_queue.set_paused(handle, true);
+        _ = try engine.request_resume(handle);
+        const queued = try fixture.saved(handle, bytes);
+        const decoded = try resume_data.decode(queued, workspace);
+        try std.testing.expect(!decoded.paused);
+        try std.testing.expectEqual(@as(usize, 0), decoded.file_stamps.len);
+        try engine.remove(handle);
+        try engine.remove(fixture.holders[0]);
+        var reloaded = case;
+        reloaded.resume_data = queued;
+        reloaded.resume_existing = false;
+        reloaded.defer_storage = false;
+        const restored = try fixture.add_download(reloaded);
+        try wait_verified(engine, restored);
+        try engine.remove(restored);
+        fixture.holders[0] = try fixture.add_seed(.{ .index = 100, .format = .v1 });
+        try wait_seeding(engine, fixture.holders[0]);
     }
 }
 
