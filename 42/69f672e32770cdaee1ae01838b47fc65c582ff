@@ -1,0 +1,27 @@
+src/session/v2_discovery_work.zig
+  s_7be80827c127fe::t_c8a68b05f0907a 206-213,216
+src/session/peer_candidates.zig
+  s_7be80827c127fe::t_c8a68b05f0907a 313-314,319-327
+  s_7be80827c127fe::t_43f2527a044e60 328-329
+src/session/v2_download.zig
+  s_7be80827c127fe::t_c8a68b05f0907a 1163-1171,1174-1180,1541,1615
+  s_7be80827c127fe::t_369ee164349c9d 5517-5576
+src/session/discovery.zig
+  s_7be80827c127fe::t_c8a68b05f0907a 148,489-492,510-511,2179-2182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4269f672e32770cdaee1ae01838b47fc65c582ff",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
