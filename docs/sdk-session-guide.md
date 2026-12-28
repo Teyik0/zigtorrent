@@ -59,6 +59,14 @@ false` and no error. `force_recheck(h)` now works on v1 seeds the same way (a fu
 check); on a paused torrent the check runs and the torrent stays paused. v2 seeds reject
 `check_mode: "full"` with `RecheckUnsupported`.
 
+**Check progress:** `TorrentStatus.pieces_checked` counts the pieces read by the current check,
+matching or not, while `pieces_verified` counts only the matching ones. Use it to tell a slow
+check from a stuck one when much of the data is missing or damaged. It starts again from 0 at
+each check, keeps its last value when the check ends, and is 0 when resume data was trusted
+without a check. Files that are not selected are not read, so a check can end below
+`num_pieces`. A seed check without `check_mode: "full"` stops at the first bad piece. It covers v1, v2 and hybrid torrents, downloads and seeds. No alert is posted
+for each piece.
+
 **Admission:** a magnet posts `metadata_received`. Imported `.torrent` bytes post **no**
 `metadata_received`, so call `metadata(h)` right after `start` (**verified**). Validate the
 paths, then call `admit_storage(h)`. To deny, call `remove(h)`. `admit_storage` on a paused

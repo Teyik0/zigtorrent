@@ -54,6 +54,7 @@ pub const Live = struct {
     direct_alerts_in_flight: std.atomic.Value(u32) = .init(0),
     metadata_alerted: std.atomic.Value(bool) = .init(false),
     verified_bytes_used: std.atomic.Value(u32) = .init(0),
+    pieces_checked: std.atomic.Value(u32) = .init(0),
     files_alerted_bytes_used: std.atomic.Value(u32) = .init(0),
     limits: @import("torrent_limits.zig").Limits = .{},
 
@@ -206,6 +207,14 @@ pub const Live = struct {
         const alerted_used = self.files_alerted_bytes_used.swap(0, .acq_rel);
         for (self.files_alerted[0..alerted_used]) |*byte| byte.store(0, .release);
         _ = self.verified_publications.fetchAdd(1, .acq_rel);
+    }
+
+    pub fn begin_check(self: *Live) void {
+        self.pieces_checked.store(0, .release);
+    }
+
+    pub fn count_checked(self: *Live) void {
+        _ = self.pieces_checked.fetchAdd(1, .acq_rel);
     }
 
     pub fn mark_verified(self: *Live, index: u32) error{InvalidPieceIndex}!void {

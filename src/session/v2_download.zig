@@ -2224,6 +2224,7 @@ fn resume_scan(
 ) !void {
     if (!options.resume_existing) return;
     if (options.progress) |progress| progress.verifying();
+    if (options.live) |live| live.begin_check();
     try storage.validate_lengths(io);
     var verified_bytes: u64 = 0;
     for (torrent.files, 0..) |file, file_index| {
@@ -2278,11 +2279,14 @@ fn resume_piece(
     const info = try layout_module.info_native(torrent, @intCast(index));
     const resumed = if (options.verified_pieces) |bits|
         has(bits, @intCast(index))
-    else
-        try rehash_piece(io, torrent, storage, scratch, .{
+    else checked: {
+        const matches = try rehash_piece(io, torrent, storage, scratch, .{
             .info = info,
             .finish_ms = finish_ms,
         });
+        if (options.live) |live| live.count_checked();
+        break :checked matches;
+    };
     if (!resumed) return 0;
     mark(&scratch.verified, @intCast(index));
     if (options.live) |live| try live.mark_verified(@intCast(index));

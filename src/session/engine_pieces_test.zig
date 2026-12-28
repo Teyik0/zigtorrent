@@ -573,6 +573,7 @@ test "engine pieces: check_then_pause on a truncated file publishes the paused e
         const handle = try start_paused_check(&fixture, uri);
         const status = try wait_check_published(fixture.engine, handle, true);
         try std.testing.expectEqual(@as(u32, intact_pieces), status.pieces_verified);
+        try std.testing.expectEqual(@as(u32, pieces_count), status.pieces_checked);
         try std.testing.expectEqualStrings("", status.error_name);
         try fixture.engine.remove(handle);
     }
@@ -599,6 +600,7 @@ test "engine pieces: a pause requested during a full seed check applies after th
         _ = try fixture.engine.request_pause(handle);
         const status = try wait_check_published(fixture.engine, handle, true);
         try std.testing.expectEqual(@as(u32, intact_pieces), status.pieces_verified);
+        try std.testing.expectEqual(@as(u32, pieces_count), status.pieces_checked);
         try std.testing.expectEqualStrings("", status.error_name);
         try fixture.engine.remove(handle);
     }
@@ -613,6 +615,23 @@ test "engine pieces: a resume requested during a full seed check keeps the seed 
     _ = try fixture.engine.request_resume(handle);
     const status = try wait_check_published(fixture.engine, handle, false);
     try std.testing.expectEqual(@as(u32, pieces_count), status.pieces_verified);
+    try fixture.engine.remove(handle);
+}
+
+test "engine pieces: a new check restarts the count of checked pieces" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try fixture.start_seed();
+    const handle = fixture.seed_handle;
+    const first = try fixture.engine.torrent_status(handle);
+    try std.testing.expectEqual(@as(u32, pieces_count), first.pieces_checked);
+    _ = try fixture.engine.pause(handle);
+    _ = try fixture.engine.resume_transfer(handle);
+    _ = try wait_seed_ready(fixture.engine, handle);
+    const second = try fixture.engine.torrent_status(handle);
+    try std.testing.expectEqual(@as(u32, pieces_count), second.pieces_verified);
+    try std.testing.expectEqual(@as(u32, pieces_count), second.pieces_checked);
     try fixture.engine.remove(handle);
 }
 
