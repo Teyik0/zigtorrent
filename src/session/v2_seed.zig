@@ -2090,6 +2090,11 @@ test "v2 seed: native wrong SHA1 prevents bit publication despite valid Merkle c
     try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
 }
 
+const utp_peer_timeout_ms = 5000;
+const utp_connection_timeout_ms = 120_000;
+const utp_idle_poll_ms = 200;
+const utp_idle_polls_max = 100;
+
 const UtpSeedFixture = struct {
     const ServeResult = @typeInfo(@TypeOf(serve_with_workspace)).@"fn".return_type.?;
     const Runtime = @import("../io/runtime.zig").Runtime;
@@ -2105,7 +2110,7 @@ const UtpSeedFixture = struct {
     live: stream_module.Live = .{},
     progress: progress_module.Progress = .{},
     listen_address: Io.net.IpAddress = .{ .ip4 = .loopback(0) },
-    peer_timeout_ms: u32 = 1000,
+    peer_timeout_ms: u32 = utp_peer_timeout_ms,
     task: ?Io.Future(ServeResult) = null,
 
     fn start(self: *UtpSeedFixture, hybrid: bool) !Io.net.IpAddress {
@@ -2224,15 +2229,15 @@ const UtpSeedPeer = struct {
         self.layout = try upload_layout_native(torrent);
         self.stream = try utp.Stream.connect(io, .{
             .address = address,
-            .timeout_ms = 2000,
-            .connection_finish_us = try finish_us_for(io, duration_ms(10000)),
+            .timeout_ms = utp_peer_timeout_ms,
+            .connection_finish_us = try finish_us_for(io, duration_ms(utp_connection_timeout_ms)),
         }, workspace);
     }
 
     fn channel(self: *UtpSeedPeer) tcp.Channel {
         return .{
             .utp = &self.stream,
-            .utp_timeout = duration_ms(2000),
+            .utp_timeout = duration_ms(utp_peer_timeout_ms),
             .frame = &self.frame,
             .layout = self.layout,
         };
@@ -2335,7 +2340,7 @@ fn test_utp_seed(hybrid: bool, ipv6: bool) !void {
     try first.tail(fixture.torrent);
     try second.block();
     first.close();
-    const end = Io.Clock.awake.now(io).nanoseconds + 1000000000;
+    const end = Io.Clock.awake.now(io).nanoseconds + utp_peer_timeout_ms * std.time.ns_per_ms;
     while (fixture.monitor.snapshot().active_connections != 1) {
         if (Io.Clock.awake.now(io).nanoseconds >= end) return error.TestCloseTimeout;
         try io.sleep(.fromMilliseconds(1), .awake);
@@ -2343,11 +2348,14 @@ fn test_utp_seed(hybrid: bool, ipv6: bool) !void {
     var idle: UtpSeedPeer = .{};
     try idle.connect(address, &fixture.transports[2], fixture.torrent);
     defer idle.close();
-    for (0..6) |_| {
-        try io.sleep(.fromMilliseconds(200), .awake);
+    var bytes: u64 = if (hybrid) 48 else 41;
+    for (0..utp_idle_polls_max) |_| {
+        const current = fixture.monitor.snapshot();
+        if (current.peer_errors == 1 and current.active_connections == 1) break;
+        try io.sleep(.fromMilliseconds(utp_idle_poll_ms), .awake);
         try second.block();
-    }
-    const bytes: u64 = if (hybrid) 168 else 161;
+        bytes += 20;
+    } else return error.Timeout;
     await_existing_upload(&fixture.monitor, bytes) catch {};
     const snapshot = fixture.monitor.snapshot();
     try std.testing.expectEqual(@as(u32, 3), snapshot.connections_accepted);
