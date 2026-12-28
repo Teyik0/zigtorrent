@@ -168,9 +168,6 @@ pub const Server = struct {
         const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
         const socket = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp });
         errdefer socket.close(io);
-        var reply: [10]u8 = .{ 5, 0, 0, 1, 127, 0, 0, 1, 0, 0 };
-        std.mem.writeInt(u16, reply[8..10], socket.address.getPort(), .big);
-        try write_all(io, stream, &reply);
         const declared = self.options.client_learning == .declared and port != 0;
         const client: ?Io.net.IpAddress = if (declared) .{ .ip4 = .loopback(port) } else null;
         const upstream = if (self.options.upstream != .none)
@@ -186,6 +183,13 @@ pub const Server = struct {
         self.slots_len.store(index + 1, .release);
         Counters.add(&self.counters.associations);
         const slot = &self.slots[index];
+        var reply: [10]u8 = .{ 5, 0, 0, 1, 127, 0, 0, 1, 0, 0 };
+        std.mem.writeInt(u16, reply[8..10], socket.address.getPort(), .big);
+        write_all(io, stream, &reply) catch |err| {
+            slot.closed.store(true, .release);
+            if (err == error.Canceled) io.recancel();
+            return;
+        };
         self.group.concurrent(io, forward_loop, .{ self, io, slot }) catch {};
         if (upstream == null) return;
         self.group.concurrent(io, upstream_loop, .{ self, io, slot }) catch {};
