@@ -1,0 +1,23 @@
+sdk/tests/slow_stop_measure.ts
+  s_7be80827c127fe::t_afccbcb9033714 1-62,65-68,70-96,98-127
+  s_7be80827c127fe::t_e889cb78b41f23 63-64
+  s_7be80827c127fe::t_3337876f92412e 69,97
+src/io/operation_deadline.zig
+  s_7be80827c127fe::t_afccbcb9033714 471-516
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6555b27fa1c16ab09a2c3c98ee1f81608654ef0c",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
