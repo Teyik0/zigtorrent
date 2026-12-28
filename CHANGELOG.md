@@ -107,6 +107,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Many peers connecting at the same moment no longer evict each other: a handshake is
   dropped to make room only once it is one second old. A seed with free places also keeps
   up to 32 new peers waiting instead of 2, and refuses the others only when it is full
+- A DHT node answers its peers while it looks up the names of its routers. It answered nobody
+  for up to a second per name, so a node that had just started could miss its first queries
+- `save_state` holds the first DHT node as soon as it answers, instead of up to five seconds
+  later
 
 ## [0.1.5] - Unreleased
 
