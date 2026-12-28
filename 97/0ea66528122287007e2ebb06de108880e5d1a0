@@ -1,0 +1,20 @@
+src/net/utp/multiplexer.zig
+  s_30bfe1abdccc68::t_7d50a657e6059c 3216
+  s_30bfe1abdccc68::t_db53e93db54bca 3123-3124,3137,3148-3215
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "970ea66528122287007e2ebb06de108880e5d1a0",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
