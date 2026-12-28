@@ -1,0 +1,100 @@
+name: Package tests
+on:
+  push:
+    branches: [ci/package-014-tests]
+permissions:
+  contents: read
+  actions: read
+env:
+  RELEASE_SHA: 39fe86b21c7a07f51979e66d2151bc13c0d1fe57
+  RELEASE_VERSION: 0.1.4
+  TOFU_SHA: 2cbe826f
+  ZIG_VERSION: 0.17.0
+  BUN_VERSION: 1.4.5
+  NODE_VERSION: 24
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sdk:
+    name: SDK tests from the package (${{ matrix.os }}, ${{ matrix.runtime }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-2025]
+        runtime: [bun, node]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: zigtorrent-sdk-0.1.4
+          path: package
+          run-id: 52198909191
+          github-token: ${{ github.token }}
+      - name: Install the package
+        env:
+          EXPECTED: 69cb0b0e7e455903f3d24189ec594ec690391a9c97afc291b15ccdd748d5d615
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          tgz="$PWD/package/zigtorrent-sdk-$RELEASE_VERSION.tgz"
+          node -e '
+            const bytes = require("fs").readFileSync(process.argv[1]);
+            const hash = require("crypto").createHash("sha256").update(bytes).digest("hex");
+            console.log("package", hash);
+            if (hash !== process.env.EXPECTED) process.exit(1);
+          ' "$tgz"
+          mkdir app && cd app
+          echo '{"name":"app","private":true,"type":"module"}' > package.json
+          cp "$tgz" sdk.tgz
+          if [ "$RUNTIME" = bun ]; then bun add ./sdk.tgz; else npm install ./sdk.tgz; fi
+          test ! -L node_modules/@zigtorrent/sdk
+          cp -R ../sdk/tests tests
+          diff -r --strip-trailing-cr ../sdk/src node_modules/@zigtorrent/sdk/src && echo "SOURCES MATCH THE COMMIT"
+          cp -R node_modules/@zigtorrent/sdk ../unpacked
+          cd ../unpacked
+          cp -R ../sdk/tests ../sdk/examples .
+          platform=$(node -p 'process.platform + "-" + process.arch')
+          echo "ADDON=native/$platform/zigtorrent.node" >> "$GITHUB_ENV"
+          if [ "$platform" = darwin-arm64 ]; then codesign -v "native/$platform/zigtorrent.node" && echo SIGNED; fi
+      - name: Run the tests on the installed package
+        working-directory: app
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          failed=0
+          run() {
+            local started=$SECONDS code=0
+            echo "::group::$*"
+            "$@" || code=$?
+            echo "::endgroup::"
+            echo "RESULT exit=$code $((SECONDS - started))s $*"
+            [ "$code" = 0 ] || failed=1
+          }
+          for script in retarget_storm utp_pair super_seed_pair inbound_during_transfer rtc_pair; do
+            run "$RUNTIME" "tests/${script}_network.ts" "$RUNTIME" --sdk=@zigtorrent/sdk
+          done
+          cd ../unpacked
+          if [ "$RUNTIME" = bun ]; then
+            tests=$(grep -oE '"sdk/tests/[a-z0-9_]+\.test\.ts"' ../build.zig | tr -d '"' | grep -v node.test | sort -u | sed 's#^sdk/##')
+            run bun tests/run_sdk_tests.ts $tests -- "--addon=$ADDON" --wasm=native/zigtorrent.wasm
+          else
+            run node tests/node.test.ts "--addon=$ADDON" --wasm=native/zigtorrent.wasm
+          fi
+          for script in workspace_reuse engine multifile streaming seeding v2_engine v2_discovery v2_seeding hybrid_engine lower_hash v2_upload v2_selection auto_seed v2_auto_seed auto_seed_tracker webseed long_timeout progress_deadline large_piece large_v2 large_v2_seed tls_profile restart complete_priorities; do
+            run "$RUNTIME" "tests/${script}_network.ts" "$RUNTIME" "--addon=$ADDON"
+          done
+          exit $failed
+
