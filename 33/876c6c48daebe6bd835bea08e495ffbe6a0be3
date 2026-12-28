@@ -1,0 +1,14 @@
+.github/workflows/check-slots.yaml
+  h_a2cbd1b0e3ae6e 1-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "33876c6c48daebe6bd835bea08e495ffbe6a0be3",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
