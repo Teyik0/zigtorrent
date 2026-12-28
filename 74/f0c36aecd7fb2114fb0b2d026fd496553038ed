@@ -1,0 +1,49 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_bf0f9806382cbb 8-12
+docs/sdk-session-guide.md
+  s_09181b50159fe6::t_ee83e3aee7c0ba 62-69
+sdk/src/alert_types.ts
+  s_09181b50159fe6::t_92dfa6b34e6812 273
+sdk/src/alerts_codec.ts
+  s_09181b50159fe6::t_dbc26ea1538240 873
+sdk/tests/alerts_codec.test.ts
+  s_09181b50159fe6::t_75b3528ed31715 240,250
+sdk/types/alert_types.d.ts
+  s_09181b50159fe6::t_1e5e5acf582826 273
+src/bindings/alerts.zig
+  s_09181b50159fe6::t_127960f8e24bf7 408,551,580
+src/session/engine.zig
+  s_09181b50159fe6::t_f4f562b0899bfb 468,1457,1464,1488,1496,1509-1521,7503,10744,10755,10784,10789-10859
+src/session/engine_pieces_test.zig
+  s_09181b50159fe6::t_b4e696299e305f 576,603,621-637
+src/session/seed.zig
+  s_09181b50159fe6::t_6b77c85c1b4730 476,504-507
+src/session/stream.zig
+  s_09181b50159fe6::t_9d5e41ffd74dfa 57,212-219
+src/session/swarm.zig
+  s_09181b50159fe6::t_f3cb5b802aca73 2865,2872-2876,2884-2888
+src/session/v2_download.zig
+  s_09181b50159fe6::t_91cc3866b2e579 2227,2282-2283,2287-2289
+src/session/v2_seed.zig
+  s_09181b50159fe6::t_dcbb2dcf82efef 223,241-244
+src/storage/full_check.zig
+  s_09181b50159fe6::t_1cd2b843d73440 26,64-66,124-126
+src/storage/resume.zig
+  s_09181b50159fe6::t_5d989c72f7eb9d 81-87,235-240,282-286,289
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "74f0c36aecd7fb2114fb0b2d026fd496553038ed",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
