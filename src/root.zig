@@ -212,6 +212,7 @@ pub const resume_download = @import("storage/resume.zig");
 pub const seed = @import("session/seed.zig");
 pub const seed_monitor = @import("session/seed_monitor.zig");
 pub const peer_failure = @import("net/peer_failure.zig");
+pub const udp_send = @import("net/udp_send.zig");
 pub const tcp_deadline = @import("net/tcp_deadline.zig");
 pub const transport_attempt = @import("net/transport_attempt.zig");
 pub const tcp = @import("net/tcp.zig");
@@ -456,6 +457,7 @@ test {
     _ = magnet;
     _ = tcp;
     _ = peer_failure;
+    _ = udp_send;
     _ = tcp_deadline;
     _ = transport_attempt;
     _ = seed;

@@ -18,6 +18,7 @@ const torrent_search = @import("torrent_search.zig");
 const settings_module = @import("settings.zig");
 const udp_relay = @import("../net/proxy/udp_relay.zig");
 const udp_share = @import("../net/udp_share.zig");
+const udp_send = @import("../net/udp_send.zig");
 
 pub const packets_per_turn_max = 32;
 pub const turn_pause_ms = 1;
@@ -331,12 +332,12 @@ const Service = struct {
     ) !void {
         const configured = self.relay orelse {
             if (!reachable(self.socket.address, destination)) return error.NetworkUnreachable;
-            return self.socket.sendTimeout(self.io, &destination, bytes, timeout);
+            return udp_send.send(self.io, &self.socket, &destination, bytes, timeout);
         };
         const relay = self.routed_relay(configured) orelse return error.RelayUnavailable;
         const wrapped = relay.wrap_address(&self.workspace.relay_outgoing, destination, bytes) catch
             return error.RelayEncodingFailed;
-        return self.socket.sendTimeout(self.io, &relay.address, wrapped, timeout);
+        return udp_send.send(self.io, &self.socket, &relay.address, wrapped, timeout);
     }
 
     fn receive_datagram(self: *Service, receive_ms: u64) !?Received {
@@ -940,6 +941,47 @@ test "DHT server I/O: UDP response deadline and quiescence use only the warmed t
     try std.testing.expectEqual(@as(usize, 0), after.denied);
     try std.testing.expect(after.calls > before.calls);
     try std.testing.expectEqual(after.calls - before.calls, after.releases - before.releases);
+}
+
+test "DHT server I/O: a reply refused for lack of system buffers does not stop the service" {
+    const testing = @import("../io/testing.zig");
+    var refusal: testing.SendRefusal = undefined;
+    const io = refusal.install(testing_io, .{ .period = 2 });
+    defer refusal.uninstall();
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const remote = try address.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer remote.close(io);
+    const client = try address.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer client.close(io);
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const initial_ms = try now_ms(io);
+    workspace.state = .init(.{ .node_id = @splat(3), .secret = @splat(4) });
+    workspace.quota = .init(initial_ms);
+    initialize_routes(workspace, .{
+        .node_id = workspace.state.node_id,
+        .ipv6 = false,
+        .now_ms = initial_ms,
+        .secret = @splat(5),
+    });
+    var service: Service = .{
+        .io = io,
+        .socket = remote,
+        .workspace = workspace,
+        .finish_ms = initial_ms + 1500,
+        .last_maintenance_ms = initial_ms,
+    };
+    var running = try io.concurrent(Service.run, .{&service});
+    defer _ = running.cancel(io) catch {};
+    const packet = "d1:ad2:id20:abcdefghijklmnopqrste1:q4:ping2:roi1e1:t2:p01:y1:qe";
+    for (0..2) |_|
+        try client.sendTimeout(testing_io, &remote.address, packet, deadline(initial_ms + 1500));
+    var output: [protocol.response_bytes_max]u8 = undefined;
+    const response = try client.receiveTimeout(testing_io, &output, deadline(initial_ms + 1500));
+    try std.testing.expect(std.mem.indexOf(u8, response.data, "1:t2:p0") != null);
+    const snapshot = try running.await(io);
+    try std.testing.expectEqual(@as(u64, 2), snapshot.received);
+    try std.testing.expectEqual(@as(u32, 1), refusal.refused_count());
 }
 
 test "DHT server routing: query identity or readonly flags cannot evict a live contact" {

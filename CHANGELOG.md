@@ -114,6 +114,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   for up to a second per name, so a node that had just started could miss its first queries
 - `save_state` holds the first DHT node as soon as it answers, instead of up to five seconds
   later
+- A UDP datagram that the system refuses for lack of buffers (`ENOBUFS` on macOS) counts as a
+  lost datagram, and the protocol sends it again on its timer. The refusal ended the uTP
+  connection, and the whole transfer when it happened in a download. It also ended a WebRTC
+  connection, a DHT lookup, the DHT service, or a magnet that was asking a UDP tracker or a DNS
+  server, and stopped a seed behind a SOCKS5 proxy from learning its external port
 
 ## [0.1.5] - Unreleased
 

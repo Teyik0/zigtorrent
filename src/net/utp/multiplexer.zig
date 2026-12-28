@@ -3996,6 +3996,46 @@ fn echo_prepare(peers: []EchoPeer) void {
     }
 }
 
+const refused_echo_period = 5;
+const RefusedSide = enum { client, server };
+
+test "uTP multiplexer: sends refused for lack of system buffers are sent again on the timer" {
+    for ([_]RefusedSide{ .client, .server }) |side| try echo_with_refused_sends(side);
+}
+
+fn echo_with_refused_sends(side: RefusedSide) !void {
+    const Runtime = @import("../../io/runtime.zig").Runtime;
+    const allocator = std.testing.allocator;
+    const runtime = try allocator.create(Runtime);
+    defer allocator.destroy(runtime);
+    try runtime.init();
+    defer runtime.deinit();
+    const io = runtime.io();
+    var refusal: @import("../../io/testing.zig").SendRefusal = undefined;
+    const refused_io = refusal.install(io, .{ .period = refused_echo_period });
+    defer refusal.uninstall();
+    const client_io = if (side == .client) refused_io else io;
+    const server_io = if (side == .server) refused_io else io;
+    const mux = try allocator.create(Multiplexer);
+    defer allocator.destroy(mux);
+    in_place.assign_defaults(@TypeOf(mux.*), mux);
+    try mux.start(server_io, .{ .address = .{ .ip4 = .loopback(0) } });
+    defer mux.stop(server_io) catch {};
+    const peers = try allocator.alloc(EchoPeer, 2);
+    defer allocator.free(peers);
+    echo_prepare(peers);
+    var group: Io.Group = .init;
+    defer group.cancel(io);
+    const bound = try mux.address(io);
+    try group.concurrent(io, EchoPeer.client, .{ &peers[0], client_io, bound });
+    const accepted = echo_accept_all(mux, server_io, peers[1..], &group);
+    try group.await(io);
+    for (peers) |*peer| try std.testing.expectEqual(@as(?anyerror, null), peer.failure);
+    try accepted;
+    for (peers) |*peer| try std.testing.expect(peer.done);
+    try std.testing.expect(refusal.refused_count() >= 2);
+}
+
 test "uTP multiplexer: 32 concurrent streams share one port with byte exact echo under attack" {
     const Runtime = @import("../../io/runtime.zig").Runtime;
     const allocator = std.testing.allocator;

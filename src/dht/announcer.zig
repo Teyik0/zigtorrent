@@ -8,6 +8,7 @@ const monitor_module = @import("monitor.zig");
 const announcements = @import("announcements.zig");
 const RefusingSend = @import("resend.zig").RefusingSend;
 const schedule_module = @import("../tracker/schedule.zig");
+const udp_send = @import("../net/udp_send.zig");
 
 pub const Workspace = struct {
     lookup: lookup_module.Workspace = .{},
@@ -241,7 +242,7 @@ const Exchange = struct {
             .token = token.bytes[0..token.len],
             .transaction = job.transaction,
         }, &output);
-        return self.socket.sendTimeout(self.task.io, &record.address, request, deadline(
+        return udp_send.send(self.task.io, &self.socket, &record.address, request, deadline(
             job.deadline_ms,
         ));
     }
@@ -537,6 +538,46 @@ test "DHT announcer: source transaction identity and deadline gate every ACK" {
     try std.testing.expectEqual(@as(u32, 1), monitor.snapshot().announces);
     try exchange.expire();
     try std.testing.expectEqual(@as(u8, 0), workspace.jobs.active);
+}
+
+test "DHT announcer: an announce refused for lack of system buffers waits for its deadline" {
+    const testing = @import("../io/testing.zig");
+    var refusal: testing.SendRefusal = undefined;
+    const io = refusal.install(testing_io, .{ .period = 1 });
+    defer refusal.uninstall();
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const socket = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer socket.close(io);
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    in_place.assign_defaults(@TypeOf(workspace.*), workspace);
+    try workspace.lookup.candidates.add(socket.address, "abcdefghijklmnopqrst".*);
+    workspace.lookup.candidates.records[0].status = .done;
+    workspace.lookup.candidates.records[0].transaction = "test".*;
+    workspace.tokens[0].valid = true;
+    workspace.jobs = announcements.Jobs.init(
+        &workspace.lookup.candidates,
+        &workspace.tokens,
+        @splat(0),
+    );
+    var monitor: monitor_module.Monitor = .{};
+    var exchange = Exchange{
+        .task = .{
+            .io = io,
+            .workspace = workspace,
+            .monitor = &monitor,
+            .info_hash = @splat(0),
+            .node_id = @splat(1),
+            .bootstrap = socket.address,
+            .address = .{ .ip4 = .loopback(6881) },
+        },
+        .socket = socket,
+        .finish_ms = now_ms(io) + 1000,
+    };
+    try exchange.send(workspace.jobs.take(now_ms(io) + 1000).?);
+    try std.testing.expectEqual(@as(u32, 1), refusal.refused_count());
+    try std.testing.expectEqual(@as(u8, 1), workspace.jobs.active);
+    try std.testing.expectEqual(@as(u32, 0), monitor.snapshot().failures);
 }
 
 test "DHT announcer: cancellation interrupts lookup and closes its UDP socket" {
