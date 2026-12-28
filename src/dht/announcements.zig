@@ -1,6 +1,7 @@
 const std = @import("std");
 const candidates = @import("candidates.zig");
 const lookup = @import("lookup.zig");
+const Resend = @import("resend.zig").Resend;
 
 pub const nodes_max = 8;
 pub const Job = struct {
@@ -8,6 +9,7 @@ pub const Job = struct {
     state: enum { queued, active, done, failed } = .queued,
     transaction: [4]u8,
     deadline_ms: i64 = 0,
+    resend: Resend = .start(0),
 };
 
 pub const Jobs = struct {
@@ -71,6 +73,14 @@ pub const Jobs = struct {
         var result = global_ms;
         for (self.entries[0..self.len]) |job| {
             if (job.state == .active) result = @min(result, job.deadline_ms);
+        }
+        return result;
+    }
+
+    pub fn next_resend(self: *const Jobs, global_ms: i64) i64 {
+        var result = global_ms;
+        for (self.entries[0..self.len]) |job| {
+            if (job.state == .active) result = @min(result, job.resend.next_ms);
         }
         return result;
     }

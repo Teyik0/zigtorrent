@@ -1,4 +1,5 @@
 const std = @import("std");
+const Io = std.Io;
 
 const delay_ms_first: i64 = 250;
 
@@ -26,3 +27,24 @@ test "DHT resend: each unanswered attempt doubles the wait before the next one" 
     try std.testing.expect(resend.due(1750));
     try std.testing.expectEqual(@as(i64, 2750), resend.next_ms);
 }
+
+pub const RefusingSend = struct {
+    now_ms: i64 = 0,
+    vtable: Io.VTable = undefined,
+
+    pub fn io(self: *RefusingSend) Io {
+        self.vtable = Io.failing.vtable.*;
+        self.vtable.now = now;
+        self.vtable.batchAwaitConcurrent = refuse;
+        return .{ .userdata = self, .vtable = &self.vtable };
+    }
+
+    fn now(context: ?*anyopaque, _: Io.Clock) Io.Timestamp {
+        const self: *RefusingSend = @ptrCast(@alignCast(context.?));
+        return .fromNanoseconds(@as(i96, self.now_ms) * std.time.ns_per_ms);
+    }
+
+    fn refuse(_: ?*anyopaque, _: *Io.Batch, _: Io.Timeout) Io.Batch.AwaitConcurrentError!void {
+        return error.Timeout;
+    }
+};

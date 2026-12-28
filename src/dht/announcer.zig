@@ -6,7 +6,7 @@ const lookup_module = @import("lookup.zig");
 const message = @import("message.zig");
 const monitor_module = @import("monitor.zig");
 const announcements = @import("announcements.zig");
-const Resend = @import("resend.zig").Resend;
+const RefusingSend = @import("resend.zig").RefusingSend;
 const schedule_module = @import("../tracker/schedule.zig");
 
 pub const Workspace = struct {
@@ -158,12 +158,10 @@ const Exchange = struct {
             lookup_module.queries_in_flight_max;
         const remaining_ms = @max(self.finish_ms - now_ms(self.task.io), 1);
         self.query_timeout_ms = @intCast(@max(@divTrunc(remaining_ms, @max(waves, 1)), 1));
-        var resend: Resend = .start(now_ms(self.task.io));
         while (now_ms(self.task.io) < self.finish_ms) {
             try self.task.io.checkCancel();
             try self.expire();
-            if (self.acknowledged == 0 and resend.due(now_ms(self.task.io)))
-                try self.send_again();
+            if (self.acknowledged == 0) try self.send_again();
             const query_finish_ms = @min(
                 now_ms(self.task.io) + self.query_timeout_ms,
                 self.finish_ms,
@@ -172,7 +170,7 @@ const Exchange = struct {
             if (jobs.active == 0) return self.acknowledged != 0;
             if (self.packets == lookup_module.packets_max) return error.TooManyPackets;
             var wake_ms = jobs.next_deadline(self.finish_ms);
-            if (self.acknowledged == 0) wake_ms = @min(wake_ms, resend.next_ms);
+            if (self.acknowledged == 0) wake_ms = jobs.next_resend(wake_ms);
             const response = self.socket.receiveTimeout(
                 self.task.io,
                 &self.task.workspace.lookup.packet,
@@ -207,20 +205,33 @@ const Exchange = struct {
 
     fn send_again(self: *Exchange) !void {
         const jobs = &self.task.workspace.jobs;
-        for (0..jobs.len) |index| {
-            if (jobs.entries[index].state == .active) try self.send(@intCast(index));
+        for (jobs.entries[0..jobs.len], 0..) |*job, index| {
+            if (job.state != .active or !job.resend.due(now_ms(self.task.io))) continue;
+            self.transmit(@intCast(index)) catch |err| if (!peer_failure(err)) return err;
         }
     }
 
     fn send(self: *Exchange, index: u8) !void {
         const workspace = self.task.workspace;
-        const job = workspace.jobs.entries[index];
-        const record = workspace.lookup.candidates.records[job.record];
-        if (now_ms(self.task.io) >= job.deadline_ms) {
+        const job = &workspace.jobs.entries[index];
+        const started_ms = now_ms(self.task.io);
+        if (started_ms >= job.deadline_ms) {
             workspace.jobs.finish(index, false);
             try self.record_failure(error.Timeout);
             return;
         }
+        job.resend = .start(started_ms);
+        self.transmit(index) catch |err| {
+            if (!peer_failure(err)) return err;
+            workspace.jobs.finish(index, false);
+            try self.record_failure(err);
+        };
+    }
+
+    fn transmit(self: *Exchange, index: u8) !void {
+        const workspace = self.task.workspace;
+        const job = workspace.jobs.entries[index];
+        const record = workspace.lookup.candidates.records[job.record];
         const token = &workspace.tokens[job.record];
         var output: [512]u8 = undefined;
         const request = try message.encode_announce(.{
@@ -230,13 +241,9 @@ const Exchange = struct {
             .token = token.bytes[0..token.len],
             .transaction = job.transaction,
         }, &output);
-        self.socket.sendTimeout(self.task.io, &record.address, request, deadline(
+        return self.socket.sendTimeout(self.task.io, &record.address, request, deadline(
             job.deadline_ms,
-        )) catch |err| {
-            if (!peer_failure(err)) return err;
-            workspace.jobs.finish(index, false);
-            try self.record_failure(err);
-        };
+        ));
     }
 
     fn receive(self: *Exchange, address: Io.net.IpAddress, source: []const u8) !void {
@@ -567,6 +574,55 @@ test "DHT announcer: cancellation interrupts lookup and closes its UDP socket" {
         &bytes,
         deadline(now_ms(io) + 25),
     ));
+}
+
+test "DHT announcer: each announce keeps its own repeat schedule and survives a refused repeat" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    in_place.assign_defaults(@TypeOf(workspace.*), workspace);
+    for (0..2) |index| {
+        var id: [20]u8 = @splat(0);
+        id[19] = @intCast(index + 1);
+        try workspace.lookup.candidates.add(.{ .ip4 = .loopback(@intCast(1000 + index)) }, id);
+        workspace.lookup.candidates.records[index].status = .done;
+        workspace.lookup.candidates.records[index].transaction = .{ 0, 0, 0, @intCast(index) };
+        workspace.tokens[index].valid = true;
+    }
+    const candidates = &workspace.lookup.candidates;
+    workspace.jobs = announcements.Jobs.init(candidates, &workspace.tokens, @splat(0));
+    const jobs = &workspace.jobs;
+    var refusing: RefusingSend = .{ .now_ms = 1000 };
+    var monitor: monitor_module.Monitor = .{};
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(6881) };
+    var exchange = Exchange{
+        .task = .{
+            .io = refusing.io(),
+            .workspace = workspace,
+            .monitor = &monitor,
+            .info_hash = @splat(0),
+            .node_id = @splat(1),
+            .bootstrap = address,
+            .address = address,
+        },
+        .socket = .{ .handle = undefined, .address = address },
+        .finish_ms = 9000,
+    };
+    const first = jobs.take(9000).?;
+    jobs.entries[first].resend = .start(1000);
+    refusing.now_ms = 1750;
+    try exchange.send_again();
+    const second = jobs.take(9000).?;
+    jobs.entries[second].resend = .start(1750);
+    try std.testing.expectEqual(@as(i64, 2000), jobs.next_resend(9000));
+    refusing.now_ms = 2000;
+    try exchange.send_again();
+    try std.testing.expectEqual(@as(i64, 2250), jobs.entries[first].resend.next_ms);
+    try std.testing.expectEqual(@as(i64, 2500), jobs.entries[second].resend.next_ms);
+    try std.testing.expectEqual(@as(u8, 2), jobs.active);
+    try std.testing.expectEqual(@as(u32, 0), monitor.snapshot().failures);
+    try exchange.send(first);
+    try std.testing.expectEqual(@as(u8, 1), jobs.active);
+    try std.testing.expectEqual(@as(u32, 1), monitor.snapshot().failures);
 }
 
 const InterleavedLookupClock = struct {
