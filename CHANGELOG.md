@@ -12,6 +12,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- A finished torrent reads `is_finished: false` during a recheck and posts `torrent_finished`
+  again after it, like libtorrent. An application that acts on completion must not act twice
 - v1 downloads keep up to 2000 requests in flight per peer instead of 64 and start at 32
   instead of 8, within the limit the peer announces, or 500 when it announces none. The
   depth follows the measured round trip, so a fast distant peer is used fully without
@@ -49,8 +51,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (default 1) sets how many queued checks run at once. Memory is charged only while a check runs
 - `torrent_status` reports `checking_files` and `is_finished: false` from the moment a check is
   requested until it ends. A `resume_existing` download without a free slot also reports it
-  until its files are read. A finished torrent posts `torrent_finished` again after a
-  recheck, like libtorrent
+  until its files are read
 - `resume` on a torrent whose check is waiting no longer skips the check: the transfer starts
   once its files are checked
 

@@ -395,12 +395,14 @@ test "active pool: a released entry is lent again with only zeroes" {
     const Large = Pool(struct { bytes: [4 << 20]u8 });
     var pool = try Large.init(allocator, .{
         .count = 1,
+        .checks = 1,
         .seed_peers_max = seed_peers.peers_inline_max + 1,
         .download_peers_max = 4,
     });
     defer pool.deinit(allocator);
-    for (0..3) |_| {
-        const entry = pool.acquire(1).?;
+    for ([_]bool{ true, false, true, true, false }) |check| {
+        const entry = (if (check) pool.acquire_check(1) else pool.acquire(1)).?;
+        try std.testing.expectEqual(&pool.entries[0], entry);
         try lazy_memory.commit(entry.head.seed_arena.?.bytes);
         try lazy_memory.commit(entry.head.download_arena.?.bytes);
         const regions = [_][]u8{
