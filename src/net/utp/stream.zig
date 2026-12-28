@@ -1456,6 +1456,8 @@ test "uTP stream: a peer whose sends are all refused for lack of system buffers 
     try std.testing.expect(try now_us(testing_io) - started_us < 2 * refused_finish_us);
     const refused = refusal.refused_count();
     try std.testing.expect(refused >= 2 and refused <= refused_sends_max);
+    const counters = fixture.multiplexer.snapshot(testing_io);
+    try std.testing.expectEqual(@as(u64, refused), counters.network_errors);
 }
 
 test "uTP stream: a dial whose sends are all refused for lack of system buffers times out" {

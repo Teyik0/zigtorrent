@@ -10,6 +10,7 @@ const socket_mtu = @import("socket_mtu.zig");
 const ip_filter = @import("../ip_filter.zig");
 const ip_filter_controller = @import("../ip_filter_controller.zig");
 const udp_relay = @import("../proxy/udp_relay.zig");
+const udp_send = @import("../udp_send.zig");
 const Io = std.Io;
 
 pub const queue_packets_max = 64;
@@ -1143,13 +1144,16 @@ pub const Multiplexer = struct {
         const outgoing = try self.begin_send(handle, io, options.finish_us);
         defer self.end_send(handle, io);
         if (options.probe and !outgoing.path_mtu_enabled) return error.PathMtuUnsupported;
-        try self.transmit(io, &outgoing.socket, .{
+        self.transmit(io, &outgoing.socket, .{
             .destination = &outgoing.address,
             .bytes = options.bytes,
             .finish_us = outgoing.finish_us,
             .probe = options.probe,
             .peer = handle,
-        });
+        }) catch |err| {
+            if (udp_send.refused(err)) self.note_network_error(io);
+            return err;
+        };
     }
 
     fn transmit(

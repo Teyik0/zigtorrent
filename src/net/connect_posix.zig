@@ -107,11 +107,11 @@ fn connected(status: posix.E) !bool {
         .CONNRESET => error.ConnectionResetByPeer,
         .CONNABORTED => error.ConnectionAborted,
         .HOSTUNREACH => error.HostUnreachable,
-        .NETUNREACH, .ACCES, .PERM => error.NetworkUnreachable,
+        .NETUNREACH => error.NetworkUnreachable,
         .TIMEDOUT => error.Timeout,
         .ADDRNOTAVAIL => error.AddressUnavailable,
         .AFNOSUPPORT => error.AddressFamilyUnsupported,
-        .NETDOWN => error.NetworkDown,
+        .NETDOWN, .ACCES, .PERM => error.NetworkDown,
         .MFILE => error.ProcessFdQuotaExceeded,
         .NFILE => error.SystemFdQuotaExceeded,
         .NOBUFS, .NOMEM => error.SystemResources,
@@ -135,9 +135,9 @@ test "TCP deadline: interrupted connect and already connected classify safely" {
 }
 
 test "TCP deadline: a dial that the local system denies ends the attempt, not the transfer" {
-    for ([_]posix.E{ .ACCES, .PERM, .NETUNREACH }) |status| {
+    for ([_]posix.E{ .ACCES, .PERM, .NETDOWN }) |status| {
         const failure = if (connected(status)) |_| return error.TestUnexpectedResult else |err| err;
-        try std.testing.expectEqual(error.NetworkUnreachable, failure);
+        try std.testing.expectEqual(error.NetworkDown, failure);
         try std.testing.expectEqual(.peer, peer_failure.scope(peer_failure.Storage, failure));
     }
 }

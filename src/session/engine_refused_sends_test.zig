@@ -91,7 +91,9 @@ const Fixture = struct {
         const snapshot = try self.engine.snapshot(handle);
         try std.testing.expect(!std.mem.eql(u8, snapshot.error_name, "SystemResources"));
         if (family != .dht) return;
-        try std.testing.expect((try self.engine.dht_snapshot()).listening());
+        const dht = try self.engine.dht_snapshot();
+        try std.testing.expect(dht.listening());
+        try std.testing.expect(dht.ip4.traffic.network_errors != 0);
     }
 };
 

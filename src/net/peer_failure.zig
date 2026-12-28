@@ -70,6 +70,7 @@ pub const remote_samples = [_]anyerror{
     error.ConnectionRefused,
     error.NetworkUnreachable,
     error.HostUnreachable,
+    error.NetworkDown,
     error.BrokenPipe,
     error.EndOfStream,
     error.Timeout,
