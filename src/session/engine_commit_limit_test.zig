@@ -358,7 +358,7 @@ const HeldSeed = struct {
     server: Io.net.Server,
     payload: *const Payload,
     release: Io.Event = .unset,
-    accepted: std.atomic.Value(u32) = .init(0),
+    handshakes: std.atomic.Value(u32) = .init(0),
     blocks_sent: std.atomic.Value(u32) = .init(0),
 
     fn run(self: *HeldSeed) anyerror!void {
@@ -366,7 +366,6 @@ const HeldSeed = struct {
         while (true) {
             const stream = try self.server.accept(io);
             defer stream.close(io);
-            _ = self.accepted.fetchAdd(1, .acq_rel);
             self.serve(stream) catch |err| if (err == error.Canceled) return err;
         }
     }
@@ -390,6 +389,7 @@ const HeldSeed = struct {
             .info_hash = self.payload.info_hash(),
             .peer_id = @splat(7),
         });
+        _ = self.handshakes.fetchAdd(1, .acq_rel);
         try channel.send(.{ .bitfield = &@as([payload_pieces / 8]u8, @splat(0xff)) });
         try self.release.wait(testing_io);
         try channel.send(.unchoke);
@@ -462,7 +462,7 @@ test "engine commit limit: a v1 download without memory for blocks keeps its pee
     try limit.lift();
     try wait_downloaded(leecher.engine, handle);
     try payload.expect_file(&leecher);
-    try std.testing.expectEqual(@as(u32, 1), seeder.accepted.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), seeder.handshakes.load(.acquire));
     const controls = &leecher.engine.slots[0].resume_controls;
     try std.testing.expectEqual(@as(usize, 0), controls.bans.count());
 }
