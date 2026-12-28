@@ -5,6 +5,8 @@ const engine_module = @import("engine.zig");
 const tcp = @import("../net/tcp.zig");
 const bencode = @import("../bencode.zig");
 const dns_srv = @import("../net/dns_srv.zig");
+const duplex = @import("../net/mse/duplex.zig");
+const tcp_peer = @import("../net/tcp_peer.zig");
 const metadata = @import("../peer/metadata.zig");
 const metadata_service = @import("../peer/metadata_service.zig");
 const resume_data = @import("../storage/resume_data.zig");
@@ -425,6 +427,7 @@ fn wait_metadata(engine: *Engine, handle: u32) !@import("../torrent/metainfo.zig
 
 const RawPeer = struct {
     stream: Io.net.Stream,
+    encryption: ?*duplex.Duplex = null,
     frame: [128]u8 = undefined,
 
     fn channel(self: *RawPeer, io: Io) tcp.Channel {
@@ -435,6 +438,7 @@ const RawPeer = struct {
                 .timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(5000) } },
             },
             .frame = &self.frame,
+            .encryption = self.encryption,
             .layout = abc_layout,
         };
     }
@@ -579,6 +583,77 @@ test "engine capacity: one seed serves 40 concurrent leechers within the session
         error.UnexpectedTestResult,
         ninth_admitted(&over_budget, io, hash),
     );
+    try fixture.engine.remove(handle);
+}
+
+const encrypted_leechers_count = 50;
+
+const EncryptedLeecher = struct {
+    state: duplex.Duplex = undefined,
+    connection: ?tcp_peer.Connection = null,
+
+    fn download(
+        self: *EncryptedLeecher,
+        io: Io,
+        address: Io.net.IpAddress,
+        hash: [20]u8,
+        index: u8,
+    ) anyerror!void {
+        self.connection = try tcp_peer.Connection.open(io, .{
+            .address = address,
+            .timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(30) } },
+            .encryption = .{
+                .settings = .{ .out_policy = .forced, .allowed_level = .rc4 },
+                .info_hash = hash,
+                .state = &self.state,
+            },
+        });
+        const connection = &self.connection.?;
+        var peer: RawPeer = .{
+            .stream = connection.stream,
+            .encryption = connection.channel_encryption(),
+        };
+        try peer.download(io, hash, index);
+    }
+};
+
+test "engine capacity: 50 peers that require encryption connect at their first attempt" {
+    const io = testing_io;
+    var fixture: Fixture = undefined;
+    try fixture.init(.{ .transfers_limit = 1, .seed_connections_max = encrypted_leechers_count });
+    defer fixture.deinit();
+    fixture.engine.incoming_tcp.handshake_grace_ms = 10000;
+    const listening = try fixture.engine.listen_tcp(.{ .ip4 = .loopback(0) });
+    const handle = try start_abc_seed(&fixture, "", &.{});
+    _ = try wait_seed_ready(fixture.engine, handle);
+    const hash = (try fixture.engine.metadata(handle)).info_hash;
+    const peers = try std.testing.allocator.create([encrypted_leechers_count]EncryptedLeecher);
+    defer std.testing.allocator.destroy(peers);
+    for (peers) |*peer| peer.connection = null;
+    defer for (peers) |*peer| if (peer.connection) |*connection| connection.close(io);
+    var futures: [encrypted_leechers_count]?Io.Future(anyerror!void) = @splat(null);
+    defer for (&futures) |*future| if (future.*) |*active| {
+        _ = active.cancel(io) catch {};
+    };
+    for (peers, &futures, 0..) |*peer, *future, index| {
+        const peer_index: u8 = @intCast(index + 1);
+        future.* = try io.concurrent(EncryptedLeecher.download, .{
+            peer, io, listening.address.?, hash, peer_index,
+        });
+    }
+    for (&futures) |*future| {
+        try future.*.?.await(io);
+        future.* = null;
+    }
+    const snapshot = try fixture.engine.snapshot(handle);
+    try std.testing.expectEqual(
+        @as(u32, encrypted_leechers_count),
+        snapshot.network.active_connections,
+    );
+    try std.testing.expectEqual(@as(u32, 0), snapshot.network.peer_errors);
+    const listener = try fixture.engine.listen_tcp_snapshot();
+    try std.testing.expectEqual(@as(u64, encrypted_leechers_count), listener.accepted);
+    try std.testing.expectEqual(@as(u64, 0), listener.rejected);
     try fixture.engine.remove(handle);
 }
 

@@ -2709,6 +2709,8 @@ pub const Engine = struct {
         self.incoming_tcp.attach(.{
             .entries = tables.route_entries,
             .queues = tables.route_queues,
+            .pending = tables.route_pending,
+            .encryption_slots = tables.encryption_slots,
         });
         self.incoming_tcp.alert_queue = &self.alert_queue;
         self.dht.attach_torrents(tables.dht_torrents);
@@ -5546,7 +5548,9 @@ pub const Engine = struct {
     }
 
     fn set_connection_budget(self: *Engine, connections_limit: u32) void {
-        self.connection_budget.set_limit(@min(connections_limit, self.peer_connections_ceiling));
+        const limit = @min(connections_limit, self.peer_connections_ceiling);
+        self.connection_budget.set_limit(limit);
+        self.incoming_tcp.limit_encrypted(limit);
     }
 
     pub fn apply_settings(self: *Engine, requested: network_settings.Settings) !void {
