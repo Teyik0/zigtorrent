@@ -5,6 +5,7 @@ const Io = std.Io;
 const engine_module = @import("engine.zig");
 const capacity = @import("engine_capacity_test.zig");
 const seed = @import("seed.zig");
+const tcp = @import("../net/tcp.zig");
 
 const Engine = engine_module.Engine;
 const windows = std.os.windows;
@@ -309,28 +310,21 @@ const Payload = struct {
         return self.source[0..self.source_len];
     }
 
-    fn start_seed(self: *const Payload, fixture: *capacity.Fixture) !u32 {
-        const io = testing_io;
-        try fixture.temporary.dir.writeFile(io, .{ .sub_path = "p", .data = self.data });
-        var path: [engine_module.path_bytes_max]u8 = undefined;
-        return fixture.engine.start_seed(.{
-            .torrent = self.torrent(),
-            .source_path = try fixture.path("p", &path),
-            .announce_trackers = false,
-            .peer_timeout_ms = 60000,
-        });
+    fn info_hash(self: *const Payload) [20]u8 {
+        var hash: [20]u8 = undefined;
+        std.crypto.hash.Sha1.hash(self.source["d4:info".len .. self.source_len - 1], &hash, .{});
+        return hash;
     }
 
     fn start_download(
         self: *const Payload,
         fixture: *capacity.Fixture,
-        hash: [20]u8,
     ) !u32 {
         var magnet: [96]u8 = undefined;
         var path: [engine_module.path_bytes_max]u8 = undefined;
         return fixture.engine.start(.{
             .magnet = try std.fmt.bufPrint(&magnet, "magnet:?xt=urn:btih:{s}", .{
-                std.fmt.bytesToHex(hash, .lower),
+                std.fmt.bytesToHex(self.info_hash(), .lower),
             }),
             .torrent = self.torrent(),
             .output_path = try fixture.path("out", &path),
@@ -360,13 +354,67 @@ fn wait_peers(engine: *Engine, handle: u32, count: u32) !void {
     return error.Timeout;
 }
 
-fn wait_uploaded(engine: *Engine, handle: u32) !void {
-    for (0..polls_max) |_| {
-        if ((try engine.snapshot(handle)).network.uploaded_bytes != 0) return;
-        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+const HeldSeed = struct {
+    server: Io.net.Server,
+    payload: *const Payload,
+    release: Io.Event = .unset,
+    accepted: std.atomic.Value(u32) = .init(0),
+    blocks_sent: std.atomic.Value(u32) = .init(0),
+
+    fn run(self: *HeldSeed) anyerror!void {
+        const io = testing_io;
+        while (true) {
+            const stream = try self.server.accept(io);
+            defer stream.close(io);
+            _ = self.accepted.fetchAdd(1, .acq_rel);
+            self.serve(stream) catch |err| if (err == error.Canceled) return err;
+        }
     }
-    return error.Timeout;
-}
+
+    fn serve(self: *HeldSeed, stream: Io.net.Stream) !void {
+        var frame: [17 * 1024]u8 = undefined;
+        const channel: tcp.Channel = .{
+            .network = .{
+                .io = testing_io,
+                .stream = stream,
+                .timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(30) } },
+            },
+            .frame = &frame,
+            .layout = .{
+                .piece_count = payload_pieces,
+                .piece_length_bytes = payload_piece_bytes,
+                .last_piece_length_bytes = payload_piece_bytes,
+            },
+        };
+        try channel.exchange_handshake(.{
+            .info_hash = self.payload.info_hash(),
+            .peer_id = @splat(7),
+        });
+        try channel.send(.{ .bitfield = &@as([payload_pieces / 8]u8, @splat(0xff)) });
+        try self.release.wait(testing_io);
+        try channel.send(.unchoke);
+        while (true) switch (try channel.receive()) {
+            .request => |request| {
+                const begin = request.piece_index * payload_piece_bytes + request.begin_bytes;
+                try channel.send(.{ .piece = .{
+                    .piece_index = request.piece_index,
+                    .begin_bytes = request.begin_bytes,
+                    .block = self.payload.data[begin..][0..request.length_bytes],
+                } });
+                _ = self.blocks_sent.fetchAdd(1, .acq_rel);
+            },
+            else => {},
+        };
+    }
+
+    fn wait_sent(self: *const HeldSeed) !void {
+        for (0..polls_max) |_| {
+            if (self.blocks_sent.load(.acquire) != 0) return;
+            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+        }
+        return error.Timeout;
+    }
+};
 
 fn expect_held_back(engine: *Engine, handle: u32) !void {
     for (0..40) |_| {
@@ -394,28 +442,27 @@ test "engine commit limit: a v1 download without memory for blocks keeps its pee
     defer limit.deinit();
     const payload: Payload = try .init(std.testing.allocator);
     defer std.testing.allocator.free(payload.data);
-    var seeder: capacity.Fixture = undefined;
-    try seeder.init(.{ .transfers_limit = 1, .seed_connections_max = 8 });
-    defer seeder.deinit();
+    var seeder: HeldSeed = .{
+        .server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(testing_io, .{}),
+        .payload = &payload,
+    };
+    defer seeder.server.deinit(testing_io);
+    var serving = try testing_io.concurrent(HeldSeed.run, .{&seeder});
+    defer serving.cancel(testing_io) catch {};
     var leecher: capacity.Fixture = undefined;
     try leecher.init(.{ .transfers_limit = 1, .download_peers_max = 40 });
     defer leecher.deinit();
-    const source = try payload.start_seed(&seeder);
-    const ready = try capacity.wait_seed_ready(seeder.engine, source);
-    const hash = (try seeder.engine.metadata(source)).info_hash;
-    const handle = try payload.start_download(&leecher, hash);
-    try leecher.engine.set_upload_mode(handle, true);
-    _ = try leecher.engine.connect_peer(handle, ready.network.bound_address.?);
+    const handle = try payload.start_download(&leecher);
+    _ = try leecher.engine.connect_peer(handle, seeder.server.socket.address);
     try wait_peers(leecher.engine, handle, 1);
     try limit.allow(256 * 1024);
-    try leecher.engine.set_upload_mode(handle, false);
-    try wait_uploaded(seeder.engine, source);
+    seeder.release.set(testing_io);
+    try seeder.wait_sent();
     try expect_held_back(leecher.engine, handle);
     try limit.lift();
     try wait_downloaded(leecher.engine, handle);
     try payload.expect_file(&leecher);
-    const served = (try seeder.engine.snapshot(source)).network;
-    try std.testing.expectEqual(@as(u32, 1), served.connections_accepted);
+    try std.testing.expectEqual(@as(u32, 1), seeder.accepted.load(.acquire));
     const controls = &leecher.engine.slots[0].resume_controls;
     try std.testing.expectEqual(@as(usize, 0), controls.bans.count());
 }
