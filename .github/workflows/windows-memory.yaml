@@ -1,0 +1,33 @@
+name: Windows memory
+on:
+  push:
+    branches: ["ci/windows-memory*"]
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [34c82aea42dd24acb54a0e019fd7de0faa0a3f55, 474901cd2a9ccddfe97e04b88dfa4346f5f1865a]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - run: |
+          cp tmp_probe/probe.zig.txt /tmp/probe
+          git checkout -q -f --detach ${{ matrix.ref }}
+          cp /tmp/probe src/session/windows_probe_test.zig
+          sed -i 's|    _ = @import("engine_capacity_test.zig");|&\n    _ = @import("windows_probe_test.zig");|' src/session/engine.zig
+          for mode in seeds seeds_again downloads; do
+            echo "RUN ${{ matrix.ref }} $mode"
+            [ $mode = downloads ] && sed -i 's/const downloads = false;/const downloads = true;/' src/session/windows_probe_test.zig
+            echo "const run_$mode = 0;" >> src/session/windows_probe_test.zig
+            zig build test-unit -Doptimize=ReleaseSafe -Dunit-filter="windows memory probe" 2>&1 | grep -E "probe |error" || true
+          done
