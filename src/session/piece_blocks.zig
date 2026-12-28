@@ -18,6 +18,7 @@ pub const Blocks = struct {
     peak_blocks: u32,
     held_blocks: u32,
     committed_blocks: u32,
+    refused: bool,
 
     pub fn reset(self: *Blocks, options: struct { piece_length_bytes: u64, slots_len: u32 }) void {
         const rounded = (options.piece_length_bytes + block_bytes_len - 1) / block_bytes_len;
@@ -27,6 +28,7 @@ pub const Blocks = struct {
         self.blocks_len = @intCast(total);
         self.peak_blocks = 0;
         self.committed_blocks = 0;
+        self.refused = false;
         @atomicStore(u32, &self.held_blocks, 0, .monotonic);
         @memset(self.map[0..self.blocks_len], unmapped);
         @memset(&self.used, 0);
@@ -51,16 +53,32 @@ pub const Blocks = struct {
         block_index: u32,
     ) error{PeerCapacity}!u16 {
         const stored = self.claim(slot, block_index);
-        errdefer self.release_range(slot, block_index, 1);
-        const region = memory.region orelse return stored;
-        if (stored < self.committed_blocks) return stored;
+        if (memory.region == null or stored < self.committed_blocks) return stored;
+        if (self.commit_through(memory, stored)) return stored;
+        self.release_range(slot, block_index, 1);
+        self.peak_blocks = @min(self.peak_blocks, self.committed_blocks);
+        return error.PeerCapacity;
+    }
+
+    pub fn room(self: *Blocks, memory: Memory) u32 {
+        if (!self.refused or self.commit_through(memory, self.committed_blocks))
+            return std.math.maxInt(u32);
+        return self.committed_blocks -| self.held_blocks;
+    }
+
+    fn commit_through(self: *Blocks, memory: Memory, stored: u32) bool {
+        const region = memory.region orelse return true;
         const fitting: u32 = @intCast(memory.bytes.len / block_bytes_len);
         const end = @min(std.mem.alignForward(u32, stored + 1, commit_blocks), fitting);
         const first_bytes = @as(usize, self.committed_blocks) * block_bytes_len;
         const last_bytes = @as(usize, end) * block_bytes_len;
-        region.claim(memory.bytes[first_bytes..last_bytes]) catch return error.PeerCapacity;
+        region.claim(memory.bytes[first_bytes..last_bytes]) catch {
+            self.refused = true;
+            return false;
+        };
+        self.refused = false;
         self.committed_blocks = end;
-        return stored;
+        return true;
     }
 
     pub fn held(self: *const Blocks) u32 {
