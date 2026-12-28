@@ -1155,25 +1155,35 @@ const Connection = struct {
     }
 
     fn discover_candidate(self: *Connection, shared: *v2_swarm.Shared) !bool {
-        const work = self.options.work orelse return false;
         if (shared.work_exhausted.load(.acquire)) return false;
         _ = shared.active_sessions.fetchAdd(1, .acq_rel);
         defer _ = shared.active_sessions.fetchSub(1, .acq_rel);
-        const address = try self.next_discovered(work) orelse return false;
-        try self.lock_pool();
-        defer self.unlock_pool();
-        _ = try admit_discovered(&self.scratch.candidates, address);
+        switch (try self.next_discovered()) {
+            .address => |address| try self.admit_address(address),
+            .waiting => return self.requeue_known(),
+            .exhausted => return false,
+        }
         return true;
     }
 
-    fn next_discovered(self: *Connection, work: *discovery_work.Work) !?Io.net.IpAddress {
+    fn next_discovered(self: *Connection) !discovery_work.Next {
+        const work = self.options.work orelse {
+            const live = self.options.live orelse return .exhausted;
+            return if (live.keep_discovering) .waiting else .exhausted;
+        };
         const shared = self.shared orelse return work.next_address(self.io, self.finish_ms);
         try shared.work_mutex.lock(self.io);
         defer shared.work_mutex.unlock(self.io);
-        if (shared.work_exhausted.load(.acquire)) return null;
-        const address = try work.next_address(self.io, self.finish_ms);
-        if (address == null) shared.work_exhausted.store(true, .release);
-        return address;
+        if (shared.work_exhausted.load(.acquire)) return .exhausted;
+        const next = try work.next_address(self.io, self.finish_ms);
+        if (next == .exhausted) shared.work_exhausted.store(true, .release);
+        return next;
+    }
+
+    fn admit_address(self: *Connection, address: Io.net.IpAddress) !void {
+        try self.lock_pool();
+        defer self.unlock_pool();
+        _ = try admit_discovered(&self.scratch.candidates, address);
     }
 
     fn next_queued(self: *Connection, session: bool) !bool {
@@ -1587,27 +1597,25 @@ const Connection = struct {
             if (!try self.wait_allowed()) return false;
             try self.receive_live_peers();
             if (try self.next_queued(false)) return true;
-            const work = self.options.work orelse {
-                const live = self.options.live orelse return false;
-                if (!live.keep_discovering) return false;
-                const current_ms = now_ms(self.io);
-                if (current_ms >= self.finish_ms) return error.Timeout;
-                if (try self.requeue_known(current_ms)) continue;
-                try self.io.sleep(.fromMilliseconds(@min(self.finish_ms - current_ms, 25)), .awake);
-                continue;
-            };
-            const address = try self.next_discovered(work) orelse return false;
-            try self.lock_pool();
-            defer self.unlock_pool();
-            _ = try admit_discovered(&self.scratch.candidates, address);
+            switch (try self.next_discovered()) {
+                .address => |address| try self.admit_address(address),
+                .waiting => if (!try self.requeue_known()) try self.wait_discovery(),
+                .exhausted => return false,
+            }
         }
     }
 
-    fn requeue_known(self: *Connection, current_ms: i64) !bool {
+    fn wait_discovery(self: *Connection) !void {
+        const current_ms = now_ms(self.io);
+        if (current_ms >= self.finish_ms) return error.Timeout;
+        try self.io.sleep(.fromMilliseconds(@min(self.finish_ms - current_ms, 25)), .awake);
+    }
+
+    fn requeue_known(self: *Connection) !bool {
         try self.lock_pool();
         defer self.unlock_pool();
         return self.scratch.candidates.requeue_due(self.io, .{
-            .now_ms = current_ms,
+            .now_ms = now_ms(self.io),
             .control = self.options.dial_control,
         });
     }
@@ -5501,6 +5509,75 @@ test "v2 download: discovery fallback never revisits the initial data peer" {
     try std.testing.expectEqual(@as(usize, 2), work.peer_cursor);
 }
 
+fn refresh_nothing() void {}
+
+const KnownPeer = struct { refreshes_dht: bool, banned: bool = false };
+
+fn expect_known_peer(options: KnownPeer) !void {
+    const io = testing_io;
+    const discovery = @import("discovery.zig");
+    const workspace = try std.testing.allocator.create(discovery.Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.peers[0] = .{ .ip4 = .loopback(1) };
+    var inbox: @import("peer_inbox.zig").Inbox = .{};
+    var source: discovery.Source = .{
+        .workspace = workspace,
+        .peers_len = 1,
+        .peer_inbox = &inbox,
+        .wait_for_peers = true,
+    };
+    if (options.refreshes_dht) source.dht_refresh = try io.concurrent(refresh_nothing, .{});
+    defer if (source.dht_refresh) |*future| future.await(io);
+    const finish_ms = now_ms(io) + @as(i64, if (options.banned) 1500 else 5000);
+    var work: discovery_work.Work = .{
+        .source = &source,
+        .tracker_mask = 0,
+        .replay_required = false,
+        .context = .{
+            .info_hash = @splat(1),
+            .peer_id = @splat(2),
+            .key = 3,
+            .deadline_ms = finish_ms,
+            .operation_timeout_ms = 1000,
+        },
+    };
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    scratch.candidates = .{};
+    var connection: Connection = .{
+        .io = io,
+        .torrent = undefined,
+        .scratch = scratch,
+        .finish_ms = finish_ms,
+        .peer_id = @splat(2),
+        .layout = undefined,
+        .options = .{
+            .address = .{ .ip4 = .loopback(0) },
+            .output_path = "unused-known",
+            .work = &work,
+        },
+    };
+    try std.testing.expect(try connection.next_peer());
+    if (options.banned) _ = try scratch.candidates.ban(connection.current_candidate.?);
+    connection.finish_candidate();
+    if (options.banned) return std.testing.expectError(error.Timeout, connection.next_peer());
+    try std.testing.expect(try connection.next_peer());
+    try std.testing.expectEqual(@as(u16, 1), connection.options.address.getPort());
+}
+
+test "v2 download: a banned peer is not dialed again when discovery still lists it" {
+    try expect_known_peer(.{ .refreshes_dht = false, .banned = true });
+    try expect_known_peer(.{ .refreshes_dht = true, .banned = true });
+}
+
+test "v2 download: a lost peer known from a tracker is dialed again without a new announce" {
+    try expect_known_peer(.{ .refreshes_dht = false });
+}
+
+test "v2 download: a lost peer known from the DHT is dialed again without a new lookup" {
+    try expect_known_peer(.{ .refreshes_dht = true });
+}
+
 test "v2 download: established data failure survives connection failures of fallback peers" {
     try std.testing.expectEqual(error.Timeout, preferred_peer_failure(error.Timeout, .{
         .failure = error.ConnectionRefused,
@@ -6337,8 +6414,9 @@ test "v2 download: a peer that gave data is redialed after the shortest delay" {
         connection.finish_candidate();
         try std.testing.expectEqual(failures, record.fail_count);
     }
-    try std.testing.expect(!try connection.requeue_known(record.failed_ms + 999));
-    try std.testing.expect(try connection.requeue_known(record.failed_ms + 1000));
+    const pool = &scratch.candidates;
+    try std.testing.expect(!pool.requeue_due(testing_io, .{ .now_ms = record.failed_ms + 999 }));
+    try std.testing.expect(pool.requeue_due(testing_io, .{ .now_ms = record.failed_ms + 1000 }));
 }
 
 test "v2 peer budget: transport budgets preserve the original global connection ceiling" {

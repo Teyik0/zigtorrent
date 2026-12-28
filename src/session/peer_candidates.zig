@@ -477,6 +477,29 @@ test "peer candidates: finished peers are redialed with their own delay and a sh
     try std.testing.expect(pool.requeue_due(io, .{ .now_ms = 3000 }));
 }
 
+test "peer candidates: banned and incoming peers are never redialed" {
+    const io = testing_io;
+    const refused: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 192, 0, 2, 7 }, .port = 6003 } };
+    var pool = try Pool.init(&.{ .{ .ip4 = .loopback(6001) }, refused }, 0);
+    for (0..2) |index| {
+        try pool.activate(@intCast(index));
+        pool.finish(@intCast(index));
+    }
+    _ = try pool.ban(0);
+    var records: resume_controls.BanRecords = undefined;
+    var bans: resume_controls.Bans = .{};
+    bans.bind(&records);
+    try std.testing.expect(try bans.ban(io, refused));
+    pool.bans = &bans;
+    const caller: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 192, 0, 2, 8 }, .port = 6002 } };
+    const incoming = (try pool.admit_incoming(caller)).index;
+    pool.finish(incoming);
+    try std.testing.expect(!pool.requeue_due(io, .{ .now_ms = 100_000 }));
+    try std.testing.expect(pool.next() == null);
+    try std.testing.expectEqual(Status.banned, pool.records[0].status);
+    try std.testing.expectEqual(Status.dropped, pool.records[incoming].status);
+}
+
 test "peer candidates: a shared dial budget spreads redials over time" {
     const io = testing_io;
     var pool = try Pool.init(&.{
