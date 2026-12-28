@@ -3,6 +3,7 @@ const Io = std.Io;
 const posix = std.posix;
 const native_os = @import("builtin").os.tag;
 const Threaded = Io.Threaded;
+const peer_failure = @import("peer_failure.zig");
 
 pub fn connect(io: Io, address: Io.net.IpAddress, timeout: Io.Timeout) !Io.net.Stream {
     const deadline = timeout.toTimestamp(io) orelse return error.InvalidTimeout;
@@ -108,10 +109,9 @@ fn connected(status: posix.E) !bool {
         .HOSTUNREACH => error.HostUnreachable,
         .NETUNREACH => error.NetworkUnreachable,
         .TIMEDOUT => error.Timeout,
-        .ACCES, .PERM => error.AccessDenied,
         .ADDRNOTAVAIL => error.AddressUnavailable,
         .AFNOSUPPORT => error.AddressFamilyUnsupported,
-        .NETDOWN => error.NetworkDown,
+        .NETDOWN, .ACCES, .PERM => error.NetworkDown,
         .MFILE => error.ProcessFdQuotaExceeded,
         .NFILE => error.SystemFdQuotaExceeded,
         .NOBUFS, .NOMEM => error.SystemResources,
@@ -132,6 +132,14 @@ test "TCP deadline: interrupted connect and already connected classify safely" {
     try std.testing.expect(try connected(.ISCONN));
     try std.testing.expect(try connected(.SUCCESS));
     try std.testing.expectError(error.ConnectionRefused, connected(.CONNREFUSED));
+}
+
+test "TCP deadline: a dial that the local system denies ends the attempt, not the transfer" {
+    for ([_]posix.E{ .ACCES, .PERM, .NETDOWN }) |status| {
+        const failure = if (connected(status)) |_| return error.TestUnexpectedResult else |err| err;
+        try std.testing.expectEqual(error.NetworkDown, failure);
+        try std.testing.expectEqual(.peer, peer_failure.scope(peer_failure.Storage, failure));
+    }
 }
 
 test "TCP deadline: IPv6 POSIX conversion preserves port flow and scope" {

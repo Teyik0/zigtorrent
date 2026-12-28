@@ -116,6 +116,7 @@ pub fn counts_as_failure(failure: anyerror) bool {
 test "dial control: only failures attributable to the peer count toward max_failcount" {
     try std.testing.expect(counts_as_failure(error.ConnectionRefused));
     try std.testing.expect(counts_as_failure(error.HostUnreachable));
+    try std.testing.expect(!counts_as_failure(error.NetworkDown));
     try std.testing.expect(!counts_as_failure(error.Timeout));
     try std.testing.expect(!counts_as_failure(error.EndOfStream));
     try std.testing.expect(!counts_as_failure(error.Canceled));

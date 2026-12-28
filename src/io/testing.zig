@@ -74,7 +74,11 @@ pub const CpuUse = struct {
 };
 
 pub const SendRefusal = struct {
-    pub const Options = struct { first: u32 = 0, period: u32 };
+    pub const Options = struct {
+        first: u32 = 0,
+        period: u32,
+        failure: Io.net.Socket.SendError = error.SystemResources,
+    };
 
     inner_await: *const fn (
         ?*anyopaque,
@@ -85,6 +89,7 @@ pub const SendRefusal = struct {
     options: Options,
     sends: std.atomic.Value(u32) = .init(0),
     refused: std.atomic.Value(u32) = .init(0),
+    active: std.atomic.Value(bool) = .init(true),
 
     var installed: std.atomic.Value(?*SendRefusal) = .init(null);
 
@@ -103,6 +108,10 @@ pub const SendRefusal = struct {
         installed.store(null, .release);
     }
 
+    pub fn set_active(self: *SendRefusal, active: bool) void {
+        self.active.store(active, .release);
+    }
+
     pub fn refused_count(self: *const SendRefusal) u32 {
         return self.refused.load(.acquire);
     }
@@ -115,7 +124,7 @@ pub const SendRefusal = struct {
         const self = installed.load(.acquire) orelse return error.ConcurrencyUnavailable;
         if (self.refuses(batch)) |index| {
             operation_deadline.complete(batch, index, .{ .net_send = .{
-                error.SystemResources,
+                self.options.failure,
                 0,
             } });
             return;
@@ -126,7 +135,7 @@ pub const SendRefusal = struct {
     fn refuses(self: *SendRefusal, batch: *const Io.Batch) ?Io.Operation.OptionalIndex {
         const index = operation_deadline.network_submission(batch) orelse return null;
         const operation = batch.storage[index.toIndex()].submission.operation;
-        if (operation != .net_send) return null;
+        if (operation != .net_send or !self.active.load(.acquire)) return null;
         const send_index = self.sends.fetchAdd(1, .acq_rel);
         if (send_index < self.options.first) return null;
         if ((send_index - self.options.first) % self.options.period != 0) return null;
