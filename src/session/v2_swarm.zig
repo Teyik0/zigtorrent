@@ -22,6 +22,7 @@ const layout_module = @import("../torrent/v2_layout.zig");
 const piece_stage = @import("../storage/piece_stage.zig");
 const v2_piece = @import("../storage/v2_piece.zig");
 const files = @import("../storage/files.zig");
+const verified_files = @import("../storage/verified_files.zig");
 const availability = @import("availability.zig");
 const choker_module = @import("choker.zig");
 const swarm_settings = @import("swarm_settings.zig");
@@ -1213,8 +1214,20 @@ pub const Shared = struct {
             const stage = try self.slot_stage(slot);
             try stage.commit(self.storage, piece.storage_offset_bytes, self.finish_ms);
         }
+        self.share_file(piece);
         try self.publish_commit(slot, piece);
         return .verified;
+    }
+
+    fn share_file(self: *Shared, piece: layout_module.Piece) void {
+        verified_files.share(self.io, self.storage, .{
+            .offset_bytes = piece.storage_offset_bytes,
+            .length_bytes = piece.length_bytes,
+        }, .{
+            .bits = self.verified,
+            .layout = .{ .v2 = self.torrent.files },
+            .publishing = piece.index,
+        });
     }
 
     fn commit_required(self: *Shared, slot: u8, index: u32) !bool {

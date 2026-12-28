@@ -695,6 +695,7 @@ pub fn finish_storage(
 ) !void {
     if (progress) |value| value.flushing();
     try storage.sync(io);
+    files_module.share_all(io, storage);
     if (progress) |value| value.completed();
 }
 

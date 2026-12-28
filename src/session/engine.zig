@@ -13662,6 +13662,7 @@ test {
     _ = @import("engine_parity_test.zig");
     _ = @import("engine_storage_test.zig");
     _ = @import("engine_pieces_test.zig");
+    _ = @import("file_sharing_test.zig");
     _ = @import("engine_deadline_scale_test.zig");
     _ = @import("engine_rtc_test.zig");
     _ = @import("engine_super_seed_test.zig");
