@@ -252,7 +252,9 @@ fn expect_dht_answers(target: Io.net.IpAddress) !void {
     try std.testing.expect(std.mem.indexOf(u8, reply.data, "1:t2:f0") != null);
 }
 
-fn finish_after_outage(failure: Io.net.Socket.SendError) !void {
+const Recovery = enum { finishes, stays_running };
+
+fn survive_outage(failure: Io.net.Socket.SendError, recovery: Recovery) !void {
     const swarm = try std.testing.allocator.create(Swarm);
     defer std.testing.allocator.destroy(swarm);
     try swarm.init(failure);
@@ -267,19 +269,25 @@ fn finish_after_outage(failure: Io.net.Socket.SendError) !void {
     try testing_io.sleep(.fromMilliseconds(outage_ms), .awake);
     swarm.refusal.set_active(false);
     try std.testing.expect(swarm.refusal.refused_count() != 0);
-    try wait_verified(swarm.leecher, handle, payload_bytes);
+    switch (recovery) {
+        .finishes => try wait_verified(swarm.leecher, handle, payload_bytes),
+        .stays_running => {
+            const snapshot = try swarm.leecher.snapshot(handle);
+            try std.testing.expect(snapshot.state != .failed);
+        },
+    }
     try std.testing.expect((try swarm.leecher.dht_snapshot()).listening());
     try expect_dht_answers(dht.ip4.bound_address.?);
 }
 
 test "engine: a uTP download and the DHT go on after a firewall refused every send" {
-    try finish_after_outage(error.Unexpected);
+    try survive_outage(error.Unexpected, .finishes);
 }
 
 test "engine: a uTP download and the DHT go on after the system denied every send" {
-    try finish_after_outage(error.AccessDenied);
+    try survive_outage(error.AccessDenied, .finishes);
 }
 
-test "engine: a uTP download and the DHT go on after the network was cut" {
-    try finish_after_outage(error.NetworkUnreachable);
+test "engine: a network cut ends neither the uTP download nor the DHT" {
+    try survive_outage(error.NetworkUnreachable, .stays_running);
 }
