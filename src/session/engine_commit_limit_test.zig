@@ -185,7 +185,7 @@ test "engine commit limit: torrents wait while Windows refuses memory and start 
     defer case.deinit();
     const first = try case.add('a');
     try case.wait_seeding(first);
-    for ([_]usize{ 80 * mib, 120 * mib }, "bc") |extra_bytes, name| {
+    for ([_]usize{ 60 * mib, 80 * mib }, "bc") |extra_bytes, name| {
         _ = try case.engine.pause(first);
         try limit.allow(extra_bytes);
         _ = try case.engine.resume_transfer(first);
