@@ -44,7 +44,7 @@ function bound_address(bytes: Uint8Array, view: DataView, listening: boolean): s
     return `[${ipv6_text_at(view, 96)}]:${port}`;
 }
 
-const download_connections_max = 510;
+const connections_max = 510;
 
 export function decode_seed_fields(bytes: Uint8Array, view: DataView): SeedFields {
     const mode = view.getUint32(56, true);
@@ -53,7 +53,7 @@ export function decode_seed_fields(bytes: Uint8Array, view: DataView): SeedField
     if (
         mode > 1 ||
         listening > 1 ||
-        active_connections > (mode === 0 ? download_connections_max : 2) ||
+        active_connections > connections_max ||
         view.getUint32(92, true) !== 0
     ) {
         throw new Error("InvalidEngineSnapshot");
