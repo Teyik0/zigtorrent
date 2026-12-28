@@ -76,6 +76,7 @@ export class AnswerGate {
     private readonly early = new Map<number, Buffer>();
     private readonly pieces = new Map<number, readonly number[]>();
     private readonly waiting: Buffer[] = [];
+    private connection_id: number | undefined;
     private next_sequence: number | undefined;
     private stream = new PieceStream();
 
@@ -83,7 +84,8 @@ export class AnswerGate {
         this.allowed = allowed;
     }
 
-    reset(): void {
+    reset(connection_id: number): void {
+        this.connection_id = connection_id;
         this.early.clear();
         this.pieces.clear();
         this.waiting.length = 0;
@@ -96,6 +98,10 @@ export class AnswerGate {
     }
 
     offer(bytes: Buffer, active: boolean, send: Send): void {
+        if (bytes.readUInt16BE(2) !== this.connection_id) {
+            send(bytes);
+            return;
+        }
         const sequence = bytes.readUInt16BE(16);
         if (bytes[0] === 1) {
             if (!this.pieces.has(sequence)) {
