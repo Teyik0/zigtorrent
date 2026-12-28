@@ -5182,6 +5182,7 @@ pub const Engine = struct {
             slot.v2_options.proxy = slot.network_proxy;
             slot.v2_options.utp_relay = relay;
             slot.v2_options.utp_tuning = &self.utp_tuning;
+            slot.v2_options.dial_control = &self.dial_control;
         }
     }
 
@@ -6008,8 +6009,10 @@ pub const Engine = struct {
     }
 
     pub fn completion(self: *Engine, handle: u32) !void {
+        if (self.initialized) self.observe_on_call();
         const slot = try self.find(handle);
         slot.reap(self.runtime.io());
+        self.expire_overdue(slot);
         if (slot.shared_incoming != null and
             (slot.state == .running or slot.state == .failed))
         {
@@ -12021,6 +12024,95 @@ test "engine deadline: a v2 peer that never answers is retried until the deadlin
     });
     try std.testing.expect(slot.peer_retries >= 1);
     try std.testing.expect(slot.failure_alerted.load(.acquire));
+}
+
+fn ignore_connections(socket: *const Io.net.Socket, count: usize) !void {
+    const syn_type = 4;
+    var ids: [8]u16 = undefined;
+    var seen: usize = 0;
+    while (seen < count) {
+        var bytes: [2048]u8 = undefined;
+        const message = try socket.receiveTimeout(testing_io, &bytes, .{ .duration = .{
+            .clock = .awake,
+            .raw = .fromMilliseconds(complete_wait_ms),
+        } });
+        if (message.data.len < 4 or message.data[0] >> 4 != syn_type) continue;
+        const id = std.mem.readInt(u16, message.data[2..4], .big);
+        if (std.mem.indexOfScalar(u16, ids[0..seen], id) != null) continue;
+        ids[seen] = id;
+        seen += 1;
+    }
+}
+
+test "engine deadline: a direct v2 peer is dialed again until it answers" {
+    const io = testing_io;
+    for ([_]bool{ false, true }) |keep_discovering| {
+        var fixture: V2Test = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        const ignoring = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
+            .mode = .dgram,
+            .protocol = .udp,
+        });
+        var ignoring_open = true;
+        defer if (ignoring_open) ignoring.close(io);
+        try fixture.engine.start_ticker(20);
+        const source = fixture.source[0..fixture.source_length];
+        var path: [path_bytes_max]u8 = undefined;
+        const handle = start: {
+            fixture.engine.lock_calls();
+            defer fixture.engine.unlock_calls();
+            break :start try fixture.engine.start_v2(.{
+                .torrent = source,
+                .address = ignoring.address,
+                .transport = .utp,
+                .output_path = try fixture.path("ignored-twice", &path),
+                .keep_discovering = keep_discovering,
+            });
+        };
+        try ignore_connections(&ignoring, 3);
+        fixture.engine.stop_ticker();
+        defer fixture.engine.remove(handle) catch {};
+        try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
+        ignoring.close(io);
+        ignoring_open = false;
+        const seeding = try fixture.engine.start_seed(.{
+            .torrent = source,
+            .source_path = fixture.parent[0..fixture.parent_length],
+            .transport = .utp,
+            .address = ignoring.address,
+            .announce_trackers = false,
+        });
+        defer fixture.engine.remove(seeding) catch {};
+        try wait_v2_complete(fixture.engine, handle);
+    }
+}
+
+test "engine deadline: polling only completion expires a silent v2 peer" {
+    const io = testing_io;
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_v2(.{
+        .torrent = fixture.source[0..fixture.source_length],
+        .address = listener.socket.address,
+        .output_path = try fixture.path("polled-completion", &path),
+        .timeout_ms = 5000,
+    });
+    defer fixture.engine.remove(handle) catch {};
+    for (0..complete_wait_ms) |_| {
+        fixture.engine.completion(handle) catch |err| {
+            if (err != error.TransferNotFinished) {
+                try std.testing.expectEqual(error.Timeout, err);
+                break;
+            }
+        };
+        try io.sleep(.fromMilliseconds(1), .awake);
+    } else return error.TransferNotFinished;
+    try std.testing.expect((try fixture.engine.find(handle)).peer_retries >= 1);
 }
 
 test "engine deadline: a v2 uTP peer that ignores the first connection is retried to completion" {
