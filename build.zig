@@ -3,11 +3,13 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const error_tracing = b.option(bool, "error-tracing", "Record where returned errors start");
 
     const mod = b.addModule("zigtorrent", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
+        .error_tracing = error_tracing,
     });
 
     const piece_window_fuzz = b.addTest(.{
@@ -405,6 +407,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("tests/integration.zig"),
             .target = target,
             .optimize = optimize,
+            .error_tracing = error_tracing,
         }),
     });
     integration_tests.root_module.addOptions("integration_options", integration_options);
