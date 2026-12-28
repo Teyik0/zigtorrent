@@ -1,0 +1,25 @@
+.github/workflows/utp-repro.yaml
+  s_30bfe1abdccc68::t_2b981df71c049b 12,17-46,48,59-65,67-84,86-104,106-131
+bench/utp_upload/order.py
+  s_30bfe1abdccc68::t_f19d95a463b738 1-27
+bench/utp_upload/patch_link.py
+  s_30bfe1abdccc68::t_75c606056c0919 1-21
+bench/utp_upload/repeat.py
+  s_30bfe1abdccc68::t_7e76d64cad5bde 1-44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4482e662e1e01ccf3540847e50191379f0bbf8f4",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
