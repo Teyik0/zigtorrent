@@ -69,7 +69,7 @@ pub const CpuUse = struct {
         const used_ms = self.process.durationTo(Io.Clock.cpu_process.now(base)).toMilliseconds();
         if (used_ms * 2 < elapsed_ms) return;
         std.debug.print("{d} ms of CPU used in {d} ms\n", .{ used_ms, elapsed_ms });
-        return error.TestProcessBusy;
+        return error.TestUnexpectedResult;
     }
 };
 

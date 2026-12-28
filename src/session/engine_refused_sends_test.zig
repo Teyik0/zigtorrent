@@ -75,7 +75,7 @@ const Fixture = struct {
             if (self.refusal.refused_count() != 0) return;
             try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
         }
-        return error.TestSendMissing;
+        return error.Timeout;
     }
 
     fn observe(self: *Fixture, handle: u32, family: Family) !void {
