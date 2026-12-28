@@ -67,6 +67,16 @@ paused: the state leaves `checking_files` and `torrent_checked` is posted (**ver
 `resume_existing: true`, a missing root folder of a multi-file torrent is created like a fresh
 download, as single-file dynamic downloads already were.
 
+**Waiting for a check:** read `state` in `torrent_status(h)`. It is `checking_files` while the
+check waits its turn and while it runs, with `is_finished: false`. `pieces_verified` is the result
+of a check only once `torrent_checked` is posted, so `0` then means that no piece matched. A check
+ended by `cancel_check` posts no `torrent_checked` and leaves no result.
+`check_position(h)` tells `queued` from `checking` and returns `null` when no check is pending,
+and `torrent_checked` is posted once, after the files were read. A check never needs a free active
+slot. `pause(h)`, `resume(h)` and `remove(h)` work while it waits: a paused torrent stays paused
+after the check, a resumed one starts when it has a slot, a removal cancels it. The pieces in
+resume data saved meanwhile are not trusted: a reload opens the files and checks them again.
+
 **Priorities:** `file_priorities` and `set_file_priorities(h, v)` take integers 0-7, one per
 file in metadata order: 0 skips, 4 is normal, 7 is high (libtorrent's 0/4/7 map 1:1).
 `first_last` raises the edge pieces of each file. Other per-torrent operations:

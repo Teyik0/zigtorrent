@@ -768,7 +768,11 @@ The cause is a guard in `seed.zig`/`v2_download.zig`, which the swarm owner is r
 
 `force_recheck(handle, priority)`, `check_position`, `set_check_paused`,
 `cancel_check` and `set_active_checking(limit)` manage the ordered recheck queue
-(libtorrent `active_checking`). The queue advances when these methods are called.
+(libtorrent `active_checking`). `active_checking` (1 to 16, default 1) sets how many queued
+checks run at once; none needs a free active slot. A torrent added while a slot is free checks
+its files at once, without waiting for this limit. Until its check ends, a torrent reads
+`checking_files` in `torrent_status(handle).state`, and `check_position(handle)` tells
+`queued` from `checking`.
 
 `save_resume_data(handle)` returns a libtorrent-format fast-resume file
 (`file-format: libtorrent resume file`, `info-hash`, `info-hash2`, `pieces`,

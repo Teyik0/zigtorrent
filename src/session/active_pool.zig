@@ -14,11 +14,14 @@ pub const Options = struct {
     count: u32,
     seed_peers_max: u8,
     download_peers_max: u8 = 0,
+    checks: u32 = 0,
 
     fn arena_required(self: Options) bool {
         return self.seed_peers_max > seed_peers.peers_inline_max;
     }
 };
+
+pub const Purpose = enum { transfer, check };
 
 pub const Kept = struct {
     ranges: [kept_max]Range = undefined,
@@ -95,21 +98,26 @@ pub fn Pool(comptime Work: type) type {
             seed_arena: ?seed_peers.Arena = null,
             download_arena: ?download_peers.Arena = null,
             owner: u32 = free_owner,
+            purpose: Purpose = .transfer,
         };
 
         entries: []Entry = &.{},
         leases: []Lease = &.{},
         entries_ready: u32 = 0,
+        transfers_max: u32 = 0,
         used: u32 = 0,
         used_max: u32 = 0,
+        checks_used: u32 = 0,
 
         pub fn init(allocator: std.mem.Allocator, options: Options) !Self {
             if (options.count == 0) return error.InvalidEngineRequest;
             var result: Self = .{};
             errdefer result.deinit(allocator);
-            result.leases = try lazy_memory.alloc(allocator, Lease, options.count);
+            const total = options.count + options.checks;
+            result.transfers_max = options.count;
+            result.leases = try lazy_memory.alloc(allocator, Lease, total);
             for (result.leases) |*lease| lease.* = .{};
-            result.entries = try lazy_memory.reserve(allocator, Entry, options.count);
+            result.entries = try lazy_memory.reserve(allocator, Entry, total);
             if (options.download_peers_max != 0) for (result.leases) |*lease| {
                 lease.download_arena = try download_peers.Arena.init(
                     allocator,
@@ -134,17 +142,47 @@ pub fn Pool(comptime Work: type) type {
         }
 
         pub fn acquire(self: *Self, owner: u32) ?*Entry {
+            if (self.used == self.transfers_max) return null;
+            const entry = self.lend(owner, .transfer) orelse return null;
+            self.count_transfer();
+            return entry;
+        }
+
+        pub fn acquire_check(self: *Self, owner: u32) ?*Entry {
+            if (self.checks_used == self.entries.len - self.transfers_max) return null;
+            const entry = self.lend(owner, .check) orelse return null;
+            self.checks_used += 1;
+            return entry;
+        }
+
+        pub fn keep_as_transfer(self: *Self, entry: *Entry) bool {
+            const lease = &self.leases[self.index_of(entry)];
+            std.debug.assert(lease.owner != free_owner);
+            if (lease.purpose == .transfer) return true;
+            if (self.used == self.transfers_max) return false;
+            lease.purpose = .transfer;
+            self.checks_used -= 1;
+            self.count_transfer();
+            return true;
+        }
+
+        fn count_transfer(self: *Self) void {
+            std.debug.assert(self.used < self.transfers_max);
+            self.used += 1;
+            self.used_max = @max(self.used_max, self.used);
+        }
+
+        fn lend(self: *Self, owner: u32, purpose: Purpose) ?*Entry {
             std.debug.assert(owner != free_owner);
             const index = self.free_index() orelse return null;
             const lease = &self.leases[index];
             lease.owner = owner;
+            lease.purpose = purpose;
             const entry = &self.entries[index];
             entry.head.seed_arena = lease.seed_arena;
             entry.head.download_arena = lease.download_arena;
             entry.head.idle_ticks = 0;
             entry.head.host.reset(null);
-            self.used += 1;
-            self.used_max = @max(self.used_max, self.used);
             return entry;
         }
 
@@ -173,16 +211,18 @@ pub fn Pool(comptime Work: type) type {
         pub fn release(self: *Self, entry: *Entry) void {
             const lease = &self.leases[self.index_of(entry)];
             std.debug.assert(lease.owner != free_owner);
-            std.debug.assert(self.used > 0);
+            switch (lease.purpose) {
+                .transfer => self.used -= 1,
+                .check => self.checks_used -= 1,
+            }
             lease.owner = free_owner;
-            self.used -= 1;
             if (lease.seed_arena) |arena| lazy_memory.discard(arena.bytes);
             if (lease.download_arena) |arena| lazy_memory.discard(arena.bytes);
             lazy_memory.discard(std.mem.asBytes(entry));
         }
 
         pub fn available(self: *const Self) u32 {
-            return @as(u32, @intCast(self.entries.len)) - self.used;
+            return self.transfers_max - self.used;
         }
 
         pub fn bytes_required(options: Options) usize {
@@ -194,7 +234,8 @@ pub fn Pool(comptime Work: type) type {
                 download_peers.Arena.bytes_required(options.download_peers_max)
             else
                 0;
-            return @as(usize, options.count) * (@sizeOf(Entry) + arena + download);
+            const total: usize = options.count + options.checks;
+            return total * (@sizeOf(Entry) + arena + download);
         }
     };
 }
@@ -218,6 +259,30 @@ test "active pool: entries are lent once and returned without leaks" {
         .count = 0,
         .seed_peers_max = 2,
     }));
+}
+
+test "active pool: the check entry stays free while every transfer entry is lent" {
+    const allocator = std.testing.allocator;
+    const Small = Pool(struct { value: u8 });
+    var pool = try Small.init(allocator, .{ .count = 1, .checks = 1, .seed_peers_max = 2 });
+    defer pool.deinit(allocator);
+    const transfer = pool.acquire(1).?;
+    try std.testing.expect(pool.acquire(2) == null);
+    const check = pool.acquire_check(3).?;
+    try std.testing.expect(check != transfer);
+    try std.testing.expect(pool.acquire_check(4) == null);
+    try std.testing.expect(pool.keep_as_transfer(transfer));
+    try std.testing.expect(!pool.keep_as_transfer(check));
+    try std.testing.expectEqual(@as(u32, 1), pool.used);
+    pool.release(transfer);
+    try std.testing.expect(pool.keep_as_transfer(check));
+    try std.testing.expectEqual(@as(u32, 0), pool.checks_used);
+    try std.testing.expect(pool.acquire(5) == null);
+    const next = pool.acquire_check(6).?;
+    pool.release(next);
+    pool.release(check);
+    try std.testing.expectEqual(@as(u32, 0), pool.used + pool.checks_used);
+    try std.testing.expectEqual(@as(u32, 1), pool.used_max);
 }
 
 test "active pool: discarding a download keeps only the ranges still in use" {
