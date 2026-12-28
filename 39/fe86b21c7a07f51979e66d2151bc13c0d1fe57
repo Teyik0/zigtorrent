@@ -1,0 +1,19 @@
+CHANGELOG.md
+  s_b9b4a844a5e7be::t_a62e5569744590 10-11,20-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "39fe86b21c7a07f51979e66d2151bc13c0d1fe57",
+  "prompts": {},
+  "sessions": {
+    "s_b9b4a844a5e7be": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_b9b4a844a5e7be",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
