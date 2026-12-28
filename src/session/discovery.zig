@@ -454,6 +454,17 @@ pub const Source = struct {
         self.dht_refresh = null;
     }
 
+    pub fn exhausted_failure(
+        self: *const Source,
+        io: Io,
+        last_error: anyerror,
+        deadline_ms: i64,
+    ) anyerror {
+        const failure = if (last_error == error.NoPeers) self.last_error else last_error;
+        if (Io.Clock.awake.now(io).toMilliseconds() >= deadline_ms) return failure;
+        return peer_failure.peer_budget_failure(failure);
+    }
+
     pub fn next_available_batch(self: *Source, io: Io, context: Context) !?Batch {
         while (true) {
             if (try self.next_batch(io, context)) |batch| {

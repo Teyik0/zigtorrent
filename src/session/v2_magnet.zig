@@ -503,7 +503,7 @@ fn resolve_sources(
         return;
     }
     _ = try remaining_ms(io, context.deadline_ms);
-    return if (last_error == error.NoPeers) source.last_error else last_error;
+    return source.exhausted_failure(io, last_error, context.deadline_ms);
 }
 
 fn resolve_batch(

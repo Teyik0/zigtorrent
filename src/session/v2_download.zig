@@ -52,6 +52,7 @@ const hash_wire = @import("../peer/hash.zig");
 const hash_service = @import("../peer/hash_service.zig");
 const state = @import("../peer/state.zig");
 const peer_failure = @import("../net/peer_failure.zig");
+const dial_control = @import("dial_control.zig");
 const progress_module = @import("progress.zig");
 const network_module = @import("seed_monitor.zig");
 const stream_module = @import("stream.zig");
@@ -200,6 +201,7 @@ pub const Options = struct {
     peer_memory: ?download_peers.Arena = null,
     jobs: ?*job_pool.Pool = null,
     bans: ?*@import("resume_controls.zig").Bans = null,
+    dial_control: ?*dial_control.Control = null,
 };
 
 pub fn fetch(io: Io, torrent: torrent_module.Torrent, options: Options, scratch: *Workspace) !void {
@@ -1162,6 +1164,15 @@ const Connection = struct {
         }
     }
 
+    fn expired_failure(failure: anyerror) anyerror {
+        return if (failure == error.PeerTimeout) error.Timeout else failure;
+    }
+
+    fn exhausted_failure(self: *const Connection, failure: anyerror) anyerror {
+        if (now_ms(self.io) >= self.finish_ms) return failure;
+        return peer_failure.peer_budget_failure(failure);
+    }
+
     fn helper(self: Connection, worker: u8) Connection {
         var result = self;
         result.worker = worker;
@@ -1353,7 +1364,10 @@ const Connection = struct {
     fn finish_candidate(self: *Connection) void {
         if (self.shared) |shared| shared.lock_uncancelable();
         defer if (self.shared) |shared| shared.unlock();
-        if (self.current_candidate) |index| self.scratch.candidates.finish(index);
+        if (self.current_candidate) |index| {
+            self.scratch.candidates.record_failure(index, now_ms(self.io));
+            self.scratch.candidates.finish(index);
+        }
         self.current_candidate = null;
     }
 
@@ -1580,8 +1594,16 @@ const Connection = struct {
 
     fn finish_transfer(self: *Connection, active: *const Transfer) void {
         self.peer_revision = active.peer_revision;
+        if (active.downloaded_total_bytes != 0) self.forget_failures();
         if (active.initial_finish_ms == null or self.peer_finish_ms == null)
             self.peer_finish_ms = active.initial_finish_ms;
+    }
+
+    fn forget_failures(self: *Connection) void {
+        const index = self.current_candidate orelse return;
+        if (self.shared) |shared| shared.lock_uncancelable();
+        defer if (self.shared) |shared| shared.unlock();
+        self.scratch.candidates.records[index].fail_count = 0;
     }
 
     fn configure_alternate_budget(self: *Connection, configured_ms: ?u32) !void {
@@ -1650,6 +1672,7 @@ const Connection = struct {
                 if (!live.keep_discovering) return false;
                 const current_ms = now_ms(self.io);
                 if (current_ms >= self.finish_ms) return error.Timeout;
+                if (try self.requeue_known(current_ms)) continue;
                 try self.io.sleep(.fromMilliseconds(@min(self.finish_ms - current_ms, 25)), .awake);
                 continue;
             };
@@ -1658,6 +1681,15 @@ const Connection = struct {
             defer self.unlock_pool();
             _ = try admit_discovered(&self.scratch.candidates, address);
         }
+    }
+
+    fn requeue_known(self: *Connection, current_ms: i64) !bool {
+        try self.lock_pool();
+        defer self.unlock_pool();
+        return self.scratch.candidates.requeue_due(self.io, .{
+            .now_ms = current_ms,
+            .control = self.options.dial_control,
+        });
     }
 
     fn wait_allowed(self: *Connection) !bool {
@@ -2114,7 +2146,7 @@ const SwarmRun = struct {
         defer _ = self.running.fetchSub(1, .acq_rel);
         defer self.primary_done.set(self.primary.io);
         self.primary.download_primary(storage, selected) catch |err| {
-            self.primary_failure = err;
+            self.primary_failure = self.primary.exhausted_failure(err);
         };
     }
 
@@ -2154,7 +2186,8 @@ const SwarmRun = struct {
             }
             const current_ms = now_ms(io);
             if (current_ms >= self.primary.finish_ms) {
-                if (self.primary_done.isSet()) if (self.primary_failure) |failure| return failure;
+                if (self.primary_done.isSet()) if (self.primary_failure) |failure|
+                    return Connection.expired_failure(failure);
                 return error.Timeout;
             }
             try self.wait_settled(shared, current_ms);
@@ -5224,6 +5257,26 @@ fn activity_transfer(scratch: *Workspace, writer: *Io.Writer, options: ActivityT
     return transfer;
 }
 
+test "v2 download: exhausted peers wait while the deadline and local faults stay final" {
+    const awaiting = @import("peer_wait.zig").awaiting;
+    var connection: Connection = undefined;
+    connection.io = testing_io;
+    connection.finish_ms = std.math.maxInt(i64);
+    try std.testing.expectEqual(error.PeerTimeout, connection.exhausted_failure(error.Timeout));
+    try std.testing.expect(awaiting(connection.exhausted_failure(error.Timeout)));
+    for ([_]anyerror{
+        error.NoSpaceLeft, error.AccessDenied, error.InputOutput, error.Canceled,
+    }) |failure| {
+        try std.testing.expectEqual(failure, connection.exhausted_failure(failure));
+        try std.testing.expect(!awaiting(connection.exhausted_failure(failure)));
+    }
+    connection.finish_ms = 0;
+    try std.testing.expectEqual(error.Timeout, connection.exhausted_failure(error.Timeout));
+    try std.testing.expect(!awaiting(connection.exhausted_failure(error.Timeout)));
+    try std.testing.expectEqual(error.Timeout, Connection.expired_failure(error.PeerTimeout));
+    try std.testing.expectEqual(error.NoPeers, Connection.expired_failure(error.NoPeers));
+}
+
 test "v2 download: a peer budget expiry is PeerTimeout and only the deadline is Timeout" {
     const scratch = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(scratch);
@@ -6687,6 +6740,7 @@ test "v2 peer budget: discovered candidate ceiling survives transfer cleanup" {
     };
     var active: Transfer = undefined;
     active.peer_revision = 7;
+    active.downloaded_total_bytes = 0;
     active.initial_finish_ms = 1000;
     connection.finish_transfer(&active);
     try std.testing.expectEqual(@as(?i64, 1000), connection.peer_finish_ms);
@@ -6697,6 +6751,36 @@ test "v2 peer budget: discovered candidate ceiling survives transfer cleanup" {
     active.initial_finish_ms = null;
     connection.finish_transfer(&active);
     try std.testing.expect(connection.peer_finish_ms == null);
+}
+
+test "v2 download: a peer that gave data is redialed after the shortest delay" {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(1) };
+    scratch.candidates = try candidates_module.Pool.init(&.{address}, 0);
+    var connection: Connection = .{
+        .io = testing_io,
+        .torrent = undefined,
+        .scratch = scratch,
+        .options = .{ .address = address, .output_path = "unused" },
+        .finish_ms = 10000,
+        .peer_id = @splat(0),
+        .layout = undefined,
+    };
+    var active: Transfer = undefined;
+    active.peer_revision = 0;
+    active.initial_finish_ms = null;
+    const record = &scratch.candidates.records[0];
+    for ([_]u64{ 0, 0, 0, 16384 }, [_]u8{ 1, 2, 3, 1 }) |bytes, failures| {
+        try scratch.candidates.activate(0);
+        connection.current_candidate = 0;
+        active.downloaded_total_bytes = bytes;
+        connection.finish_transfer(&active);
+        connection.finish_candidate();
+        try std.testing.expectEqual(failures, record.fail_count);
+    }
+    try std.testing.expect(!try connection.requeue_known(record.failed_ms + 999));
+    try std.testing.expect(try connection.requeue_known(record.failed_ms + 1000));
 }
 
 test "v2 peer budget: transport budgets preserve the original global connection ceiling" {

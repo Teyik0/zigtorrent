@@ -973,7 +973,7 @@ fn resolve_sources(
         resolved.peer_index += batch.start;
         return resolved;
     }
-    return if (last_error == error.NoPeers) source.last_error else last_error;
+    return source.exhausted_failure(io, last_error, context.deadline_ms);
 }
 
 const TransferMode = struct { cached: bool };
