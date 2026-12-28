@@ -12,6 +12,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   connection, and the whole transfer when it happened in a download. It also ended a WebRTC
   connection, a DHT lookup, the DHT service, or a magnet that was asking a UDP tracker or a DNS
   server, and stopped a seed behind a SOCKS5 proxy from learning its external port
+- A UDP datagram that the system refuses for another reason, such as a firewall or a VPN that
+  blocks traffic on Linux (`EPERM`), a local address that is gone after a network change, or a
+  network that is cut on Windows, also counts as lost. The refusal ended the same connections
+  and services, and the whole transfer when it happened in a uTP download
 
 ## [0.1.4] - 2026-12-26
 
