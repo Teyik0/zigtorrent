@@ -7934,15 +7934,13 @@ pub const Engine = struct {
             if (self.check_holds(slot)) continue;
             const value = self.read_snapshot(slot.handle) catch continue;
             const finished = slot_finished(slot, value);
-            if (finished and !slot.seed_limit_reached)
-                slot.seed_limit_reached = torrent_queue.seed_limit_reached(settings, .{
-                    .uploaded_bytes = slot.totals.uploaded_bytes +| value.network.uploaded_bytes,
-                    .downloaded_bytes = slot.totals.downloaded_bytes +|
-                        value.network.received_bytes,
-                    .total_bytes = value.progress.total_bytes,
-                    .active_time_s = slot.totals.active_time_s,
-                    .seeding_time_s = slot.totals.seeding_time_s,
-                });
+            slot.seed_limit_reached = finished and torrent_queue.seed_limit_reached(settings, .{
+                .uploaded_bytes = slot.totals.uploaded_bytes +| value.network.uploaded_bytes,
+                .downloaded_bytes = slot.totals.downloaded_bytes +| value.network.received_bytes,
+                .total_bytes = value.progress.total_bytes,
+                .active_time_s = slot.totals.active_time_s,
+                .seeding_time_s = slot.totals.seeding_time_s,
+            });
             candidates[count] = .{
                 .handle = slot.handle,
                 .auto_managed = true,
@@ -14182,7 +14180,7 @@ test "engine queue: auto-managed downloads honor active_downloads and queue move
     try engine.remove(second);
 }
 
-test "engine queue: seed time limit pauses an auto-managed seed until re-enabled" {
+test "engine queue: a seed past its time limit keeps running while a slot is free" {
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -14201,17 +14199,119 @@ test "engine queue: seed time limit pauses an auto-managed seed until re-enabled
     _ = try engine.queue_control(handle, .{ .set_auto_managed = true });
     try std.testing.expectEqual(State.running, (try engine.snapshot(handle)).state);
     (try engine.find(handle)).totals.seeding_time_s = 10;
-    try std.testing.expectEqual(State.paused, (try engine.snapshot(handle)).state);
+    try std.testing.expectEqual(State.running, (try engine.snapshot(handle)).state);
     const status = try engine.torrent_status(handle);
     try std.testing.expect(status.seed_limit_reached);
-    try std.testing.expect(status.paused);
-    try std.testing.expectEqual(State.paused, (try engine.snapshot(handle)).state);
+    try std.testing.expect(!status.paused);
     var log: AlertLog = .{};
     try log.drain(engine);
-    try std.testing.expectEqual(@as(usize, 1), log.count(handle, .torrent_paused));
-    const cleared = try engine.queue_control(handle, .{ .set_auto_managed = false });
-    try std.testing.expect(!cleared.seed_limit_reached);
+    try std.testing.expectEqual(@as(usize, 0), log.count(handle, .torrent_paused));
+    settings.queue.seed_time_limit = -1;
+    settings.queue.seed_time_ratio_limit = -1;
+    settings.queue.share_ratio_limit = -1;
+    try engine.apply_settings(settings);
+    try std.testing.expect(!(try engine.torrent_status(handle)).seed_limit_reached);
     try engine.remove(handle);
+}
+
+test "engine queue: resume data of a seed paused past its limit starts it again" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    var path: [path_bytes_max]u8 = undefined;
+    var options: StartSeed = .{
+        .torrent = try automatic_seed_source(&fixture),
+        .source_path = try fixture.path("a", &path),
+        .announce_trackers = false,
+    };
+    const handle = try engine.start_seed(options);
+    _ = try wait_seed_ready(engine, handle);
+    _ = try engine.queue_control(handle, .{ .set_auto_managed = true });
+    const slot = try engine.find(handle);
+    slot.totals.seeding_time_s = 2 * engine.session_settings().queue.seed_time_limit;
+    slot.totals.active_time_s = slot.totals.seeding_time_s;
+    _ = try engine.pause(handle);
+    const output = try std.testing.allocator.alloc(u8, 64 * 1024);
+    defer std.testing.allocator.free(output);
+    options.resume_data = try engine.save_resume_data(handle, output);
+    try std.testing.expect(std.mem.indexOf(u8, options.resume_data, "6:pausedi1e") != null);
+    try std.testing.expect(std.mem.indexOf(u8, options.resume_data, "12:auto_managedi1e") != null);
+    try engine.remove(handle);
+    const restored = try engine.start_seed(options);
+    _ = try wait_seed_ready(engine, restored);
+    const status = try engine.torrent_status(restored);
+    try std.testing.expect(status.seed_limit_reached);
+    try std.testing.expect(!status.paused);
+    try engine.remove(restored);
+}
+
+test "engine queue: a TCP seed past its share ratio serves several new peers" {
+    try test_seed_past_ratio(.tcp);
+}
+
+test "engine queue: a uTP seed past its share ratio serves several new peers" {
+    try test_seed_past_ratio(.utp);
+}
+
+fn test_seed_past_ratio(transport: tcp.Transport) !void {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    try engine.close();
+    var peers: [6]u32 = undefined;
+    try engine.init_with_options(.{
+        .transfers_limit = peers.len + 1,
+        .seed_connections_max = peers.len,
+    });
+    const source = try rate_seed(&fixture, .{ .transport = transport, .format = .v1 });
+    _ = try wait_seed_ready(engine, source);
+    _ = try engine.queue_control(source, .{ .set_auto_managed = true });
+    for (peers[0..2], 0..) |*peer, index| {
+        peer.* = try start_ratio_peer(&fixture, source, transport, index);
+        try wait_v2_complete(engine, peer.*);
+    }
+    try wait_seed_limit(engine, source);
+    try expect_transfer_running(engine, source);
+    for (peers[2..], 2..) |*peer, index|
+        peer.* = try start_ratio_peer(&fixture, source, transport, index);
+    for (peers[2..]) |peer| try wait_v2_complete(engine, peer);
+    try expect_transfer_running(engine, source);
+    for (peers) |peer| try engine.remove(peer);
+    try engine.remove(source);
+    try engine.runtime.quiesce();
+    try std.testing.expectEqual(@as(u32, 0), engine.runtime.pool.snapshot().used);
+}
+
+fn start_ratio_peer(
+    fixture: *V2Test,
+    source: u32,
+    transport: tcp.Transport,
+    index: usize,
+) !u32 {
+    var uri: [256]u8 = undefined;
+    var name: [16]u8 = undefined;
+    var path: [path_bytes_max]u8 = undefined;
+    const address = (try fixture.engine.find(source)).seed_monitor.snapshot().bound_address.?;
+    const torrent = try fixture.engine.metadata(source);
+    return fixture.engine.start(.{
+        .magnet = try std.fmt.bufPrint(&uri, "magnet:?xt=urn:btih:{x}&x.pe=127.0.0.1:{d}", .{
+            &torrent.info_hash, address.getPort(),
+        }),
+        .torrent = fixture.source[0..fixture.source_length],
+        .transport = transport,
+        .output_path = try fixture.path(try std.fmt.bufPrint(&name, "peer{d}", .{index}), &path),
+        .timeout_ms = 10000,
+    });
+}
+
+fn wait_seed_limit(engine: *Engine, handle: u32) !void {
+    for (0..1000) |_| {
+        if ((try engine.torrent_status(handle)).seed_limit_reached) return;
+        try engine.runtime.io().sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.Timeout;
 }
 
 fn open_test_engine() !*Engine {

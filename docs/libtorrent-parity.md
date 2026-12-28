@@ -260,7 +260,7 @@ stays below libtorrent-scale use.
 | Upload-only, partial seed, `upload_mode` | complete | v1 and v2 |
 | Share mode | complete | v1 and v2 |
 | Auto-managed queue (`active_downloads`, `active_seeds`, `active_limit`, `dont_count_slow_torrents`, `auto_manage_startup`, queue moves) | complete | Up to 4,096 entries; seeds rotate through the active pool (`engine_scale_test.zig` "600 loaded seeds share 8 active workspaces and rotate"). With `dont_count_slow_torrents`, a seed below `inactive_up_rate` after `auto_manage_startup` is not counted, and when a queued torrent finds every workspace lent, the longest-running idle seed is paused to hand its workspace over ("idle auto-managed seeds rotate their workspaces to queued seeds"). Idle seeds are paused rather than parked: they stop announcing until their next turn |
-| `share_ratio_limit`, `seed_time_ratio_limit`, `seed_time_limit` | complete | – |
+| `share_ratio_limit`, `seed_time_ratio_limit`, `seed_time_limit` | complete | A seed past a limit keeps seeding and gives its slot to seeds below their limits; only the active limits pause it |
 | Pause/resume, `seeding_outgoing_connections` | complete | `test-seed-outgoing-sdk` (24 cases per runtime against an incoming-only libtorrent, passed 2026-11-19) |
 | Connected peers kept when a download finishes | complete | `seed_handoff.zig` (v1, v2, magnets, TCP and uTP) |
 
