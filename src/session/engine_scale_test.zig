@@ -613,3 +613,21 @@ test "engine scale: SDK consumer capacities open and claim a slot on lazily char
     try std.testing.expectEqual(@as(usize, 1), engine.slots.len);
     try std.testing.expectEqual(handle, (try engine.snapshot(handle)).handle);
 }
+
+test "engine scale: a refused add leaves no parsed metadata in the memory of its slot" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    for (0..2) |_| {
+        if (engine.start_seed(.{
+            .torrent = "d1:ali1ei2ei3eee",
+            .source_path = fixture.source_path(),
+            .announce_trackers = false,
+        })) |_| return error.TestUnexpectedResult else |_| {}
+        const parsed = std.mem.sliceAsBytes(engine.slots[0].memory.nodes()[0..4]);
+        try std.testing.expect(!std.mem.allEqual(u8, parsed, 0));
+        engine.tick();
+        try std.testing.expect(std.mem.allEqual(u8, parsed, 0));
+    }
+}

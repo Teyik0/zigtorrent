@@ -2678,6 +2678,7 @@ pub const Engine = struct {
         slot.attach_memory(memory, storage) catch |err| {
             slot.failure = err;
         };
+        slot.scratch_trimmed = true;
         self.shrink_slots();
     }
 
@@ -4970,6 +4971,8 @@ pub const Engine = struct {
         for (self.slots[0..limit]) |*slot| if (slot.state == .empty) {
             slot.transport_request = null;
             slot.seed_transport_auto = false;
+            slot.trim_scratch();
+            slot.scratch_trimmed = false;
             return slot;
         };
         if (self.slots.len >= self.transfers_limit) return error.TransferCapacityExceeded;
