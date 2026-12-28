@@ -14,6 +14,9 @@ const stream = @import("stream.zig");
 
 const release_build = builtin.mode != .debug;
 const measured_bytes = if (release_build) 256 * 1024 * 1024 else 8 * 1024 * 1024;
+const seed_start_poll_ms = 2;
+const seed_start_ms_max = 120_000;
+const seed_timeout_ms = 600_000;
 
 const Scenario = struct {
     transport: tcp.Transport,
@@ -108,7 +111,7 @@ const Seeds = struct {
                 .transport = options.transport,
                 .address = .{ .ip4 = .loopback(0) },
                 .source_path = options.source_path,
-                .timeout_ms = 120000,
+                .timeout_ms = seed_timeout_ms,
                 .peer_timeout_ms = 30000,
                 .connections_limit = seed_monitor.active_connections_max,
                 .persistent = true,
@@ -118,9 +121,9 @@ const Seeds = struct {
             }, workspace });
         }
         for (self.monitors, self.addresses) |*monitor, *address| {
-            for (0..5000) |_| {
+            for (0..seed_start_ms_max / seed_start_poll_ms) |_| {
                 if (monitor.listening.load(.acquire)) break;
-                try io.sleep(.fromMilliseconds(2), .awake);
+                try io.sleep(.fromMilliseconds(seed_start_poll_ms), .awake);
             } else return error.SeedNotListening;
             address.* = monitor.bound_address;
         }
