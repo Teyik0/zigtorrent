@@ -1,0 +1,19 @@
+.github/workflows/hang.yaml
+  s_30bfe1abdccc68::t_b4b23b6a981017 9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1b0b05ad298fb28fa98e5a9a2e8a56ad99555071",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
