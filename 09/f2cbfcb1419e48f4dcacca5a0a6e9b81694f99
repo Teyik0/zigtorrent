@@ -1,0 +1,21 @@
+src/net/utp/stream.zig
+  s_30bfe1abdccc68::t_682c2b94bf1469 1951-2103
+.github/workflows/drain.yaml
+  s_30bfe1abdccc68::t_7c87f8cbb97504 1-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "09f2cbfcb1419e48f4dcacca5a0a6e9b81694f99",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
