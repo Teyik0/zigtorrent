@@ -94,6 +94,7 @@ pub const certificate_der = @import("crypto/der.zig");
 pub const signature = @import("crypto/signature.zig");
 pub const server_identity = @import("crypto/server_identity.zig");
 pub const dht_announcer = @import("dht/announcer.zig");
+pub const dht_resend = @import("dht/resend.zig");
 pub const dht_announcements = @import("dht/announcements.zig");
 pub const dht_monitor = @import("dht/monitor.zig");
 pub const dht_identity = @import("dht/identity.zig");
@@ -352,6 +353,7 @@ test {
     _ = signature;
     _ = server_identity;
     _ = dht_announcer;
+    _ = dht_resend;
     _ = dht_announcements;
     _ = dht_monitor;
     _ = dht_identity;

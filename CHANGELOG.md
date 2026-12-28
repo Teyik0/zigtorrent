@@ -87,6 +87,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   error instead of a refused connection, and the uTP fallback was then not tried
 - A v2 download announces its last pieces before it hands its connection over to seeding,
   so the other peer no longer misses one
+- One lost UDP packet no longer delays a DHT announce by 15 seconds. The first query to the
+  bootstrap node is sent again after 250 ms, then after twice as long each time, until the
+  node answers or the lookup ends. Each announce is sent again the same way until one is
+  acknowledged
 
 ## [0.1.5] - Unreleased
 
