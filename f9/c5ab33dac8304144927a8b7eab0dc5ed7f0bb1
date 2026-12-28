@@ -1,0 +1,26 @@
+sdk/tests/answer_gate.ts
+  s_7be80827c127fe::t_e2d07d0c2307ba 79,87-88,101-104
+sdk/tests/dynamic_seed_v1_gate.ts
+  s_7be80827c127fe::t_e2d07d0c2307ba 13
+sdk/tests/v2_file_policy_fixture.ts
+  s_7be80827c127fe::t_e2d07d0c2307ba 490
+sdk/tests/answer_gate.test.ts
+  s_7be80827c127fe::t_119fc988f10249 71-73,75-78,82-85
+  s_7be80827c127fe::t_e2d07d0c2307ba 4-5,9,25,60,74,79-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f9c5ab33dac8304144927a8b7eab0dc5ed7f0bb1",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
