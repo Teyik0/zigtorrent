@@ -13883,6 +13883,7 @@ test {
     _ = @import("engine_check_test.zig");
     _ = @import("engine_memory.zig");
     _ = @import("magnet_peers.zig");
+    _ = @import("engine_receive_faults_test.zig");
     _ = @import("engine_session_test.zig");
     _ = rtc_swarm;
     _ = utp_ingress;

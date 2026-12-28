@@ -119,6 +119,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   connection, and the whole transfer when it happened in a download. It also ended a WebRTC
   connection, a DHT lookup, the DHT service, or a magnet that was asking a UDP tracker or a DNS
   server, and stopped a seed behind a SOCKS5 proxy from learning its external port
+- On Windows, a network error reported for a single UDP datagram, such as a router that answers
+  "time to live exceeded", no longer stops the uTP listener, the DHT node, a uTP seed or a uTP
+  download. They stayed stopped until the engine was started again
 
 ## [0.1.5] - Unreleased
 
