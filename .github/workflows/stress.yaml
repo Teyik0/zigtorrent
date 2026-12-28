@@ -1,0 +1,56 @@
+name: Stress
+on:
+  push:
+    branches: ["ci/stress-014"]
+concurrency:
+  group: stress-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  stress:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build branch
+        run: |
+          (cd sdk && bun install --frozen-lockfile && bun run build && bun test tests/seed_codec.test.ts)
+          zig build node-addon -Doptimize=ReleaseSafe
+          cp zig-out/lib/zigtorrent.node /d/branch.node
+      - name: Branch node seed 1
+        if: always()
+        run: node tmp_stress/stress.ts node --addon=D:/branch.node --seconds=180 --seed=1; echo "exit=$?"
+      - name: Branch node seed 2
+        if: always()
+        run: node tmp_stress/stress.ts node --addon=D:/branch.node --seconds=180 --seed=2; echo "exit=$?"
+      - name: Branch bun seed 3
+        if: always()
+        run: bun tmp_stress/stress.ts bun --addon=D:/branch.node --seconds=120 --seed=3; echo "exit=$?"
+  timing:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - name: Unit
+        run: zig build test-unit --summary all --test-timeout 180s -Dunit-filter="seed" -Dunit-filter="engine commit limit" -Dunit-filter="lazy memory"
