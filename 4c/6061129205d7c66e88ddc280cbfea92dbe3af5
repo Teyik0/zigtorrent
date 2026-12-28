@@ -1,0 +1,37 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_e4beb21631b082 62-63
+src/session/engine_capacity_test.zig
+  s_09181b50159fe6::t_0842c1be0c51ec 25,31,42,48,129,428,446,452,458-462,485
+src/session/engine_commit_limit_test.zig
+  s_09181b50159fe6::t_5c5d48071e2533 6-8,53,56,64,69,76,225-478
+src/session/peer_candidates.zig
+  s_09181b50159fe6::t_ebb30790c14f77 361-366
+src/session/piece_blocks.zig
+  s_09181b50159fe6::t_c738a7ce3e29ae 21,31,56-70,75-79,81
+src/session/seed_core.zig
+  s_09181b50159fe6::t_37b7fa04cf566e 810-830
+src/session/swarm.zig
+  s_09181b50159fe6::t_661a3e09835a24 964-965,968,976,980-981,983,1443-1448,1454,1458-1467,3528-3529,3536-3549,3678
+src/session/v2_download.zig
+  s_09181b50159fe6::t_41ac0b3be77730 859-865,1250-1253,2042-2043,2050,2056,2061-2071,2080,2088,2134-2139,2143,4852,4857,4865-4922
+src/session/v2_swarm.zig
+  s_09181b50159fe6::t_5932b4cf7d41e1 757-758,774,1125-1128,1136,1140-1149
+src/session/v2_swarm_test.zig
+  s_09181b50159fe6::t_5767a0c95bcd95 2,28,403,498-565
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4c6061129205d7c66e88ddc280cbfea92dbe3af5",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
