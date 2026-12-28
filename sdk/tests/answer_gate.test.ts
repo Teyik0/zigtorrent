@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
 import { AnswerGate } from "./answer_gate.ts";
 
+const connection_id = 7;
+
 function packet(kind: number, sequence: number, payload: Buffer = Buffer.alloc(0)): Buffer {
     const header = Buffer.alloc(20);
     header[0] = kind;
+    header.writeUInt16BE(connection_id, 2);
     header.writeUInt16BE(sequence, 16);
     return Buffer.concat([header, payload]);
 }
@@ -19,6 +22,7 @@ function answer(piece: number, length: number): Buffer {
 test("answer gate holds the right piece when its datagrams arrive out of order", () => {
     const allowed = new Set([3]);
     const gate = new AnswerGate(allowed);
+    gate.reset(connection_id);
     const sent: number[] = [];
     const send = (bytes: Buffer): void => {
         sent.push(bytes.readUInt16BE(16));
@@ -53,6 +57,7 @@ test("answer gate holds the right piece when its datagrams arrive out of order",
 
 test("answer gate reads a retransmitted datagram once", () => {
     const gate = new AnswerGate(new Set([1]));
+    gate.reset(connection_id);
     const sent: number[] = [];
     const send = (bytes: Buffer): void => {
         sent.push(bytes.readUInt16BE(16));
@@ -62,4 +67,19 @@ test("answer gate reads a retransmitted datagram once", () => {
     gate.offer(packet(1, 10, Buffer.concat([Buffer.alloc(68), answer(0, 4)])), true, send);
     gate.offer(packet(1, 11, answer(1, 4)), true, send);
     expect(sent).toEqual([10, 11]);
+});
+
+test("answer gate ignores a late acknowledgement from the previous connection", () => {
+    const gate = new AnswerGate(new Set([1]));
+    gate.reset(connection_id);
+    const sent: number[] = [];
+    const send = (bytes: Buffer): void => {
+        sent.push(bytes.readUInt16BE(16));
+    };
+    const late = packet(0x21, 900);
+    late.writeUInt16BE(connection_id + 2, 2);
+    gate.offer(late, true, send);
+    gate.offer(packet(0x21, 10), true, send);
+    gate.offer(packet(1, 10, Buffer.concat([Buffer.alloc(68), answer(1, 1)])), true, send);
+    expect(sent).toEqual([900, 10, 10]);
 });
