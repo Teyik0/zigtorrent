@@ -1,0 +1,33 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_398b4b256b6cc1 48-49
+src/root.zig
+  s_09181b50159fe6::t_fc213eb641cbef 131,497
+src/session/engine_commit_limit_test.zig
+  s_09181b50159fe6::t_628f4506479919 9-10,248-254,296-301,304,306,308,310-312,314-315,317-328,330,332,335-338,343-366,372-377,379,383,391,398,400,402,404-405,425-429,440,442,447,451-453,461-463,468,472,489-524,537,547,549-551,555,559,561,564,569-665
+src/session/memory_relief.zig
+  s_09181b50159fe6::t_8419934c7ff08c 1-219
+src/session/piece_blocks.zig
+  s_09181b50159fe6::t_83bddfa9f610a5 10-11,23-25,35-37,51,65,71-105,114
+src/session/swarm.zig
+  s_09181b50159fe6::t_27734a53aa15fd 80,469,661-665,685-691,977-980,997-998,1298,1318,1481-1494,1501,1992-1995,3272-3273,3453,3506-3510,3513,5025-5028
+src/session/v2_swarm.zig
+  s_09181b50159fe6::t_c45213e0001e39 15,415-416,450,755-758,774,1146-1153,1299,1766,1788,1790
+src/torrent/block_picker.zig
+  s_09181b50159fe6::t_a5b008693e1435 74,306-312,474-475,491-492
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0f0917557fca826602dcea1e9385fd316bf16f7b",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
