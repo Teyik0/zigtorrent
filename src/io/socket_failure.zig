@@ -2,7 +2,7 @@ const std = @import("std");
 const Io = std.Io;
 
 pub const oversized_source: Io.net.IpAddress = .{ .ip4 = .unspecified(0) };
-pub const stale_icmp_receives_max: u32 = 64;
+pub const refused_receives_max: u32 = 64;
 
 pub fn operate_contained(
     operate: *const fn (?*anyopaque, Io.Operation) Io.Cancelable!Io.Operation.Result,
@@ -11,16 +11,18 @@ pub fn operate_contained(
 ) Io.Cancelable!Io.Operation.Result {
     var result = try operate(userdata, operation);
     var receives: u32 = 1;
-    while (stale_icmp(operation, result) and receives < stale_icmp_receives_max) : (receives += 1) {
+    while (receive_refused(operation, result) and receives < refused_receives_max) {
         result = try operate(userdata, operation);
+        receives += 1;
     }
     return contain(operation, result);
 }
 
-pub fn stale_icmp(operation: Io.Operation, result: Io.Operation.Result) bool {
+pub fn receive_refused(operation: Io.Operation, result: Io.Operation.Result) bool {
     if (operation != .net_receive or result != .net_receive) return false;
     const failure = result.net_receive[0] orelse return false;
-    return failure == error.PortUnreachable and result.net_receive[1] == 0;
+    if (result.net_receive[1] != 0) return false;
+    return failure == error.PortUnreachable or failure == error.Unexpected;
 }
 
 pub fn contain(operation: Io.Operation, result: Io.Operation.Result) Io.Operation.Result {
@@ -31,16 +33,17 @@ pub fn contain(operation: Io.Operation, result: Io.Operation.Result) Io.Operatio
         .net_write => |written| .{
             .net_write = if (written) |value| value else |err| reset(err),
         },
-        .net_receive => |received| .{ .net_receive = truncated(operation, received) },
+        .net_receive => |received| .{ .net_receive = contain_receive(operation, received) },
         else => result,
     };
 }
 
-fn truncated(
+fn contain_receive(
     operation: Io.Operation,
     received: @FieldType(Io.Operation.Result, "net_receive"),
 ) @FieldType(Io.Operation.Result, "net_receive") {
     const failure = received[0] orelse return received;
+    if (failure == error.Unexpected) return .{ error.PortUnreachable, received[1] };
     if (failure != error.MessageOversize or operation != .net_receive) return received;
     const receive = operation.net_receive;
     if (receive.message_buffer.len == 0) return received;
@@ -103,16 +106,17 @@ test "socket failure: an oversized Windows datagram becomes a truncated message"
     try std.testing.expectEqual(data.len, message[0].data.len);
 }
 
-const StaleIcmpSocket = struct {
+const RefusedSocket = struct {
+    failure: Io.net.Socket.ReceiveError,
     failures_left: u32,
     receives: u32 = 0,
 
     fn operate(userdata: ?*anyopaque, operation: Io.Operation) Io.Cancelable!Io.Operation.Result {
-        const self: *StaleIcmpSocket = @ptrCast(@alignCast(userdata.?));
+        const self: *RefusedSocket = @ptrCast(@alignCast(userdata.?));
         self.receives += 1;
         if (self.failures_left > 0) {
             self.failures_left -= 1;
-            return .{ .net_receive = .{ error.PortUnreachable, 0 } };
+            return .{ .net_receive = .{ self.failure, 0 } };
         }
         operation.net_receive.message_buffer[0] = .{
             .from = oversized_source,
@@ -130,26 +134,38 @@ const StaleIcmpSocket = struct {
     }
 };
 
-test "socket failure: stale ICMP errors do not end a datagram receive" {
+test "socket failure: ICMP errors with or without a name do not end a datagram receive" {
     var message: [1]Io.net.IncomingMessage = .{.init};
     var data: [4]u8 = undefined;
     const operation = receive_operation(&message, &data);
-    var socket: StaleIcmpSocket = .{ .failures_left = 3 };
-    const received = try operate_contained(StaleIcmpSocket.operate, &socket, operation);
-    try std.testing.expectEqual(@as(?Io.net.Socket.ReceiveError, null), received.net_receive[0]);
-    try std.testing.expectEqual(@as(u32, 4), socket.receives);
-    var flooded: StaleIcmpSocket = .{ .failures_left = stale_icmp_receives_max };
-    const exhausted = try operate_contained(StaleIcmpSocket.operate, &flooded, operation);
-    try std.testing.expectEqual(error.PortUnreachable, exhausted.net_receive[0].?);
-    try std.testing.expectEqual(stale_icmp_receives_max, flooded.receives);
+    for ([_]Io.net.Socket.ReceiveError{ error.PortUnreachable, error.Unexpected }) |failure| {
+        var socket: RefusedSocket = .{ .failure = failure, .failures_left = 3 };
+        const received = try operate_contained(RefusedSocket.operate, &socket, operation);
+        try std.testing.expect(received.net_receive[0] == null);
+        try std.testing.expectEqual(@as(u32, 4), socket.receives);
+        var flooded: RefusedSocket = .{
+            .failure = failure,
+            .failures_left = refused_receives_max,
+        };
+        const exhausted = try operate_contained(RefusedSocket.operate, &flooded, operation);
+        try std.testing.expectEqual(error.PortUnreachable, exhausted.net_receive[0].?);
+        try std.testing.expectEqual(refused_receives_max, flooded.receives);
+    }
 }
 
-test "socket failure: datagram results and other operations are unchanged" {
+test "socket failure: only a datagram receive turns an unexpected status into a refusal" {
     var message: [1]Io.net.IncomingMessage = .{.init};
     var data: [4]u8 = undefined;
     const operation = receive_operation(&message, &data);
-    const received: Io.Operation.Result = .{ .net_receive = .{ error.Unexpected, 0 } };
-    try std.testing.expectEqual(error.Unexpected, contain(operation, received).net_receive[0].?);
+    const named: Io.Operation.Result = .{ .net_receive = .{ error.NetworkDown, 0 } };
+    try std.testing.expectEqual(error.NetworkDown, contain(operation, named).net_receive[0].?);
+    try std.testing.expect(!receive_refused(operation, named));
+    const file_read: Io.Operation.Result = .{ .file_read_streaming = error.Unexpected };
+    try std.testing.expect(!receive_refused(operation, file_read));
+    try std.testing.expectError(
+        error.Unexpected,
+        contain(operation, file_read).file_read_streaming,
+    );
     const unreachable_port: Io.Operation.Result = .{ .net_receive = .{ error.PortUnreachable, 0 } };
     try std.testing.expectEqual(
         error.PortUnreachable,

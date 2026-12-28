@@ -70,3 +70,97 @@ pub fn delete_directory_link(test_io: Io, directory: Io.Dir, sub_path: []const u
     if (builtin.os.tag == .windows) return directory.deleteDir(test_io, sub_path);
     return directory.deleteFile(test_io, sub_path);
 }
+
+pub const ReceiveFaults = struct {
+    pub const endless = std.math.maxInt(u32);
+
+    inner_await: *const fn (
+        ?*anyopaque,
+        *Io.Batch,
+        Io.Timeout,
+    ) Io.Batch.AwaitConcurrentError!void,
+    inner_operate: *const fn (
+        ?*anyopaque,
+        Io.Operation,
+    ) Io.Cancelable!Io.Operation.Result,
+    vtable: Io.VTable,
+    pending: std.atomic.Value(u32) = .init(0),
+    raised: std.atomic.Value(u32) = .init(0),
+
+    var installed: std.atomic.Value(?*ReceiveFaults) = .init(null);
+
+    pub fn install(self: *ReceiveFaults, inner: Io) Io {
+        self.* = .{
+            .inner_await = inner.vtable.batchAwaitConcurrent,
+            .inner_operate = inner.vtable.operate,
+            .vtable = inner.vtable.*,
+        };
+        self.vtable.batchAwaitConcurrent = await_batch;
+        self.vtable.operate = operate_one;
+        installed.store(self, .release);
+        return .{ .userdata = inner.userdata, .vtable = &self.vtable };
+    }
+
+    pub fn uninstall(_: *ReceiveFaults) void {
+        installed.store(null, .release);
+    }
+
+    pub fn raise(self: *ReceiveFaults, count: u32) void {
+        self.pending.store(count, .release);
+    }
+
+    pub fn raised_count(self: *const ReceiveFaults) u32 {
+        return self.raised.load(.acquire);
+    }
+
+    fn await_batch(
+        userdata: ?*anyopaque,
+        batch: *Io.Batch,
+        timeout: Io.Timeout,
+    ) Io.Batch.AwaitConcurrentError!void {
+        const self = installed.load(.acquire) orelse return error.ConcurrencyUnavailable;
+        if (operation_deadline.network_submission(batch)) |index| {
+            const operation = batch.storage[index.toIndex()].submission.operation;
+            if (try self.fault(operation)) |result|
+                return operation_deadline.complete(batch, index, result);
+        }
+        return self.inner_await(userdata, batch, timeout);
+    }
+
+    fn operate_one(
+        userdata: ?*anyopaque,
+        operation: Io.Operation,
+    ) Io.Cancelable!Io.Operation.Result {
+        const self = installed.load(.acquire) orelse return error.Canceled;
+        if (try self.fault(operation)) |result| return result;
+        return self.inner_operate(userdata, operation);
+    }
+
+    fn fault(
+        self: *ReceiveFaults,
+        operation: Io.Operation,
+    ) Io.Cancelable!?Io.Operation.Result {
+        if (operation != .net_receive) return null;
+        const result = try socket_failure.operate_contained(fail_receive, self, operation);
+        return if (result.net_receive[0] == null) null else result;
+    }
+
+    fn fail_receive(
+        context: ?*anyopaque,
+        _: Io.Operation,
+    ) Io.Cancelable!Io.Operation.Result {
+        const self: *ReceiveFaults = @ptrCast(@alignCast(context.?));
+        var pending = self.pending.load(.acquire);
+        while (pending != 0 and pending != endless) {
+            pending = self.pending.cmpxchgWeak(
+                pending,
+                pending - 1,
+                .acq_rel,
+                .acquire,
+            ) orelse break;
+        }
+        if (pending == 0) return .{ .net_receive = .{ null, 0 } };
+        _ = self.raised.fetchAdd(1, .acq_rel);
+        return .{ .net_receive = .{ error.Unexpected, 0 } };
+    }
+};

@@ -15,6 +15,7 @@ const Io = std.Io;
 pub const queue_packets_max = 64;
 pub const pending_timeout_us = 3000000;
 pub const send_timeout_us_max = 100000;
+pub const network_error_pause_ms = 10;
 pub const tombstone_replies_max = 64;
 pub const solicited_max = 16;
 pub const pending_per_source_max = 2;
@@ -1440,6 +1441,7 @@ pub const Multiplexer = struct {
                 }
                 if (!network_failure(err)) return err;
                 self.note_network_error(io);
+                try io.sleep(.fromMilliseconds(network_error_pause_ms), .awake);
                 continue;
             };
             const received = try self.unwrap_relay(io, relay, message) orelse continue;

@@ -21,6 +21,7 @@ const udp_share = @import("../net/udp_share.zig");
 
 pub const packets_per_turn_max = 32;
 pub const turn_pause_ms = 1;
+pub const network_error_pause_ms = 10;
 pub const send_timeout_ms_max = 100;
 pub const amplification_factor_max = 3;
 pub const identity_change_interval_ms_min = 30 * std.time.ms_per_min;
@@ -396,6 +397,7 @@ const Service = struct {
                 if (err == error.Timeout) continue;
                 if (!peer_failure(err)) return err;
                 self.snapshot.network_errors +|= 1;
+                try self.io.sleep(.fromMilliseconds(network_error_pause_ms), .awake);
                 continue;
             };
             if (self.stopping()) break;

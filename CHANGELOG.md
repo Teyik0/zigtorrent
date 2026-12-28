@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, a network error reported for a single UDP datagram, such as a router that answers
+  "time to live exceeded", no longer stops the uTP listener, the DHT node, a uTP seed or a uTP
+  download. They stayed stopped until the engine was started again
+
 ## [0.1.4] - 2026-12-26
 
 Fixes torrents with long tracker lists and garbled peer client names. The SDK types do not
