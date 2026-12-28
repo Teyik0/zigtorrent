@@ -40,12 +40,32 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a v2 download takes about 8 % less time and 10 % less CPU
 - Peers with a deep queue fill their own pieces first, and extra hashing threads start only
   when the rate needs them, which lowers memory and CPU use
+- File checks run in their own workspaces, beside `active_transfers_max`: `active_checking`
+  (default 1) sets how many queued checks run at once. Memory is charged only while a check runs
+- `torrent_status` reports `checking_files` and `is_finished: false` from the moment a check is
+  requested until it ends. A `resume_existing` download without a free slot also reports it
+  until its files are read. A finished torrent posts `torrent_finished` again after a
+  recheck, like libtorrent
+- `resume` on a torrent whose check is waiting no longer skips the check: the transfer starts
+  once its files are checked
 
 ### Fixed
 
 - On Windows, a running torrent reserves memory for a peer when that peer connects, and for
   downloaded blocks as they arrive, instead of reserving its whole workspace when it starts.
   When Windows refuses that memory, only the peer is dropped
+- A file check requested while every active slot is taken now waits its turn and runs.
+  `admit_storage`, `force_recheck` and `start_seed({ check_mode: "full" })` reported the check
+  as finished with no verified piece, although no file had been read
+- The automatic queue no longer stops a torrent during its check, which also ended the check early
+- Pausing a download at the moment it runs out of peers keeps it paused. It could start again
+  by itself
+- `cancel_check` pauses again a torrent that was paused before its check
+- A forced recheck of a torrent that never had a slot no longer trusts its resume data
+- Resume data saved while a check waits or runs keeps the paused flag, and its pieces are not
+  trusted: the files are checked again on reload
+- The end of a file check posts `torrent_checked` and starts the next one at once instead of
+  up to a second later: 20 small checks took about 20 s
 - Resume data and `download_queue` report a block as `finished` only once it is in the file. A
   received block still in memory is `writing`, so a restart after a crash no longer reads
   missing bytes as received ones, nor blames the peers that sent the rest of the piece
