@@ -29,6 +29,7 @@ const transfer_deadline = @import("transfer_deadline.zig");
 const torrent_module = @import("../torrent/metainfo_v2.zig");
 const layout_module = @import("../torrent/v2_layout.zig");
 const storage_module = @import("../storage/v2.zig");
+const verified_files = @import("../storage/verified_files.zig");
 const verified_storage = @import("../storage/v2_verified.zig");
 const v2_piece = @import("../storage/v2_piece.zig");
 const piece_stage = @import("../storage/piece_stage.zig");
@@ -244,8 +245,12 @@ pub fn fetch(io: Io, torrent: torrent_module.Torrent, options: Options, scratch:
             .progress = options.progress,
         });
     }
-    if (options.work) |work| try work.prepare(io, finish_ms);
     if (options.progress) |progress| progress.transferring();
+    while (!try verified_files.settle(io, storage, verified_view(torrent, scratch))) {
+        try check_deadline(io, finish_ms);
+        try verified_files.wait_readers(io);
+    }
+    if (options.work) |work| try work.prepare(io, finish_ms);
     var peer_id: [20]u8 = undefined;
     if (options.peer_id) |provided| peer_id = provided else io.random(&peer_id);
     var connection: Connection = .{
@@ -416,6 +421,10 @@ const Controlled = struct {
             try self.stop_incoming();
             if (policy.external_error(self.io)) |failure| return failure;
             try self.apply_work();
+            if (!try self.settle_files()) {
+                try self.wait_file_readers();
+                continue;
+            }
             if (self.options.incoming_seed) |incoming| {
                 try incoming.prepare_v2(
                     self.io,
@@ -444,10 +453,40 @@ const Controlled = struct {
             if (self.options.progress) |progress| progress.transferring();
             if (self.options.global_progress) |progress| progress.transferring();
             if (self.options.work) |work| try work.prepare(self.io, self.finish_ms);
-            try self.epoch();
+            self.epoch() catch |err| {
+                if (err == error.WouldBlock and verified_files.refused(self.io, self.storage))
+                    continue;
+                return err;
+            };
         }
     }
+
+    fn settle_files(self: *Controlled) !bool {
+        const verified = verified_view(self.torrent, self.scratch);
+        return verified_files.settle(self.io, self.storage, verified);
+    }
+
+    fn wait_file_readers(self: *Controlled) !void {
+        if (self.options.progress) |progress| progress.transferring();
+        if (self.options.global_progress) |progress| progress.transferring();
+        self.finish_ms = try transfer_deadline.finish_ms(.{
+            .now_ms = now_ms(self.io),
+            .timeout_ms = self.options.policy_timeout_ms orelse self.options.timeout_ms,
+        });
+        self.options.policy.?.deadline_ms.store(self.finish_ms, .release);
+        try verified_files.wait_readers(self.io);
+    }
 };
+
+fn verified_view(
+    torrent: torrent_module.Torrent,
+    scratch: *const Workspace,
+) verified_files.Verified {
+    return .{
+        .bits = scratch.verified[0 .. (torrent.piece_count + 7) / 8],
+        .layout = .{ .v2 = torrent.files },
+    };
+}
 
 fn wait_stream_expiry(io: Io, expires_ms: i64) void {
     deadline(expires_ms).sleep(io) catch {};
@@ -1275,6 +1314,12 @@ const Connection = struct {
             if (has(&self.scratch.verified, index)) continue;
             const info = try layout_module.info_native(self.torrent, index);
             try sources.stage.commit(storage, info.storage_offset_bytes, self.finish_ms);
+            var stored = verified_view(self.torrent, self.scratch);
+            stored.publishing = index;
+            verified_files.share(self.io, storage, .{
+                .offset_bytes = info.storage_offset_bytes,
+                .length_bytes = info.length_bytes,
+            }, stored);
             mark(&self.scratch.verified, index);
             if (self.options.live) |live| try live.mark_downloaded(self.io, index);
             if (self.policy_context) |context| {
@@ -3793,6 +3838,7 @@ fn finish_storage(io: Io, completion: Completion) !void {
     if (completion.progress) |value| value.flushing();
     try check_deadline(io, completion.finish_ms);
     try completion.storage.sync(io);
+    files.share_all(io, completion.storage);
     _ = try storage_module.apply_attributes(
         io,
         completion.torrent,

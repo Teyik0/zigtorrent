@@ -727,6 +727,7 @@ fn resume_seed(
     const torrent = try live.metadata();
     if (!live.storage_ready.load(.acquire))
         try reopen_v1_storage(io, magnet, torrent, options, workspace);
+    files_module.share_all(io, live.storage);
     const retired = try retire_incoming(io, options);
     var identity: [24]u8 = undefined;
     io.random(&identity);

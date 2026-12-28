@@ -71,6 +71,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   trusted: the files are checked again on reload
 - The end of a file check posts `torrent_checked` and starts the next one at once instead of
   up to a second later: 20 small checks took about 20 s
+- Another program can copy a finished file while the torrent seeds, or while other files are
+  still downloading. On Linux and macOS each file now moves from an exclusive to a shared
+  lock once all its pieces are verified; .NET programs such as Sonarr failed to copy it
+  before. If a finished file needs a repair while a program reads it, the torrent waits in the
+  transfer phase. A repair of a finished file that is hard-linked elsewhere is refused with
+  `HardLinkUnsupported`
 - Resume data and `download_queue` report a block as `finished` only once it is in the file. A
   received block still in memory is `writing`, so a restart after a crash no longer reads
   missing bytes as received ones, nor blames the peers that sent the rest of the piece

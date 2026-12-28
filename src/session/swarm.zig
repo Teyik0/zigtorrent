@@ -33,6 +33,7 @@ const stream_plan_module = @import("stream_plan.zig");
 const scheduler_module = @import("../torrent/scheduler.zig");
 const resume_module = @import("../storage/resume.zig");
 const files_module = @import("../storage/files.zig");
+const verified_files = @import("../storage/verified_files.zig");
 const progress_module = @import("progress.zig");
 const stream_module = @import("stream.zig");
 const piece_controls = @import("piece_controls.zig");
@@ -1667,6 +1668,7 @@ const Shared = struct {
             return self.complete();
         }
         try self.store_chunk(finished.slot, info, finished.chunk);
+        self.share_files(info);
         return self.publish_commit(finished.slot, info);
     }
 
@@ -2116,7 +2118,32 @@ const Shared = struct {
             @as(u64, info.index) * self.torrent.piece_length_bytes,
             self.options.deadline_ms,
         );
+        self.share_files(info);
         return self.publish_commit(slot, info);
+    }
+
+    fn verified_view(self: *const Shared) verified_files.Verified {
+        return .{
+            .bits = self.scheduler.verified,
+            .layout = .{ .v1 = self.torrent.piece_length_bytes },
+        };
+    }
+
+    fn share_files(self: *Shared, info: piece_module.Info) void {
+        var verified = self.verified_view();
+        verified.publishing = info.index;
+        verified_files.share(self.io, self.options.storage, .{
+            .offset_bytes = @as(u64, info.index) * self.torrent.piece_length_bytes,
+            .length_bytes = info.length_bytes,
+        }, verified);
+    }
+
+    fn files_refused(self: *const Shared) bool {
+        return verified_files.refused(self.io, self.options.storage);
+    }
+
+    fn settle_files(self: *Shared) !bool {
+        return verified_files.settle(self.io, self.options.storage, self.verified_view());
     }
 
     fn publish_commit(self: *Shared, slot: u8, info: piece_module.Info) !bool {
@@ -2845,6 +2872,10 @@ fn run_transfer(shared: *Shared, wanted: ?[]const u8) !void {
         return tcp.finish_storage(io, options.storage, options.progress);
     }
     if (options.progress) |progress| progress.transferring();
+    while (!try shared.settle_files()) {
+        if (now_ms(io) >= options.deadline_ms) return error.Timeout;
+        try verified_files.wait_readers(io);
+    }
     try run_workers(shared);
     try tcp.finish_storage(io, options.storage, options.progress);
 }
@@ -3019,6 +3050,10 @@ fn run_controlled_loop(shared: *Shared) !void {
         try stop_incoming(shared);
         if (policy.external_error(shared.io)) |failure| return failure;
         try apply_stream_work(shared);
+        if (!try shared.settle_files()) {
+            try wait_file_readers(shared);
+            continue;
+        }
         if (shared.options.incoming_seed) |incoming| try incoming.prepare_v1(
             shared.io,
             shared.torrent,
@@ -3046,6 +3081,10 @@ fn run_controlled_loop(shared: *Shared) !void {
         if (shared.options.progress) |progress| progress.transferring();
         _ = run_epoch_with(shared, Worker.run) catch |err| {
             shared.reset_epoch();
+            if (err == error.WouldBlock and shared.files_refused()) {
+                shared.failure = null;
+                continue;
+            }
             _ = try shared.complete();
             const pending = policy.stream_state(shared.io);
             if (worker_scope(err) == .peer and
@@ -3056,6 +3095,12 @@ fn run_controlled_loop(shared: *Shared) !void {
         shared.reset_epoch();
         _ = try shared.complete();
     }
+}
+
+fn wait_file_readers(shared: *Shared) !void {
+    if (shared.options.progress) |progress| progress.transferring();
+    try activate_stream_budget(shared, true);
+    try verified_files.wait_readers(shared.io);
 }
 
 fn start_incoming(shared: *Shared, seeding: bool) !void {
