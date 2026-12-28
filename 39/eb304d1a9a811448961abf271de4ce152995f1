@@ -1,0 +1,21 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_2b5b49a5e33edd 93-94
+src/net/utp/connection.zig
+  s_09181b50159fe6::t_2a51794aa1719d 243,483-494,1388-1413
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "39eb304d1a9a811448961abf271de4ce152995f1",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
