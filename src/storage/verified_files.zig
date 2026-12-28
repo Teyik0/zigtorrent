@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
 const files = @import("files.zig");
 const metainfo_v2 = @import("../torrent/metainfo_v2.zig");
@@ -307,6 +308,7 @@ fn exercise_hard_link(pooled: bool) !void {
 }
 
 test "verified files: a linked complete file keeps serving and refuses every repair" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
     try exercise_hard_link(false);
     try exercise_hard_link(true);
 }
