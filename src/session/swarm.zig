@@ -1162,10 +1162,15 @@ const Shared = struct {
         };
     }
 
+    fn claim_next(self: *Shared, slot: u8, worker: u8, available: []const u8) !?u32 {
+        const window = self.stream_window();
+        if (window == 0 and self.sequential())
+            return self.scheduler.claim_ordered(slot, available);
+        return self.scheduler.claim_observed(slot, available, window, try self.observed(worker));
+    }
+
     fn stream_window(self: *const Shared) u64 {
-        const window = if (self.options.live) |live| live.window.load(.acquire) else 0;
-        if (window != 0 or !self.sequential()) return window;
-        return self.scheduler.piece_count;
+        return if (self.options.live) |live| live.window.load(.acquire) else 0;
     }
 
     fn metadata_source(self: *const Shared) ?[]const u8 {
@@ -1297,12 +1302,7 @@ const Shared = struct {
     fn start_piece(self: *Shared, worker: u8, available: []const u8) !bool {
         if (!memory_relief.piece_fits(self)) return false;
         const slot = self.free_slot() orelse return false;
-        const index = try self.scheduler.claim_observed(
-            slot,
-            available,
-            self.stream_window(),
-            try self.observed(worker),
-        ) orelse return false;
+        const index = try self.claim_next(slot, worker, available) orelse return false;
         try self.open_slot(slot, index);
         return true;
     }
@@ -2019,12 +2019,7 @@ const Shared = struct {
         if (self.upload_mode()) return .{ .slot = null, .index = null };
         try self.sync_live(false);
         const slot = self.free_slot() orelse return .{ .slot = null, .index = null };
-        const index = try self.scheduler.claim_observed(
-            slot,
-            available,
-            self.stream_window(),
-            try self.observed(worker),
-        );
+        const index = try self.claim_next(slot, worker, available);
         if (index == null) {
             if (!self.downloading_offered(available)) return null;
             return .{ .slot = null, .index = null };
@@ -8822,6 +8817,20 @@ test "swarm live pieces: sequential download toggles while pieces are in flight"
     try std.testing.expectEqual(@as(u32, 1), try test_pick_piece(&shared, 1));
     live.live.pieces.set_sequential(false);
     try std.testing.expect(try test_pick_piece(&shared, 0) >= 4);
+}
+
+test "swarm live pieces: a raised file comes first in a sequential download" {
+    const io = testing_io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const live = try TestLive.create();
+    defer live.destroy();
+    var shared = try test_live_shared(workspace, live);
+    live.live.pieces.set_sequential(true);
+    try std.testing.expectEqual(@as(u32, 0), try test_pick_piece(&shared, 0));
+    try live.live.pieces.set_priorities(io, &.{ 4, 4, 4, 4, 4, 7, 7, 4 });
+    for ([_]u32{ 5, 6, 1, 2 }) |expected|
+        try std.testing.expectEqual(expected, try test_pick_piece(&shared, 0));
 }
 
 test "swarm live pieces: a deadline set mid-download is honored without restarting" {

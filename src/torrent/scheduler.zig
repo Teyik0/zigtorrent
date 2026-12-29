@@ -259,6 +259,21 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
             return selected;
         }
 
+        pub fn claim_ordered(self: *Self, worker: u8, available: []const u8) !?u32 {
+            if (worker >= self.slots_len) return error.InvalidWorkerIndex;
+            _ = try validate_bitmap(self.piece_count, available);
+            if (self.leases[worker] != null) return error.WorkerBusy;
+            if (self.complete()) return null;
+            if (try self.stream_claim(worker, available, null)) |index| return index;
+            const every: Range = .{ .first = 0, .end = self.piece_count };
+            const selected = (if (self.priorities != null)
+                try self.priority_range(available, null, every, null)
+            else
+                self.find(available, every.first, every.end)) orelse return null;
+            self.leases[worker] = selected;
+            return selected;
+        }
+
         pub fn claim_endgame(
             self: *Self,
             worker: u8,
@@ -1481,6 +1496,27 @@ test "file priority scheduler: uniform observed rarity cannot hide higher file p
         @as(?u32, 0),
         try scheduler.claim_observed(0, &.{0xf0}, 0, observed),
     );
+}
+
+test "file priority scheduler: ordered claims follow priority then index" {
+    var verified: [2]u8 = @splat(0);
+    const available: [2]u8 = @splat(0xff);
+    var scheduler = try Scheduler.init(16, &verified);
+    for ([_]u32{ 0, 1 }) |expected| {
+        try std.testing.expectEqual(expected, (try scheduler.claim_ordered(0, &available)).?);
+        try std.testing.expect(try scheduler.commit(0, expected));
+    }
+    var priorities: [16]u8 = @splat(4);
+    @memset(priorities[8..10], 7);
+    priorities[2] = 0;
+    try scheduler.retarget_priorities(&.{ 0xdf, 0xff }, &priorities);
+    for ([_]u32{ 8, 9, 3, 4 }) |expected| {
+        try std.testing.expectEqual(expected, (try scheduler.claim_ordered(0, &available)).?);
+        try std.testing.expect(try scheduler.commit(0, expected));
+    }
+    try std.testing.expectEqual(@as(?u32, 5), try scheduler.claim_ordered(0, &available));
+    try std.testing.expectError(error.WorkerBusy, scheduler.claim_ordered(0, &available));
+    try std.testing.expectEqual(@as(?u32, null), try scheduler.claim_ordered(1, &.{ 0, 0 }));
 }
 
 test "file priority scheduler: validation is atomic and endgame retains wanted lease ownership" {

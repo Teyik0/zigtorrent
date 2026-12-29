@@ -57,6 +57,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   error instead of a refused connection, and the uTP fallback was then not tried
 - A v2 download announces its last pieces before it hands its connection over to seeding,
   so the other peer no longer misses one
+- File and piece priorities apply to a v1 download with `sequential_download`: the highest
+  priority comes first, in order inside each priority. They were ignored, except for skipped
+  files. v2 downloads already followed them
 
 ## [0.1.5] - Unreleased
 

@@ -877,6 +877,22 @@ test "block picker: partial pieces precede rarer new pieces and priority beats r
     try std.testing.expectEqual(@as(u32, 3), urgent[0].piece_index);
 }
 
+test "block picker: sequential order takes the highest priority first" {
+    var picker = try TestPicker.init(test_layout(4));
+    var output: [8]Block = undefined;
+    const picked = try picker.pick(.{
+        .peer = 0,
+        .available = &.{0xf0},
+        .have = &.{0x00},
+        .priorities = &.{ 4, 4, 7, 4 },
+        .sequential = true,
+        .output = &output,
+    });
+    try std.testing.expectEqual(@as(usize, 8), picked.len);
+    try std.testing.expectEqual(@as(u32, 2), picked[0].piece_index);
+    try std.testing.expectEqual(@as(u32, 0), picked[4].piece_index);
+}
+
 test "block picker: sequential order skips priority zero and verified pieces" {
     var picker = try TestPicker.init(test_layout(4));
     const all = [_]u8{0xf0};
