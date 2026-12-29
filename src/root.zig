@@ -130,6 +130,7 @@ pub const peer_availability = @import("session/availability.zig");
 pub const swarm = @import("session/swarm.zig");
 pub const swarm_core = @import("session/swarm_core.zig");
 pub const piece_blocks = @import("session/piece_blocks.zig");
+pub const memory_relief = @import("session/memory_relief.zig");
 pub const verify_queue = @import("session/verify_queue.zig");
 pub const v2_leaves = @import("session/v2_leaves.zig");
 pub const piece_view = @import("torrent/piece_view.zig");
@@ -499,6 +500,7 @@ test {
     _ = queue_demand;
     _ = queue_latency;
     _ = piece_blocks;
+    _ = memory_relief;
     _ = verify_queue;
     _ = v2_leaves;
     _ = piece_view;

@@ -78,6 +78,7 @@ const download_peers = @import("download_peers.zig");
 const resume_controls = @import("resume_controls.zig");
 const swarm_core = @import("swarm_core.zig");
 const piece_blocks = @import("piece_blocks.zig");
+const memory_relief = @import("memory_relief.zig");
 const receive_pace = @import("receive_pace.zig");
 const queue_yield = @import("queue_yield.zig");
 const stack_trim = @import("../io/stack_trim.zig");
@@ -466,6 +467,7 @@ const Shared = struct {
     verifying: VerifyQueue = .{},
     mismatched: [workers_max]std.atomic.Value(bool) = @splat(.init(false)),
     unfinished_len: u8 = 0,
+    peer_refused: bool = false,
     stages: [staged_slots_max]?stage_module.Stage = @splat(null),
     stage_mutex: [staged_slots_max]Io.Mutex = @splat(.init),
     utp_used: [peers_capacity]bool = @splat(false),
@@ -657,6 +659,11 @@ const Shared = struct {
         }
         for (0..peers_max) |_| {
             const entry = self.workspace.candidates.next() orelse return null;
+            if (!self.claim_dial_memory(@intCast(worker))) {
+                self.workspace.candidates.requeue(entry.index);
+                self.peer_refused = true;
+                return error.ConcurrencyUnavailable;
+            }
             if (self.options.dialing) |dialing| {
                 if (!self.boost.grant(dialing.control, self.io, clock_ms)) {
                     self.workspace.candidates.records[entry.index].status = .queued;
@@ -674,6 +681,13 @@ const Shared = struct {
             return entry;
         }
         return null;
+    }
+
+    fn claim_dial_memory(self: *Shared, worker: u8) bool {
+        _ = self.claim_space(worker) catch return false;
+        if (self.options.transport != .utp or self.options.ssl_route != null) return true;
+        _ = self.take_transport(worker) catch return false;
+        return true;
     }
 
     fn finish_candidate(self: *Shared, worker: u8, failure: ?anyerror) !void {
@@ -961,8 +975,10 @@ const Shared = struct {
         if (self.failure) |failure| return failure;
         const empty = request.output[0..0];
         if (self.policy_interrupt.load(.acquire)) return .{ .blocks = empty, .busy = true };
-        const output = request.output[0..@min(request.output.len, self.block_room())];
-        if (self.upload_mode() or output.len == 0) return .{ .blocks = empty, .busy = true };
+        if (self.upload_mode()) return .{ .blocks = empty, .busy = true };
+        const room = memory_relief.room(self, now_ms(self.io));
+        const output = request.output[0..@min(request.output.len, room)];
+        if (output.len == 0) return .{ .blocks = empty, .busy = true };
         try self.sync_live(false);
         const available = try self.share_filter(worker, request.offered);
         var picked = try self.pick_urgent(worker, available, output);
@@ -979,7 +995,8 @@ const Shared = struct {
         const owned = self.fills_pieces(request.depth);
         if (owned) picked += try self.pick_whole(worker, available, output[picked..], true);
         picked += try self.pick_whole(worker, available, output[picked..], false);
-        const busy = self.downloading_offered(available) or self.free_slot() == null;
+        const busy = self.downloading_offered(available) or self.free_slot() == null or
+            !memory_relief.piece_fits(self);
         return .{ .blocks = output[0..picked], .busy = picked == 0 and busy };
     }
 
@@ -1279,6 +1296,7 @@ const Shared = struct {
     }
 
     fn start_piece(self: *Shared, worker: u8, available: []const u8) !bool {
+        if (!memory_relief.piece_fits(self)) return false;
         const slot = self.free_slot() orelse return false;
         const index = try self.scheduler.claim_observed(
             slot,
@@ -1298,6 +1316,7 @@ const Shared = struct {
 
     fn claim_piece(self: *Shared, index: u32) !bool {
         if (self.workspace.picker.slot_index(index) != null) return false;
+        if (!memory_relief.piece_fits(self)) return false;
         const slot = self.free_slot() orelse return false;
         const length = (self.scheduler.piece_count + 7) / 8;
         const mask = self.workspace.suggested[0..length];
@@ -1460,16 +1479,27 @@ const Shared = struct {
         return self.claim_block(slot, block_index) catch null;
     }
 
-    fn block_room(self: *Shared) u32 {
-        if (self.staged) return std.math.maxInt(u32);
-        return self.workspace.blocks.room(self.block_memory());
+    pub fn droppable(self: *const Shared, slot: u8, index: u32) bool {
+        return self.workspace.picker.idle(index) and !self.workspace.streams.busy.isSet(slot);
+    }
+
+    pub fn drop_unfinished(self: *Shared, slot: u8, index: u32) void {
+        self.discard_slot(slot, index) catch |err| {
+            if (self.failure == null) self.failure = err;
+        };
+    }
+
+    fn memory_limited(self: *Shared) bool {
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        return !self.staged and self.workspace.blocks.limited;
     }
 
     fn claim_block(self: *Shared, slot: u8, block_index: u32) !u16 {
         return self.workspace.blocks.claim_in(self.block_memory(), slot, block_index);
     }
 
-    fn block_memory(self: *Shared) piece_blocks.Memory {
+    pub fn block_memory(self: *Shared) piece_blocks.Memory {
         const bytes = self.piece_memory();
         const arena = self.options.peer_memory orelse return .{ .bytes = bytes };
         if (bytes.len == self.workspace.arena.len) return .{ .bytes = bytes };
@@ -1961,6 +1991,10 @@ const Shared = struct {
     fn acquire_transport(self: *Shared, worker: u8) !*utp.Workspace {
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
+        return self.take_transport(worker);
+    }
+
+    fn take_transport(self: *Shared, worker: u8) !*utp.Workspace {
         if (self.worker_transport[worker]) |index| return self.claim_transport(index);
         for (self.utp_used[0..self.transports_len()], 0..) |*used, index| {
             if (used.*) continue;
@@ -3290,7 +3324,8 @@ fn run_epoch_workers(shared: *Shared, comptime operation: anytype) !Epoch {
             );
             if (now_ms(shared.io) >= shared.options.deadline_ms) return error.Timeout;
             if (starved) {
-                try shared.io.sleep(.fromMilliseconds(1), .awake);
+                const wait_ms: i64 = if (shared.peer_refused) poll_ms else 1;
+                try shared.io.sleep(.fromMilliseconds(wait_ms), .awake);
                 continue;
             }
         }
@@ -3470,6 +3505,7 @@ fn start_idle(
     active: []bool,
     comptime operation: anytype,
 ) !bool {
+    shared.peer_refused = false;
     for (active, 0..) |*running, worker| {
         if (running.*) continue;
         running.* = start_available(select, shared, @intCast(worker), operation) catch |err| {
@@ -3522,29 +3558,18 @@ fn start_peer(select: *Select, shared: *Shared, worker: u8, comptime operation: 
         };
         return true;
     };
-    const entry = try shared.take_candidate(worker) orelse return false;
+    errdefer shared.release_transport(worker);
+    const entry = try shared.take_candidate(worker) orelse {
+        shared.release_transport(worker);
+        return false;
+    };
     shared.evict[worker].store(false, .release);
     shared.mismatched[worker].store(false, .release);
-    start_dialer(select, shared, worker, entry.address, operation) catch |err| {
-        shared.release_transport(worker);
+    start_worker(select, shared, worker, entry.address, operation) catch |err| {
         shared.untake_candidate(worker);
         return err;
     };
     return true;
-}
-
-fn start_dialer(
-    select: *Select,
-    shared: *Shared,
-    worker: u8,
-    address: Io.net.IpAddress,
-    comptime operation: anytype,
-) !void {
-    if (shared.options.transport == .utp) _ = shared.acquire_transport(worker) catch |err| {
-        if (err == error.UtpTransportCapacity) return error.ConcurrencyUnavailable;
-        return err;
-    };
-    return start_worker(select, shared, worker, address, operation);
 }
 
 const WebseedWorker = struct {
@@ -5052,7 +5077,10 @@ const Worker = struct {
             .timeout_ms = timeout_ms,
             .blocks_max = request_window.drainable_blocks(rate_bytes_s, timeout_ms),
         });
-        const writing = try self.shared.begin_block(self.index, block) orelse return false;
+        const writing = try self.shared.begin_block(self.index, block) orelse {
+            if (self.shared.memory_limited()) self.exclude_local_work(started_ms);
+            return false;
+        };
         const finished = self.store(writing, block) catch |err| {
             if (err != error.HashMismatch) self.shared.abandon_piece(writing);
             return err;
