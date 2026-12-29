@@ -80,6 +80,7 @@ const piece_blocks = @import("piece_blocks.zig");
 const memory_relief = @import("memory_relief.zig");
 const receive_pace = @import("receive_pace.zig");
 const queue_yield = @import("queue_yield.zig");
+const late_blocks = @import("late_blocks.zig");
 const stack_trim = @import("../io/stack_trim.zig");
 const piece_stream = @import("piece_stream.zig");
 const Sha1 = @import("../crypto/sha1.zig").Sha1;
@@ -417,6 +418,7 @@ const PickRequest = struct {
     offered: []const u8,
     suggested: ?u32 = null,
     depth: usize = 0,
+    reach: ?late_blocks.Reach = null,
     output: []block_picker.Block,
 };
 const Picked = struct { blocks: []const block_picker.Block, busy: bool };
@@ -489,6 +491,7 @@ const Shared = struct {
     duplicates_closed: u64 = 0,
     live_sync: piece_controls.Sync = .{},
     stream_revision: std.atomic.Value(u64) = .init(0),
+    arrivals: late_blocks.Arrivals = .{},
     streamed_ms: std.atomic.Value(i64) = .init(std.math.minInt(i64)),
     base_wanted: ?[]const u8 = null,
 
@@ -994,9 +997,36 @@ const Shared = struct {
         const owned = self.fills_pieces(request.depth);
         if (owned) picked += try self.pick_whole(worker, available, output[picked..], true);
         picked += try self.pick_whole(worker, available, output[picked..], false);
+        const current_ms = now_ms(self.io);
+        if (picked != 0) self.arrivals.supplied(worker) else {
+            const late = self.arrivals.duplicable(worker, current_ms, request.reach);
+            picked = try self.pick_late(worker, available, output, late);
+        }
+        if (picked != 0) self.arrivals.requested(worker, current_ms);
         const busy = self.downloading_offered(available) or self.free_slot() == null or
             !memory_relief.piece_fits(self);
         return .{ .blocks = output[0..picked], .busy = picked == 0 and busy };
+    }
+
+    fn pick_late(
+        self: *Shared,
+        worker: u8,
+        available: []const u8,
+        output: []block_picker.Block,
+        late: late_blocks.Late,
+    ) !usize {
+        if (output.len == 0 or late.peers == 0) return 0;
+        const length = (self.scheduler.piece_count + 7) / 8;
+        const picked = try self.workspace.picker.pick_duplicates(.{
+            .peer = worker,
+            .available = available,
+            .have = self.workspace.excluded[0..length],
+            .sequential = self.sequential(),
+            .duplicable = late.peers,
+            .duplicate_blocks_max = late.blocks_max,
+            .output = output,
+        });
+        return picked.len;
     }
 
     fn fills_pieces(self: *const Shared, depth: usize) bool {
@@ -1044,7 +1074,7 @@ const Shared = struct {
             .available = available,
             .have = self.workspace.excluded[0..length],
             .fresh = false,
-            .endgame = !owned,
+            .endgame = false,
             .owned = owned,
             .sequential = self.sequential(),
             .output = output,
@@ -1433,6 +1463,7 @@ const Shared = struct {
     pub fn abort_peer(self: *Shared, worker: u8) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
+        self.arrivals.released(worker);
         self.workspace.picker.abort_peer(worker) catch {};
     }
 
@@ -1939,6 +1970,7 @@ const Shared = struct {
     fn release(self: *Shared, worker: u8) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
+        self.arrivals.released(worker);
         self.workspace.picker.abort_peer(worker) catch |err| {
             if (self.failure == null) self.failure = err;
         };
@@ -4641,7 +4673,9 @@ const Worker = struct {
             return false;
         }
         const started_ms = now_ms(self.shared.io);
+        self.shared.arrivals.working(self.index);
         self.assisted = self.shared.verifying.assist(self.shared.io);
+        self.shared.arrivals.worked(self.index, started_ms, now_ms(self.shared.io));
         self.exclude_verifying(started_ms);
         return self.assisted;
     }
@@ -4821,6 +4855,7 @@ const Worker = struct {
             .offered = self.claim_mask(),
             .suggested = self.take_suggested(),
             .depth = self.peer.pending.len,
+            .reach = try self.duplicate_reach(current_ms),
             .output = blocks[0..free],
         });
         if (picked.blocks.len == 0) return self.wait_for_blocks(picked.busy);
@@ -4831,6 +4866,15 @@ const Worker = struct {
             return err;
         };
         try self.send_blocks(picked.blocks, current_ms);
+    }
+
+    fn duplicate_reach(self: *Worker, current_ms: i64) !?late_blocks.Reach {
+        const time_ms: u64 = @intCast(@max(current_ms, 0));
+        return .measured(.{
+            .now_ms = current_ms,
+            .blocks = self.peer.pending_live,
+            .rate_bytes_s = try self.download_meter.estimated_bytes_s(time_ms),
+        }, self.latency.round_trip_ms());
     }
 
     fn input_drained(self: *const Worker) bool {
@@ -5022,6 +5066,14 @@ const Worker = struct {
             .timeout_ms = timeout_ms,
             .blocks_max = request_window.drainable_blocks(rate_bytes_s, timeout_ms),
         });
+        self.shared.arrivals.received(self.index, .{
+            .now_ms = started_ms,
+            .blocks = self.peer.pending_live,
+            .rate_bytes_s = try self.download_meter.estimated_bytes_s(time_ms),
+            .backlogged = self.input_filled,
+        });
+        self.shared.arrivals.working(self.index);
+        defer self.shared.arrivals.worked(self.index, started_ms, now_ms(self.shared.io));
         const writing = try self.shared.begin_block(self.index, block) orelse {
             if (self.shared.memory_limited()) self.exclude_local_work(started_ms);
             return false;
@@ -8040,20 +8092,37 @@ test "swarm endgame: duplicate requests are canceled once another peer delivers 
     try first.prepare_request();
     try std.testing.expectEqual(@as(usize, 4), count_requests(try fixture.sent(&messages), 0, 1));
     try second.prepare_request();
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    fixture.shared.arrivals.received(0, .{
+        .now_ms = now_ms(testing_io),
+        .blocks = 4,
+        .rate_bytes_s = 1024,
+    });
+    try second.prepare_request();
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    _ = fixture.shared.arrivals.dry_since_ms[1].fetchSub(late_blocks.dry_ms_min, .monotonic);
+    try second.prepare_request();
     const duplicates = try fixture.sent(&messages);
-    try std.testing.expectEqual(@as(usize, 4), count_requests(duplicates, 0, 1));
-    const delivered: wire.Piece = .{ .piece_index = 2, .begin_bytes = 0, .block = "ghi" };
+    try std.testing.expectEqual(@as(usize, 1), count_requests(duplicates, 0, 1));
+    const index = duplicates[duplicates.len - 1].request.piece_index;
+    try second.prepare_request();
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    const delivered: wire.Piece = .{
+        .piece_index = index,
+        .begin_bytes = 0,
+        .block = test_pieces[index],
+    };
     try std.testing.expect(!try first.handle(.{ .piece = delivered }));
     try std.testing.expect(fixture.shared.core.cancel_hint[1].load(.acquire));
     try second.cancel_obsolete();
     const canceled = try fixture.sent(&messages);
     try std.testing.expectEqual(@as(usize, 1), canceled.len);
-    try std.testing.expectEqual(@as(u32, 2), canceled[0].cancel.piece_index);
+    try std.testing.expectEqual(index, canceled[0].cancel.piece_index);
     try std.testing.expect(!try second.handle(.{ .piece = delivered }));
     try second.cancel_obsolete();
     try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
     try std.testing.expectEqual(@as(u64, 3), fixture.progress.snapshot().written_bytes);
-    try std.testing.expectEqual(@as(u8, 0x20), fixture.workspace.verified[0]);
+    try std.testing.expectEqual(piece_bit(index), fixture.workspace.verified[0]);
     try std.testing.expectEqual(
         @as(u32, 3),
         fixture.workspace.picker.downloading_count(),

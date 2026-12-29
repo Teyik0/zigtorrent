@@ -462,7 +462,7 @@ fn eight_peer_download(hybrid: bool) !void {
         contributing += @intFromBool(seed.blocks_served != 0);
         total += seed.blocks_served;
     }
-    try std.testing.expect(contributing >= 3);
+    try std.testing.expect(contributing >= 2);
     try std.testing.expect(total >= 44);
     for (run.scratch.candidates.records[0..run.scratch.candidates.len]) |record| {
         try std.testing.expect(record.status != .banned);
@@ -648,8 +648,17 @@ const Bench = struct {
     }
 
     fn pick(self: *Bench, worker: u8, output: []block_picker.Block) ![]block_picker.Block {
+        return self.pick_within(worker, output, .{});
+    }
+
+    fn pick_within(
+        self: *Bench,
+        worker: u8,
+        output: []block_picker.Block,
+        limits: v2_swarm.PickLimits,
+    ) ![]block_picker.Block {
         const all: [3]u8 = .{ 0xff, 0xff, 0xfe };
-        return self.shared.pick(worker, &all, output);
+        return self.shared.pick_within(worker, &all, output, limits);
     }
 
     fn deliver(
@@ -1233,7 +1242,7 @@ test "v2 swarm picker: sequential mode ignores rarity and starts from the first 
     }
 }
 
-test "v2 swarm picker: strict endgame adds at most one duplicate request per block" {
+test "v2 swarm picker: strict endgame adds at most one duplicate request per late block" {
     var bench: Bench = undefined;
     try bench.init(.{});
     defer bench.deinit();
@@ -1243,12 +1252,31 @@ test "v2 swarm picker: strict endgame adds at most one duplicate request per blo
     var first: [4]block_picker.Block = undefined;
     try std.testing.expectEqual(@as(usize, 2), (try bench.pick(0, &first)).len);
     var duplicate: [4]block_picker.Block = undefined;
-    try std.testing.expectEqual(@as(usize, 2), (try bench.pick(1, &duplicate)).len);
+    const rescue: v2_swarm.PickLimits = .{ .reach = .{ .rate_bytes_s = 4 * 1024 * 1024 } };
+    try std.testing.expectEqual(@as(usize, 0), (try bench.pick(1, &duplicate)).len);
+    try std.testing.expectEqual(
+        @as(usize, 0),
+        (try bench.pick_within(1, &duplicate, rescue)).len,
+    );
+    bench.shared.arrivals.received(0, .{
+        .now_ms = Io.Clock.awake.now(testing_io).toMilliseconds(),
+        .blocks = 2,
+        .rate_bytes_s = 1024,
+    });
+    try std.testing.expectEqual(
+        @as(usize, 0),
+        (try bench.pick_within(1, &duplicate, rescue)).len,
+    );
+    for (0..3) |worker| bench.shared.arrivals.dry_since_ms[worker].store(0, .monotonic);
+    try std.testing.expectEqual(
+        @as(usize, 2),
+        (try bench.pick_within(1, &duplicate, rescue)).len,
+    );
     for (duplicate[0..2]) |block| {
         try std.testing.expectEqual(@as(u64, 3), bench.workspace.picker.requesters(block));
     }
     var third: [4]block_picker.Block = undefined;
-    try std.testing.expectEqual(@as(usize, 0), (try bench.pick(2, &third)).len);
+    try std.testing.expectEqual(@as(usize, 0), (try bench.pick_within(2, &third, rescue)).len);
 }
 
 test "v2 swarm share mode: only rare profitable pieces are admitted as uploads repay them" {

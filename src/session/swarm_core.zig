@@ -300,6 +300,7 @@ pub fn cancel_obsolete(shared: anytype, worker: u8, peer: *state.Peer, channel: 
     var requests: [request_window.queue_depth_max]wire.Request = undefined;
     const found = try shared.obsolete_requests(peer.pending, &requests);
     try cancel_all(peer, channel, found);
+    if (found.len != 0) shared.arrivals.canceled(worker, peer.pending_live);
     return found.len != 0;
 }
 

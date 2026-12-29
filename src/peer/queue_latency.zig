@@ -46,6 +46,10 @@ pub const Latency = struct {
         };
     }
 
+    pub fn round_trip_ms(self: *const Latency) ?u64 {
+        return if (self.fastest_ms == std.math.maxInt(u64)) null else self.fastest_ms;
+    }
+
     pub fn interrupted(self: *Latency) void {
         self.probe = null;
     }

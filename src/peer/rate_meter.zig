@@ -44,6 +44,13 @@ pub const Meter = struct {
         return sum * 1000 / (@as(u64, self.completed) * bucket_ms);
     }
 
+    pub fn estimated_bytes_s(self: *Meter, now_ms: u64) error{ClockWentBackwards}!?u64 {
+        if (try self.rate_bytes_s(now_ms)) |rate| return rate;
+        const elapsed_ms = now_ms - (self.epoch_ms orelse return null);
+        if (elapsed_ms == 0) return null;
+        return self.total_bytes *| std.time.ms_per_s / elapsed_ms;
+    }
+
     pub fn latest_rate_bytes_s(self: *Meter, now_ms: u64) error{ClockWentBackwards}!?u64 {
         try self.advance(now_ms);
         if (self.completed == 0) return null;
@@ -62,6 +69,14 @@ test "rate meter: unknown before one bucket then averages completed seconds" {
     try meter.record(1500, 1000);
     try std.testing.expectEqual(@as(?u64, 3000), try meter.rate_bytes_s(2000));
     try std.testing.expectEqual(@as(u64, 6000), meter.total_bytes);
+}
+
+test "rate meter: the estimate covers the first second then follows the rate" {
+    var meter: Meter = .{};
+    try meter.record(100, 3000);
+    try std.testing.expect((try meter.estimated_bytes_s(100)) == null);
+    try std.testing.expectEqual(@as(?u64, 12_000), try meter.estimated_bytes_s(350));
+    try std.testing.expectEqual(@as(?u64, 3000), try meter.estimated_bytes_s(1100));
 }
 
 test "rate meter: the latest rate follows the last completed second alone" {
