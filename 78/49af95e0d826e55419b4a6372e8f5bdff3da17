@@ -1,0 +1,30 @@
+src/session/swarm.zig
+  s_7be80827c127fe::t_b9e5694e48a5d0 1034-1040,1042,1169,1567,7578-7589
+  s_7be80827c127fe::t_d0371de0e1485c 7590-7591
+CHANGELOG.md
+  s_7be80827c127fe::t_8794356bc267e8 8-13
+docs/libtorrent-parity.md
+  s_7be80827c127fe::t_8794356bc267e8 91
+src/torrent/block_picker.zig
+  s_7be80827c127fe::t_8794356bc267e8 780-795
+src/torrent/scheduler.zig
+  s_7be80827c127fe::t_55efaa86212cae 1504
+  s_7be80827c127fe::t_b9e5694e48a5d0 262-276,1501-1503,1505-1519
+  s_7be80827c127fe::t_c2fdd6f0fb89c2 1520-1521
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7849af95e0d826e55419b4a6372e8f5bdff3da17",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
