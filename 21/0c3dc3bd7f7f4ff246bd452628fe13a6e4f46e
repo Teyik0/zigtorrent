@@ -1,0 +1,40 @@
+src/peer/rate_meter.zig
+  s_7be80827c127fe::t_f47e70ddc93e8f 47-53,74-79
+  s_7be80827c127fe::t_6ca855f0ae2eb1 80-81
+src/session/swarm.zig
+  s_7be80827c127fe::t_f47e70ddc93e8f 82,420,492,983-991,996-1017,1063,4785,4798-4804,4994-4998,8014-8020,8022-8030,8036,8041
+src/session/v2_download.zig
+  s_7be80827c127fe::t_f47e70ddc93e8f 36,2800-2803,2817-2823,3156-3160
+src/session/v2_swarm.zig
+  s_7be80827c127fe::t_f47e70ddc93e8f 15,163-167,214,736,750,761,771-777,781-782
+src/peer/queue_latency.zig
+  s_7be80827c127fe::t_f47e70ddc93e8f 49-52
+src/session/late_blocks.zig
+  s_7be80827c127fe::t_f47e70ddc93e8f 1-89
+src/torrent/block_picker.zig
+  s_7be80827c127fe::t_f47e70ddc93e8f 73-74,612,614-616,689-690,694,1009,1024-1025,1252-1278
+  s_7be80827c127fe::t_d6161637c8384a 1279-1280
+src/session/v2_swarm_test.zig
+  s_7be80827c127fe::t_f47e70ddc93e8f 580-588,590,1174,1184-1198,1203
+src/session/block_waste_test.zig
+  s_7be80827c127fe::t_fe781a48505820 221
+  s_7be80827c127fe::t_0f865921ff34d9 1-220,222-324
+src/root.zig
+  s_7be80827c127fe::t_a54bc1accc1161 379-380
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "210c3dc3bd7f7f4ff246bd452628fe13a6e4f46e",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
