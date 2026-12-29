@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createSocket } from "node:dgram";
 import { createServer } from "node:http";
+import { report_socket_errors } from "./udp_errors.ts";
 
 const info_hash_pattern = /[?&]info_hash=(?<hash>[^&]*)/u;
 
@@ -42,6 +43,9 @@ export class Tracker {
         this.protocol = protocol;
         this.bad = bad;
         this.good = good;
+        report_socket_errors(this.udp, (error) => {
+            this.failure ??= error;
+        });
         this.udp.on("message", (bytes, remote) => {
             try {
                 assert(bytes.length === 16 || bytes.length === 98);
