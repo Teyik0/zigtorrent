@@ -125,6 +125,7 @@ pub const Options = struct {
     allow_multiple_connections_per_ip: bool = true,
     peer_memory: ?@import("download_peers.zig").Arena = null,
     bans: ?*@import("resume_controls.zig").Bans = null,
+    dialing: ?@import("dial_control.zig").Dialing = null,
     ssl_route: ?@import("ssl_torrents.zig").PeerRoute = null,
     ssl_service: ?*@import("ssl_torrents.zig").Service = null,
 };
@@ -359,6 +360,7 @@ fn fetch_data(
         .pex = options.swarm.pex,
         .peer_memory = options.peer_memory,
         .bans = options.bans,
+        .dialing = options.dialing,
         .tracker_exchange = if (options.catalogue.private_torrent) null else &scratch.trackers,
         .handoff = handoff_stash(options),
         .priority_address = try @import("download.zig").priority_address(io, .{

@@ -187,3 +187,28 @@ test "engine redial: a v2 peer found once in the DHT is dialed again without a l
     try fixture.peer.ignore(io, 2);
     try fixture.finish(handle);
 }
+
+test "engine redial: a v2 magnet dials nobody until connection_speed allows it" {
+    const io = testing_io;
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var settings = fixture.engine.network;
+    settings.dialing.connection_speed = 0;
+    settings.dialing.torrent_connect_boost = 0;
+    try fixture.engine.apply_settings(settings);
+    var tracker = try PeerTracker.open(io, fixture.peer.address);
+    defer tracker.socket.close(io);
+    var serving = try io.concurrent(PeerTracker.serve, .{ &tracker, io });
+    defer _ = serving.cancel(io) catch {};
+    const handle = try fixture.start(tracker.socket.address);
+    for (0..polls_max) |_| {
+        if (tracker.announces.load(.acquire) != 0) break;
+        try io.sleep(.fromMilliseconds(poll_ms), .awake);
+    } else return error.Timeout;
+    try fixture.peer.expect_silence(io, 500);
+    settings.dialing.connection_speed = 30;
+    try fixture.engine.apply_settings(settings);
+    try fixture.peer.ignore(io, 1);
+    try fixture.finish(handle);
+}

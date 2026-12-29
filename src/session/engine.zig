@@ -1233,6 +1233,7 @@ const Slot = struct {
                 .peer_filter = self.v2_options.peer_filter,
                 .peer_memory = self.v2_options.peer_memory,
                 .bans = self.v2_options.bans,
+                .dialing = self.v2_options.dialing,
                 .encryption = self.v2_options.encryption,
                 .proxy = self.v2_options.proxy,
                 .announce = self.announce,
@@ -5182,7 +5183,10 @@ pub const Engine = struct {
             slot.v2_options.proxy = slot.network_proxy;
             slot.v2_options.utp_relay = relay;
             slot.v2_options.utp_tuning = &self.utp_tuning;
-            slot.v2_options.dial_control = &self.dial_control;
+            slot.v2_options.dialing = .{
+                .control = &self.dial_control,
+                .connect_boost = settings.dialing.torrent_connect_boost,
+            };
         }
     }
 

@@ -22,6 +22,19 @@ pub const Peer = struct {
         self.socket = null;
     }
 
+    pub fn expect_silence(self: *Peer, io: Io, duration_ms: u32) !void {
+        const socket = self.socket orelse return error.SocketNotListening;
+        var bytes: [2048]u8 = undefined;
+        _ = socket.receiveTimeout(io, &bytes, .{ .duration = .{
+            .clock = .awake,
+            .raw = .fromMilliseconds(duration_ms),
+        } }) catch |err| {
+            if (err == error.Timeout) return;
+            return err;
+        };
+        return error.TestUnexpectedPacket;
+    }
+
     pub fn ignore(self: *Peer, io: Io, connections: usize) !void {
         const socket = self.socket orelse return error.SocketNotListening;
         const target = self.ids_len + connections;

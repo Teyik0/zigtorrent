@@ -24,6 +24,7 @@ const download_peers = @import("download_peers.zig");
 const resume_controls = @import("resume_controls.zig");
 const discovery = @import("discovery.zig");
 const discovery_work = @import("v2_discovery_work.zig");
+const dial_control = @import("dial_control.zig");
 
 const piece_bytes = 32768;
 const file_a_bytes = 20 * piece_bytes + 8192;
@@ -388,6 +389,7 @@ const FetchPatch = struct {
     inbound: ?incoming_tcp.Inbound = null,
     class_limiter: ?*class_rates.Limiter = null,
     work: ?*discovery_work.Work = null,
+    dialing: ?dial_control.Dialing = null,
 };
 
 const Run = struct {
@@ -432,6 +434,7 @@ const Run = struct {
             .inbound = patch.inbound,
             .class_limiter = patch.class_limiter,
             .work = patch.work,
+            .dialing = patch.dialing,
         }, self.scratch);
     }
 
@@ -1149,6 +1152,30 @@ test "v2 swarm redial: a returning peer respects the limit and keeps healthy pee
             try std.testing.expectEqual(@as(u32, 1), seed.connections);
         if (known == 2) try std.testing.expectEqual(@as(u32, 2), swarm.seeds[0].connections);
     }
+}
+
+test "v2 swarm dialing: the connect boost caps the dials of a session at speed zero" {
+    const io = testing_io;
+    var control: dial_control.Control = .{};
+    control.configure(io, .{ .attempts_per_s = 0 });
+    var run = try Run.init(false);
+    defer run.deinit();
+    var swarm: Swarm = .{};
+    defer swarm.deinit(io);
+    try swarm.start(io, run.fixture, 3);
+    for (swarm.seeds[0..3]) |*seed| seed.delay_ms = 100;
+    try swarm.launch(io);
+    run.live.bind_inboxes(&run.live_inboxes);
+    for (1..3) |index| try run.live.peers.push(io, swarm.address(index));
+    try run.fetch_with(.{
+        .address = swarm.address(0),
+        .peers_max = 3,
+        .dialing = .{ .control = &control, .connect_boost = 2 },
+    });
+    try run.expect_files();
+    var connections: u32 = 0;
+    for (swarm.seeds[0..3]) |seed| connections += seed.connections;
+    try std.testing.expectEqual(@as(u32, 2), connections);
 }
 
 test "v2 swarm classes: a zero TCP download class stalls requests until it is lifted" {

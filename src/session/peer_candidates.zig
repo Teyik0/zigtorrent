@@ -33,8 +33,6 @@ pub const PendingOptions = struct {
     utp_only: bool = false,
 };
 
-pub const Redial = struct { now_ms: i64, control: ?*dial_control.Control = null };
-
 const AnyAddress = struct {
     pub fn allows(_: AnyAddress, _: Io.net.IpAddress) bool {
         return true;
@@ -308,13 +306,12 @@ pub const Pool = struct {
         }
     }
 
-    pub fn requeue_due(self: *Pool, io: Io, options: Redial) bool {
+    pub fn requeue_due(self: *Pool, now_ms: i64) bool {
         var requeued = false;
         for (self.records[0..self.len]) |*record| {
             if (record.status != .done or record.incoming or self.refused(record.address)) continue;
             const wait_ms = peer_wait.retry_delay_ms(record.fail_count -| 1);
-            if (options.now_ms - record.failed_ms < wait_ms) continue;
-            if (options.control) |control| if (!control.take(io, options.now_ms)) break;
+            if (now_ms - record.failed_ms < wait_ms) continue;
             record.status = .queued;
             requeued = true;
         }
@@ -454,8 +451,7 @@ pub const Pool = struct {
     }
 };
 
-test "peer candidates: finished peers are redialed with their own delay and a shared budget" {
-    const io = testing_io;
+test "peer candidates: finished peers are redialed with their own delay" {
     var pool = try Pool.init(&.{
         .{ .ip4 = .loopback(6001) },
         .{ .ip4 = .loopback(6002) },
@@ -466,15 +462,12 @@ test "peer candidates: finished peers are redialed with their own delay and a sh
         pool.finish(@intCast(index));
     }
     pool.record_failure(1, 1000);
-    try std.testing.expect(!pool.requeue_due(io, .{ .now_ms = 1999 }));
-    var control: dial_control.Control = .{};
-    control.configure(io, .{ .attempts_per_s = 0 });
-    try std.testing.expect(!pool.requeue_due(io, .{ .now_ms = 5000, .control = &control }));
-    try std.testing.expect(pool.requeue_due(io, .{ .now_ms = 2000 }));
+    try std.testing.expect(!pool.requeue_due(1999));
+    try std.testing.expect(pool.requeue_due(2000));
     try std.testing.expectEqual(Status.queued, pool.records[0].status);
     try std.testing.expectEqual(Status.done, pool.records[1].status);
-    try std.testing.expect(!pool.requeue_due(io, .{ .now_ms = 2999 }));
-    try std.testing.expect(pool.requeue_due(io, .{ .now_ms = 3000 }));
+    try std.testing.expect(!pool.requeue_due(2999));
+    try std.testing.expect(pool.requeue_due(3000));
 }
 
 test "peer candidates: banned and incoming peers are never redialed" {
@@ -494,29 +487,10 @@ test "peer candidates: banned and incoming peers are never redialed" {
     const caller: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 192, 0, 2, 8 }, .port = 6002 } };
     const incoming = (try pool.admit_incoming(caller)).index;
     pool.finish(incoming);
-    try std.testing.expect(!pool.requeue_due(io, .{ .now_ms = 100_000 }));
+    try std.testing.expect(!pool.requeue_due(100_000));
     try std.testing.expect(pool.next() == null);
     try std.testing.expectEqual(Status.banned, pool.records[0].status);
     try std.testing.expectEqual(Status.dropped, pool.records[incoming].status);
-}
-
-test "peer candidates: a shared dial budget spreads redials over time" {
-    const io = testing_io;
-    var pool = try Pool.init(&.{
-        .{ .ip4 = .loopback(6001) },
-        .{ .ip4 = .loopback(6002) },
-    }, 0);
-    for (0..2) |index| {
-        try pool.activate(@intCast(index));
-        pool.finish(@intCast(index));
-    }
-    var control: dial_control.Control = .{};
-    control.configure(io, .{ .attempts_per_s = 1 });
-    try std.testing.expect(pool.requeue_due(io, .{ .now_ms = 5000, .control = &control }));
-    try std.testing.expectEqual(Status.done, pool.records[1].status);
-    try std.testing.expect(!pool.requeue_due(io, .{ .now_ms = 5500, .control = &control }));
-    try std.testing.expect(pool.requeue_due(io, .{ .now_ms = 6000, .control = &control }));
-    try std.testing.expectEqual(Status.queued, pool.records[1].status);
 }
 
 pub fn eviction_target(
