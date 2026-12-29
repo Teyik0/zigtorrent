@@ -1,0 +1,47 @@
+src/session/engine.zig
+  s_7be80827c127fe::t_8cc9a8ac4d2b06 1236,5186-5189
+src/session/hybrid_magnet.zig
+  s_7be80827c127fe::t_8a2927b976704d 97,236
+src/session/v2_download.zig
+  s_7be80827c127fe::t_8cc9a8ac4d2b06 187,958,1130-1136,1193,1206-1209,1215,1217-1224,1614-1621,1624,1630,1639,1711-1714,6481-6482
+  s_7be80827c127fe::t_aab18f8fd7a10d 6442-6445
+  s_7be80827c127fe::t_8a2927b976704d 2007-2008,6416-6441,6446-6451
+  s_7be80827c127fe::t_bb84ae2f64c172 6452-6453
+src/session/magnet.zig
+  s_7be80827c127fe::t_8a2927b976704d 934-937
+docs/settings-coverage.md
+  s_7be80827c127fe::t_8a2927b976704d 183,339
+src/session/dial_control.zig
+  s_7be80827c127fe::t_8cc9a8ac4d2b06 63-67
+src/session/testing/ignoring_peer.zig
+  s_7be80827c127fe::t_8a2927b976704d 25-34,36
+  s_7be80827c127fe::t_70e08f23f7c943 35,37
+src/session/peer_candidates.zig
+  s_7be80827c127fe::t_8cc9a8ac4d2b06 309,314,454,465-466,469-470,490
+src/session/v2_magnet.zig
+  s_7be80827c127fe::t_8cc9a8ac4d2b06 128,363
+src/session/v2_swarm.zig
+  s_7be80827c127fe::t_8cc9a8ac4d2b06 191
+  s_7be80827c127fe::t_8a2927b976704d 30
+src/session/engine_redial_test.zig
+  s_7be80827c127fe::t_8a2927b976704d 190-214
+src/session/v2_swarm_test.zig
+  s_7be80827c127fe::t_8a2927b976704d 27,392,437,1157-1178
+  s_7be80827c127fe::t_7ec90938b62466 1179-1180
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "26330e4db445e0a20669895485cb4f79db012c9f",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
