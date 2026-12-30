@@ -13,7 +13,9 @@ const probe_interval_ms = 1000;
 pub const spare_bytes_len = 16 * 1024 * 1024;
 pub var refusals_tested: std.atomic.Value(u32) = .init(0);
 
-pub const Memory = struct { bytes: []u8, region: ?lazy_memory.Region = null };
+pub const Reserved = struct { region: lazy_memory.Region, committed_blocks: *u32 };
+pub const Memory = struct { bytes: []u8, reserved: ?Reserved = null };
+pub const Shape = struct { piece_length_bytes: u64, slots_len: u32 };
 
 pub const Blocks = struct {
     map: [blocks_max]u16,
@@ -27,14 +29,14 @@ pub const Blocks = struct {
     probe_ms: i64,
     stalled_ms: ?i64,
 
-    pub fn reset(self: *Blocks, options: struct { piece_length_bytes: u64, slots_len: u32 }) void {
+    pub fn reset(self: *Blocks, memory: Memory, options: Shape) void {
         const rounded = (options.piece_length_bytes + block_bytes_len - 1) / block_bytes_len;
         const total = rounded * options.slots_len;
         std.debug.assert(total <= blocks_max);
         self.piece_blocks = @intCast(rounded);
         self.blocks_len = @intCast(total);
         self.peak_blocks = 0;
-        self.committed_blocks = 0;
+        self.committed_blocks = if (memory.reserved) |reserved| reserved.committed_blocks.* else 0;
         self.limited = false;
         self.probe_ms = 0;
         self.stalled_ms = null;
@@ -63,7 +65,7 @@ pub const Blocks = struct {
         block_index: u32,
     ) error{PeerCapacity}!u16 {
         const stored = self.claim(slot, block_index);
-        if (memory.region == null or stored < self.committed_blocks) return stored;
+        if (memory.reserved == null or stored < self.committed_blocks) return stored;
         if (self.commit_through(memory, stored)) return stored;
         self.limited = true;
         self.release_range(slot, block_index, 1);
@@ -94,36 +96,32 @@ pub const Blocks = struct {
     }
 
     pub fn give_back(self: *Blocks, memory: Memory) void {
-        const region = memory.region orelse return;
+        const reserved = memory.reserved orelse return;
         if (self.held_blocks != 0 or self.committed_blocks == 0) return;
         const bytes_len = @as(usize, self.committed_blocks) * block_bytes_len;
-        region.empty(memory.bytes[0..bytes_len]);
-        self.committed_blocks = 0;
+        reserved.region.empty(memory.bytes[0..bytes_len]);
+        self.set_committed(reserved, 0);
         self.peak_blocks = 0;
     }
 
-    pub fn held_in(self: *Blocks, slot: u8) u32 {
-        var count: u32 = 0;
-        for (self.slot_row(slot)) |stored| count += @intFromBool(stored != unmapped);
-        return count;
-    }
-
     fn commit_through(self: *Blocks, memory: Memory, stored: u32) bool {
-        const region = memory.region orelse return true;
+        const reserved = memory.reserved orelse return true;
         const fitting: u32 = @intCast(memory.bytes.len / block_bytes_len);
         const end = @min(std.mem.alignForward(u32, stored + 1, commit_blocks), fitting);
         const first_bytes = @as(usize, self.committed_blocks) * block_bytes_len;
         const last_bytes = @as(usize, end) * block_bytes_len;
-        const spare_end = @min(last_bytes + spare_bytes_len, memory.bytes.len);
-        region.claim_sparing(
-            memory.bytes[first_bytes..last_bytes],
-            memory.bytes[last_bytes..spare_end],
-        ) catch {
+        const part = memory.bytes[first_bytes..last_bytes];
+        reserved.region.claim_sparing(part, spare_bytes_len) catch {
             if (comptime builtin.is_test) _ = refusals_tested.fetchAdd(1, .monotonic);
             return false;
         };
-        self.committed_blocks = end;
+        self.set_committed(reserved, end);
         return true;
+    }
+
+    fn set_committed(self: *Blocks, reserved: Reserved, count: u32) void {
+        self.committed_blocks = count;
+        reserved.committed_blocks.* = count;
     }
 
     pub fn held(self: *const Blocks) u32 {
@@ -180,7 +178,10 @@ pub const Blocks = struct {
 test "piece blocks: only received blocks take memory and freed memory is reused first" {
     const blocks = try std.testing.allocator.create(Blocks);
     defer std.testing.allocator.destroy(blocks);
-    blocks.reset(.{ .piece_length_bytes = 4 * block_bytes_len, .slots_len = 3 });
+    blocks.reset(.{ .bytes = &.{} }, .{
+        .piece_length_bytes = 4 * block_bytes_len,
+        .slots_len = 3,
+    });
     try std.testing.expectEqual(@as(u16, 0), blocks.claim(2, 1));
     try std.testing.expectEqual(@as(u16, 1), blocks.claim(0, 0));
     try std.testing.expectEqual(@as(u16, 0), blocks.claim(2, 1));
@@ -196,16 +197,22 @@ test "piece blocks: only received blocks take memory and freed memory is reused 
     try std.testing.expectEqual(@as(u32, 3), blocks.peak_blocks);
 }
 
-test "piece blocks: memory is claimed as blocks arrive and again after a reset" {
+test "piece blocks: memory is claimed as blocks arrive and kept by a reset until it is emptied" {
     const allocator = std.heap.page_allocator;
     const bytes = try lazy_memory.reserve(allocator, u8, 3 * commit_blocks * block_bytes_len);
     defer lazy_memory.free(allocator, bytes);
     const region: lazy_memory.Region = .{ .bytes = bytes, .base_len = 0 };
-    const memory: Memory = .{ .bytes = bytes, .region = region };
+    var committed_blocks: u32 = 0;
+    const memory: Memory = .{
+        .bytes = bytes,
+        .reserved = .{ .region = region, .committed_blocks = &committed_blocks },
+    };
+    const shape: Shape = .{ .piece_length_bytes = commit_blocks * block_bytes_len, .slots_len = 3 };
     const blocks = try std.testing.allocator.create(Blocks);
     defer std.testing.allocator.destroy(blocks);
     for (0..2) |_| {
-        blocks.reset(.{ .piece_length_bytes = commit_blocks * block_bytes_len, .slots_len = 3 });
+        blocks.reset(memory, shape);
+        try std.testing.expectEqual(@as(u32, 0), blocks.committed_blocks);
         for (0..commit_blocks + 1) |index| {
             const slot: u8 = @intCast(index / commit_blocks);
             const stored = try blocks.claim_in(memory, slot, @intCast(index % commit_blocks));
@@ -214,14 +221,24 @@ test "piece blocks: memory is claimed as blocks arrive and again after a reset" 
             @memset(block, 7);
         }
         try std.testing.expectEqual(@as(u32, 2 * commit_blocks), blocks.committed_blocks);
-        region.empty(bytes);
+        blocks.reset(memory, shape);
+        try std.testing.expectEqual(@as(u32, 2 * commit_blocks), blocks.committed_blocks);
+        _ = try blocks.claim_in(memory, 0, 0);
+        try std.testing.expectEqual(@as(u32, 2 * commit_blocks), committed_blocks);
+        @memset(bytes[0 .. 2 * commit_blocks * block_bytes_len], 7);
+        blocks.release(0);
+        blocks.give_back(memory);
+        try std.testing.expectEqual(@as(u32, 0), committed_blocks);
     }
 }
 
 test "piece blocks: every block of a full window has its own memory" {
     const blocks = try std.testing.allocator.create(Blocks);
     defer std.testing.allocator.destroy(blocks);
-    blocks.reset(.{ .piece_length_bytes = 2 * block_bytes_len + 1, .slots_len = 50 });
+    blocks.reset(.{ .bytes = &.{} }, .{
+        .piece_length_bytes = 2 * block_bytes_len + 1,
+        .slots_len = 50,
+    });
     var seen: [150]bool = @splat(false);
     for (0..50) |slot| for (0..3) |index| {
         const stored = blocks.claim(@intCast(slot), @intCast(index));

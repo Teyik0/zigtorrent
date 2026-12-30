@@ -63,12 +63,13 @@ fn relieve(shared: anytype) void {
 fn smallest(shared: anytype) ?u8 {
     var chosen: ?u8 = null;
     var chosen_blocks: u32 = std.math.maxInt(u32);
+    const picker = &shared.workspace.picker;
     for (0..shared.slots_active) |slot| {
-        if (shared.workspace.picker.slot_piece(slot) == null) continue;
-        const held_blocks = shared.workspace.blocks.held_in(@intCast(slot));
-        if (held_blocks >= chosen_blocks) continue;
+        const index = picker.slot_piece(slot) orelse continue;
+        const finished_blocks = picker.progress(index).?.finished;
+        if (finished_blocks >= chosen_blocks) continue;
         chosen = @intCast(slot);
-        chosen_blocks = held_blocks;
+        chosen_blocks = finished_blocks;
     }
     return chosen;
 }
@@ -85,6 +86,7 @@ const TestDownload = struct {
     slots_active: u32 = test_slots,
     workspace: struct { picker: TestPicker, blocks: piece_blocks.Blocks },
     bytes: []u8,
+    committed_blocks: u32 = 0,
 
     fn init(self: *TestDownload, committed_blocks: u32) !void {
         const piece_bytes = test_piece_blocks * piece_blocks.block_bytes_len;
@@ -101,7 +103,10 @@ const TestDownload = struct {
             },
         };
         const blocks = &self.workspace.blocks;
-        blocks.reset(.{ .piece_length_bytes = piece_bytes, .slots_len = test_slots });
+        blocks.reset(self.block_memory(), .{
+            .piece_length_bytes = piece_bytes,
+            .slots_len = test_slots,
+        });
         blocks.probe(self.block_memory(), 0);
         blocks.limited = true;
         blocks.committed_blocks = committed_blocks;
@@ -131,7 +136,10 @@ const TestDownload = struct {
     }
 
     pub fn block_memory(self: *TestDownload) piece_blocks.Memory {
-        return .{ .bytes = self.bytes, .region = .{ .bytes = self.bytes, .base_len = 0 } };
+        return .{ .bytes = self.bytes, .reserved = .{
+            .region = .{ .bytes = self.bytes, .base_len = 0 },
+            .committed_blocks = &self.committed_blocks,
+        } };
     }
 
     pub fn droppable(self: *const TestDownload, _: u8, index: u32) bool {
@@ -199,6 +207,19 @@ test "memory relief: a piece with room left is only dropped after a long silence
     try std.testing.expectEqual(@as(u32, 1), download.started());
     try std.testing.expectEqual(@as(u32, 4), room(&download, unfinished_wait_ms));
     try std.testing.expectEqual(@as(u32, 0), download.started());
+}
+
+test "memory relief: blocks already on disk count, so the least complete piece is dropped" {
+    var download: TestDownload = undefined;
+    try download.init(test_piece_blocks);
+    defer download.deinit();
+    try download.receive(0, 3);
+    download.workspace.blocks.release_range(0, 0, 3);
+    try download.receive(1, 1);
+    try std.testing.expectEqual(@as(u32, 3), room(&download, 0));
+    try std.testing.expectEqual(@as(u32, 4), room(&download, unfinished_wait_ms));
+    try std.testing.expectEqual(@as(?u32, 0), download.workspace.picker.slot_piece(0));
+    try std.testing.expect(download.workspace.picker.slot_piece(1) == null);
 }
 
 test "memory relief: memory too small for a piece goes back and normal service returns" {

@@ -436,7 +436,7 @@ pub const Shared = struct {
         }
         const row_blocks = (piece_length +| wire.block_bytes_max - 1) / wire.block_bytes_max;
         self.workspace.leaves.configure(std.math.lossyCast(u32, @max(row_blocks, 1)));
-        if (!self.staged) self.workspace.blocks.reset(.{
+        if (!self.staged) self.workspace.blocks.reset(self.block_memory(), .{
             .piece_length_bytes = piece_length,
             .slots_len = self.slots_active,
         });
@@ -1776,7 +1776,10 @@ test "v2 swarm smart ban: staged failures strike every contributor and ban repea
         .last_piece_length_bytes = 2 * wire.block_bytes_max,
     });
     try workspace.picker.begin_piece(0, 0);
-    workspace.blocks.reset(.{ .piece_length_bytes = 2 * wire.block_bytes_max, .slots_len = 1 });
+    workspace.blocks.reset(.{ .bytes = &.{} }, .{
+        .piece_length_bytes = 2 * wire.block_bytes_max,
+        .slots_len = 1,
+    });
     workspace.trust.reset();
     var shared: Shared = .{
         .io = testing_io,

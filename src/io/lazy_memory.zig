@@ -161,11 +161,14 @@ pub const Region = struct {
         if (self.offset_of(part) + part.len > self.base_len) try commit(part);
     }
 
-    pub fn claim_sparing(self: Region, part: []u8, spare: []u8) Allocator.Error!void {
+    pub fn claim_sparing(self: Region, part: []u8, spare_len: usize) Allocator.Error!void {
         if (comptime builtin.os.tag != .windows) return;
+        if (part.len == 0) return;
         if (self.offset_of(part) < self.base_len) return self.claim(part);
-        try commit(spare);
-        defer decommit(spare);
+        const pages = std.heap.page_allocator;
+        const spare = pages.rawAlloc(spare_len, .@"1", @returnAddress()) orelse
+            return error.OutOfMemory;
+        defer pages.rawFree(spare[0..spare_len], .@"1", @returnAddress());
         try commit(part);
     }
 

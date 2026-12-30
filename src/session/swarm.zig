@@ -1503,7 +1503,7 @@ const Shared = struct {
         const bytes = self.piece_memory();
         const arena = self.options.peer_memory orelse return .{ .bytes = bytes };
         if (bytes.len == self.workspace.arena.len) return .{ .bytes = bytes };
-        return .{ .bytes = bytes, .region = arena.region() };
+        return arena.piece_memory(bytes);
     }
 
     fn record_contributor(self: *Shared, slot: u8, block_index: u32, candidate: ?u8) void {
@@ -2413,7 +2413,7 @@ const Shared = struct {
     fn reset_blocks(self: *Shared) void {
         self.workspace.streams.reset();
         self.handover = .{};
-        if (!self.staged) self.workspace.blocks.reset(.{
+        if (!self.staged) self.workspace.blocks.reset(self.block_memory(), .{
             .piece_length_bytes = self.torrent.piece_length_bytes,
             .slots_len = self.slots_active,
         });
@@ -5602,7 +5602,7 @@ test "swarm: endgame winner writes and counts once while a completed duplicate i
     shared.torrent.source = &@as([20]u8, @splat(0));
     shared.torrent.pieces = .{ .start = 0, .end = 20 };
     workspace.streams.reset();
-    workspace.blocks.reset(.{ .piece_length_bytes = 3, .slots_len = 2 });
+    workspace.blocks.reset(.{ .bytes = &.{} }, .{ .piece_length_bytes = 3, .slots_len = 2 });
     for ([_][]const u8{ "abc", "bad" }, 0..) |bytes, slot| {
         const stored = workspace.blocks.claim(@intCast(slot), 0);
         @memcpy(shared.block_bytes(stored)[0..3], bytes);
