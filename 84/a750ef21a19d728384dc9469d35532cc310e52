@@ -1,0 +1,39 @@
+CHANGELOG.md
+  s_30bfe1abdccc68::t_c129def9ab65cd 49-51
+src/session/swarm.zig
+  s_30bfe1abdccc68::t_d308e9eeb1b2cd 442,1587,3314-3317,3325
+  s_30bfe1abdccc68::t_613265f86cde17 51,3279-3280,3309-3313,3318-3324,3326
+src/session/engine_pieces_test.zig
+  s_30bfe1abdccc68::t_c129def9ab65cd 230-231,237-239,247,250-254,263,271,382-383,385
+  s_30bfe1abdccc68::t_d308e9eeb1b2cd 6-7,276-309,352-374
+  s_30bfe1abdccc68::t_69e49ee37a5073 228-229,232-236,240-246,248-249,255-262,264-270,272-275,310-351,375-381,384,386-389
+src/session/magnet.zig
+  s_30bfe1abdccc68::t_613265f86cde17 992,1107
+src/session/seed_server.zig
+  s_30bfe1abdccc68::t_613265f86cde17 567,572-577
+  s_30bfe1abdccc68::t_98f6606d21951a 578-579
+src/session/peer_candidates.zig
+  s_30bfe1abdccc68::t_d308e9eeb1b2cd 303-306
+src/session/discovery.zig
+  s_30bfe1abdccc68::t_613265f86cde17 125,584-597,599,601-602,609,1761,1774-1779,1785,1789-1790
+src/session/seed_handoff_test.zig
+  s_30bfe1abdccc68::t_64a89696ad76d9 625-631,657-659
+  s_30bfe1abdccc68::t_c129def9ab65cd 615-616,618-624
+  s_30bfe1abdccc68::t_b31f659f3e9823 632,680-681
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "84a750ef21a19d728384dc9469d35532cc310e52",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": null
+    }
+  }
+}
