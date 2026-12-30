@@ -1,0 +1,100 @@
+CHANGELOG.md
+  s_7be80827c127fe::t_5311c0e86267f8 43-45
+src/session/swarm.zig
+  s_7be80827c127fe::t_f47e70ddc93e8f 83,421,494,1000,1005,1011-1015,1017-1032,1078,4859,4872-4873,4879-4880,5070-5073,5075,8096-8100,8104,8107-8114
+  s_7be80827c127fe::t_7727f0d788aea5 4677,5076
+  s_7be80827c127fe::t_07a9d225e828b7 1001,1004,4874-4878,8101-8103
+  s_7be80827c127fe::t_6813e9a4446766 5074
+  s_7be80827c127fe::t_7a4db47ce9749b 1002,1016
+  s_44ef9b5ea51dc8::t_3840e3186433c7 8105,8115,8121,8126
+  s_7be80827c127fe::t_8ed287d1971994 4679,5077
+  s_7be80827c127fe::t_f638b8595f7315 1467,1974
+src/torrent/block_picker.zig
+  s_7be80827c127fe::t_d6161637c8384a 1290-1291
+  s_7be80827c127fe::t_f47e70ddc93e8f 73-74,623,625-627,700-701,705,1020,1035-1036,1263-1289
+src/session/late_blocks.zig
+  s_7be80827c127fe::t_7727f0d788aea5 8-10,40,48-50,66,77-80,86-88,91,117,131,133-134,183,188,203-204,214,217-218,221,229
+  s_7be80827c127fe::t_6813e9a4446766 19,22,36,156-161
+  s_7be80827c127fe::t_f47e70ddc93e8f 1-7,12-14,30-31,34,41-42,45-46,63-64,67-73,93,126-127,129-130,132,135-147,149-150,152-154,163,165,208-210,213,228,230
+  s_7be80827c127fe::t_193ece1beee21c 52,108,111,114,121-125,148,151,155,162,164,166,174-177,179-182,184-187,189-201,216,220
+  s_7be80827c127fe::t_f638b8595f7315 89-90,92
+  s_7be80827c127fe::t_07a9d225e828b7 11,15-18,20-21,23-29,35,37-39,65,74-76,99-102,104-105,167-173,178,211-212,215,219,222-227
+  s_7be80827c127fe::t_8ed287d1971994 81-85,202,205-207
+  s_7be80827c127fe::t_e7fe45a272aa41 62,94
+  s_7be80827c127fe::t_7a4db47ce9749b 32-33,43-44,47,51,53-61,95-98,103,106-107,109-110,112-113,115-116,118-120,128
+src/peer/rate_meter.zig
+  s_7be80827c127fe::t_6ca855f0ae2eb1 80-81
+  s_7be80827c127fe::t_f47e70ddc93e8f 47-53,74-79
+src/peer/queue_latency.zig
+  s_7be80827c127fe::t_f47e70ddc93e8f 49-52
+src/session/swarm_core.zig
+  s_7be80827c127fe::t_193ece1beee21c 303
+src/session/v2_swarm_test.zig
+  s_7be80827c127fe::t_07a9d225e828b7 1267-1271
+  s_7be80827c127fe::t_7a4db47ce9749b 1255
+  s_05939466d0a8c3::t_ee8f5bf4474b99 465
+  s_7be80827c127fe::t_f47e70ddc93e8f 651-659,661,1245,1256-1266,1272-1274,1279
+docs/multi-peer-download.md
+  s_7be80827c127fe::t_57a3d16e0b33f7 39-40
+src/session/v2_download.zig
+  s_3146f7e9eeaeab::t_53cf13dac794da 3202
+  s_7be80827c127fe::t_8ed287d1971994 3189-3190
+  s_7be80827c127fe::t_07a9d225e828b7 2855-2859
+  s_7be80827c127fe::t_f47e70ddc93e8f 37,2836-2839,2853-2854,2860-2861,3197-3199,3201
+  s_7be80827c127fe::t_7727f0d788aea5 3188
+  s_7be80827c127fe::t_6813e9a4446766 3200
+src/session/seed_receive.zig
+  s_7be80827c127fe::t_6813e9a4446766 22,71
+src/session/block_waste_test.zig
+  s_7be80827c127fe::t_53538c4a40fc97 16,309-319
+  s_7be80827c127fe::t_8ed287d1971994 14
+  s_7be80827c127fe::t_fe781a48505820 222
+  s_7be80827c127fe::t_0f865921ff34d9 1-13,15,17-221,223-308,320-329
+src/session/v2_swarm.zig
+  s_7be80827c127fe::t_07a9d225e828b7 773,784,786-788,793-794
+  s_7be80827c127fe::t_f47e70ddc93e8f 16,164-168,215,744,758,772,782,796-797
+  s_7be80827c127fe::t_f638b8595f7315 603,1001
+  s_7be80827c127fe::t_7a4db47ce9749b 789-792
+src/root.zig
+  s_7be80827c127fe::t_a54bc1accc1161 380-381
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "769c4b8441a43cb9219f76621ca96b1dd38c20a4",
+  "prompts": {},
+  "sessions": {
+    "s_05939466d0a8c3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d305fcd8-382b-468d-a110-93b64d6f3b8c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_3146f7e9eeaeab": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "45fa0f51-259d-45ba-aca9-bf67fbf03330",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_44ef9b5ea51dc8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "733cb252-8834-4613-98cf-f6cd2efa2cb7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": null
+    }
+  }
+}
