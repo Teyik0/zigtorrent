@@ -1,0 +1,35 @@
+name: Forced freeze
+on:
+  push:
+    branches: [ci/check-slots-room]
+jobs:
+  freeze:
+    name: Forced freeze (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: sudo apt-get update && sudo apt-get install -y gdb python3-libtorrent
+      - run: bash temporary/freeze.sh origin/merge/next-sdk
+      - name: v1 torrent with named peers
+        if: always()
+        run: |
+          T=/tmp/freeze; export SOURCE=$T/source VERSION=v1 KIND=torrent VIA=xpe SEEDS=2
+          for label in published checked; do
+            export LABEL=$label ADDON=$T/$label.node SDK=$T/$label/sdk/src/index.ts
+            for r in 1 2 3 4 5 6; do
+              if [ $label = published ] && [ $r -gt 2 ]; then break; fi
+              export SEEDS_AT=$T/named-$label-$r-; pids=
+              for i in 0 1; do SEED=$SEEDS_AT$i bun temporary/start.ts & pids="$pids $!"; done
+              timeout 90 bun temporary/start.ts 2>&1 | tail -5 | cut -c1-900 | tee -a named.txt || true
+              kill -9 $pids 2>/dev/null || true
+            done
+          done
+          done_count=$(grep -c "^START checked v1 torrent xpe .* done" named.txt || true)
+          stuck=$(grep -c "^START published v1 torrent xpe .* STUCK" named.txt || true)
+          echo "NAMED checked done $done_count/6, v0.1.4 stuck $stuck/2"; test $done_count = 6
