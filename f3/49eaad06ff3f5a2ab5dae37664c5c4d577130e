@@ -1,0 +1,22 @@
+.github/workflows/block-waste.yaml
+  h_a2cbd1b0e3ae6e 1-53
+temporary/bench.py
+  h_a2cbd1b0e3ae6e 1-59
+temporary/client.zig
+  h_a2cbd1b0e3ae6e 1-80
+temporary/seeder.c
+  h_a2cbd1b0e3ae6e 1-128
+temporary/variant.py
+  h_a2cbd1b0e3ae6e 1-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f349eaad06ff3f5a2ab5dae37664c5c4d577130e",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
