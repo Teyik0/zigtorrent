@@ -78,10 +78,13 @@ pub fn scan_storage(
         buffers.verified[index / 8] &= ~mask;
         const info = try piece_module.info(torrent, index);
         const offset = @as(u64, index) * torrent.piece_length_bytes;
-        if (existing_bytes) |length| {
-            if (offset > length or info.length_bytes > length - offset) continue;
-        }
-        if (!try verify_stored(io, storage, info, offset, buffers)) continue;
+        const stored = if (existing_bytes) |length|
+            offset <= length and info.length_bytes <= length - offset
+        else
+            true;
+        const matches = stored and try verify_stored(io, storage, info, offset, buffers);
+        if (buffers.observer) |observer| observer.piece_checked(observer.context);
+        if (!matches) continue;
         const shift: u3 = @intCast(index % 8);
         buffers.verified[index / 8] |= @as(u8, 0x80) >> shift;
         verified_count += 1;
@@ -229,6 +232,12 @@ const ObservedScan = struct {
     indexes: [4]u32 = undefined,
     verified_bytes: [4]u64 = undefined,
     calls: u32 = 0,
+    checked: u32 = 0,
+
+    fn piece_checked(context: *anyopaque) void {
+        const self: *ObservedScan = @ptrCast(@alignCast(context));
+        self.checked += 1;
+    }
 
     fn piece_verified(context: *anyopaque, index: u32, verified_bytes: u64) void {
         const self: *ObservedScan = @ptrCast(@alignCast(context));
@@ -270,9 +279,14 @@ test "resume: the observer sees each verified piece with the running verified by
     try std.testing.expectEqual(@as(u32, 2), try scan(io, file, torrent, .{
         .piece = &piece,
         .verified = &bits,
-        .observer = .{ .context = &observed, .piece_verified = ObservedScan.piece_verified },
+        .observer = .{
+            .context = &observed,
+            .piece_checked = ObservedScan.piece_checked,
+            .piece_verified = ObservedScan.piece_verified,
+        },
     }));
     try std.testing.expectEqual(@as(u32, 2), observed.calls);
+    try std.testing.expectEqual(@as(u32, 3), observed.checked);
     try std.testing.expectEqualSlices(u32, &.{ 0, 2 }, observed.indexes[0..2]);
     try std.testing.expectEqualSlices(u64, &.{ 3, 5 }, observed.verified_bytes[0..2]);
 }

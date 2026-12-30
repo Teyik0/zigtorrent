@@ -8,6 +8,7 @@ const Signal = @import("peer_inbox.zig").Signal;
 const duplex = @import("../net/mse/duplex.zig");
 
 pub const pending_max = 2;
+pub const burst_max = 32;
 pub const Inbound = struct {
     queue: *Queue,
     ticket: routes.Ticket,
@@ -36,11 +37,32 @@ pub const Queue = struct {
     mutex: Io.Mutex = .init,
     ticket: ?routes.Ticket = null,
     generation: u64 = 0,
-    pending: [pending_max]Accepted = undefined,
+    pending_inline: [pending_max]Accepted = undefined,
+    pending_attached: []Accepted = &.{},
+    room: usize = 0,
     head: usize = 0,
     length: usize = 0,
     signal: ?Signal = null,
     wake_queued: bool = false,
+
+    fn pending(self: *Queue) []Accepted {
+        if (self.pending_attached.len != 0) return self.pending_attached;
+        return &self.pending_inline;
+    }
+
+    fn pop(self: *Queue) Accepted {
+        const slots = self.pending();
+        const result = slots[self.head];
+        self.length -= 1;
+        self.head = if (self.length == 0) 0 else (self.head + 1) % slots.len;
+        return result;
+    }
+
+    pub fn expect_burst(self: *Queue, io: Io, ticket: routes.Ticket, room: usize) !void {
+        try self.mutex.lock(io);
+        defer self.mutex.unlock(io);
+        if (self.matches(ticket)) self.room = room;
+    }
 
     pub fn activate(self: *Queue, io: Io, ticket: routes.Ticket) !void {
         if (ticket.index >= routes.routes_capacity_max or ticket.handle == 0 or ticket.generation == 0)
@@ -60,8 +82,10 @@ pub const Queue = struct {
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
         if (!self.matches(ticket)) return error.InvalidIncomingRoute;
-        if (self.length == pending_max) return error.ConnectionCapacityExceeded;
-        self.pending[(self.head + self.length) % pending_max] = accepted;
+        const slots = self.pending();
+        const capacity = @min(slots.len, @max(pending_max, self.room));
+        if (self.length >= capacity) return error.ConnectionCapacityExceeded;
+        slots[(self.head + self.length) % slots.len] = accepted;
         self.length += 1;
         self.notify(io);
     }
@@ -71,9 +95,7 @@ pub const Queue = struct {
         defer self.mutex.unlock(io);
         if (!self.matches(ticket)) return error.InvalidIncomingRoute;
         while (self.length != 0) {
-            const result = self.pending[self.head];
-            self.head = (self.head + 1) % pending_max;
-            self.length -= 1;
+            const result = self.pop();
             if (result.filter_lease) |lease| lease.check() catch {
                 result.close(io);
                 continue;
@@ -101,11 +123,8 @@ pub const Queue = struct {
         defer self.mutex.unlock(io);
         if (!self.matches(ticket)) return;
         self.ticket = null;
-        while (self.length != 0) {
-            self.pending[self.head].close(io);
-            self.head = (self.head + 1) % pending_max;
-            self.length -= 1;
-        }
+        self.room = 0;
+        while (self.length != 0) self.pop().close(io);
         self.notify(io);
     }
 
@@ -250,6 +269,46 @@ test "incoming TCP queue: bounded handoff transfers ownership and retirement dra
     try writer.interface.flush();
     var reader = pairs[0].client.reader(io, &bytes);
     try std.testing.expectEqual(@as(u8, 'x'), try reader.interface.takeByte());
+}
+
+test "incoming TCP queue: a burst fits the announced room and wraps in order" {
+    const io = testing_io;
+    const room = 5;
+    var storage: [burst_max]Accepted = undefined;
+    var queue: Queue = .{ .pending_attached = &storage };
+    try queue.activate(io, test_ticket);
+    defer queue.retire(io, test_ticket);
+    var pair = try TestPair.init(io);
+    defer pair.client.close(io);
+    defer pair.accepted.close(io);
+    var marked = pair.accepted;
+    for (0..pending_max) |_| try queue.offer(io, test_ticket, marked);
+    try std.testing.expectError(
+        error.ConnectionCapacityExceeded,
+        queue.offer(io, test_ticket, marked),
+    );
+    try queue.expect_burst(io, test_ticket, room);
+    var offered: u8 = pending_max;
+    var taken: u8 = 0;
+    for (0..pending_max) |_| _ = (try queue.take(io, test_ticket)).?;
+    for (0..2 * burst_max) |_| {
+        while (queue.length < room) : (offered += 1) {
+            marked.prefix[handshake.prefix_bytes_len - 1] = offered;
+            try queue.offer(io, test_ticket, marked);
+        }
+        try std.testing.expectError(
+            error.ConnectionCapacityExceeded,
+            queue.offer(io, test_ticket, marked),
+        );
+        const accepted = (try queue.take(io, test_ticket)).?;
+        try std.testing.expectEqual(
+            pending_max + taken,
+            accepted.prefix[handshake.prefix_bytes_len - 1],
+        );
+        taken += 1;
+    }
+    while (try queue.take(io, test_ticket)) |_| {}
+    try std.testing.expectEqual(@as(usize, 0), queue.head);
 }
 
 test "incoming TCP queue: stale generations cannot offer retire or attach a reused owner" {

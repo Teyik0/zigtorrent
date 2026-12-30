@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 
 const piece_bytes = 16_384;
@@ -19,6 +20,9 @@ class UdpTracker {
     announces = 0;
 
     async listen(): Promise<string> {
+        report_socket_errors(this.socket, (error) => {
+            throw error;
+        });
         this.socket.on("message", (bytes, remote) => {
             if (bytes.length < 16) {
                 return;

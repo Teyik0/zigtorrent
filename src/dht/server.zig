@@ -18,14 +18,17 @@ const torrent_search = @import("torrent_search.zig");
 const settings_module = @import("settings.zig");
 const udp_relay = @import("../net/proxy/udp_relay.zig");
 const udp_share = @import("../net/udp_share.zig");
+const udp_send = @import("../net/udp_send.zig");
 
 pub const packets_per_turn_max = 32;
 pub const turn_pause_ms = 1;
+pub const network_error_pause_ms = 10;
 pub const send_timeout_ms_max = 100;
 pub const amplification_factor_max = 3;
 pub const identity_change_interval_ms_min = 30 * std.time.ms_per_min;
 pub const maintenance_interval_ms = 1000;
 pub const checkpoint_interval_ms = 5000;
+const resolve_poll_ms = 50;
 pub const AddressFilter = struct {
     context: *anyopaque,
     allows: *const fn (context: *anyopaque, io: Io, address: Io.net.IpAddress) bool,
@@ -277,6 +280,7 @@ const Service = struct {
     last_checkpoint_ms: u64 = 0,
     last_publish_ms: u64 = 0,
     last_table_ms: u64 = 0,
+    last_table_nodes: u16 = 0,
     cache: ?*cache_store.Store = null,
     cached: ?cache_codec.Decoded = null,
     control: ?*shared_state.Control = null,
@@ -302,8 +306,8 @@ const Service = struct {
     fn rebootstrap_on_reopen(self: *Service) void {
         const route = self.relay_route orelse return;
         if (!route.reopened_since(self.io, &self.relay_revision)) return;
-        self.bootstrap_state.next_ms = 0;
-        self.router_state.next_ms = 0;
+        self.bootstrap_state.restart(self.io);
+        self.router_state.restart(self.io);
         self.last_maintenance_ms = 0;
         const relay = route.load(self.io) orelse return;
         const sink: Io.net.IpAddress = switch (relay.address) {
@@ -329,12 +333,24 @@ const Service = struct {
     ) !void {
         const configured = self.relay orelse {
             if (!reachable(self.socket.address, destination)) return error.NetworkUnreachable;
-            return self.socket.sendTimeout(self.io, &destination, bytes, timeout);
+            return self.transmit(&destination, bytes, timeout);
         };
         const relay = self.routed_relay(configured) orelse return error.RelayUnavailable;
         const wrapped = relay.wrap_address(&self.workspace.relay_outgoing, destination, bytes) catch
             return error.RelayEncodingFailed;
-        return self.socket.sendTimeout(self.io, &relay.address, wrapped, timeout);
+        return self.transmit(&relay.address, wrapped, timeout);
+    }
+
+    fn transmit(
+        self: *Service,
+        destination: *const Io.net.IpAddress,
+        bytes: []const u8,
+        timeout: Io.Timeout,
+    ) !void {
+        self.socket.sendTimeout(self.io, destination, bytes, timeout) catch |err| {
+            if (!udp_send.refused(err)) return err;
+            self.snapshot.network_errors +|= 1;
+        };
     }
 
     fn receive_datagram(self: *Service, receive_ms: u64) !?Received {
@@ -376,6 +392,8 @@ const Service = struct {
 
     fn run(self: *Service) !Snapshot {
         defer if (self.cache) |cache| cache.finish(self.io) catch {};
+        defer self.bootstrap_state.cancel(self.io);
+        defer self.router_state.cancel(self.io);
         defer self.publish(true) catch {};
         var turn_count: u8 = 0;
         while (try now_ms(self.io) < self.finish_ms and !self.stopping()) {
@@ -396,6 +414,7 @@ const Service = struct {
                 if (err == error.Timeout) continue;
                 if (!peer_failure(err)) return err;
                 self.snapshot.network_errors +|= 1;
+                try self.io.sleep(.fromMilliseconds(network_error_pause_ms), .awake);
                 continue;
             };
             if (self.stopping()) break;
@@ -423,10 +442,15 @@ const Service = struct {
     fn next_receive_ms(self: *const Service, current_ms: u64) u64 {
         const routes_ms = self.workspace.routes.next_deadline(@min(
             self.finish_ms,
-            current_ms + maintenance_interval_ms,
+            current_ms + self.wake_interval_ms(),
         ));
         if (self.torrents == null) return routes_ms;
         return self.workspace.searches.next_deadline(routes_ms);
+    }
+
+    fn wake_interval_ms(self: *const Service) u64 {
+        const pending = self.bootstrap_state.pending() or self.router_state.pending();
+        return if (pending) resolve_poll_ms else maintenance_interval_ms;
     }
 
     fn stopping(self: *const Service) bool {
@@ -459,9 +483,11 @@ const Service = struct {
             .output = &nearest,
         });
         control.publish_contacts(self.io, contacts);
-        if (force or current_ms - self.last_table_ms >= checkpoint_interval_ms) {
+        const first_nodes = self.last_table_nodes == 0 and self.snapshot.routing_nodes != 0;
+        if (force or first_nodes or current_ms - self.last_table_ms >= checkpoint_interval_ms) {
             try control.publish_table(self.io, &self.workspace.table, current_ms);
             self.last_table_ms = current_ms;
+            self.last_table_nodes = self.snapshot.routing_nodes;
         }
         self.last_publish_ms = current_ms;
     }
@@ -676,8 +702,8 @@ const Service = struct {
                 if (!route_refusal(err)) return err;
             };
         }
-        self.bootstrap_state.next_ms = 0;
-        self.router_state.next_ms = 0;
+        self.bootstrap_state.restart(self.io);
+        self.router_state.restart(self.io);
         self.snapshot.identity_changes +|= 1;
         if (self.control) |control| {
             control.mutex.lockUncancelable(self.io);
@@ -697,19 +723,31 @@ const Service = struct {
         });
     }
 
+    fn refresh_routers(self: *Service, current_ms: u64) !void {
+        const workspace = self.workspace;
+        if (!bootstrap_module.wanted(try workspace.table.good_count(current_ms))) {
+            self.bootstrap_state.cancel(self.io);
+            self.router_state.cancel(self.io);
+            return;
+        }
+        if (self.public_bootstrap) |config| {
+            if (!self.router_state.pending())
+                try self.bootstrap_state.refresh(self.io, config, &workspace.routes, current_ms);
+        }
+        const routers = self.routers orelse return;
+        if (self.bootstrap_state.pending()) return;
+        try self.router_state.refresh(self.io, .{
+            .routers = routers,
+            .session = &workspace.routes,
+            .now_ms = current_ms,
+        });
+    }
+
     fn drive_routes(self: *Service, current_ms: u64) !void {
         const workspace = self.workspace;
         try self.take_external(current_ms);
         self.rebootstrap_on_reopen();
-        if (bootstrap_module.wanted(try workspace.table.good_count(current_ms))) {
-            if (self.public_bootstrap) |config|
-                try self.bootstrap_state.refresh(self.io, config, &workspace.routes, current_ms);
-            if (self.routers) |routers| try self.router_state.refresh(self.io, .{
-                .routers = routers,
-                .session = &workspace.routes,
-                .now_ms = current_ms,
-            });
-        }
+        try self.refresh_routers(current_ms);
         try workspace.routes.expire(current_ms, &workspace.table);
         if (current_ms < self.last_maintenance_ms) return error.DhtClockBackwards;
         if (current_ms - self.last_maintenance_ms >= maintenance_interval_ms) {
@@ -917,6 +955,47 @@ test "DHT server I/O: UDP response deadline and quiescence use only the warmed t
     try std.testing.expectEqual(@as(usize, 0), after.denied);
     try std.testing.expect(after.calls > before.calls);
     try std.testing.expectEqual(after.calls - before.calls, after.releases - before.releases);
+}
+
+test "DHT server I/O: a reply refused for lack of system buffers does not stop the service" {
+    const testing = @import("../io/testing.zig");
+    var refusal: testing.SendRefusal = undefined;
+    const io = refusal.install(testing_io, .{ .period = 2 });
+    defer refusal.uninstall();
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const remote = try address.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer remote.close(io);
+    const client = try address.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer client.close(io);
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const initial_ms = try now_ms(io);
+    workspace.state = .init(.{ .node_id = @splat(3), .secret = @splat(4) });
+    workspace.quota = .init(initial_ms);
+    initialize_routes(workspace, .{
+        .node_id = workspace.state.node_id,
+        .ipv6 = false,
+        .now_ms = initial_ms,
+        .secret = @splat(5),
+    });
+    var service: Service = .{
+        .io = io,
+        .socket = remote,
+        .workspace = workspace,
+        .finish_ms = initial_ms + 1500,
+        .last_maintenance_ms = initial_ms,
+    };
+    var running = try io.concurrent(Service.run, .{&service});
+    defer _ = running.cancel(io) catch {};
+    const packet = "d1:ad2:id20:abcdefghijklmnopqrste1:q4:ping2:roi1e1:t2:p01:y1:qe";
+    for (0..2) |_|
+        try client.sendTimeout(testing_io, &remote.address, packet, deadline(initial_ms + 1500));
+    var output: [protocol.response_bytes_max]u8 = undefined;
+    const response = try client.receiveTimeout(testing_io, &output, deadline(initial_ms + 1500));
+    try std.testing.expect(std.mem.indexOf(u8, response.data, "1:t2:p0") != null);
+    const snapshot = try running.await(io);
+    try std.testing.expectEqual(@as(u64, 2), snapshot.received);
+    try std.testing.expectEqual(@as(u32, 1), refusal.refused_count());
 }
 
 test "DHT server routing: query identity or readonly flags cannot evict a live contact" {

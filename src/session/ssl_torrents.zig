@@ -201,7 +201,7 @@ const Job = struct {
         errdefer if (lease) |value| value.release();
         const target = try tcp.connect(io, self.remote, self.timeout);
         errdefer target.close(io);
-        self.origin_ticket = try self.service.publisher.publish(io, target, .{
+        self.origin_ticket = try self.service.publisher.publish(io, target, self.remote, .{
             .address = initial.socket.address,
             .transport = .ssl,
             .flags = .{ .encrypted = true },

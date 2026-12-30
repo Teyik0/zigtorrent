@@ -14,7 +14,6 @@ export class SilentPeer {
     readonly hash: Buffer;
     failure: unknown = null;
     address = "";
-    handshake = Buffer.alloc(0);
     connections = 0;
 
     constructor(hash: Buffer) {
@@ -32,13 +31,13 @@ export class SilentPeer {
         this.address = `127.0.0.1:${address.port}`;
     }
     private accept(socket: Socket): void {
-        try {
-            assert.equal(++this.connections, 1);
-        } catch (cause) {
-            this.failure = cause;
+        this.connections += 1;
+        if (this.connections > 2) {
+            this.failure = new Error("UnexpectedPeerRetry");
             socket.destroy();
             return;
         }
+        let handshake = Buffer.alloc(0);
         this.sockets.add(socket);
         socket.setNoDelay(true);
         socket.on("close", () => this.sockets.delete(socket));
@@ -49,13 +48,13 @@ export class SilentPeer {
         });
         socket.on("data", (bytes: Buffer) => {
             try {
-                assert(this.handshake.length + bytes.length <= 68, "UnexpectedClientWireData");
-                this.handshake = Buffer.concat([this.handshake, bytes]);
-                if (this.handshake.length !== 68) {
+                assert(handshake.length + bytes.length <= 68, "UnexpectedClientWireData");
+                handshake = Buffer.concat([handshake, bytes]);
+                if (handshake.length !== 68) {
                     return;
                 }
-                assert.equal(this.handshake.subarray(0, 20).toString(), "\x13BitTorrent protocol");
-                assert.deepEqual(this.handshake.subarray(28, 48), this.hash.subarray(0, 20));
+                assert.equal(handshake.subarray(0, 20).toString(), "\x13BitTorrent protocol");
+                assert.deepEqual(handshake.subarray(28, 48), this.hash.subarray(0, 20));
                 this.received.resolve();
             } catch (cause) {
                 this.failure ??= cause;

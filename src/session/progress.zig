@@ -1,4 +1,5 @@
 const std = @import("std");
+const Io = std.Io;
 const torrent_module = @import("../torrent/metainfo.zig");
 const resume_module = @import("../storage/resume.zig");
 
@@ -21,13 +22,26 @@ pub const Progress = struct {
     flushed_bytes: std.atomic.Value(u64) = .init(0),
     piece_count: std.atomic.Value(u32) = .init(0),
     output_opened: std.atomic.Value(bool) = .init(false),
+    check_ended: ?*std.atomic.Value(u32) = null,
 
     pub fn init() Progress {
         return .{};
     }
 
     pub fn reset(self: *Progress) void {
-        self.* = .{};
+        self.* = .{ .check_ended = self.check_ended };
+    }
+
+    pub fn signal_check_ended(self: *const Progress) void {
+        const signal = self.check_ended orelse return;
+        _ = signal.fetchAdd(1, .acq_rel);
+        const io = Io.Threaded.global_single_threaded.io();
+        io.futexWake(u32, &signal.raw, 1);
+    }
+
+    fn enter(self: *Progress, phase: Phase) void {
+        if (self.phase.swap(phase, .acq_rel) != .verifying) return;
+        if (phase != .verifying) self.signal_check_ended();
     }
 
     pub fn metadata(self: *Progress, total_bytes: u64, piece_count: u32) void {
@@ -36,7 +50,7 @@ pub const Progress = struct {
     }
 
     pub fn verifying(self: *Progress) void {
-        self.phase.store(.verifying, .release);
+        self.enter(.verifying);
     }
 
     pub fn verified(self: *Progress, torrent: torrent_module.Torrent, bits: []const u8) void {
@@ -54,7 +68,7 @@ pub const Progress = struct {
     }
 
     pub fn transferring(self: *Progress) void {
-        self.phase.store(.transferring, .release);
+        self.enter(.transferring);
     }
 
     pub fn written(self: *Progress, bytes: u64) void {
@@ -65,7 +79,7 @@ pub const Progress = struct {
     }
 
     pub fn flushing(self: *Progress) void {
-        self.phase.store(.flushing, .release);
+        self.enter(.flushing);
     }
 
     pub fn begin_flush(self: *Progress) u64 {
@@ -79,11 +93,11 @@ pub const Progress = struct {
     }
 
     pub fn seeding(self: *Progress) void {
-        self.phase.store(.seeding, .release);
+        self.enter(.seeding);
     }
 
     pub fn completed(self: *Progress) void {
-        self.phase.store(.completed, .release);
+        self.enter(.completed);
     }
 
     pub fn snapshot(self: *const Progress) Snapshot {
@@ -178,4 +192,18 @@ test "progress: verified bytes account for sparse pieces and the short last piec
     progress.verified(torrent, &.{});
     try std.testing.expectEqual(@as(u64, 0), progress.snapshot().verified_bytes);
     try std.testing.expectEqual(@as(u64, 0), progress.snapshot().written_bytes);
+}
+
+test "progress: leaving the verifying phase signals the end of a check once" {
+    var signal: std.atomic.Value(u32) = .init(0);
+    var progress: Progress = .{ .check_ended = &signal };
+    progress.verifying();
+    try std.testing.expectEqual(@as(u32, 0), signal.load(.acquire));
+    progress.transferring();
+    progress.completed();
+    try std.testing.expectEqual(@as(u32, 1), signal.load(.acquire));
+    progress.reset();
+    progress.verifying();
+    progress.seeding();
+    try std.testing.expectEqual(@as(u32, 2), signal.load(.acquire));
 }

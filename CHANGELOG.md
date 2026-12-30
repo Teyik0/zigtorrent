@@ -5,8 +5,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.6] - Unreleased
+
+Downloads faster from distant peers, uses less memory on Windows, and fixes torrents that
+stopped or waited for good. The SDK adds one status field and removes nothing. Resume data with
+more than 16 trackers does not start on 0.1.5 or earlier.
+
+### Added
+
+- `TorrentStatus.pieces_checked` counts the pieces read by the current check, matching or not,
+  so that a check over missing or damaged data shows that it advances
+
 ### Changed
 
+- A finished torrent reads `is_finished: false` during a recheck and posts `torrent_finished`
+  again after it, like libtorrent. An application that acts on completion must not act twice
 - v1 downloads keep up to 2000 requests in flight per peer instead of 64 and start at 32
   instead of 8, within the limit the peer announces, or 500 when it announces none. The
   depth follows the measured round trip, so a fast distant peer is used fully without
@@ -45,34 +58,133 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   of for every peer it may have. Peak memory with 4 peers went from about 12 to 9 MiB
 - Peers with a deep queue fill their own pieces first, and extra hashing threads start only
   when the rate needs them, which lowers memory and CPU use
+- File checks run in their own workspaces, beside `active_transfers_max`: `active_checking`
+  (default 1) sets how many queued checks run at once. Memory is charged only while a check runs
+- `torrent_status` reports `checking_files` and `is_finished: false` from the moment a check is
+  requested until it ends. A `resume_existing` download without a free slot also reports it
+  until its files are read
+- `resume` on a torrent whose check is waiting no longer skips the check: the transfer starts
+  once its files are checked
 - At the end of a download, a block is requested from a second peer only when the first one
   will deliver it late or went silent. Before, a peer with nothing left to request asked
   again for blocks other peers were already sending
+- A torrent keeps up to 64 trackers instead of 16, with 32 KB of URLs in total. Longer
+  lists keep their first trackers in tier order; malformed lists are still rejected.
+  `replace_trackers` does the same instead of returning `TooManyTrackers`. `add_tracker` and
+  `create_torrent` return an error beyond 64
+- Resume data and exported metainfo saved with more than 16 trackers do not start on 0.1.5 or
+  earlier. Keep a copy from before the update if you may need to go back
+- `replace_trackers` orders entries by `tier` and keeps entries that share a tier together
+- A UDP tracker that never answered no longer keeps a socket open between attempts
 
 ### Fixed
 
+- A v2 or hybrid download calls a lost peer again, after 1 second and then with a growing
+  delay up to 1 minute. A peer that left stayed unused until the next announce, even after
+  `connect_peer`, and a download with no other peer stopped. An address of a peer that is
+  already connected through another one is only called once that connection ends
+- `connection_speed` and `torrent_connect_boost` also limit the calls of v2 downloads
+- A v1 download started with its torrent and a magnet dials the peers the magnet names with
+  `x.pe`. When the engine listened for incoming peers and no other source gave a peer, it
+  stayed at 0 bytes without an error until it was paused and resumed
+- A v1 download that listens for incoming peers calls its known peers again, after 1 second and
+  then less and less often until one gives data, when none of them is connected any more
+- A download that starts to seed no longer calls again a peer whose connection it kept
+- A v2 or hybrid torrent starts when a file that is not selected cannot be used: longer than
+  in the torrent, a second hard link, or a folder in its place. That file is left untouched
+  and its pieces are not offered. It used to stop with `FileTooLarge` or `HardLinkUnsupported`.
+  Selecting the file later still reports the error
 - On Windows, a running torrent reserves memory for a peer when that peer connects, and for
   downloaded blocks as they arrive, instead of reserving its whole workspace when it starts.
   When Windows refuses that memory, connected peers stay and a new peer has to connect again
   later. A download goes on with the memory it has, or waits until a whole piece fits
+- A file check requested while every active slot is taken now waits its turn and runs.
+  `admit_storage`, `force_recheck` and `start_seed({ check_mode: "full" })` reported the check
+  as finished with no verified piece, although no file had been read
+- The automatic queue no longer stops a torrent during its check, which also ended the check early
+- Pausing a download at the moment it runs out of peers keeps it paused. It could start again
+  by itself
+- `cancel_check` pauses again a torrent that was paused before its check
+- A forced recheck of a torrent that never had a slot no longer trusts its resume data
+- Resume data saved while a check waits or runs keeps the paused flag, and its pieces are not
+  trusted: the files are checked again on reload
+- The end of a file check posts `torrent_checked` and starts the next one at once instead of
+  up to a second later: 20 small checks took about 20 s
+- Another program can copy a finished file while the torrent seeds, or while other files are
+  still downloading. On Linux and macOS each file now moves from an exclusive to a shared
+  lock once all its pieces are verified; .NET programs such as Sonarr failed to copy it
+  before. If a finished file needs a repair while a program reads it, the torrent waits in the
+  transfer phase. A repair of a finished file that is hard-linked elsewhere is refused with
+  `HardLinkUnsupported`
+- With more seeds than places, a seed that was never checked no longer waits for good behind
+  seeds that nobody downloads from. It takes the place of one of them, so every seed is checked.
+  A seed that uploads keeps its place. A download started outside the queue also takes the place
+  of an idle queued seed when none is free
 - Resume data and `download_queue` report a block as `finished` only once it is in the file. A
   received block still in memory is `writing`, so a restart after a crash no longer reads
   missing bytes as received ones, nor blames the peers that sent the rest of the piece
+- An auto-managed seed that reaches `share_ratio_limit`, `seed_time_limit` or
+  `seed_time_ratio_limit` keeps seeding, as in libtorrent. It was paused and never started
+  again, 200 % being the default ratio: peers still downloading were dropped and new ones
+  refused. A seed past a limit now gives its `active_seeds` slot to seeds below their limits,
+  and one paused by an earlier version starts again. `seed_limit_reached` follows the current
+  settings and totals instead of staying set until `set_auto_managed`
+- Incoming uTP, SSL, I2P and WebRTC peers are accepted when the engine listens on one address
+  instead of all of them. They were handed over on the loopback address, where nothing was
+  listening, or their origin was refused
+- A uTP connection closed by a reset after both sides finished no longer counts its last packet
+  as still in flight
 - uTP datagrams already received are no longer discarded when a short read deadline expires
   just after they arrive. The sender saw a loss each time and halved its rate
 - Closing a uTP download drops blocks that arrive late instead of keeping up to 2 MiB per peer
 - On macOS, dialing a closed port on the same machine could rarely fail with an unexpected
   error instead of a refused connection, and the uTP fallback was then not tried
+- A resumed seed no longer reads all its data again when the size, dates and file number of
+  every file are the same as before the engine's last full check. Each piece is then hashed
+  once, before it is first sent. Any difference or error brings the full check back
 - A v2 download announces its last pieces before it hands its connection over to seeding,
   so the other peer no longer misses one
-
-## [0.1.5] - Unreleased
-
-Fixes torrents with long tracker lists and garbled peer client names. The SDK types do not
-change, but resume data with more than 16 trackers does not start on 0.1.4 or earlier.
-
-### Fixed
-
+- One lost UDP packet no longer delays a DHT announce by 15 seconds. The first query to the
+  bootstrap node is sent again after 250 ms, then after twice as long each time, until the
+  node answers or the lookup ends. Each announce is sent again the same way until one is
+  acknowledged
+- More than 16 incoming peers can use encryption at once. The limit now follows
+  `connections_limit`. Peers beyond the 16th were refused, had to retry without encryption,
+  and could not connect at all when they required it
+- Many peers connecting at the same moment no longer evict each other: a handshake is
+  dropped to make room only once it is one second old. A seed with free places also keeps
+  up to 32 new peers waiting instead of 2, and refuses the others only when it is full
+- A DHT node answers its peers while it looks up the names of its routers. It answered nobody
+  for up to a second per name, so a node that had just started could miss its first queries
+- `save_state` holds the first DHT node as soon as it answers, instead of up to five seconds
+  later
+- A UDP datagram that the system refuses for lack of buffers (`ENOBUFS` on macOS) counts as a
+  lost datagram, and the protocol sends it again on its timer. The refusal ended the uTP
+  connection, and the whole transfer when it happened in a download. It also ended a WebRTC
+  connection, a DHT lookup, the DHT service, or a magnet that was asking a UDP tracker or a DNS
+  server, and stopped a seed behind a SOCKS5 proxy from learning its external port
+- On Windows, a network error reported for a single UDP datagram, such as a router that answers
+  "time to live exceeded", no longer stops the uTP listener, the DHT node, a uTP seed or a uTP
+  download. They stayed stopped until the engine was started again
+- A UDP datagram that the system refuses for another reason, such as a firewall or a VPN that
+  blocks traffic on Linux (`EPERM`), a local address that is gone after a network change, or a
+  network that is cut on Windows, also counts as lost. The refusal ended the same connections
+  and services, and the whole transfer when it happened in a uTP download
+- Refused datagrams of the DHT node and of the uTP listener count in their `network_errors`, so
+  that a lasting block is visible
+- A TCP connection that the local system denies (`EPERM` or `EACCES` on Linux and macOS) ends
+  that attempt with `NetworkDown` and does not count against the peer. One denied connection to
+  a peer, an HTTP tracker or a web seed ended the whole transfer with `AccessDenied`
+- File and piece priorities apply to a v1 download with `sequential_download`: the highest
+  priority comes first, in order inside each priority. They were ignored, except for skipped
+  files, and so were the first and last pieces raised by `first_last`. v2 downloads already
+  followed them
+- A file raised while a v1 download runs, in any order, comes before the pieces already started
+  for other files. With a rate limit most of a small torrent could be started, and the raised
+  file came last
+- `torrent_status` of a v1 download with unselected files counts the selected files only, as
+  for v2. `total_wanted_bytes` was the size of the whole torrent, so `progress` of a finished
+  download stayed below 1. The share ratio limit uses the same size
 - A `.torrent` with more than 16 trackers starts. Downloads and seeds returned
   `TooManyTrackerTiers` or `TooManyTrackers` for such a file, while a magnet with the same
   list worked
@@ -87,23 +199,26 @@ change, but resume data with more than 16 trackers does not start on 0.1.4 or ea
 - `peer_info()` returns a UTF-8 client name such as `μTorrent 3.6` as sent, instead of
   `Î¼Torrent 3.6`, and no longer cuts a long name in the middle of a character
 
-### Changed
-
-- A torrent keeps up to 64 trackers instead of 16, with 32 KB of URLs in total. Longer
-  lists keep their first trackers in tier order; malformed lists are still rejected.
-  `replace_trackers` does the same instead of returning `TooManyTrackers`. `add_tracker` and
-  `create_torrent` return an error beyond 64
-- Resume data and exported metainfo saved with more than 16 trackers do not start on 0.1.4 or
-  earlier. Keep a copy from before the update if you may need to go back
-- `replace_trackers` orders entries by `tier` and keeps entries that share a tier together
-- A UDP tracker that never answered no longer keeps a socket open between attempts
-
 ### Known limitations
 
 - On Windows, banning a peer does not interrupt a read already in progress; that read
   ends only at its timeout
 - macOS x64 and Linux arm64 binaries are cross-compiled and not tested
 - The API can change before 1.0
+
+## [0.1.5] - 2026-12-30
+
+Fixes v2 and hybrid downloads that could stop for good. The SDK API does not change.
+
+### Fixed
+
+- A v2 or hybrid download no longer stops for good when a peer connects to it and announces
+  its listen port, as libtorrent and Transmission do. No block was requested any more from any
+  peer, and no error was reported
+
+### Known limitations
+
+- The known limitations of 0.1.4 still apply
 
 ## [0.1.4] - 2026-12-28
 
@@ -289,7 +404,8 @@ TypeScript SDK for Bun, Node and the browser.
 - Peer sockets disable Nagle coalescing, so small protocol messages are sent immediately
 - The DHT routing cache is synced to disk on Linux through a readable directory handle
 
-[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/Teyik0/zigtorrent/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/Teyik0/zigtorrent/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/Teyik0/zigtorrent/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Teyik0/zigtorrent/compare/v0.1.2...v0.1.3

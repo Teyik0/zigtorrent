@@ -4,6 +4,7 @@ const mux = @import("../net/utp/multiplexer.zig");
 const proxy = @import("../net/proxy/root.zig");
 const udp_relay = @import("../net/proxy/udp_relay.zig");
 const tcp = @import("../net/tcp.zig");
+const udp_send = @import("../net/udp_send.zig");
 
 pub const association_timeout_ms_default: u32 = 10_000;
 pub const keepalive_ms: u32 = 15_000;
@@ -159,7 +160,7 @@ pub fn learn_external(
 fn send_probe(io: Io, socket: Io.net.Socket, relay: udp_relay.Relay, probe: []const u8) !void {
     var bytes: [udp_relay.header_ip_bytes_max + probe_bytes]u8 = undefined;
     const framed = try relay.wrap_address(&bytes, relay.address, probe);
-    try socket.sendTimeout(io, &relay.address, framed, retry_timeout());
+    try udp_send.send(io, &socket, &relay.address, framed, retry_timeout());
 }
 
 fn receive_probe(
