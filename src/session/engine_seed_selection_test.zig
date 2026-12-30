@@ -26,6 +26,8 @@ const Fixture = struct {
     path: [engine_module.path_bytes_max]u8 = undefined,
     torrent: [1024]u8 = undefined,
     torrent_len: usize = 0,
+    magnet: [128]u8 = undefined,
+    magnet_len: usize = 0,
 
     fn init(self: *Fixture, format: Format) !void {
         self.* = .{
@@ -52,7 +54,9 @@ const Fixture = struct {
 
     fn encode(self: *Fixture, format: Format) !void {
         var writer: Io.Writer = .fixed(&self.torrent);
-        try writer.writeAll("d4:infod");
+        try writer.writeAll("d4:info");
+        const info_start = writer.end;
+        try writer.writeAll("d");
         if (format != .v1) try self.encode_tree(&writer);
         if (format != .v2) try writer.print(
             "5:filesld6:lengthi{d}e4:pathl1:aeed6:lengthi{d}e4:pathl1:beee",
@@ -62,9 +66,24 @@ const Fixture = struct {
         try writer.print("4:name1:t12:piece lengthi{d}e", .{piece_bytes});
         if (format != .v2) try self.encode_pieces(&writer);
         try writer.writeAll("e");
+        try self.encode_magnet(format, writer.buffered()[info_start..]);
         if (format != .v1) try writer.writeAll("12:piece layersde");
         try writer.writeAll("e");
         self.torrent_len = writer.end;
+    }
+
+    fn encode_magnet(self: *Fixture, format: Format, info: []const u8) !void {
+        var sha1: [20]u8 = undefined;
+        var sha256: [32]u8 = undefined;
+        std.crypto.hash.Sha1.hash(info, &sha1, .{});
+        std.crypto.hash.sha2.Sha256.hash(info, &sha256, .{});
+        const v1 = std.fmt.bytesToHex(sha1, .lower);
+        const v2 = std.fmt.bytesToHex(sha256, .lower);
+        const text = if (format == .v1)
+            try std.fmt.bufPrint(&self.magnet, "magnet:?xt=urn:btih:{s}", .{v1})
+        else
+            try std.fmt.bufPrint(&self.magnet, "magnet:?xt=urn:btmh:1220{s}", .{v2});
+        self.magnet_len = text.len;
     }
 
     fn encode_tree(self: *Fixture, writer: *Io.Writer) !void {
@@ -114,6 +133,18 @@ const Fixture = struct {
             .announce_trackers = false,
             .file_priorities = priorities,
         };
+    }
+
+    fn download(self: *Fixture, priorities: []const u8) !u32 {
+        const root = self.root[0..self.root_len];
+        return self.engine.start(.{
+            .magnet = self.magnet[0..self.magnet_len],
+            .torrent = self.torrent[0..self.torrent_len],
+            .output_path = try std.fmt.bufPrint(&self.path, "{s}/source", .{root}),
+            .dynamic_selection = true,
+            .resume_existing = true,
+            .file_priorities = priorities,
+        });
     }
 
     fn wait_seeding(self: *Fixture, handle: u32) !void {
@@ -239,5 +270,33 @@ test "engine seed selection: a damaged selected file and a wrong selection are r
         const damaged = try engine.start_seed(try fixture.options(&.{ 4, 0 }));
         try std.testing.expectEqual(error.HashMismatch, try fixture.wait_failure(damaged));
         try engine.remove(damaged);
+    }
+}
+
+test "engine refused file: a download names the selected file it cannot use" {
+    const io = testing_io;
+    for (std.enums.values(Format)) |format| {
+        errdefer std.debug.print("refused file: {s}\n", .{@tagName(format)});
+        var fixture: Fixture = undefined;
+        try fixture.init(format);
+        defer fixture.deinit();
+        const directory = fixture.temporary.dir;
+        if (builtin.os.tag != .windows) {
+            try directory.hardLink("source/a", directory, "library", io, .{});
+            const linked = try fixture.download(&.{ 4, 0 });
+            try std.testing.expectEqual(
+                error.HardLinkUnsupported,
+                try fixture.wait_failure(linked),
+            );
+            const status = try fixture.engine.torrent_status(linked);
+            try std.testing.expectEqualStrings("HardLinkUnsupported", status.error_name);
+            try fixture.engine.remove(linked);
+        }
+        try directory.deleteFile(io, "source/a");
+        try directory.createDir(io, "source/a", .default_dir);
+        const folder = try fixture.download(&.{ 4, 0 });
+        const failed = try fixture.wait_failure(folder);
+        try std.testing.expect(failed == error.InvalidFileKind or failed == error.IsDir);
+        try fixture.engine.remove(folder);
     }
 }
