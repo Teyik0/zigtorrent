@@ -2,6 +2,7 @@ const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
+const active_pool = @import("active_pool.zig");
 
 const Engine = engine_module.Engine;
 const loaded_count = 600;
@@ -608,6 +609,147 @@ test "engine scale: a manual download takes the slot of an idle seed" {
     }
     try std.testing.expectEqual(@as(u32, 0), progress.failed);
     try std.testing.expectEqual(engine_module.State.complete, (try engine.snapshot(added)).state);
+}
+
+const SlowTracker = struct {
+    socket: Io.net.Socket,
+    starts: std.atomic.Value(u32) = .init(0),
+    stops: std.atomic.Value(u32) = .init(0),
+    stopped_last: [20]u8 = @splat(0),
+
+    const reply_delay_ms = 300;
+
+    fn open() !SlowTracker {
+        const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+        const socket = try loopback.bind(testing_io, .{ .mode = .dgram, .protocol = .udp });
+        return .{ .socket = socket };
+    }
+
+    fn serve(self: *SlowTracker, io: Io) !void {
+        var bytes: [256]u8 = undefined;
+        while (true) {
+            const message = try self.socket.receive(io, &bytes);
+            if (message.data.len < 16) continue;
+            var reply: [20]u8 = @splat(0);
+            const action = std.mem.readInt(u32, message.data[8..12], .big);
+            std.mem.writeInt(u32, reply[0..4], action, .big);
+            @memcpy(reply[4..8], message.data[12..16]);
+            if (action == 1 and message.data.len >= 84) {
+                std.mem.writeInt(u32, reply[8..12], 1800, .big);
+                try self.count(io, message.data[16..36], message.data[80..84]);
+            }
+            const length: usize = if (action == 0) 16 else 20;
+            try self.socket.send(io, &message.from, reply[0..length]);
+        }
+    }
+
+    fn count(self: *SlowTracker, io: Io, info_hash: *const [20]u8, event: *const [4]u8) !void {
+        switch (std.mem.readInt(u32, event, .big)) {
+            2 => _ = self.starts.fetchAdd(1, .acq_rel),
+            3 => {
+                if (std.mem.eql(u8, info_hash, &self.stopped_last)) return;
+                self.stopped_last = info_hash.*;
+                _ = self.stops.fetchAdd(1, .acq_rel);
+                try io.sleep(.fromMilliseconds(reply_delay_ms), .awake);
+            },
+            else => {},
+        }
+    }
+};
+
+fn tracked_source(output: *[source_bytes_max]u8, index: usize, port: u16) ![]const u8 {
+    var url: [64]u8 = undefined;
+    const announce = try std.fmt.bufPrint(&url, "udp://127.0.0.1:{d}", .{port});
+    var tiny: [source_bytes_max]u8 = undefined;
+    const source = try tiny_source(&tiny, index);
+    return std.fmt.bufPrint(output, "d8:announce{d}:{s}{s}", .{
+        announce.len,
+        announce,
+        source[1..],
+    });
+}
+
+fn start_idle_seeds(fixture: *Fixture, handles: []u32, tracker_port: ?u16) !void {
+    const engine = fixture.engine;
+    var settings = engine.session_settings();
+    settings.queue.active_seeds = -1;
+    settings.queue.active_limit = -1;
+    settings.queue.dont_count_slow_torrents = false;
+    try engine.apply_settings(settings);
+    for (handles, 0..) |*handle, index| {
+        var source: [source_bytes_max]u8 = undefined;
+        handle.* = try engine.start_seed(.{
+            .torrent = if (tracker_port) |port|
+                try tracked_source(&source, index, port)
+            else
+                try tiny_source(&source, index),
+            .source_path = fixture.source_path(),
+            .announce_trackers = tracker_port != null,
+        });
+        _ = try engine.queue_control(handle.*, .{ .set_auto_managed = true });
+    }
+    try expect_all_checked(engine, handles);
+}
+
+fn wait_download_complete(engine: *Engine, handle: u32) !void {
+    for (0..check_polls_max) |_| {
+        const progress = try download_progress(engine);
+        try std.testing.expectEqual(@as(u32, 0), progress.failed);
+        if ((try engine.snapshot(handle)).state == .complete) return;
+        try testing_io.sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.Timeout;
+}
+
+test "engine scale: a waiting download stops one idle seed while its tracker answers slowly" {
+    var tracker = try SlowTracker.open();
+    defer tracker.socket.close(testing_io);
+    var serving = try testing_io.concurrent(SlowTracker.serve, .{ &tracker, testing_io });
+    defer serving.cancel(testing_io) catch {};
+    var fixture: Fixture = undefined;
+    try fixture.init_with(8);
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    var handles: [8]u32 = undefined;
+    try start_idle_seeds(&fixture, &handles, tracker.socket.address.getPort());
+    for (0..check_polls_max) |_| {
+        if (tracker.starts.load(.acquire) >= handles.len) break;
+        engine.tick();
+        try testing_io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try std.testing.expect(tracker.starts.load(.acquire) >= handles.len);
+    const added = try add_download(&fixture, handles.len, false);
+    try wait_download_complete(engine, added);
+    try expect_all_checked(engine, &handles);
+    for (0..20) |_| engine.tick();
+    try std.testing.expectEqual(@as(u32, 1), tracker.stops.load(.acquire));
+}
+
+test "engine scale: a stopped seed whose place cannot be taken yet is the only one stopped" {
+    var fixture: Fixture = undefined;
+    try fixture.init_with(4);
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    var handles: [4]u32 = undefined;
+    try start_idle_seeds(&fixture, &handles, null);
+    active_pool.refusing_tested.store(true, .monotonic);
+    defer active_pool.refusing_tested.store(false, .monotonic);
+    const added = try add_download(&fixture, handles.len, false);
+    var source: [source_bytes_max]u8 = undefined;
+    const unchecked = try engine.start_seed(.{
+        .torrent = try tiny_source(&source, handles.len + 1),
+        .source_path = fixture.source_path(),
+        .announce_trackers = false,
+    });
+    _ = try engine.queue_control(unchecked, .{ .set_auto_managed = true });
+    for (0..20) |_| {
+        engine.tick();
+        _ = try census(engine);
+    }
+    try std.testing.expectEqual(@as(u32, 3), @popCount(try running_mask(engine, &handles)));
+    active_pool.refusing_tested.store(false, .monotonic);
+    try wait_download_complete(engine, added);
+    try expect_all_checked(engine, &.{unchecked});
 }
 
 fn running_mask(engine: *Engine, handles: []const u32) !u32 {

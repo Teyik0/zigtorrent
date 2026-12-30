@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const auto_seed = @import("auto_seed.zig");
 const seed_host = @import("seed_host.zig");
 const seed_handoff = @import("seed_handoff.zig");
@@ -64,6 +65,7 @@ fn discard_around(bytes: []u8, kept: []const u8) void {
     lazy_memory.discard(bytes[kept_last - first ..]);
 }
 
+pub var refusing_tested: std.atomic.Value(bool) = .init(false);
 const entry_page_alignment = 16 * 1024;
 const entry_head_alignment = 128;
 
@@ -165,6 +167,7 @@ pub fn Pool(comptime Work: type) type {
         }
 
         fn committed(self: *Self, index: usize) ?usize {
+            if (comptime builtin.is_test) if (refusing_tested.load(.monotonic)) return null;
             self.commit(index) catch return null;
             return index;
         }

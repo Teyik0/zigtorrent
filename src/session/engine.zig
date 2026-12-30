@@ -2234,6 +2234,7 @@ pub const Engine = struct {
     queue_next_ms: i64 = 0,
     queue_signature: u64 = 0,
     queue_starved: bool = false,
+    place_owed: bool = false,
     relistening: bool = false,
     lifecycle_quiet: bool = false,
     listener_utp_only: bool = false,
@@ -7941,13 +7942,14 @@ pub const Engine = struct {
             const waiting = &self.slots[slot_index];
             if (waiting.state != .paused or waiting.active != null) continue;
             const idle = self.idle_seed(rotation, rule) orelse return;
-            self.apply_queue(idle, .stop);
+            self.stop_idle_seed(idle);
             if (idle.active != null) return;
             self.apply_queue(waiting, .start);
         }
     }
 
     fn idle_seed(self: *Engine, rotation: IdleRotation, rule: IdleRule) ?*Slot {
+        if (self.place_owed) return null;
         const settings = &self.network.queue;
         var chosen: ?*Slot = null;
         const rows = .{ rotation.candidates, rotation.owners, rotation.decisions };
@@ -7991,8 +7993,13 @@ pub const Engine = struct {
 
     fn take_idle_seed(self: *Engine, rotation: IdleRotation, waiting: *Slot) bool {
         const idle = self.idle_seed(rotation, .idle) orelse return false;
-        self.apply_queue(idle, .stop);
+        self.stop_idle_seed(idle);
         return self.reserve_active(waiting);
+    }
+
+    fn stop_idle_seed(self: *Engine, idle: *Slot) void {
+        self.place_owed = true;
+        self.apply_queue(idle, .stop);
     }
 
     fn reserve_active(self: *Engine, slot: *Slot) bool {
@@ -8012,6 +8019,7 @@ pub const Engine = struct {
                 return error.ActiveTransfersExhausted;
         };
         slot.active = entry;
+        self.place_owed = false;
     }
 
     fn trim_idle_active(self: *Engine) void {
