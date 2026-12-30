@@ -1,0 +1,23 @@
+docs/multi-peer-download.md
+  s_7be80827c127fe::t_a634e3b0b1d0b9 14-19
+docs/native-transfer-timeouts.md
+  s_7be80827c127fe::t_ee226db1dc8b72 113-114
+docs/utp.md
+  s_7be80827c127fe::t_24d2e19fbb69eb 115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "98ed0972f4a709244dd78ef7ed0b76ffdb2ad694",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
