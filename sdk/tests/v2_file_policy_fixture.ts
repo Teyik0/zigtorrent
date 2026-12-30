@@ -487,7 +487,7 @@ class Flow {
         this.decoder.used = 0;
         this.decoder.greeted = false;
         this.decoder.frames = 0;
-        this.answers.reset();
+        this.answers.reset(bytes.readUInt16BE(2));
         for (const item of this.reordered) {
             item.bytes = undefined;
         }

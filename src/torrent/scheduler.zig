@@ -28,6 +28,8 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
         target_count: u32,
         wanted: ?[]const u8 = null,
         priorities: ?[]const u8 = null,
+        priority_top: u8 = 0,
+        priority_top_pieces: u32 = 0,
         required: ?[]const u8 = null,
         urgent: ?[]const u8 = null,
         leases: [slots_max]?u32 = @splat(null),
@@ -70,6 +72,8 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
             }
             self.wanted = wanted[0..length];
             self.priorities = null;
+            self.priority_top = 0;
+            self.priority_top_pieces = 0;
             self.required = null;
             self.urgent = null;
             self.target_count = target_count;
@@ -102,7 +106,7 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
                     return error.InvalidFilePriority;
             }
             try self.retarget(wanted);
-            self.priorities = priorities[0..self.piece_count];
+            self.prefer(table);
         }
 
         pub fn select_streams(self: *Self, options: StreamSelection) !void {
@@ -136,9 +140,39 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
                     return error.InvalidFilePriority;
             }
             try self.retarget(options.wanted);
-            self.priorities = masks[3];
+            self.prefer(masks[3]);
             self.required = masks[1];
             self.urgent = masks[2];
+        }
+
+        fn prefer(self: *Self, priorities: []const u8) void {
+            self.priorities = priorities;
+            self.rank_remaining(priorities);
+        }
+
+        fn rank_remaining(self: *Self, priorities: []const u8) void {
+            self.priority_top = 0;
+            self.priority_top_pieces = 0;
+            for (priorities, 0..) |priority, index| {
+                if (priority == 0 or priority < self.priority_top) continue;
+                if (has_piece(self.verified, @intCast(index))) continue;
+                if (priority != self.priority_top) self.priority_top_pieces = 0;
+                self.priority_top = priority;
+                self.priority_top_pieces += 1;
+            }
+        }
+
+        fn leave_priority(self: *Self, index: u32) void {
+            const priorities = self.priorities orelse return;
+            if (self.priority_top == 0 or priorities[index] != self.priority_top) return;
+            self.priority_top_pieces -= 1;
+            if (self.priority_top_pieces == 0) self.rank_remaining(priorities);
+        }
+
+        pub fn best_priority(self: *const Self, available: []const u8) u8 {
+            const priorities = self.priorities orelse return 0;
+            const index = self.first_preferred(available) orelse return 0;
+            return priorities[index];
         }
 
         pub fn claim(
@@ -259,6 +293,26 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
             return selected;
         }
 
+        pub fn claim_ordered(
+            self: *Self,
+            worker: u8,
+            available: []const u8,
+            window: u64,
+        ) !?u32 {
+            if (worker >= self.slots_len) return error.InvalidWorkerIndex;
+            _ = try validate_bitmap(self.piece_count, available);
+            const first: u32 = @intCast(window >> 32);
+            const end: u32 = @truncate(window);
+            if (first > end or end > self.piece_count) return error.InvalidPriorityWindow;
+            if (self.leases[worker] != null) return error.WorkerBusy;
+            if (self.complete()) return null;
+            if (try self.stream_claim(worker, available, null)) |index| return index;
+            const selected = self.find(available, first, end) orelse
+                self.first_preferred(available) orelse return null;
+            self.leases[worker] = selected;
+            return selected;
+        }
+
         pub fn claim_endgame(
             self: *Self,
             worker: u8,
@@ -320,6 +374,7 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
             }
             if (self.completed_count >= self.target_count) return error.InvalidPieceLease;
             mark(self.verified, index);
+            self.leave_priority(index);
             self.completed_count += 1;
             self.leases[worker] = null;
             return self.complete();
@@ -465,6 +520,27 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
                             (priorities[index] == priorities[before] and count < old_count))
                             selected = index;
                     } else selected = index;
+                    eligible &= ~piece_mask(index);
+                }
+            }
+            return selected;
+        }
+
+        fn first_preferred(self: *const Self, available: []const u8) ?u32 {
+            const every: Range = .{ .first = 0, .end = self.piece_count };
+            const priorities = self.priorities orelse
+                return self.find(available, every.first, every.end);
+            var selected: ?u32 = null;
+            var leased_buffer: [slots_max]u32 = undefined;
+            const leased = self.active_leases(&leased_buffer);
+            for (0..(self.piece_count + 7) / 8) |byte_index| {
+                const base: u32 = @intCast(byte_index);
+                var eligible = self.eligible_byte(available, base, every, leased);
+                while (eligible != 0) {
+                    const index = base * 8 + @as(u32, @clz(eligible));
+                    if (priorities[index] == self.priority_top) return index;
+                    if (selected == null or priorities[index] > priorities[selected.?])
+                        selected = index;
                     eligible &= ~piece_mask(index);
                 }
             }
@@ -1481,6 +1557,82 @@ test "file priority scheduler: uniform observed rarity cannot hide higher file p
         @as(?u32, 0),
         try scheduler.claim_observed(0, &.{0xf0}, 0, observed),
     );
+}
+
+test "file priority scheduler: ordered claims follow priority then index" {
+    var verified: [2]u8 = @splat(0);
+    const available: [2]u8 = @splat(0xff);
+    var scheduler = try Scheduler.init(16, &verified);
+    for ([_]u32{ 0, 1 }) |expected| {
+        try std.testing.expectEqual(expected, (try scheduler.claim_ordered(0, &available, 0)).?);
+        try std.testing.expect(!try scheduler.commit(0, expected));
+    }
+    var priorities: [16]u8 = @splat(4);
+    @memset(priorities[8..10], 7);
+    priorities[2] = 0;
+    try scheduler.retarget_priorities(&.{ 0xdf, 0xff }, &priorities);
+    for ([_]u32{ 8, 9, 3, 4 }) |expected| {
+        try std.testing.expectEqual(expected, (try scheduler.claim_ordered(0, &available, 0)).?);
+        try std.testing.expect(!try scheduler.commit(0, expected));
+    }
+    try std.testing.expectEqual(@as(?u32, 5), try scheduler.claim_ordered(0, &available, 0));
+    try std.testing.expectError(error.WorkerBusy, scheduler.claim_ordered(0, &available, 0));
+    try std.testing.expectEqual(@as(?u32, null), try scheduler.claim_ordered(1, &.{ 0, 0 }, 0));
+}
+
+test "file priority scheduler: ordered claims continue in order after the playback window" {
+    var verified: [2]u8 = @splat(0);
+    const available: [2]u8 = @splat(0xff);
+    const window = (@as(u64, 12) << 32) | 13;
+    var scheduler = try Scheduler.init(16, &verified);
+    for ([_]u32{ 12, 0, 1 }) |expected| {
+        const claimed = try scheduler.claim_ordered(0, &available, window);
+        try std.testing.expectEqual(expected, claimed.?);
+        try std.testing.expect(!try scheduler.commit(0, expected));
+    }
+    var priorities: [16]u8 = @splat(4);
+    priorities[9] = 7;
+    try scheduler.retarget_priorities(&available, &priorities);
+    for ([_]u32{ 9, 2 }) |expected| {
+        const claimed = try scheduler.claim_ordered(0, &available, window);
+        try std.testing.expectEqual(expected, claimed.?);
+        try std.testing.expect(!try scheduler.commit(0, expected));
+    }
+    try std.testing.expectError(
+        error.InvalidPriorityWindow,
+        scheduler.claim_ordered(0, &available, 17),
+    );
+}
+
+test "file priority scheduler: the best priority left follows verified pieces" {
+    var verified: [1]u8 = .{0};
+    const available = [1]u8{0xff};
+    var scheduler = try Scheduler.init(8, &verified);
+    try std.testing.expectEqual(@as(u8, 0), scheduler.best_priority(&available));
+    try scheduler.select_priorities(&available, &.{ 4, 1, 4, 7, 7, 4, 4, 1 });
+    for ([_]u8{ 7, 7, 4, 4, 4, 4, 1, 1 }) |priority| {
+        try std.testing.expectEqual(priority, scheduler.priority_top);
+        try std.testing.expectEqual(priority, scheduler.best_priority(&available));
+        const index = (try scheduler.claim_ordered(0, &available, 0)).?;
+        _ = try scheduler.commit(0, index);
+    }
+    try std.testing.expectEqual(@as(u8, 0), scheduler.priority_top);
+    try std.testing.expectEqual(@as(u8, 0), scheduler.best_priority(&available));
+}
+
+test "file priority scheduler: ordered claims follow the best priority a peer offers" {
+    var verified: [2]u8 = @splat(0);
+    var scheduler = try Scheduler.init(16, &verified);
+    var priorities: [16]u8 = @splat(1);
+    priorities[5] = 3;
+    priorities[14] = 6;
+    try scheduler.select_priorities(&@as([2]u8, @splat(0xff)), &priorities);
+    try std.testing.expectEqual(@as(?u32, 5), try scheduler.claim_ordered(0, &.{ 0xff, 0 }, 0));
+    const next = try scheduler.claim_ordered(1, &.{ 0xff, 0xff }, 0);
+    try std.testing.expectEqual(@as(?u32, 14), next);
+    try scheduler.release(1);
+    try scheduler.retarget_priorities(&@as([2]u8, @splat(0xff)), &@as([16]u8, @splat(2)));
+    try std.testing.expectEqual(@as(?u32, 0), try scheduler.claim_ordered(1, &.{ 0xff, 0xff }, 0));
 }
 
 test "file priority scheduler: validation is atomic and endgame retains wanted lease ownership" {

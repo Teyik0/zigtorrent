@@ -13,6 +13,7 @@ const verify_queue = @import("verify_queue.zig");
 const v2_leaves = @import("v2_leaves.zig");
 const piece_blocks = @import("piece_blocks.zig");
 const memory_relief = @import("memory_relief.zig");
+const late_blocks = @import("late_blocks.zig");
 const piece_view = @import("../torrent/piece_view.zig");
 const brief_lock = @import("../io/brief_lock.zig");
 const job_pool = @import("../io/job_pool.zig");
@@ -23,6 +24,7 @@ const layout_module = @import("../torrent/v2_layout.zig");
 const piece_stage = @import("../storage/piece_stage.zig");
 const v2_piece = @import("../storage/v2_piece.zig");
 const files = @import("../storage/files.zig");
+const verified_files = @import("../storage/verified_files.zig");
 const availability = @import("availability.zig");
 const choker_module = @import("choker.zig");
 const swarm_settings = @import("swarm_settings.zig");
@@ -36,6 +38,7 @@ const share_mode = @import("share_mode.zig");
 const incoming_peers = @import("incoming_peers.zig");
 const piece_controls = @import("piece_controls.zig");
 const swarm_core = @import("swarm_core.zig");
+const dial_control = @import("dial_control.zig");
 
 pub const peers_capacity = scheduler_module.swarm_peers_max;
 pub const peers_default = 8;
@@ -160,6 +163,11 @@ const Writing = struct {
 const VerifyJobs = verify_queue.Queue(Writing);
 const Bans = struct { keys: [leaves_max]u8 = undefined, len: usize = 0 };
 
+pub const PickLimits = struct {
+    held_bytes_max: u64 = std.math.maxInt(u64),
+    reach: ?late_blocks.Reach = null,
+};
+
 pub const Shared = struct {
     io: Io,
     torrent: torrent_module.Torrent,
@@ -206,6 +214,7 @@ pub const Shared = struct {
     mismatched: [peers_capacity]std.atomic.Value(bool) = @splat(.init(false)),
     settled: Io.Event = .unset,
     engaged_peers: std.atomic.Value(u32) = .init(0),
+    arrivals: late_blocks.Arrivals = .{},
     streamed_ms: std.atomic.Value(i64) = .init(std.math.minInt(i64)),
     live_sync: piece_controls.Sync = .{},
     addresses: [peers_capacity]?Io.net.IpAddress = @splat(null),
@@ -215,6 +224,7 @@ pub const Shared = struct {
     priority_evictions: u64 = 0,
     unfinished_len: u8 = 0,
     restored_blocks: u32 = 0,
+    boost: dial_control.Boost = .{},
 
     pub fn init(options: Init) !Shared {
         const torrent = options.torrent;
@@ -593,6 +603,7 @@ pub const Shared = struct {
     pub fn release_worker(self: *Shared, worker: u8) void {
         self.lock_uncancelable();
         defer self.unlock();
+        self.arrivals.released(worker);
         self.workspace.picker.abort_peer(worker) catch |err| self.record(err);
         self.workspace.availability.remove(worker) catch |err| self.record(err);
         for (&self.workspace.queries) |*slot| {
@@ -613,6 +624,12 @@ pub const Shared = struct {
         self.addresses[worker] = null;
         self.incoming_worker[worker] = false;
         self.core.clear_cancel_hint(worker);
+    }
+
+    fn hold_duplicate(self: *Shared, dropped: usize, kept: usize) void {
+        const index = self.assigned[dropped] orelse return;
+        const holder = self.assigned[kept] orelse return;
+        if (index != holder) self.candidates.hold(index, holder);
     }
 
     pub fn identified_at(
@@ -672,6 +689,7 @@ pub const Shared = struct {
                 .existing = if (self.incoming_worker[other]) .incoming else .outgoing,
             });
             self.duplicates_closed +|= 1;
+            self.hold_duplicate(if (keep) other else worker, if (keep) worker else other);
             if (!keep) return false;
             self.evict[other].store(true, .release);
             self.remote_ids[other] = null;
@@ -733,7 +751,7 @@ pub const Shared = struct {
         offered: []const u8,
         output: []block_picker.Block,
     ) ![]block_picker.Block {
-        return self.pick_within(worker, offered, output, std.math.maxInt(u64));
+        return self.pick_within(worker, offered, output, .{});
     }
 
     fn roomy(self: *const Shared, held_bytes_max: u64) bool {
@@ -747,7 +765,7 @@ pub const Shared = struct {
         worker: u8,
         offered: []const u8,
         output: []block_picker.Block,
-        held_bytes_max: u64,
+        limits: PickLimits,
     ) ![]block_picker.Block {
         try self.lock();
         defer self.unlock();
@@ -761,7 +779,8 @@ pub const Shared = struct {
         if (offered.len < length) return error.BufferTooSmall;
         const available = try self.share_filter(offered[0..length]);
         const deadlines = self.compose_deadlines(available);
-        const picked = try self.workspace.picker.pick(.{
+        const current_ms: i64 = @intCast(clock_ms(self.io));
+        var wanted: block_picker.Pick = .{
             .peer = worker,
             .available = available,
             .have = self.verified[0..length],
@@ -770,12 +789,21 @@ pub const Shared = struct {
             .deadlines = deadlines,
             .sequential = self.sequential(),
             .pieces_max = self.config.peer_pieces_max,
-            .fresh = self.roomy(held_bytes_max),
+            .fresh = self.roomy(limits.held_bytes_max),
             .started_max = memory_relief.pieces_max(self),
+            .endgame = false,
             .output = roomy_output,
-        });
+        };
+        var picked = try self.workspace.picker.pick(wanted);
+        if (picked.len != 0) self.arrivals.supplied(worker) else {
+            const late = self.arrivals.duplicable(worker, current_ms, limits.reach);
+            wanted.duplicable = late.peers;
+            wanted.duplicate_blocks_max = late.blocks_max;
+            if (late.peers != 0) picked = try self.workspace.picker.pick_duplicates(wanted);
+        }
         if (picked.len != 0 and listed(deadlines, picked[0].piece_index))
-            self.streamed_ms.store(@intCast(clock_ms(self.io)), .monotonic);
+            self.streamed_ms.store(current_ms, .monotonic);
+        if (picked.len != 0) self.arrivals.requested(worker, current_ms);
         self.sync_slots() catch |err| {
             for (picked) |block| self.workspace.picker.abort(worker, block) catch {};
             self.record(err);
@@ -979,6 +1007,7 @@ pub const Shared = struct {
     pub fn abort_peer(self: *Shared, worker: u8) void {
         self.lock_uncancelable();
         defer self.unlock();
+        self.arrivals.released(worker);
         self.workspace.picker.abort_peer(worker) catch |err| self.record(err);
     }
 
@@ -1239,8 +1268,20 @@ pub const Shared = struct {
             const stage = try self.slot_stage(slot);
             try stage.commit(self.storage, piece.storage_offset_bytes, self.finish_ms);
         }
+        self.share_file(piece);
         try self.publish_commit(slot, piece);
         return .verified;
+    }
+
+    fn share_file(self: *Shared, piece: layout_module.Piece) void {
+        verified_files.share(self.io, self.storage, .{
+            .offset_bytes = piece.storage_offset_bytes,
+            .length_bytes = piece.length_bytes,
+        }, .{
+            .bits = self.verified,
+            .layout = .{ .v2 = self.torrent.files },
+            .publishing = piece.index,
+        });
     }
 
     fn commit_required(self: *Shared, slot: u8, index: u32) !bool {

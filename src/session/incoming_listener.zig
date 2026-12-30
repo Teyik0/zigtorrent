@@ -17,7 +17,10 @@ const stream_abort = @import("../net/stream_abort.zig");
 const alerts = @import("alerts.zig");
 
 pub const readers_max = 32;
-pub const encrypted_connections_max = 16;
+pub const encryption_slots_max = ip_filter_controller.tcp_connections_max;
+const encryption_slots_standalone = 16;
+const kernel_backlog = 128;
+const handshake_grace_ms_default = 1000;
 pub const Binding = struct { owner: *Listener, handle: u32 };
 pub const Route = struct {
     queue: *incoming.Queue,
@@ -55,7 +58,10 @@ pub const Listener = struct {
     encryption: mse.policy.Settings = .{},
     relayed_only: bool = false,
     alert_queue: ?*alerts.Queue = null,
-    encryption_slots: [encrypted_connections_max]mse.duplex.Slot = @splat(.{}),
+    handshake_grace_ms: u32 = handshake_grace_ms_default,
+    encryption_slots_inline: [encryption_slots_standalone]mse.duplex.Slot = @splat(.{}),
+    encryption_slots_attached: []mse.duplex.Slot = &.{},
+    encryption_slots_limit: std.atomic.Value(u32) = .init(encryption_slots_max),
 
     pub fn configure_peers(self: *Listener, io: Io, options: PeerConfig) !void {
         if (options.handshake_timeout_ms == 0 or options.handshake_timeout_ms > 60000)
@@ -83,6 +89,7 @@ pub const Listener = struct {
         if (self.server != null or self.future != null) return error.EngineBusy;
         self.server = try @import("../net/tcp_listener.zig").listen(io, .{
             .address = options.address,
+            .kernel_backlog = kernel_backlog,
         });
         errdefer {
             self.server.?.deinit(io);
@@ -123,14 +130,35 @@ pub const Listener = struct {
         return self.status;
     }
 
-    pub const Storage = struct { entries: []routes.Entry, queues: []incoming.Queue };
+    pub const Storage = struct {
+        entries: []routes.Entry,
+        queues: []incoming.Queue,
+        pending: []incoming.Accepted,
+        encryption_slots: []mse.duplex.Slot,
+    };
 
     pub fn attach(self: *Listener, storage: Storage) void {
         std.debug.assert(storage.entries.len == storage.queues.len);
         std.debug.assert(self.server == null and self.future == null);
-        for (storage.queues) |*queue| in_place.assign_defaults(incoming.Queue, queue);
+        std.debug.assert(storage.pending.len == storage.queues.len * incoming.burst_max);
+        for (storage.queues, 0..) |*queue, index| {
+            in_place.assign_defaults(incoming.Queue, queue);
+            const first = index * incoming.burst_max;
+            queue.pending_attached = storage.pending[first..][0..incoming.burst_max];
+        }
         self.registry.attach(storage.entries);
         self.queues_attached = storage.queues;
+        self.encryption_slots_attached = storage.encryption_slots;
+    }
+
+    pub fn limit_encrypted(self: *Listener, connections_limit: u32) void {
+        self.encryption_slots_limit.store(connections_limit +| readers_max, .release);
+    }
+
+    fn encryption_slots(self: *Listener) []mse.duplex.Slot {
+        if (self.encryption_slots_attached.len == 0) return &self.encryption_slots_inline;
+        const limit = self.encryption_slots_limit.load(.acquire);
+        return self.encryption_slots_attached[0..@min(limit, self.encryption_slots_attached.len)];
     }
 
     fn queues(self: *Listener) []incoming.Queue {
@@ -193,7 +221,7 @@ pub const Listener = struct {
     }
 
     fn run(self: *Listener, io: Io) void {
-        var completions: [readers_max + 2]Completion = undefined;
+        var completions: [completions_max]Completion = undefined;
         var select = Select.init(io, &completions);
         var state: State = .{ .owner = self, .io = io, .select = &select };
         self.mutex.lockUncancelable(io);
@@ -268,8 +296,19 @@ const Prefixed = struct {
 };
 const PrefixResult = struct { index: u8, prefixed: anyerror!Prefixed };
 const Admission = struct { connection: peer.Connection, generation: u64 };
-const Pending = struct { admission: Admission, sequence: u64, evicted: bool = false };
-const Completion = union(enum) { accepted: anyerror!Admission, prefix: PrefixResult, stop: void };
+const Pending = struct {
+    admission: Admission,
+    sequence: u64,
+    started_ms: i64 = 0,
+    evicted: bool = false,
+};
+const Completion = union(enum) {
+    accepted: anyerror!Admission,
+    prefix: PrefixResult,
+    grace: void,
+    stop: void,
+};
+const completions_max = readers_max + 3;
 const Select = Io.Select(Completion);
 
 const State = struct {
@@ -280,6 +319,7 @@ const State = struct {
     parked: ?Admission = null,
     sequence_next: u64 = 0,
     accepting: bool = false,
+    grace_running: bool = false,
 
     fn run(self: *State) !void {
         while (true) {
@@ -300,9 +340,13 @@ const State = struct {
                     if (self.free_index()) |index| {
                         try self.start_reader(index, admitted);
                     } else {
-                        self.evict_oldest();
                         self.parked = admitted;
+                        self.make_room();
                     }
+                },
+                .grace => {
+                    self.grace_running = false;
+                    if (self.parked != null) self.make_room();
                 },
                 .prefix => |result| try self.finish_prefix(result),
                 .stop => return,
@@ -311,27 +355,44 @@ const State = struct {
     }
 
     fn start_reader(self: *State, index: u8, admitted: Admission) !void {
-        self.pending[index] = .{ .admission = admitted, .sequence = self.sequence_next };
+        self.pending[index] = .{
+            .admission = admitted,
+            .sequence = self.sequence_next,
+            .started_ms = now_ms(self.io),
+        };
         self.sequence_next += 1;
         try self.select.concurrent(.prefix, read_prefix, .{
             self.io, self.owner, admitted.connection, index,
         });
     }
 
-    fn evict_oldest(self: *State) void {
+    fn make_room(self: *State) void {
+        const victim = &self.pending[self.oldest_pending() orelse return].?;
+        const grace_ms: i64 = self.owner.handshake_grace_ms;
+        const age_ms = now_ms(self.io) - victim.started_ms;
+        if (age_ms >= grace_ms) return self.evict(victim);
+        if (self.grace_running) return;
+        self.select.concurrent(.grace, wait_grace, .{ self.io, grace_ms - age_ms }) catch
+            return self.evict(victim);
+        self.grace_running = true;
+    }
+
+    fn evict(self: *State, victim: *Pending) void {
+        victim.evicted = true;
+        stream_abort.abort(self.io, victim.admission.connection.stream) catch {};
+    }
+
+    fn oldest_pending(self: *const State) ?u8 {
         var oldest: ?u8 = null;
         for (self.pending, 0..) |pending, index| {
             const candidate = pending orelse continue;
-            if (candidate.evicted) return;
+            if (candidate.evicted) return null;
             if (oldest) |current| {
                 if (self.pending[current].?.sequence < candidate.sequence) continue;
             }
             oldest = @intCast(index);
         }
-        const index = oldest orelse return;
-        const victim = &self.pending[index].?;
-        victim.evicted = true;
-        stream_abort.abort(self.io, victim.admission.connection.stream) catch {};
+        return oldest;
     }
 
     fn finish_prefix(self: *State, result: PrefixResult) !void {
@@ -403,7 +464,7 @@ const State = struct {
                 var prefixed = value;
                 prefixed.clear();
             } else |_| {},
-            .stop => {},
+            .grace, .stop => {},
         };
         for (self.pending) |pending| if (pending) |entry| {
             var connection = entry.admission.connection;
@@ -416,6 +477,14 @@ const State = struct {
         self.parked = null;
     }
 };
+
+fn now_ms(io: Io) i64 {
+    return Io.Clock.awake.now(io).toMilliseconds();
+}
+
+fn wait_grace(io: Io, duration_ms: i64) void {
+    io.sleep(.fromMilliseconds(duration_ms), .awake) catch {};
+}
 
 fn accept(listener: *Listener, io: Io) anyerror!Admission {
     while (true) {
@@ -488,7 +557,7 @@ fn read_encrypted_prefix(
     detect: *const [mse.socket.detect_bytes_len]u8,
 ) !Prefixed {
     const network = raw.network.?;
-    const slot = mse.duplex.acquire(&listener.encryption_slots) orelse
+    const slot = mse.duplex.acquire(listener.encryption_slots()) orelse
         return error.ConnectionCapacityExceeded;
     var result: Prefixed = .{ .prefix = undefined, .encryption = slot };
     errdefer result.clear();
@@ -626,6 +695,7 @@ test "incoming listener: silent connections filling every reader cannot block a 
     const io = testing_io;
     var listener: Listener = undefined;
     in_place.assign_defaults(Listener, &listener);
+    listener.handshake_grace_ms = 50;
     const status = try listener.start(io, .{
         .address = .{ .ip4 = .loopback(0) },
         .handshake_timeout_ms = 60000,
@@ -919,6 +989,132 @@ test "incoming listener: truncated MSE handshake expires as a rejection" {
     try wait_rejected(&listener, io, 2);
 }
 
+const HalfOpen = struct {
+    streams: [readers_max - 1]Io.net.Stream = undefined,
+    count: usize = 0,
+
+    fn open(self: *HalfOpen, listener: *Listener, io: Io, address: Io.net.IpAddress) !void {
+        const accepted = listener.snapshot(io).accepted;
+        const noise: [mse.socket.detect_bytes_len + 1]u8 = @splat(0x5a);
+        for (&self.streams) |*stream| {
+            stream.* = try test_connect(io, address);
+            self.count += 1;
+            try test_channel(io, stream.*).write_all(&noise);
+        }
+        try wait_accepted(listener, io, accepted + self.count);
+    }
+
+    fn close(self: *HalfOpen, io: Io) void {
+        for (self.streams[0..self.count]) |stream| stream.close(io);
+    }
+};
+
+fn wait_encryption_slots(listener: *Listener, io: Io, count: usize) !void {
+    for (0..10000) |_| {
+        var used: usize = 0;
+        for (listener.encryption_slots()) |*slot| {
+            if (slot.used.load(.acquire)) used += 1;
+        }
+        if (used == count) return;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.Timeout;
+}
+
+const EncryptedPeer = struct {
+    state: mse.duplex.Duplex = undefined,
+    connection: ?peer.Connection = null,
+    accepted: ?incoming.Accepted = null,
+
+    fn admit(self: *EncryptedPeer, io: Io, address: Io.net.IpAddress, route: Route) !void {
+        const hash: [20]u8 = @splat(1);
+        self.connection = try open_encrypted(io, address, hash, &self.state);
+        const connection = &self.connection.?;
+        var bytes: [handshake.handshake_bytes_len]u8 = undefined;
+        const channel = encrypted_channel(io, connection.stream, connection.channel_encryption());
+        try channel.write_all(try handshake.encode_handshake(.{
+            .info_hash = hash,
+            .peer_id = @splat(4),
+        }, &bytes));
+        self.accepted = try wait_route(route, io);
+    }
+
+    fn close(self: *EncryptedPeer, io: Io) void {
+        if (self.connection) |*connection| connection.close(io);
+        if (self.accepted) |accepted| accepted.close(io);
+    }
+};
+
+test "incoming listener: half-open encrypted connections cannot take the slots of real peers" {
+    const io = testing_io;
+    const connections_limit = 3;
+    var entries: [2]routes.Entry = @splat(.{});
+    var queues: [2]incoming.Queue = @splat(.{});
+    var slots: [connections_limit + readers_max + 1]mse.duplex.Slot = @splat(.{});
+    var listener: Listener = undefined;
+    in_place.assign_defaults(Listener, &listener);
+    var pending: [queues.len * incoming.burst_max]incoming.Accepted = undefined;
+    listener.attach(.{
+        .entries = &entries,
+        .queues = &queues,
+        .pending = &pending,
+        .encryption_slots = &slots,
+    });
+    listener.limit_encrypted(connections_limit);
+    try std.testing.expectEqual(
+        @as(usize, connections_limit + readers_max),
+        listener.encryption_slots().len,
+    );
+    const status = try listener.start(io, .{
+        .address = .{ .ip4 = .loopback(0) },
+        .handshake_timeout_ms = 60000,
+        .encryption = encrypted_settings,
+    });
+    defer listener.stop(io);
+    const route = try listener.acquire(io, .{ .handle = 1, .hashes = &.{@splat(1)} });
+    var half_open: HalfOpen = .{};
+    defer half_open.close(io);
+    try half_open.open(&listener, io, status.address.?);
+    try wait_encryption_slots(&listener, io, readers_max - 1);
+    var peers: [connections_limit]EncryptedPeer = @splat(.{});
+    defer for (&peers) |*entry| entry.close(io);
+    for (&peers) |*entry| try entry.admit(io, status.address.?, route);
+    try wait_encryption_slots(&listener, io, readers_max - 1 + connections_limit);
+    try std.testing.expectEqual(@as(u64, 0), listener.snapshot(io).rejected);
+}
+
+test "incoming listener: more connections than readers finish without evicting a young one" {
+    const io = testing_io;
+    const burst = readers_max + 8;
+    var listener: Listener = undefined;
+    in_place.assign_defaults(Listener, &listener);
+    listener.handshake_grace_ms = 60000;
+    const status = try listener.start(io, .{
+        .address = .{ .ip4 = .loopback(0) },
+        .handshake_timeout_ms = 60000,
+    });
+    defer listener.stop(io);
+    const hash: [20]u8 = @splat(1);
+    const route = try listener.acquire(io, .{ .handle = 1, .hashes = &.{hash} });
+    var streams: [burst]Io.net.Stream = undefined;
+    var opened: usize = 0;
+    defer for (streams[0..opened]) |stream| stream.close(io);
+    for (&streams) |*stream| {
+        stream.* = try test_connect(io, status.address.?);
+        opened += 1;
+    }
+    try wait_accepted(&listener, io, readers_max + 1);
+    var bytes: [handshake.handshake_bytes_len]u8 = undefined;
+    _ = try handshake.encode_handshake(.{ .info_hash = hash, .peer_id = @splat(3) }, &bytes);
+    for (streams) |stream| {
+        try test_channel(io, stream).write_all(&bytes);
+        const accepted = try wait_route(route, io);
+        accepted.close(io);
+    }
+    try std.testing.expectEqual(@as(u64, burst), listener.snapshot(io).dispatched);
+    try std.testing.expectEqual(@as(u64, 0), listener.snapshot(io).rejected);
+}
+
 const OriginFixture = struct {
     table: *relay_origins.Table,
     controller: *ip_filter_controller.Controller,
@@ -960,7 +1156,7 @@ const OriginFixture = struct {
         const stream = try test_connect(io, self.status.address.?);
         errdefer stream.close(io);
         const publisher: relay_origins.Publisher = .{ .table = self.table };
-        const ticket = (try publisher.publish(io, stream, .{
+        const ticket = (try publisher.publish(io, stream, self.status.address.?, .{
             .address = real,
             .transport = .ssl,
         })).?;

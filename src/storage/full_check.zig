@@ -27,6 +27,7 @@ pub const Request = struct {
 
 pub const Observer = struct {
     context: *anyopaque,
+    piece_checked: *const fn (context: *anyopaque) void,
     piece_verified: *const fn (context: *anyopaque, index: u32, verified_bytes: u64) void,
 };
 
@@ -68,7 +69,9 @@ pub fn scan(io: Io, request: Request) !Result {
         result.piece_count += 1;
         const info = try piece_module.info(torrent, index);
         const offset_bytes = @as(u64, index) * torrent.piece_length_bytes;
-        if (!try reader.piece_matches(info, offset_bytes)) {
+        const matches = try reader.piece_matches(info, offset_bytes);
+        if (request.observer) |observer| observer.piece_checked(observer.context);
+        if (!matches) {
             selection.clear_piece(verified, index);
             continue;
         }
@@ -133,7 +136,9 @@ pub fn scan_v2(io: Io, request: RequestV2) !Result {
             });
             if (!selection.has_piece(verified, piece.index)) continue;
             result.piece_count += 1;
-            if (!try reader.piece_matches_v2(piece)) {
+            const matches = try reader.piece_matches_v2(piece);
+            if (request.observer) |observer| observer.piece_checked(observer.context);
+            if (!matches) {
                 selection.clear_piece(verified, piece.index);
                 continue;
             }

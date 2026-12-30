@@ -2,6 +2,7 @@ const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const dns = @import("dns.zig");
+const udp_send = @import("udp_send.zig");
 
 pub const addresses_max = 16;
 pub const resolvers_max = 3;
@@ -183,13 +184,18 @@ const Context = struct {
         self.transaction = if (transaction == self.transaction) transaction ^ 1 else transaction;
     }
 
+    fn send(self: *Context, encoded: []const u8) !void {
+        const finish = timeout(self.deadline_ms);
+        try udp_send.send(self.io, &self.socket, &self.server, encoded, finish);
+    }
+
     fn query_text(self: *Context, host: []const u8) !TextResponse {
         var request: [512]u8 = undefined;
         self.next_transaction();
         const encoded = try dns.encode_text_query(self.transaction, host, &request);
         for (0..attempts_max) |attempt| {
             if (now_ms(self.io) >= self.deadline_ms) return error.Timeout;
-            try self.socket.sendTimeout(self.io, &self.server, encoded, timeout(self.deadline_ms));
+            try self.send(encoded);
             const shift: u5 = @intCast(attempt);
             const retry_ms = @min(self.deadline_ms, now_ms(self.io) + (@as(i64, 500) << shift));
             if (try self.receive_text(encoded, retry_ms)) |packet| {
@@ -232,7 +238,7 @@ const Context = struct {
         }, &request);
         for (0..attempts_max) |attempt| {
             if (now_ms(self.io) >= self.deadline_ms) return error.Timeout;
-            try self.socket.sendTimeout(self.io, &self.server, encoded, timeout(self.deadline_ms));
+            try self.send(encoded);
             const shift: u5 = @intCast(attempt);
             const retry_ms = @min(self.deadline_ms, now_ms(self.io) + (@as(i64, 500) << shift));
             if (try self.receive(host, kind, output, retry_ms)) |response| return response;
@@ -481,6 +487,29 @@ fn test_network(family: Io.net.IpAddress.Family, mode: TestMode) !void {
 
 test "DNS client: scripted UDP resolver returns a validated address" {
     try test_resolution(.valid);
+}
+
+test "DNS client: a query refused for lack of system buffers is sent again" {
+    const testing = @import("../io/testing.zig");
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const server = try local.bind(testing_io, .{ .mode = .dgram, .protocol = .udp });
+    defer server.close(testing_io);
+    var future = try testing_io.concurrent(serve_test, .{ testing_io, server, TestMode.valid });
+    defer future.cancel(testing_io) catch {};
+    var refusal: testing.SendRefusal = undefined;
+    const io = refusal.install(testing_io, .{ .period = 2 });
+    defer refusal.uninstall();
+    var packet: [512]u8 = undefined;
+    var addresses: [4]Io.net.IpAddress = undefined;
+    const resolved = try resolve(io, .{
+        .server = server.address,
+        .host = "tracker.test",
+        .port = 6881,
+        .family = .ip4,
+        .timeout_ms = 2000,
+    }, .{ .packet = &packet, .addresses = &addresses });
+    try std.testing.expectEqual(@as(usize, 1), resolved.len);
+    try std.testing.expectEqual(@as(u32, 1), refusal.refused_count());
 }
 
 test "DNS client: wrong source and transaction noise cannot poison the answer" {

@@ -847,12 +847,20 @@ test "engine relayed seed: manual peers redial once a late SOCKS5 associate is u
 const ProbeExpectation = enum { relay, upstream };
 
 fn probe_learns(options: udp_fixture.Options, expected: ProbeExpectation) !void {
+    return probe_learns_with(testing_io, options, expected);
+}
+
+fn probe_learns_with(
+    listener_io: Io,
+    options: udp_fixture.Options,
+    expected: ProbeExpectation,
+) !void {
     const seed_utp_relay = @import("seed_utp_relay.zig");
     const io = testing_io;
     var relay = try udp_fixture.Server.init(io, options);
     defer relay.deinit(io);
     try relay.start(io);
-    var listener = try seed_utp_relay.Listener.associate(io, .{ .config = .{
+    var listener = try seed_utp_relay.Listener.associate(listener_io, .{ .config = .{
         .address = relay.address(),
         .policy = .{ .kind = .socks5, .udp_associate = true },
     } });
@@ -872,6 +880,14 @@ test "engine relayed seed: the probe learns the port third parties see through t
     try probe_learns(.{ .client_learning = .first_framed, .upstream = .always }, .upstream);
     try probe_learns(.{ .inbound = .solicited_only }, .relay);
     try probe_learns(.{ .inbound = .solicited_only, .upstream = .always }, .relay);
+}
+
+test "engine relayed seed: a probe refused for lack of system buffers is sent again" {
+    var refusal: @import("../io/testing.zig").SendRefusal = undefined;
+    const io = refusal.install(testing_io, .{ .period = 2 });
+    defer refusal.uninstall();
+    try probe_learns_with(io, .{ .upstream = .always }, .upstream);
+    try std.testing.expectEqual(@as(u32, 1), refusal.refused_count());
 }
 
 const quick_close_rounds = 8;

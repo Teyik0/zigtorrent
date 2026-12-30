@@ -142,7 +142,7 @@ writes the other name.
 
 | Setting | Type | libtorrent default | Status | Applied in | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `active_checking` | int | `1` | supported | `session/check_queue.zig` | Live |
+| `active_checking` | int | `1` | supported | `session/check_queue.zig` | Live. Each allowed check has its own workspace, so none needs a free transfer slot |
 | `active_dht_limit` | int | `88` | supported | `session/queue.zig`, `session/engine.zig` | Live. Auto-managed active torrents announce to the DHT in queue order up to the limit; the others are detached from the DHT |
 | `active_downloads` | int | `3` | supported | `session/queue.zig via engine.zig manage_queue` | Live |
 | `active_limit` | int | `500` | supported | `session/queue.zig via engine.zig manage_queue` | Live |
@@ -180,7 +180,7 @@ writes the other name.
 | `close_file_interval` | int | `0` | gap |  | Disk and cache behaviour is fixed (storage/) |
 | `close_redundant_connections` | bool | `1` | gap |  | Swarm and peer internals use fixed constants (session/swarm.zig, peer/); needs swarm plumbing |
 | `connect_seed_every_n_download` | int | `10` | gap |  | Swarm and peer internals use fixed constants (session/swarm.zig, peer/); needs swarm plumbing |
-| `connection_speed` | int | `30` | partial | `session/dial_control.zig` | Live. A session-wide token bucket gates every outgoing v1 swarm dial; 0 stops outgoing dials as in libtorrent. v2 swarms dial ungated |
+| `connection_speed` | int | `30` | partial | `session/dial_control.zig` | Live. A session-wide token bucket gates every v1 and v2 dial of a known peer; 0 stops them as in libtorrent. Hole punched dials and magnet metadata lookups are ungated |
 | `connections_limit` | int | `200` | partial | `session/swarm_settings.zig` | Caps each torrent's peer count (libtorrent: session-wide); applied at torrent start |
 | `connections_slack` | int | `10` | gap |  | Socket buffers and DSCP are fixed |
 | `dht_aggressive_lookups` | bool | `1` | gap |  | `dht/lookup.zig` keeps `dht_search_branching` queries in flight and ends after the closest replies; the aggressive and non-aggressive termination rules are not separated |
@@ -315,8 +315,8 @@ writes the other name.
 | `request_timeout` | int | `60` | partial | `session/swarm.zig` request expiry | Per-request expiry on v1 downloads; an expired request drops the peer instead of re-requesting the block; ZigTorrent default 3 s, maximum 3600 s; live |
 | `resolver_cache_timeout` | int | `1200` | gap |  | Network monitoring and resolver caching are fixed |
 | `seed_choking_algorithm` | int | `0` | supported | `session/swarm_settings.zig` Live, `session/choker.zig` reconfigure | Live: running torrents pick up session changes (v1 swarm, v2 swarm, custom-choked seeds); values clamped to 128 peers |
-| `seed_time_limit` | int | `86400` | supported | `session/queue.zig via engine.zig manage_queue` | Live |
-| `seed_time_ratio_limit` | int | `700` | supported | `session/queue.zig via engine.zig manage_queue` | Live |
+| `seed_time_limit` | int | `86400` | supported | `session/queue.zig via engine.zig manage_queue` | Live. A seed past it keeps seeding and ranks after the seeds below their limits; `-1` turns it off |
+| `seed_time_ratio_limit` | int | `700` | supported | `session/queue.zig via engine.zig manage_queue` | Live. A seed past it keeps seeding and ranks after the seeds below their limits; `-1` turns it off |
 | `seeding_outgoing_connections` | bool | `1` | gap |  | Swarm and peer internals use fixed constants (session/swarm.zig, peer/); needs swarm plumbing |
 | `seeding_piece_quota` | int | `20` | supported | `session/swarm_settings.zig` Live, `session/choker.zig` reconfigure | Live: running torrents pick up session changes (v1 swarm, v2 swarm, custom-choked seeds); values clamped to 128 peers |
 | `send_buffer_low_watermark` | int | `10240` | N/A |  | Uploads write each block straight from the piece read to the socket; there is no user-space send buffer to bound. The kernel buffer is `send_socket_buffer_size` |
@@ -326,7 +326,7 @@ writes the other name.
 | `send_redundant_have` | bool | `1` | supported | `session/swarm.zig` apply_live | Live for v1 swarms; v2 peers take the current value when they connect |
 | `send_socket_buffer_size` | int | `0` | partial | `net/socket_options.zig` via `net/tcp_peer.zig`, `session/incoming_listener.zig` | SO_SNDBUF on new outgoing v1 TCP peer sockets and accepted TCP peers; 0 keeps the OS default; not applied to uTP |
 | `share_mode_target` | int | `3` | partial | `engine.zig session_share_mode` | Applied to share-mode torrents started after the change |
-| `share_ratio_limit` | int | `200` | supported | `session/queue.zig via engine.zig manage_queue` | Live |
+| `share_ratio_limit` | int | `200` | supported | `session/queue.zig via engine.zig manage_queue` | Live. A seed past it keeps seeding and ranks after the seeds below their limits; `-1` turns it off |
 | `smooth_connects` | bool | `1` | gap |  | Swarm and peer internals use fixed constants (session/swarm.zig, peer/); needs swarm plumbing |
 | `socks5_udp_send_local_ep` | bool | `0` | gap |  | Proxy wire options are fixed |
 | `ssrf_mitigation` | bool | `1` | partial | `tracker/ssrf.zig`, `engine.zig tracker_limits` | HTTP trackers on loopback, private, link-local, CGNAT or unique-local addresses must use a path ending in `/announce`; tracker URLs received from peers (lt_tex) on such hosts are dropped. Web seeds and `xs=` sources on those addresses are refused unless added by the user or `allow_local_web_seeds` (ZigTorrent key, default `0`) is set; applied to torrents started after the change |
@@ -336,7 +336,7 @@ writes the other name.
 | `support_merkle_torrents` | bool | `0` | gap |  | Not wired |
 | `support_share_mode` | bool | `1` | N/A |  | Share mode is always available |
 | `tick_interval` | int | `500` | N/A |  | libtorrent internal event-loop tick; ZigTorrent has no global tick |
-| `torrent_connect_boost` | int | `30` | partial | `session/dial_control.zig` | The first N dials of each v1 transfer round bypass `connection_speed`. Read when the transfer starts |
+| `torrent_connect_boost` | int | `30` | partial | `session/dial_control.zig` | The first N dials of each v1 or v2 transfer round bypass `connection_speed`. Read when the transfer starts |
 | `tracker_backoff` | int | `250` | partial | `tracker/schedule.zig` scaled_backoff_delay_ms | Scales the 15 s doubling retry curve by tracker_backoff/250, minimum 1 s; applied at torrent start |
 | `tracker_completion_timeout` | int | `30` | partial | `tracker/download_lifecycle.zig` via `engine.zig apply_tracker_settings` | Announce and scrape budget of download lifecycles when the torrent keeps the default source timeout; ZigTorrent default 3 s, maximum 60 s; applied at torrent start |
 | `tracker_maximum_response_length` | int | `1048576` | partial | `tracker/http_client.zig` Limits, `tracker/http_framing.zig` | HTTP tracker body limit; effectively capped by the 64 KiB response buffer; applied at torrent start |

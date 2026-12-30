@@ -59,6 +59,14 @@ false` and no error. `force_recheck(h)` now works on v1 seeds the same way (a fu
 check); on a paused torrent the check runs and the torrent stays paused. v2 seeds reject
 `check_mode: "full"` with `RecheckUnsupported`.
 
+**Check progress:** `TorrentStatus.pieces_checked` counts the pieces read by the current check,
+matching or not, while `pieces_verified` counts only the matching ones. Use it to tell a slow
+check from a stuck one when much of the data is missing or damaged. It starts again from 0 at
+each check, keeps its last value when the check ends, and is 0 when resume data was trusted
+without a check. Files that are not selected are not read, so a check can end below
+`num_pieces`. A seed check without `check_mode: "full"` stops at the first bad piece. It covers v1, v2 and hybrid torrents, downloads and seeds. No alert is posted
+for each piece.
+
 **Admission:** a magnet posts `metadata_received`. Imported `.torrent` bytes post **no**
 `metadata_received`, so call `metadata(h)` right after `start` (**verified**). Validate the
 paths, then call `admit_storage(h)`. To deny, call `remove(h)`. `admit_storage` on a paused
@@ -66,6 +74,16 @@ torrent checks the files right away (through the check queue, like libtorrent) a
 paused: the state leaves `checking_files` and `torrent_checked` is posted (**verified**). With
 `resume_existing: true`, a missing root folder of a multi-file torrent is created like a fresh
 download, as single-file dynamic downloads already were.
+
+**Waiting for a check:** read `state` in `torrent_status(h)`. It is `checking_files` while the
+check waits its turn and while it runs, with `is_finished: false`. `pieces_verified` is the result
+of a check only once `torrent_checked` is posted, so `0` then means that no piece matched. A check
+ended by `cancel_check` posts no `torrent_checked` and leaves no result.
+`check_position(h)` tells `queued` from `checking` and returns `null` when no check is pending,
+and `torrent_checked` is posted once, after the files were read. A check never needs a free active
+slot. `pause(h)`, `resume(h)` and `remove(h)` work while it waits: a paused torrent stays paused
+after the check, a resumed one starts when it has a slot, a removal cancels it. The pieces in
+resume data saved meanwhile are not trusted: a reload opens the files and checks them again.
 
 **Priorities:** `file_priorities` and `set_file_priorities(h, v)` take integers 0-7, one per
 file in metadata order: 0 skips, 4 is normal, 7 is high (libtorrent's 0/4/7 map 1:1).

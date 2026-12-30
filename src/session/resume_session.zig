@@ -384,7 +384,8 @@ pub fn trusted_pieces(
     actual: []const resume_data.FileStamp,
     output: []u8,
 ) !?[]const u8 {
-    if (data.pieces.len == 0 or !resume_data.pieces_match(data, piece_count)) return null;
+    if (!resume_data.any_piece(data)) return null;
+    if (!resume_data.pieces_match(data, piece_count)) return null;
     if (!resume_data.stamps_match(data.file_stamps, actual)) return null;
     if (data.file_version == 1)
         for (data.pieces) |byte| if (byte & ~@as(u8, 3) != 0) return error.InvalidResumeData;

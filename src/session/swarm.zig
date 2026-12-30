@@ -33,6 +33,7 @@ const stream_plan_module = @import("stream_plan.zig");
 const scheduler_module = @import("../torrent/scheduler.zig");
 const resume_module = @import("../storage/resume.zig");
 const files_module = @import("../storage/files.zig");
+const verified_files = @import("../storage/verified_files.zig");
 const progress_module = @import("progress.zig");
 const stream_module = @import("stream.zig");
 const piece_controls = @import("piece_controls.zig");
@@ -48,6 +49,7 @@ const smart_ban = @import("../peer/smart_ban.zig");
 const tracker_exchange = @import("../peer/tracker_exchange.zig");
 const candidates = @import("peer_candidates.zig");
 const dial_control = @import("dial_control.zig");
+const known_retry_delay_ms = @import("discovery.zig").known_retry_delay_ms;
 const availability = @import("availability.zig");
 const upload = @import("upload.zig");
 const network_monitor = @import("seed_monitor.zig");
@@ -80,6 +82,7 @@ const piece_blocks = @import("piece_blocks.zig");
 const memory_relief = @import("memory_relief.zig");
 const receive_pace = @import("receive_pace.zig");
 const queue_yield = @import("queue_yield.zig");
+const late_blocks = @import("late_blocks.zig");
 const stack_trim = @import("../io/stack_trim.zig");
 const piece_stream = @import("piece_stream.zig");
 const Sha1 = @import("../crypto/sha1.zig").Sha1;
@@ -417,6 +420,7 @@ const PickRequest = struct {
     offered: []const u8,
     suggested: ?u32 = null,
     depth: usize = 0,
+    reach: ?late_blocks.Reach = null,
     output: []block_picker.Block,
 };
 const Picked = struct { blocks: []const block_picker.Block, busy: bool };
@@ -438,6 +442,7 @@ const Shared = struct {
     candidates_loaded: bool = false,
     completion_queue: ?*Io.Queue(Completion) = null,
     peer_revision: u64 = 0,
+    block_received: bool = false,
     webseed_cursor: u32 = 0,
     active_webseed: u32 = 0,
     pex_notice_pending: bool = false,
@@ -489,6 +494,7 @@ const Shared = struct {
     duplicates_closed: u64 = 0,
     live_sync: piece_controls.Sync = .{},
     stream_revision: std.atomic.Value(u64) = .init(0),
+    arrivals: late_blocks.Arrivals = .{},
     streamed_ms: std.atomic.Value(i64) = .init(std.math.minInt(i64)),
     base_wanted: ?[]const u8 = null,
 
@@ -992,11 +998,39 @@ const Shared = struct {
             }
         }
         const owned = self.fills_pieces(request.depth);
+        picked += try self.pick_preferred(worker, available, output[picked..], owned);
         if (owned) picked += try self.pick_whole(worker, available, output[picked..], true);
         picked += try self.pick_whole(worker, available, output[picked..], false);
+        const current_ms = now_ms(self.io);
+        if (picked != 0) self.arrivals.supplied(worker) else {
+            const late = self.arrivals.duplicable(worker, current_ms, request.reach);
+            picked = try self.pick_late(worker, available, output, late);
+        }
+        if (picked != 0) self.arrivals.requested(worker, current_ms);
         const busy = self.downloading_offered(available) or self.free_slot() == null or
             !memory_relief.piece_fits(self);
         return .{ .blocks = output[0..picked], .busy = picked == 0 and busy };
+    }
+
+    fn pick_late(
+        self: *Shared,
+        worker: u8,
+        available: []const u8,
+        output: []block_picker.Block,
+        late: late_blocks.Late,
+    ) !usize {
+        if (output.len == 0 or late.peers == 0) return 0;
+        const length = (self.scheduler.piece_count + 7) / 8;
+        const picked = try self.workspace.picker.pick_duplicates(.{
+            .peer = worker,
+            .available = available,
+            .have = self.workspace.excluded[0..length],
+            .sequential = self.sequential(),
+            .duplicable = late.peers,
+            .duplicate_blocks_max = late.blocks_max,
+            .output = output,
+        });
+        return picked.len;
     }
 
     fn fills_pieces(self: *const Shared, depth: usize) bool {
@@ -1019,6 +1053,79 @@ const Shared = struct {
             picked += more;
         }
         return picked;
+    }
+
+    fn pick_preferred(
+        self: *Shared,
+        worker: u8,
+        available: []const u8,
+        output: []block_picker.Block,
+        owned: bool,
+    ) !usize {
+        const priorities = self.scheduler.priorities orelse return 0;
+        if (self.stream_window() != 0) return 0;
+        if (!self.workspace.picker.free_below(priorities, self.scheduler.priority_top)) return 0;
+        var picked: usize = 0;
+        var started = false;
+        while (true) {
+            const fresh = self.scheduler.best_priority(available);
+            const before = picked;
+            const above: Level = .{ .priority_min = fresh + 1, .owned = owned };
+            picked += try self.pick_level(worker, available, output[picked..], above);
+            const shared: Level = .{ .priority_min = fresh + 1 };
+            picked += try self.pick_level(worker, available, output[picked..], shared);
+            if (fresh == 0) break;
+            const same: Level = .{ .priority_min = fresh, .owned = owned };
+            picked += try self.pick_level(worker, available, output[picked..], same);
+            if (picked == output.len or (started and picked == before)) break;
+            started = try self.start_preferred(worker, available, fresh);
+            if (!started) break;
+        }
+        return picked;
+    }
+
+    const Level = struct { priority_min: u8, owned: bool = false };
+
+    fn pick_level(
+        self: *Shared,
+        worker: u8,
+        available: []const u8,
+        output: []block_picker.Block,
+        level: Level,
+    ) !usize {
+        if (output.len == 0) return 0;
+        const length = (self.scheduler.piece_count + 7) / 8;
+        const picked = try self.workspace.picker.pick(.{
+            .peer = worker,
+            .available = available,
+            .have = self.workspace.excluded[0..length],
+            .priorities = self.scheduler.priorities,
+            .priority_min = level.priority_min,
+            .fresh = false,
+            .endgame = false,
+            .owned = level.owned,
+            .sequential = self.sequential(),
+            .output = output,
+        });
+        return picked.len;
+    }
+
+    fn start_preferred(self: *Shared, worker: u8, available: []const u8, priority: u8) !bool {
+        if (try self.start_piece(worker, available)) return true;
+        const slot = self.untouched_below(priority) orelse return false;
+        try self.discard_slot(slot, self.workspace.picker.slot_piece(slot).?);
+        return self.start_piece(worker, available);
+    }
+
+    fn untouched_below(self: *const Shared, priority: u8) ?u8 {
+        const priorities = self.scheduler.priorities orelse return null;
+        for (0..self.slots_active) |position| {
+            const slot: u8 = @intCast(position);
+            const index = self.workspace.picker.slot_piece(slot) orelse continue;
+            if (priorities[index] >= priority or !self.droppable(slot, index)) continue;
+            if (self.workspace.picker.progress(index).?.finished == 0) return slot;
+        }
+        return null;
     }
 
     fn pick_partial(
@@ -1044,7 +1151,7 @@ const Shared = struct {
             .available = available,
             .have = self.workspace.excluded[0..length],
             .fresh = false,
-            .endgame = !owned,
+            .endgame = false,
             .owned = owned,
             .sequential = self.sequential(),
             .output = output,
@@ -1162,10 +1269,14 @@ const Shared = struct {
         };
     }
 
+    fn claim_next(self: *Shared, slot: u8, worker: u8, available: []const u8) !?u32 {
+        const window = self.stream_window();
+        if (self.sequential()) return self.scheduler.claim_ordered(slot, available, window);
+        return self.scheduler.claim_observed(slot, available, window, try self.observed(worker));
+    }
+
     fn stream_window(self: *const Shared) u64 {
-        const window = if (self.options.live) |live| live.window.load(.acquire) else 0;
-        if (window != 0 or !self.sequential()) return window;
-        return self.scheduler.piece_count;
+        return if (self.options.live) |live| live.window.load(.acquire) else 0;
     }
 
     fn metadata_source(self: *const Shared) ?[]const u8 {
@@ -1297,12 +1408,7 @@ const Shared = struct {
     fn start_piece(self: *Shared, worker: u8, available: []const u8) !bool {
         if (!memory_relief.piece_fits(self)) return false;
         const slot = self.free_slot() orelse return false;
-        const index = try self.scheduler.claim_observed(
-            slot,
-            available,
-            self.stream_window(),
-            try self.observed(worker),
-        ) orelse return false;
+        const index = try self.claim_next(slot, worker, available) orelse return false;
         try self.open_slot(slot, index);
         return true;
     }
@@ -1433,6 +1539,7 @@ const Shared = struct {
     pub fn abort_peer(self: *Shared, worker: u8) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
+        self.arrivals.released(worker);
         self.workspace.picker.abort_peer(worker) catch {};
     }
 
@@ -1582,6 +1689,7 @@ const Shared = struct {
         try self.acquire();
         defer self.mutex.unlock(self.io);
         const completed = try self.workspace.picker.mark_finished(writing.block);
+        self.block_received = true;
         if (self.staged) return completed;
         return self.start_stream(writing, pace);
     }
@@ -1709,6 +1817,7 @@ const Shared = struct {
             return self.complete();
         }
         try self.store_chunk(finished.slot, info, finished.chunk);
+        self.share_files(info);
         return self.publish_commit(finished.slot, info);
     }
 
@@ -1939,6 +2048,7 @@ const Shared = struct {
     fn release(self: *Shared, worker: u8) void {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
+        self.arrivals.released(worker);
         self.workspace.picker.abort_peer(worker) catch |err| {
             if (self.failure == null) self.failure = err;
         };
@@ -2019,12 +2129,7 @@ const Shared = struct {
         if (self.upload_mode()) return .{ .slot = null, .index = null };
         try self.sync_live(false);
         const slot = self.free_slot() orelse return .{ .slot = null, .index = null };
-        const index = try self.scheduler.claim_observed(
-            slot,
-            available,
-            self.stream_window(),
-            try self.observed(worker),
-        );
+        const index = try self.claim_next(slot, worker, available);
         if (index == null) {
             if (!self.downloading_offered(available)) return null;
             return .{ .slot = null, .index = null };
@@ -2162,7 +2267,32 @@ const Shared = struct {
             @as(u64, info.index) * self.torrent.piece_length_bytes,
             self.options.deadline_ms,
         );
+        self.share_files(info);
         return self.publish_commit(slot, info);
+    }
+
+    fn verified_view(self: *const Shared) verified_files.Verified {
+        return .{
+            .bits = self.scheduler.verified,
+            .layout = .{ .v1 = self.torrent.piece_length_bytes },
+        };
+    }
+
+    fn share_files(self: *Shared, info: piece_module.Info) void {
+        var verified = self.verified_view();
+        verified.publishing = info.index;
+        verified_files.share(self.io, self.options.storage, .{
+            .offset_bytes = @as(u64, info.index) * self.torrent.piece_length_bytes,
+            .length_bytes = info.length_bytes,
+        }, verified);
+    }
+
+    fn files_refused(self: *const Shared) bool {
+        return verified_files.refused(self.io, self.options.storage);
+    }
+
+    fn settle_files(self: *Shared) !bool {
+        return verified_files.settle(self.io, self.options.storage, self.verified_view());
     }
 
     fn publish_commit(self: *Shared, slot: u8, info: piece_module.Info) !bool {
@@ -2891,6 +3021,10 @@ fn run_transfer(shared: *Shared, wanted: ?[]const u8) !void {
         return tcp.finish_storage(io, options.storage, options.progress);
     }
     if (options.progress) |progress| progress.transferring();
+    while (!try shared.settle_files()) {
+        if (now_ms(io) >= options.deadline_ms) return error.Timeout;
+        try verified_files.wait_readers(io);
+    }
     try run_workers(shared);
     try tcp.finish_storage(io, options.storage, options.progress);
 }
@@ -2908,19 +3042,29 @@ fn load_verified(
         @memcpy(workspace.verified[0..trusted.len], trusted);
         return;
     }
+    if (options.live) |live| live.begin_check();
     var publisher: ScanPublisher = .{ .live = options.live, .progress = options.progress };
     _ = try resume_module.scan_storage(io, options.storage, torrent, .{
         .piece = workspace.scratch_piece(),
         .deadline_ms = options.deadline_ms,
         .verified = &workspace.verified,
         .wanted = wanted,
-        .observer = .{ .context = &publisher, .piece_verified = ScanPublisher.piece_verified },
+        .observer = .{
+            .context = &publisher,
+            .piece_checked = ScanPublisher.piece_checked,
+            .piece_verified = ScanPublisher.piece_verified,
+        },
     });
 }
 
 const ScanPublisher = struct {
     live: ?*stream_module.Live,
     progress: ?*progress_module.Progress,
+
+    fn piece_checked(context: *anyopaque) void {
+        const self: *ScanPublisher = @ptrCast(@alignCast(context));
+        if (self.live) |live| live.count_checked();
+    }
 
     fn piece_verified(context: *anyopaque, index: u32, verified_bytes: u64) void {
         const self: *ScanPublisher = @ptrCast(@alignCast(context));
@@ -3055,6 +3199,10 @@ fn run_controlled_loop(shared: *Shared) !void {
         try stop_incoming(shared);
         if (policy.external_error(shared.io)) |failure| return failure;
         try apply_stream_work(shared);
+        if (!try shared.settle_files()) {
+            try wait_file_readers(shared);
+            continue;
+        }
         if (shared.options.incoming_seed) |incoming| try incoming.prepare_v1(
             shared.io,
             shared.torrent,
@@ -3082,6 +3230,10 @@ fn run_controlled_loop(shared: *Shared) !void {
         if (shared.options.progress) |progress| progress.transferring();
         _ = run_epoch_with(shared, Worker.run) catch |err| {
             shared.reset_epoch();
+            if (err == error.WouldBlock and shared.files_refused()) {
+                shared.failure = null;
+                continue;
+            }
             _ = try shared.complete();
             const pending = policy.stream_state(shared.io);
             if (worker_scope(err) == .peer and
@@ -3092,6 +3244,12 @@ fn run_controlled_loop(shared: *Shared) !void {
         shared.reset_epoch();
         _ = try shared.complete();
     }
+}
+
+fn wait_file_readers(shared: *Shared) !void {
+    if (shared.options.progress) |progress| progress.transferring();
+    try activate_stream_budget(shared, true);
+    try verified_files.wait_readers(shared.io);
 }
 
 fn start_incoming(shared: *Shared, seeding: bool) !void {
@@ -3273,7 +3431,8 @@ fn run_epoch_workers(shared: *Shared, comptime operation: anytype) !Epoch {
                 try shared.io.sleep(.fromMilliseconds(wait_ms), .awake);
                 continue;
             }
-        }
+            try state.redial(shared);
+        } else state.redial_due_ms = 0;
         if (idle or starved or shared.parked != null) try state.start_tick(&select, shared);
         if (std.mem.allEqual(bool, state.active[0..allowed], true))
             try shared.consider_eviction();
@@ -3302,6 +3461,24 @@ const EpochState = struct {
     active: [workers_max]bool = @splat(false),
     last_error: anyerror = error.NoPeers,
     ticking: bool = false,
+    redial_due_ms: i64 = 0,
+    redials: u8 = 0,
+
+    fn redial(self: *EpochState, shared: *Shared) !void {
+        const time_ms = now_ms(shared.io);
+        try shared.mutex.lock(shared.io);
+        defer shared.mutex.unlock(shared.io);
+        if (shared.block_received) self.redials = 0;
+        shared.block_received = false;
+        if (self.redial_due_ms == 0) {
+            self.redial_due_ms = time_ms + known_retry_delay_ms(self.redials);
+            return;
+        }
+        if (time_ms < self.redial_due_ms) return;
+        self.redial_due_ms = 0;
+        self.redials +|= 1;
+        shared.workspace.candidates.requeue_done();
+    }
 
     fn start_tick(self: *EpochState, select: *Select, shared: *Shared) !void {
         if (self.ticking) return;
@@ -4641,7 +4818,9 @@ const Worker = struct {
             return false;
         }
         const started_ms = now_ms(self.shared.io);
+        self.shared.arrivals.working(self.index);
         self.assisted = self.shared.verifying.assist(self.shared.io);
+        self.shared.arrivals.worked(self.index, started_ms, now_ms(self.shared.io));
         self.exclude_verifying(started_ms);
         return self.assisted;
     }
@@ -4821,6 +5000,7 @@ const Worker = struct {
             .offered = self.claim_mask(),
             .suggested = self.take_suggested(),
             .depth = self.peer.pending.len,
+            .reach = try self.duplicate_reach(current_ms),
             .output = blocks[0..free],
         });
         if (picked.blocks.len == 0) return self.wait_for_blocks(picked.busy);
@@ -4831,6 +5011,15 @@ const Worker = struct {
             return err;
         };
         try self.send_blocks(picked.blocks, current_ms);
+    }
+
+    fn duplicate_reach(self: *Worker, current_ms: i64) !?late_blocks.Reach {
+        const time_ms: u64 = @intCast(@max(current_ms, 0));
+        return .measured(.{
+            .now_ms = current_ms,
+            .blocks = self.peer.pending_live,
+            .rate_bytes_s = try self.download_meter.estimated_bytes_s(time_ms),
+        }, self.latency.round_trip_ms());
     }
 
     fn input_drained(self: *const Worker) bool {
@@ -5022,6 +5211,14 @@ const Worker = struct {
             .timeout_ms = timeout_ms,
             .blocks_max = request_window.drainable_blocks(rate_bytes_s, timeout_ms),
         });
+        self.shared.arrivals.received(self.index, .{
+            .now_ms = started_ms,
+            .blocks = self.peer.pending_live,
+            .rate_bytes_s = try self.download_meter.estimated_bytes_s(time_ms),
+            .backlogged = self.input_filled,
+        });
+        self.shared.arrivals.working(self.index);
+        defer self.shared.arrivals.worked(self.index, started_ms, now_ms(self.shared.io));
         const writing = try self.shared.begin_block(self.index, block) orelse {
             if (self.shared.memory_limited()) self.exclude_local_work(started_ms);
             return false;
@@ -8040,20 +8237,37 @@ test "swarm endgame: duplicate requests are canceled once another peer delivers 
     try first.prepare_request();
     try std.testing.expectEqual(@as(usize, 4), count_requests(try fixture.sent(&messages), 0, 1));
     try second.prepare_request();
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    fixture.shared.arrivals.received(0, .{
+        .now_ms = now_ms(testing_io),
+        .blocks = 4,
+        .rate_bytes_s = 1024,
+    });
+    try second.prepare_request();
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    _ = fixture.shared.arrivals.dry_since_ms[1].fetchSub(late_blocks.dry_ms_min, .monotonic);
+    try second.prepare_request();
     const duplicates = try fixture.sent(&messages);
-    try std.testing.expectEqual(@as(usize, 4), count_requests(duplicates, 0, 1));
-    const delivered: wire.Piece = .{ .piece_index = 2, .begin_bytes = 0, .block = "ghi" };
+    try std.testing.expectEqual(@as(usize, 1), count_requests(duplicates, 0, 1));
+    const index = duplicates[duplicates.len - 1].request.piece_index;
+    try second.prepare_request();
+    try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
+    const delivered: wire.Piece = .{
+        .piece_index = index,
+        .begin_bytes = 0,
+        .block = test_pieces[index],
+    };
     try std.testing.expect(!try first.handle(.{ .piece = delivered }));
     try std.testing.expect(fixture.shared.core.cancel_hint[1].load(.acquire));
     try second.cancel_obsolete();
     const canceled = try fixture.sent(&messages);
     try std.testing.expectEqual(@as(usize, 1), canceled.len);
-    try std.testing.expectEqual(@as(u32, 2), canceled[0].cancel.piece_index);
+    try std.testing.expectEqual(index, canceled[0].cancel.piece_index);
     try std.testing.expect(!try second.handle(.{ .piece = delivered }));
     try second.cancel_obsolete();
     try std.testing.expectEqual(@as(usize, 0), (try fixture.sent(&messages)).len);
     try std.testing.expectEqual(@as(u64, 3), fixture.progress.snapshot().written_bytes);
-    try std.testing.expectEqual(@as(u8, 0x20), fixture.workspace.verified[0]);
+    try std.testing.expectEqual(piece_bit(index), fixture.workspace.verified[0]);
     try std.testing.expectEqual(
         @as(u32, 3),
         fixture.workspace.picker.downloading_count(),
@@ -8822,6 +9036,65 @@ test "swarm live pieces: sequential download toggles while pieces are in flight"
     try std.testing.expectEqual(@as(u32, 1), try test_pick_piece(&shared, 1));
     live.live.pieces.set_sequential(false);
     try std.testing.expect(try test_pick_piece(&shared, 0) >= 4);
+}
+
+test "swarm live pieces: a raised file comes first in a sequential download" {
+    const io = testing_io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const live = try TestLive.create();
+    defer live.destroy();
+    var shared = try test_live_shared(workspace, live);
+    live.live.pieces.set_sequential(true);
+    try std.testing.expectEqual(@as(u32, 0), try test_pick_piece(&shared, 0));
+    try live.live.pieces.set_priorities(io, &.{ 4, 4, 4, 4, 4, 7, 7, 4 });
+    for ([_]u32{ 5, 6, 1, 2 }) |expected|
+        try std.testing.expectEqual(expected, try test_pick_piece(&shared, 0));
+}
+
+test "swarm live pieces: pieces already started give way to a raised file" {
+    const io = testing_io;
+    for ([_]bool{ true, false }) |sequential| {
+        const workspace = try std.testing.allocator.create(Workspace);
+        defer std.testing.allocator.destroy(workspace);
+        const live = try TestLive.create();
+        defer live.destroy();
+        var shared = try test_live_shared(workspace, live);
+        live.live.pieces.set_sequential(sequential);
+        try live.live.pieces.set_priorities(io, &.{ 4, 4, 4, 4, 4, 1, 1, 1 });
+        var output: [10]block_picker.Block = undefined;
+        const all = try shared.pick(0, .{ .offered = &.{0xff}, .output = &output });
+        try std.testing.expectEqual(@as(usize, 10), all.blocks.len);
+        for (all.blocks) |block| try std.testing.expect(block.piece_index < 5);
+        shared.abort_blocks(0, all.blocks);
+        try live.live.pieces.set_priorities(io, &.{ 4, 4, 4, 7, 4, 4, 7, 4 });
+        const first = try test_pick_piece(&shared, 0);
+        const second = try test_pick_piece(&shared, 0);
+        try std.testing.expectEqual(@as(u32, 3), @min(first, second));
+        try std.testing.expectEqual(@as(u32, 6), @max(first, second));
+        const lowest = try test_pick_piece(&shared, 0);
+        if (sequential) try std.testing.expectEqual(@as(u32, 0), lowest);
+        try std.testing.expectEqual(@as(u32, 6), shared.workspace.picker.downloading_count());
+    }
+}
+
+test "swarm live pieces: a raised file takes the place of a piece nobody has touched" {
+    const io = testing_io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const live = try TestLive.create();
+    defer live.destroy();
+    var shared = try test_live_shared(workspace, live);
+    shared.slots_active = 2;
+    live.live.pieces.set_sequential(true);
+    var output: [4]block_picker.Block = undefined;
+    const all = try shared.pick(0, .{ .offered = &.{0xff}, .output = &output });
+    try std.testing.expectEqual(@as(usize, 4), all.blocks.len);
+    shared.abort_blocks(0, all.blocks[1..]);
+    try live.live.pieces.set_priorities(io, &.{ 4, 4, 4, 4, 4, 4, 7, 4 });
+    try std.testing.expectEqual(@as(u32, 6), try test_pick_piece(&shared, 0));
+    try std.testing.expect(shared.workspace.picker.slot_index(0) != null);
+    try std.testing.expect(shared.workspace.picker.slot_index(1) == null);
 }
 
 test "swarm live pieces: a deadline set mid-download is honored without restarting" {

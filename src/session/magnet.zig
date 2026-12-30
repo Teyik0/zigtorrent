@@ -211,6 +211,7 @@ pub fn configure_policy(
     initial: file_policy.Initial,
 ) !void {
     try policy.configure_initial(io, torrent.files.len, initial);
+    try policy.count_target(io, torrent);
     try policy.enable_streams(io, torrent.piece_count());
 }
 
@@ -727,6 +728,7 @@ fn resume_seed(
     const torrent = try live.metadata();
     if (!live.storage_ready.load(.acquire))
         try reopen_v1_storage(io, magnet, torrent, options, workspace);
+    files_module.share_all(io, live.storage);
     const retired = try retire_incoming(io, options);
     var identity: [24]u8 = undefined;
     io.random(&identity);
@@ -932,6 +934,10 @@ fn hybrid_options(
         .pex = options.swarm_tuning.pex,
         .peer_memory = options.peer_memory,
         .bans = options.bans,
+        .dialing = if (options.swarm_tuning.dialing) |dialing|
+            .{ .control = dialing.control, .connect_boost = dialing.connect_boost }
+        else
+            null,
         .class_limiter = options.class_limiter,
         .priority_address = try download.priority_address(io, .{
             .external = options.tracker_policy.external_address,
@@ -972,7 +978,7 @@ fn resolve_sources(
         resolved.peer_index += batch.start;
         return resolved;
     }
-    return if (last_error == error.NoPeers) source.last_error else last_error;
+    return source.exhausted_failure(io, last_error, context.deadline_ms);
 }
 
 const TransferMode = struct { cached: bool };
@@ -989,6 +995,7 @@ fn transfer_sources(
     var attempts = initial;
     var context_next = context;
     var last_error: anyerror = error.NoPeers;
+    if (source.admit_addresses()) attempts.peers = source.peers();
     while (true) {
         transfer_batch(io, source, context_next, torrent, attempts, mode) catch |err| {
             const exhausted = err == error.NoPeers and !cached;
@@ -1097,6 +1104,17 @@ fn prepare_cached(io: Io, work: *discovery_work.Work, options: CachedPreparation
     if (work.source.trackers_len != 0) if (work.source.tracking) |service| {
         service.monitor.phase.store(.announcing, .release);
     };
+    var context = work.context;
+    context.deadline_ms = options.deadline_ms;
+    const prepared = prepare_trackers(io, work, options);
+    if (prepared) |_| {} else |err| {
+        if (err == error.Canceled or discovery.scope(err) == .transfer) return err;
+    }
+    try work.source.forward_hosts(io, context);
+    return prepared;
+}
+
+fn prepare_trackers(io: Io, work: *discovery_work.Work, options: CachedPreparation) !void {
     work.prepare(io, options.deadline_ms) catch |err| {
         if (err == error.Canceled) return err;
         if (discovery.scope(err) == .transfer) {

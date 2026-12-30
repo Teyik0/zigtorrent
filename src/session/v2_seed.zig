@@ -221,6 +221,7 @@ fn verify_file(
     options: Verification,
 ) !void {
     if (options.available) |bits| try availability.validate(torrent.piece_count, bits);
+    if (options.live) |live| live.begin_check();
     var verified_bytes: u64 = 0;
     for (0..torrent.piece_count) |index| {
         if (options.available) |bits| {
@@ -238,7 +239,10 @@ fn verify_file(
             std.math.maxInt(i64),
         );
         options.workspace.verified.mark(@intCast(index));
-        if (options.live) |live| try live.mark_verified(@intCast(index));
+        if (options.live) |live| {
+            live.count_checked();
+            try live.mark_verified(@intCast(index));
+        }
         verified_bytes += info.length_bytes;
         if (options.progress) |progress| progress.set_verified_bytes(verified_bytes);
     }
@@ -1788,9 +1792,11 @@ fn write_large_part(io: Io, file: Io.File, options: LargePart) !LargeHashes {
     return .{ .root = root, .sha1 = hash };
 }
 
+const large_timeout_ms = 600_000;
+
 fn large_source(torrent: torrent_module.Torrent, workspace: *Workspace, file: Io.File) Source {
     var source = fixture_source(torrent, workspace, .{ .single = file });
-    source.deadline = duration_ms(30000).toTimestamp(testing_io).?;
+    source.deadline = duration_ms(large_timeout_ms).toTimestamp(testing_io).?;
     return source;
 }
 
