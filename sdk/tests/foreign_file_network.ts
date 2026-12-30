@@ -10,7 +10,7 @@ import { unwrap } from "./unwrap.ts";
 const piece_bytes = 16_384;
 const wanted_bytes = 3 * piece_bytes;
 const unwanted_bytes = 1000;
-const seeding_ms_max = 30_000;
+const finished_ms_max = 30_000;
 const versions = ["v1", "v2", "hybrid"] as const;
 type Version = (typeof versions)[number];
 
@@ -28,14 +28,14 @@ function magnet(torrent: Uint8Array, version: Version): string {
     return `magnet:?${{ hybrid: `${v1}&${v2}`, v1, v2 }[version]}`;
 }
 
-async function wait_seeding(engine: Engine, handle: number): Promise<void> {
-    for (const finish = performance.now() + seeding_ms_max; ; await delay(10)) {
+async function wait_finished(engine: Engine, handle: number): Promise<void> {
+    for (const finish = performance.now() + finished_ms_max; ; await delay(10)) {
         const status = unwrap(await engine.torrent_status(handle));
-        if (status.is_finished && status.state === "seeding") {
+        if (status.is_finished && (status.state === "finished" || status.state === "seeding")) {
             return;
         }
         unwrap(await engine.snapshot(handle));
-        assert(performance.now() < finish, `not seeding: ${status.state}`);
+        assert(performance.now() < finish, `not finished: ${status.state}`);
     }
 }
 
@@ -65,7 +65,7 @@ async function check(engine: Engine, root: string, version: Version): Promise<vo
                 torrent,
             })
         );
-        await wait_seeding(engine, handle);
+        await wait_finished(engine, handle);
         assert.equal(unwrap(await engine.have_piece(handle, 0)), true);
         if (replaced) {
             assert.equal(unwrap(await engine.have_piece(handle, 3)), false);
@@ -73,7 +73,7 @@ async function check(engine: Engine, root: string, version: Version): Promise<vo
         unwrap(await engine.remove(handle));
     }
     assert.deepEqual(await readFile(join(output, "b")), foreign);
-    process.stdout.write(`SDK foreign file: ${version} seeds beside it\n`);
+    process.stdout.write(`SDK foreign file: ${version} finished beside it\n`);
 }
 
 const runtime = process.argv[2] ?? "";
