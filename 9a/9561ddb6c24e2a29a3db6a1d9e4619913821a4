@@ -1,0 +1,21 @@
+.github/workflows/many_files.yaml
+  s_7be80827c127fe::t_26227b78a814d7 13,23,27-28
+temporary/client.zig
+  s_7be80827c127fe::t_170b192024b49a 37,101,153
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9a9561ddb6c24e2a29a3db6a1d9e4619913821a4",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
