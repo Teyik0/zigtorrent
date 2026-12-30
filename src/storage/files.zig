@@ -404,6 +404,7 @@ fn acquire_file(io: Io, workspace: *Workspace, index: usize) !Io.File {
     if (!entry.materialized) return error.InvalidStorage;
     const torrent = workspace.pool_torrent orelse return error.InvalidStorage;
     std.debug.assert(workspace.pool_count <= workspace.pool_limit);
+    try io.checkCancel();
     if (workspace.pool_count == workspace.pool_limit) evict_one(io, workspace);
     const read_only = workspace.read_only or entry.access == .shared;
     var access: Access = if (read_only) .shared else .exclusive;

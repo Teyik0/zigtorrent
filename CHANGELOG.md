@@ -209,6 +209,8 @@ more than 16 trackers does not start on 0.1.5 or earlier.
   1.5 to 5 times longer from peers sending 100 MB/s, and 5 to 12 times longer without a rate
   limit. These are not the default settings of a share. With the default ones on Windows, 4
   peers at 100 MB/s took 1 % longer
+- On Windows, with more files than `file_pool_size` (40 by default), a pause can wait until a
+  finished file is saved to disk. A large file on a slow disk or share can take tens of seconds
 - macOS x64 and Linux arm64 binaries are cross-compiled and not tested
 - The API can change before 1.0
 
