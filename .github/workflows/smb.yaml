@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -24,7 +24,7 @@ jobs:
         with: { version: 0.17.0 }
       - run: |
           mkdir -p w; exe=; [ "$RUNNER_OS" = Windows ] && exe=.exe
-          for e in v015:fe6767d8 v016:589cd26c whole:589cd26c; do n=${e%%:*}
+          for e in v015:fe6767d8 v016:589cd26c; do n=${e%%:*}
             git worktree add -q --detach "w/src-$n" "${e##*:}"
             [ $n = whole ] && sed -i "s/if (urgent) .eager else/if (urgent) .full_chunks else/" w/src-$n/src/session/swarm.zig
             git -C "w/src-$n" diff --stat
@@ -54,4 +54,4 @@ jobs:
         run: |
           pip install -q psutil
           powershell -Command 'New-Item -ItemType Directory C:\bench | Out-Null; New-SmbShare -Name bench -Path C:\bench -FullAccess Everyone | Out-Null; New-SmbMapping -LocalPath X: -RemotePath \\localhost\bench | Out-Null; New-SmbMapping -LocalPath Y: -RemotePath \\127.0.0.1\bench -UseWriteThrough $true | Out-Null; Get-SmbMapping | Format-Table; Get-SmbConnection | Format-Table'
-          TARGETS='share=X:\=5,write-through=Y:\=3' python temporary/smb.py w v015 v016 whole
+          TARGETS='share=X:\=20' python temporary/smb.py w v015 v016

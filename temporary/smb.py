@@ -46,12 +46,12 @@ CASES=[("4 peers, 100 MB/s",[25000]*4),("4 peers, no limit",[0]*4),("30 peers, 1
 print("| Folder | Case | Engine | Good | Seconds, median (min to max) | With the flush | Peak MiB (max) | Writes |\n|---|---|---|---|---|---|---|---|",flush=True)
 for item in os.environ["TARGETS"].split(","):
     label,at,rounds=item.split("=");rounds=int(rounds)
-    for case,rates in CASES[:5 if label=="share" else 4]:
+    for case,rates in CASES[:1]:
         rows=collections.defaultdict(list)
         for i in range(rounds):
             for n in NAMES[i%len(NAMES):]+NAMES[:i%len(NAMES)]:
                 s=seeders(rates);r=run(n,at,len(rates));stop(s)
-                if r:rows[n].append(r)
+                if r:rows[n].append(r);print("RUN",n,i,round(r[0],2),flush=True)
         for n in NAMES:
             g=list(zip(*rows[n])) or [[0]]*4;m=statistics.median
             print(f"| {label} | {case} | {n} | {len(rows[n])}/{rounds} | {m(g[0]):.2f} ({min(g[0]):.2f} to {max(g[0]):.2f}) | {m(g[1]):.2f} | {m(g[2]):.1f} ({max(g[2]):.1f}) | {m(g[3]):.0f} |",flush=True)
