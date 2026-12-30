@@ -107,6 +107,8 @@ more than 16 trackers does not start on 0.1.5 or earlier.
 - The automatic queue no longer stops a torrent during its check, which also ended the check early
 - Pausing a download at the moment it runs out of peers keeps it paused. It could start again
   by itself
+- Pausing, removing or closing a download while it reloads the blocks of its unfinished pieces no
+  longer waits until the transfer time limit
 - `cancel_check` pauses again a torrent that was paused before its check
 - A forced recheck of a torrent that never had a slot no longer trusts its resume data
 - Resume data saved while a check waits or runs keeps the paused flag, and its pieces are not

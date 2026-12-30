@@ -356,7 +356,8 @@ pub const Shared = struct {
         else
             (self.claim_bytes(slot, begin_bytes) catch return false)[0..length];
         const offset = piece.storage_offset_bytes + begin_bytes;
-        const read = self.storage.read(self.io, output, offset) catch return false;
+        const read = self.storage.read(self.io, output, offset) catch |err|
+            return swarm_core.unrestored(err);
         if (read != length) return false;
         if (!self.staged) return true;
         const stage = try self.slot_stage(slot);
@@ -364,7 +365,7 @@ pub const Shared = struct {
             .piece_index = piece.index,
             .begin_bytes = begin_bytes,
             .length_bytes = length,
-        }, output, self.finish_ms) catch return false;
+        }, output, self.finish_ms) catch |err| return swarm_core.unrestored(err);
         return true;
     }
 
