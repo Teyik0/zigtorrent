@@ -1,0 +1,48 @@
+name: utp profile
+on:
+  push:
+    branches: ["verify/utp-profile"]
+defaults:
+  run:
+    shell: bash
+jobs:
+  profile:
+    name: profile ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q cmake ninja-build libssl-dev libboost-dev pkg-config time strace linux-tools-common linux-tools-$(uname -r) > /dev/null
+          git clone -q --depth 1 --recurse-submodules --shallow-submodules -b v2.1.2 https://github.com/arvidn/libtorrent ../lt
+          { cmake -S ../lt -B ../lt/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DCMAKE_INSTALL_PREFIX=/usr/local && cmake --build ../lt/build && sudo cmake --install ../lt/build; } > lt.txt 2>&1 || { tail -40 lt.txt; exit 1; }
+          sudo ldconfig; export PKG_CONFIG_PATH=$(dirname $(find /usr/local -name libtorrent-rasterbar.pc))
+          sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          mkdir -p ../w /dev/shm/out
+          python3 bench/peers/run.py --work ../w build --zigtorrent current=. > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
+          W=$(cd ../w && pwd)
+          for engine in zigtorrent-current btorrent-utp; do
+            mv $W/bin/$engine $W/bin/$engine.real
+            for case in utp:v1:1:1024:50 utp:v1:4:1024:10; do
+              for tool in perf strace; do
+                if [ $tool = perf ]; then cmd="perf record -q -F 499 -e cpu-clock -g -o $W/p.data --"; else cmd="strace -f -c -o $W/s.txt"; fi
+                printf '#!/bin/bash\nexec %s %s "$@"\n' "$cmd" "$W/bin/$engine.real" > $W/bin/$engine; chmod +x $W/bin/$engine
+                name=${engine%%-*}; [ $name = zigtorrent ] && name=current
+                python3 bench/peers/run.py --work ../w run --load-max 100 --output /dev/shm/out --case $case --rounds 1 $name 2>&1 | tail -4 | sed "s/^/RESULT $engine $case $tool /"
+                if [ $tool = perf ]; then
+                  perf report -i $W/p.data --no-children -g none --percent-limit 0.7 --stdio 2>/dev/null | grep -v '^#' | grep . | cut -c1-170 | sed 's/^/RESULT self /'
+                  perf report -i $W/p.data --children -g none --percent-limit 4 --stdio 2>/dev/null | grep -v '^#' | grep . | cut -c1-170 | sed 's/^/RESULT tree /'
+                else head -14 $W/s.txt | sed 's/^/RESULT sys /'; fi
+              done
+            done
+            mv $W/bin/$engine.real $W/bin/$engine
+          done
