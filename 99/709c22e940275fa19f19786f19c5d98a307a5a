@@ -1,0 +1,51 @@
+src/storage/reselection.zig
+  s_30bfe1abdccc68::t_f90a54fba97315 44,264
+src/session/file_policy.zig
+  s_30bfe1abdccc68::t_1f113cde266931 7-8,155-159
+  s_30bfe1abdccc68::t_f90a54fba97315 296-300,313,434-438,450-454
+  s_30bfe1abdccc68::t_6245d20fb077b7 160-161
+src/session/engine_padding_test.zig
+  s_30bfe1abdccc68::t_e7d27e88e69862 1-107,110,112-321
+  s_30bfe1abdccc68::t_16f51dc99550c0 108-109,111
+src/session/resume_session.zig
+  s_30bfe1abdccc68::t_14e77984408897 528-565
+  s_30bfe1abdccc68::t_f90a54fba97315 442-446,452,459-460,463-464
+  s_30bfe1abdccc68::t_03bb1dc001736f 461-462
+  s_30bfe1abdccc68::t_82a05e07c06056 566-567
+src/storage/files.zig
+  s_30bfe1abdccc68::t_f90a54fba97315 741-742,2048,3336
+src/root.zig
+  s_30bfe1abdccc68::t_9d049db3399b78 419
+build.zig
+  s_30bfe1abdccc68::t_9d049db3399b78 813,2285,2332-2336,2346
+src/torrent/selection.zig
+  s_30bfe1abdccc68::t_f90a54fba97315 118-143,595
+  s_30bfe1abdccc68::t_14e77984408897 574-594
+src/session/engine.zig
+  s_30bfe1abdccc68::t_f90a54fba97315 4530-4533,4558-4561,4616-4619,7135-7139,8384-8386
+  s_30bfe1abdccc68::t_e7d27e88e69862 14365
+  s_30bfe1abdccc68::t_6994594719cb1e 8387-8388
+src/session/magnet.zig
+  s_30bfe1abdccc68::t_f90a54fba97315 213-216
+bench/utp/fuzz.py
+  s_30bfe1abdccc68::t_9d049db3399b78 41,56-57,60-61
+src/storage/padding_test.zig
+  s_30bfe1abdccc68::t_16f51dc99550c0 1-21,23-169,172-218,230-272,274-282
+  s_30bfe1abdccc68::t_9d049db3399b78 22,170-171,219-229,273
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "99709c22e940275fa19f19786f19c5d98a307a5a",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": null
+    }
+  }
+}
