@@ -1435,14 +1435,14 @@ fn decode_extended_request(bytes: []const u8) !Request {
     if (inner_operation == controls_abi.operation_extended) return error.InvalidEngineRequest;
     var request = try decode_base_request(extension.inner);
     if (request.session != extension.session) return error.InvalidEngineSession;
-    if (extension.file_priorities.len != 0 and
-        (request.seed_options != null or request.v2_options != null))
+    if (extension.file_priorities.len != 0 and request.v2_options != null)
         return error.InvalidEngineRequest;
     if (request.seed_options) |*options| {
         if (extension.swarm != null or extension.sequential_download)
             return error.InvalidSeedOptions;
         if (extension.tracker) |tracker| options.tracker = tracker;
         options.seed_mode = extension.seed_mode;
+        options.file_priorities = extension.file_priorities;
         options.choking = extension.seed_choking;
         options.resume_data = extension.resume_data;
         return request;

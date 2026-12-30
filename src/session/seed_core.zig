@@ -477,7 +477,11 @@ pub fn Seeder(comptime Format: type) type {
             const service = try startup_service(torrent, options, workspace);
             if (options.live) |live| Format.publish_metadata(live, torrent);
             if (options.progress) |progress| {
-                progress.metadata(torrent.length_bytes, Format.piece_count(torrent));
+                const wanted_bytes = if (options.selection) |selected|
+                    selected.length_bytes
+                else
+                    torrent.length_bytes;
+                progress.metadata(wanted_bytes, Format.piece_count(torrent));
                 progress.verifying();
             }
             const storage = try Format.open_storage(io, torrent, options, &workspace.storage);
@@ -514,18 +518,28 @@ pub fn Seeder(comptime Format: type) type {
         }
 
         fn trusted_available(torrent: Torrent, options: seed.Options, output: []u8) !?[]const u8 {
-            const bits = options.verified_pieces orelse return null;
-            const piece_count = Format.piece_count(torrent);
-            const trusted = try seed.trusted_bitfield(piece_count, bits);
-            const left_bytes = try Format.left_bytes(torrent, trusted);
+            const available = try held_pieces(torrent, options, output) orelse return null;
+            const left_bytes = try Format.left_bytes(torrent, available);
             if (seed.super_seed_enabled(options) and left_bytes != 0)
                 return error.SuperSeedingRequiresComplete;
-            const available = try availability.copy(.{
-                .piece_count = piece_count,
-                .available = trusted,
-            }, output);
             @memset(output[available.len..], 0);
             return available;
+        }
+
+        fn held_pieces(torrent: Torrent, options: seed.Options, output: []u8) !?[]const u8 {
+            const piece_count = Format.piece_count(torrent);
+            const trusted = if (options.verified_pieces) |bits|
+                try seed.trusted_bitfield(piece_count, bits)
+            else
+                null;
+            const selected = options.selection orelse return try availability.copy(.{
+                .piece_count = piece_count,
+                .available = trusted orelse return null,
+            }, output);
+            const held = try Format.selected_pieces(torrent, selected.files, output);
+            const verified = trusted orelse return held;
+            for (held, verified) |*byte, verified_byte| byte.* &= verified_byte;
+            return held;
         }
 
         pub fn publish_trusted(

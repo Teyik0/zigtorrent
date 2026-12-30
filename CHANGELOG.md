@@ -41,6 +41,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Peers with a deep queue fill their own pieces first, and extra hashing threads start only
   when the rate needs them, which lowers memory and CPU use
 
+### Added
+
+- `start_seed` accepts `file_priorities`. Files with priority 0 are never opened, so one can be
+  missing or different. Only pieces that lie entirely in the other files are checked and served,
+  and the torrent announces itself as a partial seed. This also seeds a file that has a second
+  hard link while another file of the torrent is absent. Without the option nothing changes
+
 ### Fixed
 
 - On Windows, a running torrent reserves memory for a peer when that peer connects, and for
