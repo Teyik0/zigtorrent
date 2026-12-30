@@ -345,3 +345,19 @@ test "verified files: storage reopens under a reader and claims the file once it
     try exercise_resume(false);
     try exercise_resume(true);
 }
+
+fn write_while_stopped(fixture: *Fixture) !void {
+    testing_io.sleep(.fromSeconds(60), .awake) catch testing_io.recancel();
+    try fixture.write_piece(1);
+}
+
+test "verified files: a stop order given while a finished file is closed stops the write" {
+    var fixture: Fixture = undefined;
+    try fixture.init(true);
+    defer fixture.deinit();
+    try fixture.write_piece(0);
+    var writing = try testing_io.concurrent(write_while_stopped, .{&fixture});
+    try std.testing.expectError(error.Canceled, writing.cancel(testing_io));
+    try fixture.write_all();
+    try std.testing.expect(try fixture.settled());
+}

@@ -562,8 +562,13 @@ fn evict_one(io: Io, workspace: *Workspace) void {
 
 fn flush_shared(io: Io, entry: *Entry) void {
     if (file_lock.convertible or !entry.writable or entry.access != .shared) return;
-    entry.file.sync(io) catch |err| {
-        if (err == error.Canceled) io.recancel();
+    flush_finished(io, entry);
+}
+
+fn flush_finished(io: Io, entry: *Entry) void {
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    entry.file.sync(io) catch {
         entry.access = .exclusive;
     };
 }
@@ -3862,6 +3867,24 @@ fn pooled_reader(
     for (0..3) |_| expect_storage(io, storage, length_bytes) catch {
         _ = failures.fetchAdd(1, .acq_rel);
     };
+}
+
+fn flush_while_stopped(io: Io, entry: *Entry) Io.Cancelable!void {
+    io.sleep(.fromSeconds(60), .awake) catch io.recancel();
+    flush_finished(io, entry);
+    try io.checkCancel();
+}
+
+test "storage files: a stop order that arrives during a flush waits for it and stops the task" {
+    const io = testing_io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "finished", .{ .read = true });
+    defer file.close(io);
+    var entry: Entry = .{ .file = file, .offset_bytes = 0, .length_bytes = 4, .access = .shared };
+    var flushing = try io.concurrent(flush_while_stopped, .{ io, &entry });
+    try std.testing.expectError(error.Canceled, flushing.cancel(io));
+    try std.testing.expectEqual(Access.shared, entry.access);
 }
 
 test {
