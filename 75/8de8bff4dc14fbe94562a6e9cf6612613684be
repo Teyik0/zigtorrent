@@ -1,0 +1,19 @@
+src/session/engine_seed_selection_test.zig
+  s_09181b50159fe6::t_171f9cf7c4d09d 29-30,57-59,69,75-88,138-149,275-302
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "758de8bff4dc14fbe94562a6e9cf6612613684be",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
