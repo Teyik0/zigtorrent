@@ -67,11 +67,17 @@ pub fn Queue(comptime Job: type) type {
 
         pub fn close(self: *Self, io: Io, drain: bool) void {
             if (drain) while (self.assist(io)) {};
+            self.drop_waiting(io);
             for (&self.helpers) |*helper| {
                 if (helper.entry) |entry| entry.cancel(io);
                 helper.entry = null;
             }
             self.jobs_limit = 0;
+        }
+
+        fn drop_waiting(self: *Self, io: Io) void {
+            self.mutex.lockUncancelable(io);
+            defer self.mutex.unlock(io);
             self.len = 0;
         }
 
@@ -95,6 +101,10 @@ pub fn Queue(comptime Job: type) type {
         }
 
         pub fn assist(self: *Self, io: Io) bool {
+            io.checkCancel() catch {
+                io.recancel();
+                return false;
+            };
             const observed = self.progress.load(.acquire);
             if (self.take(io, null, .running)) |job| {
                 self.run_job(io, job);
@@ -210,10 +220,12 @@ test "verify queue: helpers start on demand and only when the ones at hand are b
 const SlowJob = struct {
     started: Io.Event = .unset,
     interrupted: bool = false,
+    runs: u32 = 0,
     queue: Queue(u32) = .{},
 
     fn run(context: *anyopaque, _: u32) void {
         const self: *SlowJob = @ptrCast(@alignCast(context));
+        self.runs += 1;
         self.started.set(testing_io);
         testing_io.sleep(.fromMilliseconds(200), .awake) catch {
             self.interrupted = true;
@@ -221,12 +233,12 @@ const SlowJob = struct {
     }
 
     fn help(self: *SlowJob) Io.Cancelable!void {
-        _ = self.queue.assist(testing_io);
+        while (self.queue.assist(testing_io)) {}
         try testing_io.checkCancel();
     }
 };
 
-test "verify queue: a caller canceled during a job finishes it and is still canceled" {
+test "verify queue: a caller canceled during a job finishes only that job and stays canceled" {
     const io = testing_io;
     var slow: SlowJob = .{};
     slow.queue.open(.{
@@ -234,13 +246,59 @@ test "verify queue: a caller canceled during a job finishes it and is still canc
         .runner = .{ .context = &slow, .run = SlowJob.run },
         .jobs_limit = 1,
     });
-    slow.queue.len = 1;
-    slow.queue.jobs[0] = 1;
+    slow.queue.len = 3;
+    slow.queue.jobs[0..3].* = .{ 1, 2, 3 };
     var helping = try io.concurrent(SlowJob.help, .{&slow});
     slow.started.waitUncancelable(io);
     try std.testing.expectError(error.Canceled, helping.cancel(io));
     try std.testing.expect(!slow.interrupted);
-    try std.testing.expect(!slow.queue.busy(io));
+    try std.testing.expectEqual(@as(u32, 1), slow.runs);
+    try std.testing.expectEqual(@as(u8, 2), slow.queue.len);
+}
+
+const HeldJob = struct {
+    released: Io.Event = .unset,
+    runs: std.atomic.Value(u32) = .init(0),
+    queue: Queue(u32) = .{},
+
+    fn run(context: *anyopaque, _: u32) void {
+        const self: *HeldJob = @ptrCast(@alignCast(context));
+        _ = self.runs.fetchAdd(1, .acq_rel);
+        self.released.waitUncancelable(testing_io);
+    }
+
+    fn waiting(self: *HeldJob) u8 {
+        self.queue.mutex.lockUncancelable(testing_io);
+        defer self.queue.mutex.unlock(testing_io);
+        return self.queue.len;
+    }
+
+    fn release_once_dropped(self: *HeldJob) void {
+        defer self.released.set(testing_io);
+        for (0..2000) |_| {
+            if (self.waiting() == 0) return;
+            testing_io.sleep(.fromMilliseconds(1), .awake) catch return;
+        }
+    }
+};
+
+test "verify queue: closing without draining waits for the running jobs only" {
+    const io = testing_io;
+    const pool = try std.testing.allocator.create(job_pool.Pool);
+    defer std.testing.allocator.destroy(pool);
+    pool.* = .{};
+    defer pool.close(io);
+    var held: HeldJob = .{};
+    held.queue.open(.{
+        .pool = pool,
+        .runner = .{ .context = &held, .run = HeldJob.run },
+        .jobs_limit = jobs_max,
+    });
+    for (0..jobs_max) |_| try std.testing.expect(held.queue.push(io, 1));
+    var releasing = try io.concurrent(HeldJob.release_once_dropped, .{&held});
+    defer releasing.await(io);
+    held.queue.close(io, false);
+    try std.testing.expect(held.runs.load(.acquire) <= helpers_max);
 }
 
 test "verify queue: helpers and assisting callers run every accepted job once" {
