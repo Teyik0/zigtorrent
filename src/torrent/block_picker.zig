@@ -62,6 +62,7 @@ pub const Pick = struct {
     have: []const u8,
     counts: ?[]const u8 = null,
     priorities: ?[]const u8 = null,
+    priority_min: u8 = 1,
     deadlines: []const Deadline = &.{},
     sequential: bool = false,
     fresh: bool = true,
@@ -289,6 +290,15 @@ pub fn Picker(comptime capacity: Capacity) type {
             return !settling and active.count(.requested) == 0 and active.count(.writing) == 0;
         }
 
+        pub fn free_below(self: *const Self, priorities: []const u8, priority: u8) bool {
+            var slots = self.occupied_slots.iterator(.{});
+            while (slots.next()) |slot| {
+                if (self.slot_free[slot] == 0) continue;
+                if (priorities[self.slot_pieces[slot]] < priority) return true;
+            }
+            return false;
+        }
+
         pub fn written_elsewhere(self: *const Self, block: Block) bool {
             const active = self.entry(block.piece_index) orelse return false;
             const own = self.block_state(block) == .writing;
@@ -459,7 +469,7 @@ pub fn Picker(comptime capacity: Capacity) type {
 
         fn wanted(_: *const Self, options: Pick, index: u32) bool {
             if (has_bit(options.have, index) or !has_bit(options.available, index)) return false;
-            return priority_of(options, index) != 0;
+            return priority_of(options, index) >= options.priority_min;
         }
 
         fn pick_deadlines(self: *Self, options: Pick, start: usize) usize {
@@ -875,6 +885,22 @@ test "block picker: partial pieces precede rarer new pieces and priority beats r
         .output = &one,
     });
     try std.testing.expectEqual(@as(u32, 3), urgent[0].piece_index);
+}
+
+test "block picker: sequential order takes the highest priority first" {
+    var picker = try TestPicker.init(test_layout(4));
+    var output: [8]Block = undefined;
+    const picked = try picker.pick(.{
+        .peer = 0,
+        .available = &.{0xf0},
+        .have = &.{0x00},
+        .priorities = &.{ 4, 4, 7, 4 },
+        .sequential = true,
+        .output = &output,
+    });
+    try std.testing.expectEqual(@as(usize, 8), picked.len);
+    try std.testing.expectEqual(@as(u32, 2), picked[0].piece_index);
+    try std.testing.expectEqual(@as(u32, 0), picked[4].piece_index);
 }
 
 test "block picker: sequential order skips priority zero and verified pieces" {

@@ -131,6 +131,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A TCP connection that the local system denies (`EPERM` or `EACCES` on Linux and macOS) ends
   that attempt with `NetworkDown` and does not count against the peer. One denied connection to
   a peer, an HTTP tracker or a web seed ended the whole transfer with `AccessDenied`
+- File and piece priorities apply to a v1 download with `sequential_download`: the highest
+  priority comes first, in order inside each priority. They were ignored, except for skipped
+  files, and so were the first and last pieces raised by `first_last`. v2 downloads already
+  followed them
+- A file raised while a v1 download runs, in any order, comes before the pieces already started
+  for other files. With a rate limit most of a small torrent could be started, and the raised
+  file came last
 
 ## [0.1.5] - Unreleased
 

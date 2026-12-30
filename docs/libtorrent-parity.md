@@ -88,7 +88,7 @@ stays below libtorrent-scale use.
 | Rarest-first, file priorities 0–7 | complete | `set_file_priorities`; resume carries more than 64 file priorities |
 | Piece priorities (`piece_priority`, `prioritize_pieces`) | complete | Engine `piece_priorities`, `prioritize_pieces`, `piece_priority`, `set_piece_priority`, on v1 and v2. Saved to resume and applied from it (`engine_pieces_test.zig`, `v2_swarm_test.zig` "priority zero pieces are skipped") |
 | Block-level multi-peer picking, endgame | complete | `torrent/block_picker.zig`; v2 strict endgame test |
-| Sequential download | complete | `set_sequential_download`, resume `sequential_download`, v1 and v2 (`engine_pieces_test.zig` "sequential download verifies pieces in index order") |
+| Sequential download | complete | `set_sequential_download`, resume `sequential_download`, v1 and v2 (`engine_pieces_test.zig` "sequential download verifies pieces in index order"); a higher file or piece priority comes first |
 | `set_piece_deadline` / time-critical pieces | complete | `set_piece_deadline`, `reset_piece_deadline`, `clear_piece_deadlines`; the `read_piece` alert carries the bytes. Limited to 64 deadlines per torrent |
 | `piece_extent_affinity`, `whole_pieces_threshold`, `prioritize_partial_pieces`, `initial_picker_threshold`, `auto_sequential` | absent | – |
 | Smart ban / parole | partial | v1 attributes per block, bounded to 16 pieces × 256 blocks; v2 attributes by Merkle leaf; a sole contributor is banned at once and a shared contributor when its trust points reach `trust_points_ban` (-7); bans go to the torrent's `banned_peers` table (200 per address family, oldest evicted when full) and never to the session IP filter; no parole mode |

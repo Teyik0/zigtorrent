@@ -993,6 +993,7 @@ const Shared = struct {
             }
         }
         const owned = self.fills_pieces(request.depth);
+        picked += try self.pick_preferred(worker, available, output[picked..], owned);
         if (owned) picked += try self.pick_whole(worker, available, output[picked..], true);
         picked += try self.pick_whole(worker, available, output[picked..], false);
         const busy = self.downloading_offered(available) or self.free_slot() == null or
@@ -1020,6 +1021,79 @@ const Shared = struct {
             picked += more;
         }
         return picked;
+    }
+
+    fn pick_preferred(
+        self: *Shared,
+        worker: u8,
+        available: []const u8,
+        output: []block_picker.Block,
+        owned: bool,
+    ) !usize {
+        const priorities = self.scheduler.priorities orelse return 0;
+        if (self.stream_window() != 0) return 0;
+        if (!self.workspace.picker.free_below(priorities, self.scheduler.priority_top)) return 0;
+        var picked: usize = 0;
+        var started = false;
+        while (true) {
+            const fresh = self.scheduler.best_priority(available);
+            const before = picked;
+            const above: Level = .{ .priority_min = fresh + 1, .owned = owned };
+            picked += try self.pick_level(worker, available, output[picked..], above);
+            const shared: Level = .{ .priority_min = fresh + 1 };
+            picked += try self.pick_level(worker, available, output[picked..], shared);
+            if (fresh == 0) break;
+            const same: Level = .{ .priority_min = fresh, .owned = owned };
+            picked += try self.pick_level(worker, available, output[picked..], same);
+            if (picked == output.len or (started and picked == before)) break;
+            started = try self.start_preferred(worker, available, fresh);
+            if (!started) break;
+        }
+        return picked;
+    }
+
+    const Level = struct { priority_min: u8, owned: bool = false };
+
+    fn pick_level(
+        self: *Shared,
+        worker: u8,
+        available: []const u8,
+        output: []block_picker.Block,
+        level: Level,
+    ) !usize {
+        if (output.len == 0) return 0;
+        const length = (self.scheduler.piece_count + 7) / 8;
+        const picked = try self.workspace.picker.pick(.{
+            .peer = worker,
+            .available = available,
+            .have = self.workspace.excluded[0..length],
+            .priorities = self.scheduler.priorities,
+            .priority_min = level.priority_min,
+            .fresh = false,
+            .endgame = false,
+            .owned = level.owned,
+            .sequential = self.sequential(),
+            .output = output,
+        });
+        return picked.len;
+    }
+
+    fn start_preferred(self: *Shared, worker: u8, available: []const u8, priority: u8) !bool {
+        if (try self.start_piece(worker, available)) return true;
+        const slot = self.untouched_below(priority) orelse return false;
+        try self.discard_slot(slot, self.workspace.picker.slot_piece(slot).?);
+        return self.start_piece(worker, available);
+    }
+
+    fn untouched_below(self: *const Shared, priority: u8) ?u8 {
+        const priorities = self.scheduler.priorities orelse return null;
+        for (0..self.slots_active) |position| {
+            const slot: u8 = @intCast(position);
+            const index = self.workspace.picker.slot_piece(slot) orelse continue;
+            if (priorities[index] >= priority or !self.droppable(slot, index)) continue;
+            if (self.workspace.picker.progress(index).?.finished == 0) return slot;
+        }
+        return null;
     }
 
     fn pick_partial(
@@ -1163,10 +1237,14 @@ const Shared = struct {
         };
     }
 
+    fn claim_next(self: *Shared, slot: u8, worker: u8, available: []const u8) !?u32 {
+        const window = self.stream_window();
+        if (self.sequential()) return self.scheduler.claim_ordered(slot, available, window);
+        return self.scheduler.claim_observed(slot, available, window, try self.observed(worker));
+    }
+
     fn stream_window(self: *const Shared) u64 {
-        const window = if (self.options.live) |live| live.window.load(.acquire) else 0;
-        if (window != 0 or !self.sequential()) return window;
-        return self.scheduler.piece_count;
+        return if (self.options.live) |live| live.window.load(.acquire) else 0;
     }
 
     fn metadata_source(self: *const Shared) ?[]const u8 {
@@ -1298,12 +1376,7 @@ const Shared = struct {
     fn start_piece(self: *Shared, worker: u8, available: []const u8) !bool {
         if (!memory_relief.piece_fits(self)) return false;
         const slot = self.free_slot() orelse return false;
-        const index = try self.scheduler.claim_observed(
-            slot,
-            available,
-            self.stream_window(),
-            try self.observed(worker),
-        ) orelse return false;
+        const index = try self.claim_next(slot, worker, available) orelse return false;
         try self.open_slot(slot, index);
         return true;
     }
@@ -2021,12 +2094,7 @@ const Shared = struct {
         if (self.upload_mode()) return .{ .slot = null, .index = null };
         try self.sync_live(false);
         const slot = self.free_slot() orelse return .{ .slot = null, .index = null };
-        const index = try self.scheduler.claim_observed(
-            slot,
-            available,
-            self.stream_window(),
-            try self.observed(worker),
-        );
+        const index = try self.claim_next(slot, worker, available);
         if (index == null) {
             if (!self.downloading_offered(available)) return null;
             return .{ .slot = null, .index = null };
@@ -8877,6 +8945,65 @@ test "swarm live pieces: sequential download toggles while pieces are in flight"
     try std.testing.expectEqual(@as(u32, 1), try test_pick_piece(&shared, 1));
     live.live.pieces.set_sequential(false);
     try std.testing.expect(try test_pick_piece(&shared, 0) >= 4);
+}
+
+test "swarm live pieces: a raised file comes first in a sequential download" {
+    const io = testing_io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const live = try TestLive.create();
+    defer live.destroy();
+    var shared = try test_live_shared(workspace, live);
+    live.live.pieces.set_sequential(true);
+    try std.testing.expectEqual(@as(u32, 0), try test_pick_piece(&shared, 0));
+    try live.live.pieces.set_priorities(io, &.{ 4, 4, 4, 4, 4, 7, 7, 4 });
+    for ([_]u32{ 5, 6, 1, 2 }) |expected|
+        try std.testing.expectEqual(expected, try test_pick_piece(&shared, 0));
+}
+
+test "swarm live pieces: pieces already started give way to a raised file" {
+    const io = testing_io;
+    for ([_]bool{ true, false }) |sequential| {
+        const workspace = try std.testing.allocator.create(Workspace);
+        defer std.testing.allocator.destroy(workspace);
+        const live = try TestLive.create();
+        defer live.destroy();
+        var shared = try test_live_shared(workspace, live);
+        live.live.pieces.set_sequential(sequential);
+        try live.live.pieces.set_priorities(io, &.{ 4, 4, 4, 4, 4, 1, 1, 1 });
+        var output: [10]block_picker.Block = undefined;
+        const all = try shared.pick(0, .{ .offered = &.{0xff}, .output = &output });
+        try std.testing.expectEqual(@as(usize, 10), all.blocks.len);
+        for (all.blocks) |block| try std.testing.expect(block.piece_index < 5);
+        shared.abort_blocks(0, all.blocks);
+        try live.live.pieces.set_priorities(io, &.{ 4, 4, 4, 7, 4, 4, 7, 4 });
+        const first = try test_pick_piece(&shared, 0);
+        const second = try test_pick_piece(&shared, 0);
+        try std.testing.expectEqual(@as(u32, 3), @min(first, second));
+        try std.testing.expectEqual(@as(u32, 6), @max(first, second));
+        const lowest = try test_pick_piece(&shared, 0);
+        if (sequential) try std.testing.expectEqual(@as(u32, 0), lowest);
+        try std.testing.expectEqual(@as(u32, 6), shared.workspace.picker.downloading_count());
+    }
+}
+
+test "swarm live pieces: a raised file takes the place of a piece nobody has touched" {
+    const io = testing_io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const live = try TestLive.create();
+    defer live.destroy();
+    var shared = try test_live_shared(workspace, live);
+    shared.slots_active = 2;
+    live.live.pieces.set_sequential(true);
+    var output: [4]block_picker.Block = undefined;
+    const all = try shared.pick(0, .{ .offered = &.{0xff}, .output = &output });
+    try std.testing.expectEqual(@as(usize, 4), all.blocks.len);
+    shared.abort_blocks(0, all.blocks[1..]);
+    try live.live.pieces.set_priorities(io, &.{ 4, 4, 4, 4, 4, 4, 7, 4 });
+    try std.testing.expectEqual(@as(u32, 6), try test_pick_piece(&shared, 0));
+    try std.testing.expect(shared.workspace.picker.slot_index(0) != null);
+    try std.testing.expect(shared.workspace.picker.slot_index(1) == null);
 }
 
 test "swarm live pieces: a deadline set mid-download is honored without restarting" {
