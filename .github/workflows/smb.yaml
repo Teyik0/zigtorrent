@@ -54,3 +54,25 @@ jobs:
           pip install -q psutil
           powershell -Command 'New-Item -ItemType Directory C:\bench | Out-Null; New-SmbShare -Name bench -Path C:\bench -FullAccess Everyone | Out-Null; New-SmbMapping -LocalPath X: -RemotePath \\localhost\bench | Out-Null; New-SmbMapping -LocalPath Y: -RemotePath \\127.0.0.1\bench -UseWriteThrough $true | Out-Null; Get-SmbMapping | Format-Table; Get-SmbConnection | Format-Table'
           TARGETS='share=X:\=5,write-through=Y:\=3' python temporary/smb.py w v015 v016 adapt
+
+  disks:
+    name: disks ubuntu-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          mkdir -p w; ulimit -n 4096; sudo apt-get update -q > /dev/null; sudo apt-get install -y -q time > /dev/null
+          cc -O2 -w temporary/seeder.c -o w/seeder -lpthread; cc -O2 -Wall -shared -fPIC temporary/disk.c -o w/disk.so -ldl -lpthread
+          for e in v015:fe6767d8 v016:589cd26c adapt:HEAD always:HEAD; do n=${e%%:*}
+            git worktree add -q --detach "w/src-$n" "${e##*:}"
+            f=w/src-$n/src/session/piece_stream.zig
+            if [ $n = adapt ]; then sed -i 's/^        @atomicStore(u8, &self.slow_writes, next, .monotonic);/&\n        if ((next >= slow_writes_min) != (count >= slow_writes_min)) std.debug.print("MODE\\n", .{});/' $f; fi
+            if [ $n = always ]; then sed -i 's/return @atomicLoad(u8, &self.slow_writes, .monotonic) >= slow_writes_min;/return @atomicLoad(u8, \&self.slow_writes, .monotonic) <= slow_writes_max;/' $f; fi
+            git -C "w/src-$n" diff
+            zig build-exe -OReleaseSafe -lc --dep zigtorrent -Mroot=temporary/many.zig "-Mzigtorrent=w/src-$n/src/root.zig" "-femit-bin=w/many-$n"
+          done
+          python3 temporary/disks.py w 5 v015 v016 adapt always
