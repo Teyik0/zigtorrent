@@ -566,6 +566,12 @@ pub const Shared = struct {
         self.core.clear_cancel_hint(worker);
     }
 
+    fn hold_duplicate(self: *Shared, dropped: usize, kept: usize) void {
+        const index = self.assigned[dropped] orelse return;
+        const holder = self.assigned[kept] orelse return;
+        if (index != holder) self.candidates.hold(index, holder);
+    }
+
     pub fn identified_at(
         self: *Shared,
         worker: u8,
@@ -623,6 +629,7 @@ pub const Shared = struct {
                 .existing = if (self.incoming_worker[other]) .incoming else .outgoing,
             });
             self.duplicates_closed +|= 1;
+            self.hold_duplicate(if (keep) other else worker, if (keep) worker else other);
             if (!keep) return false;
             self.evict[other].store(true, .release);
             self.remote_ids[other] = null;

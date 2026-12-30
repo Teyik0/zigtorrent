@@ -983,6 +983,26 @@ test "v2 swarm upload mode: no blocks are picked until upload mode is cleared" {
     try std.testing.expect((try bench.pick(0, &blocks)).len != 0);
 }
 
+test "v2 swarm duplicates: the closed address waits for the connection that stays" {
+    for ([_]v2_swarm.Direction{ .outgoing, .incoming }, 0..) |second, kept| {
+        var bench: Bench = undefined;
+        try bench.init(.{ .local_peer_id = @splat(1) });
+        defer bench.deinit();
+        const remote: [20]u8 = @splat(2);
+        try std.testing.expect(try bench.shared.identified(0, remote, .outgoing));
+        try std.testing.expectEqual(kept == 1, try bench.shared.identified(1, remote, second));
+        const dropped: u8 = @intCast(1 - kept);
+        bench.shared.release_worker(dropped);
+        bench.pool.finish(dropped);
+        try std.testing.expect(!bench.pool.requeue_due(100_000));
+        bench.shared.release_worker(@intCast(kept));
+        bench.pool.finish(@intCast(kept));
+        try std.testing.expect(bench.pool.requeue_due(100_000));
+        const waiting = bench.pool.records[dropped];
+        try std.testing.expectEqual(candidates_module.Status.queued, waiting.status);
+    }
+}
+
 test "v2 swarm duplicates: the connection opened by the greater peer id survives" {
     var bench: Bench = undefined;
     try bench.init(.{ .local_peer_id = @splat(1) });

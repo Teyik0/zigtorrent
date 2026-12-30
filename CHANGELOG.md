@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A v2 or hybrid download calls a lost peer again, after 1 second and then with a growing
+  delay up to 1 minute. A peer that left stayed unused until the next announce, even after
+  `connect_peer`, and a download with no other peer stopped. An address of a peer that is
+  already connected through another one is only called once that connection ends
+- `connection_speed` and `torrent_connect_boost` also limit the calls of v2 downloads
+
 ## [0.1.4] - 2026-12-26
 
 Fixes torrents with long tracker lists and garbled peer client names. The SDK types do not
