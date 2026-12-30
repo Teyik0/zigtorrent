@@ -1,0 +1,39 @@
+sdk/tests/dht_listener_fixture.ts
+  s_30bfe1abdccc68::t_0738c16f66e8ed 3,98-100,166-168
+sdk/tests/dht_public_options_network.ts
+  s_30bfe1abdccc68::t_4ede74565caffb 8,22-24
+sdk/tests/download_tracker.ts
+  s_30bfe1abdccc68::t_1a085b44ec8367 167-169
+sdk/tests/download_upload.ts
+  s_30bfe1abdccc68::t_634b8b730ff0bd 203-206
+sdk/tests/rediscovery_dht.ts
+  s_30bfe1abdccc68::t_f6e3bb71fe31d3 3,23-25
+sdk/tests/rediscovery_tracker.ts
+  s_30bfe1abdccc68::t_5f3f1a226e7749 4,46-48
+sdk/tests/seed_tracker.ts
+  s_30bfe1abdccc68::t_209d1fdb59067c 6,96-98
+sdk/tests/seed_tracker_replace_network.ts
+  s_30bfe1abdccc68::t_c6765fbd5ae3b2 10,23-25
+sdk/tests/udp_tracker_dial_network.ts
+  s_30bfe1abdccc68::t_71d9361893d2e7 10,27-29
+src/session/v2_seed.zig
+  s_30bfe1abdccc68::t_5305603d685189 2951-2952,2955-2962,3011,3074-3075,3092-3093
+tests/integration/download_upload.zig
+  s_30bfe1abdccc68::t_0481de1755eba7 70-74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a4ba708fb3fdaba2fb9a7efdcb8df93121152d95",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
