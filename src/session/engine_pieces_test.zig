@@ -102,6 +102,9 @@ const Fixture = struct {
             .output_path = try self.path(options.output, &output_path),
             .timeout_ms = 30000,
             .defer_storage = options.defer_storage,
+            .keep_discovering = options.dynamic,
+            .dynamic_selection = options.dynamic,
+            .seed_after_download = if (options.dynamic) .{} else null,
             .sequential_download = options.sequential,
             .resume_data = options.resume_data,
         });
@@ -111,6 +114,7 @@ const Fixture = struct {
 const StartOptions = struct {
     output: []const u8,
     defer_storage: bool = false,
+    dynamic: bool = false,
     sequential: bool = false,
     resume_data: []const u8 = &.{},
 };
@@ -217,6 +221,31 @@ test "engine pieces: sequential download verifies pieces in index order" {
         engine.set_sequential_download(fixture.seed_handle, true),
     );
     try engine.remove(handle);
+}
+
+test "engine pieces: a torrent given with its magnet dials the peers the magnet names" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const io = testing_io;
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer server.deinit(io);
+    var info_hash: [20]u8 = undefined;
+    const info = fixture.source["d4:info".len .. fixture.source_len - 1];
+    std.crypto.hash.Sha1.hash(info, &info_hash, .{});
+    const uri = try std.fmt.bufPrint(&fixture.uri, "magnet:?xt=urn:btih:{s}&x.pe=127.0.0.1:{d}", .{
+        std.fmt.bytesToHex(&info_hash, .lower),
+        server.socket.address.getPort(),
+    });
+    fixture.uri_len = uri.len;
+    _ = try fixture.engine.listen_tcp(.{ .ip4 = .loopback(0) });
+    const handle = try fixture.start(.{ .output = "named-peer", .dynamic = true });
+    const stream = try @import("../net/tcp_deadline.zig").accept(io, &server, .{ .duration = .{
+        .clock = .awake,
+        .raw = .fromSeconds(10),
+    } });
+    stream.close(io);
+    try fixture.engine.remove(handle);
 }
 
 test "engine pieces: deadline piece is fetched first and posts read_piece with its bytes" {

@@ -43,6 +43,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A v1 download started with its torrent and a magnet dials the peers the magnet names with
+  `x.pe`. When the engine listened for incoming peers and no other source gave a peer, it
+  stayed at 0 bytes without an error until it was paused and resumed
 - On Windows, a running torrent reserves memory for a peer when that peer connects, and for
   downloaded blocks as they arrive, instead of reserving its whole workspace when it starts.
   When Windows refuses that memory, connected peers stay and a new peer has to connect again
