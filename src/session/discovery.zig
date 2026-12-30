@@ -473,14 +473,18 @@ pub const Source = struct {
                 return batch;
             }
             if (!self.wait_for_peers) return null;
-            if (self.peer_inbox == null) return error.InvalidDiscoveryState;
-            if (self.tracking) |tracking| try tracking.refresh_waiting(context.deadline_ms);
-            if (try self.injected_batch(io)) |batch| return batch;
+            if (try self.waiting_batch(io, context)) |batch| return batch;
             if (self.known_retry_batch(Io.Clock.awake.now(io).toMilliseconds())) |batch|
                 return batch;
             const time = try operation_time(io, context);
             try io.sleep(.fromMilliseconds(@min(time.timeout_ms, 25)), .awake);
         }
+    }
+
+    fn waiting_batch(self: *Source, io: Io, context: Context) !?Batch {
+        if (self.peer_inbox == null) return error.InvalidDiscoveryState;
+        if (self.tracking) |tracking| try tracking.refresh_waiting(context.deadline_ms);
+        return self.injected_batch(io);
     }
 
     fn known_retry_batch(self: *Source, now_ms: i64) ?Batch {
@@ -495,20 +499,19 @@ pub const Source = struct {
         return .{ .start = 0, .end = self.peers_len };
     }
 
-    pub fn next_refreshed_batch(self: *Source, io: Io, context: Context) !?Batch {
-        if (self.peer_inbox == null) return error.InvalidDiscoveryState;
-        while (true) {
-            const bootstrap: BatchSources = .{ .dht = self.peers_len == 0 };
-            if (try self.next_batch_using(io, context, bootstrap)) |batch| return batch;
-            if (self.tracking) |tracking| try tracking.refresh_waiting(context.deadline_ms);
-            if (try self.injected_batch(io)) |batch| return batch;
-            const time = try operation_time(io, context);
-            try io.sleep(.fromMilliseconds(@min(time.timeout_ms, 25)), .awake);
-        }
+    pub fn poll_batch(self: *Source, io: Io, context: Context) !?Batch {
+        const sources: BatchSources = .{ .dht = !self.refreshes_dht() or self.peers_len == 0 };
+        if (try self.next_batch_using(io, context, sources)) |batch| return batch;
+        if (!self.waits_for_peers()) return null;
+        return self.waiting_batch(io, context);
     }
 
-    pub fn refreshes_dht(self: *const Source) bool {
-        return self.dht_refresh != null;
+    pub fn waits_for_peers(self: *const Source) bool {
+        return self.wait_for_peers or self.refreshes_dht();
+    }
+
+    fn refreshes_dht(self: *const Source) bool {
+        return self.dht_refresh != null and self.peer_inbox != null;
     }
 
     pub fn next_batch(self: *Source, io: Io, context: Context) !?Batch {
@@ -590,6 +593,31 @@ pub const Source = struct {
         const retry = self.peer_retries orelse return null;
         self.peer_retries = null;
         return retry;
+    }
+
+    pub const EndpointKind = enum { address, host_name };
+
+    pub fn forward_endpoints(
+        self: *Source,
+        io: Io,
+        context: Context,
+        kind: EndpointKind,
+    ) !void {
+        const inbox = self.peer_inbox orelse return;
+        for (self.workspace.endpoints[self.endpoint_next..self.endpoints_len]) |value| {
+            const found: EndpointKind = if (value.literal == null) .host_name else .address;
+            if (found != kind) continue;
+            const addresses = self.resolve(io, value, context) catch |err| {
+                if (scope(err) == .transfer) return err;
+                self.last_error = err;
+                continue;
+            };
+            for (addresses) |address| inbox.push(io, address) catch |err| switch (err) {
+                error.InvalidPort => continue,
+                error.TooManyPeers => return,
+                else => return err,
+            };
+        }
     }
 
     pub fn replay_trackers(self: *Source, io: Io, context: Context, mask: TrackerMask) !void {
@@ -1736,6 +1764,40 @@ test "torrent envelope: announcement only replay feeds tracker peers to the live
     const delivered = (try inbox.next_since(io, &revision)) orelse return error.TestExpectedPeer;
     try std.testing.expect(delivered.eql(&.{ .ip4 = .loopback(80) }));
     try std.testing.expectEqual(@as(?Io.net.IpAddress, null), try inbox.next_since(io, &revision));
+}
+
+test "discovery: peers named by the magnet reach the inbox once each, by kind" {
+    const io = testing_io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var parameters: [8]magnet_module.Parameter = undefined;
+    var decoded: [256]u8 = undefined;
+    const magnet = try magnet_module.parse(
+        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567" ++
+            "&x.pe=localhost:90&x.pe=127.0.0.1:80&x.pe=127.0.0.1:81",
+        .{ .parameters = &parameters, .decoded = &decoded },
+    );
+    var source = try Source.init(magnet, workspace);
+    const context = v2_context(io);
+    try source.forward_endpoints(io, context, .address);
+    var inbox_records: peer_inbox_module.Records = undefined;
+    var inbox: peer_inbox_module.Inbox = .{ .records = &inbox_records };
+    source.peer_inbox = &inbox;
+    var revision: u64 = 0;
+    var addresses: [peer_inbox_module.peers_max]Io.net.IpAddress = undefined;
+    try source.forward_endpoints(io, context, .address);
+    const direct = try inbox.copy_since(io, &revision, &addresses);
+    try std.testing.expectEqual(@as(usize, 2), direct.len);
+    try std.testing.expect(direct[0].eql(&.{ .ip4 = .loopback(80) }));
+    try std.testing.expect(direct[1].eql(&.{ .ip4 = .loopback(81) }));
+    source.endpoint_next = source.endpoints_len;
+    try source.forward_endpoints(io, context, .host_name);
+    try std.testing.expectEqual(revision, try inbox.current_revision(io));
+    source.endpoint_next = 0;
+    try source.forward_endpoints(io, context, .host_name);
+    const named = try inbox.copy_since(io, &revision, &addresses);
+    try std.testing.expect(named.len != 0);
+    for (named) |address| try std.testing.expectEqual(@as(u16, 90), address.getPort());
 }
 
 test "v2 discovery: finite capacities and initialization budgets reject excess" {

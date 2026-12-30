@@ -60,6 +60,11 @@ fn burst_milli(policy: Policy) u64 {
     return @as(u64, @max(policy.attempts_per_s, 1)) * milli_per_attempt;
 }
 
+pub const Dialing = struct {
+    control: *Control,
+    connect_boost: u32 = 0,
+};
+
 pub const Boost = struct {
     remaining: u32 = 0,
 

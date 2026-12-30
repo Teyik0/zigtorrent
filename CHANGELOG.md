@@ -60,6 +60,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A v2 or hybrid download no longer stops for good when a peer connects to it and announces
+  its listen port, as libtorrent and Transmission do. No block was requested any more from any
+  peer, and no error was reported
+- A v2 or hybrid download calls a lost peer again, after 1 second and then with a growing
+  delay up to 1 minute. A peer that left stayed unused until the next announce, even after
+  `connect_peer`, and a download with no other peer stopped. An address of a peer that is
+  already connected through another one is only called once that connection ends
+- `connection_speed` and `torrent_connect_boost` also limit the calls of v2 downloads
+- A v1 download started with its torrent and a magnet dials the peers the magnet names with
+  `x.pe`. When the engine listened for incoming peers and no other source gave a peer, it
+  stayed at 0 bytes without an error until it was paused and resumed
 - On Windows, a running torrent reserves memory for a peer when that peer connects, and for
   downloaded blocks as they arrive, instead of reserving its whole workspace when it starts.
   When Windows refuses that memory, connected peers stay and a new peer has to connect again
