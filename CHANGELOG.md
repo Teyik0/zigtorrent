@@ -13,8 +13,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   without any answer, and after 3 seconds even if answers still arrive; the messages left
   are dropped. `stop_tracker_timeout` replaces either limit when it is longer. Thirty
   torrents on a tracker that does not answer took 30 seconds and take 1 second. A torrent
-  added again waits for its own `stopped` before it announces `started`. `tracker.announces`
-  no longer counts these last messages, because nothing waits for their answers
+  added again waits for its own `stopped` before it announces `started`
+- `tracker.announces` no longer counts the last `stopped` of a torrent, nor the `completed` sent
+  when its download ends, because nothing waits for their answers. A failure of these messages
+  is not shown in the snapshot either, and seeding starts without the answer to `completed`.
+  An application that counted announces to see that the tracker was told must not do so
 
 ## [0.1.6] - Unreleased
 
