@@ -161,7 +161,7 @@ test "integration seed: test_silent_peer_times_out" {
     var test_context: context.Context = undefined;
     try initialize(&test_context);
     defer test_context.deinit();
-    var seeder = try Seeder.start(&test_context, "100");
+    var seeder = try Seeder.start(&test_context, "2000");
     defer seeder.child.kill(testing_io);
     const stream = try network.connect(testing_io, seeder.address, 3000);
     defer stream.close(testing_io);
