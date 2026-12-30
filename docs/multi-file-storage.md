@@ -63,7 +63,10 @@ chosen output filename. Components are never truncated or renamed silently.
 The root is opened without following its final symlink. Child traversal opens
 one validated component at a time relative to directory handles, also without
 following symlinks. Existing file kind and hard-link count are checked before
-opening and again afterward; writes refuse hard-linked files. Existing data
+opening and again afterward; writes refuse hard-linked files. A selected file with a
+second hard link is opened read-only: it is served once the check finds it complete, and
+the torrent stops with `HardLinkUnsupported` when a piece of it is missing or damaged. A
+linked file shorter than expected is refused before the check. Existing data
 files use nonblocking exclusive advisory locks, read-only seeding uses shared
 locks. Fresh file creation is exclusive. The user-supplied parent path remains
 trusted; these checks are not a sandbox against a hostile process concurrently

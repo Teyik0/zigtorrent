@@ -24,7 +24,7 @@ pub const component_bytes_max = 255;
 pub const sidecar_name = ".zigtorrent.parts";
 pub const sidecar_header_bytes = 32;
 
-pub const Access = enum(u8) { exclusive, shared, waiting };
+pub const Access = enum(u8) { exclusive, shared, waiting, linked };
 
 pub const Entry = struct {
     file: Io.File,
@@ -254,6 +254,7 @@ pub const Options = struct {
     allocation: Allocation = .sparse,
     memory: ?Memory = null,
     access: ?*Access = null,
+    linked_allowed: bool = false,
 };
 
 pub const Tuning = struct {
@@ -413,9 +414,10 @@ fn acquire_file(io: Io, workspace: *Workspace, index: usize) !Io.File {
         .read_only = read_only,
         .file_paths = workspace.file_paths,
         .access = &access,
+        .linked_allowed = true,
     }, false);
     entry.access = access;
-    entry.writable = !read_only;
+    entry.writable = !read_only and access != .linked;
     entry.handle_open = true;
     entry.last_used = workspace.pool_clock;
     workspace.pool_slots[workspace.pool_count] = @intCast(index);
@@ -431,8 +433,16 @@ fn writable_file(io: Io, workspace: *Workspace, index: usize) !Io.File {
         if (err == error.WouldBlock) entry.access = .waiting;
         return err;
     };
-    if (entry.access != .exclusive) return error.WouldBlock;
+    try expect_claimed(entry.access);
     return file;
+}
+
+fn expect_claimed(access: Access) !void {
+    return switch (access) {
+        .exclusive => {},
+        .shared, .waiting => error.WouldBlock,
+        .linked => error.HardLinkUnsupported,
+    };
 }
 
 fn claim_entry(io: Io, workspace: *Workspace, index: usize) !void {
@@ -446,9 +456,9 @@ fn claim_entry(io: Io, workspace: *Workspace, index: usize) !void {
             entry.access = if (err == error.WouldBlock) .waiting else previous;
             return err;
         };
-        if (entry.access != .exclusive) return error.WouldBlock;
-        return;
+        return expect_claimed(entry.access);
     }
+    if (!entry.writable) return error.HardLinkUnsupported;
     file_lock.convert(io, entry.file, .exclusive) catch |err| {
         entry.access = .waiting;
         hold_shared(io, entry.file) catch {};
@@ -463,7 +473,7 @@ fn share_entry(io: Io, workspace: *Workspace, index: usize) void {
     const entry = &workspace.active_entries()[index];
     if (entry.access == .shared or workspace.read_only) return;
     if (!handle_live(workspace, entry.*)) {
-        if (file_lock.convertible) entry.access = .shared;
+        if (file_lock.convertible or entry.access == .linked) entry.access = .shared;
         return;
     }
     entry.access = .shared;
@@ -660,7 +670,7 @@ pub fn open(
     if (!torrent.multi_file and options.file_paths != null and
         (try options.file_paths.?.get(0)) != null)
         return open_mapped_single(io, torrent, options, workspace);
-    if (!torrent.multi_file) return open_single(io, torrent, options);
+    if (!torrent.multi_file) return open_single(io, torrent, options, workspace);
     return open_multi(io, torrent, options, selection, workspace);
 }
 
@@ -688,16 +698,42 @@ fn validate_output_path(path: []const u8) !void {
         !std.unicode.utf8ValidateSlice(path)) return error.InvalidOutputPath;
 }
 
-fn open_single(io: Io, torrent: torrent_module.Torrent, options: Options) !Storage {
+fn open_single(
+    io: Io,
+    torrent: torrent_module.Torrent,
+    options: Options,
+    workspace: *Workspace,
+) !Storage {
+    var access: Access = .exclusive;
+    const effective = tracked(options, &access);
     const file = if (options.resume_existing or options.read_only)
-        try open_existing(io, .cwd(), options.path, options)
+        try open_existing(io, .cwd(), options.path, effective)
     else
         try create_file(io, .cwd(), options.path, options.output_opened);
     errdefer file.close(io);
+    if (access == .waiting) return error.WouldBlock;
     if (options.output_opened) |opened| opened.store(true, .release);
-    try check_file(io, file, torrent.length_bytes, options.read_only);
+    try check_file(io, file, torrent.length_bytes, effective);
+    if (access == .linked) return linked_single(torrent, file, workspace);
     if (options.allocation == .allocate) try allocate_file(io, file, torrent.length_bytes);
     return .{ .single = file };
+}
+
+fn linked_single(
+    torrent: torrent_module.Torrent,
+    file: Io.File,
+    workspace: *Workspace,
+) Storage {
+    workspace.reset(.{ .total_bytes = torrent.length_bytes });
+    workspace.entries[0] = .{
+        .file = file,
+        .offset_bytes = 0,
+        .length_bytes = torrent.length_bytes,
+        .access = .linked,
+        .writable = false,
+    };
+    workspace.count = 1;
+    return .{ .multi = workspace };
 }
 
 fn open_multi(
@@ -926,6 +962,7 @@ fn open_mapped_single(
         .offset_bytes = 0,
         .length_bytes = torrent.length_bytes,
         .access = access,
+        .writable = access != .linked,
     };
     workspace.count = 1;
     if (options.output_opened) |opened| opened.store(true, .release);
@@ -975,7 +1012,7 @@ fn open_dynamic_single(
         undefined;
     if (wanted) {
         errdefer file.close(io);
-        try check_file(io, file, torrent.length_bytes, options.read_only);
+        try check_file(io, file, torrent.length_bytes, entry_options);
     }
     workspace.entries[0] = .{
         .file = file,
@@ -984,6 +1021,7 @@ fn open_dynamic_single(
         .selected = wanted,
         .materialized = wanted,
         .access = access,
+        .writable = access != .linked,
     };
     workspace.count = 1;
     return storage;
@@ -1002,6 +1040,7 @@ pub fn single_sidecar_name(torrent: torrent_module.Torrent, name: []const u8, ou
 fn tracked(options: Options, access: *Access) Options {
     var result = options;
     result.access = access;
+    result.linked_allowed = true;
     return result;
 }
 
@@ -1031,7 +1070,7 @@ pub fn materialize(
             options,
         );
         errdefer file.close(io);
-        try check_file(io, file, workspace.total_bytes, false);
+        try check_file(io, file, workspace.total_bytes, options);
         return file;
     }
     return open_entry(io, workspace.root.?, torrent, index, options);
@@ -1151,6 +1190,7 @@ fn open_entries(
             .virtual = virtual,
             .handle_open = wanted and !virtual,
             .access = access,
+            .writable = access != .linked,
         };
         workspace.count += 1;
         if (wanted and !virtual) admit_handle(io, workspace, index);
@@ -1346,7 +1386,7 @@ fn open_named_sidecar(
         break :create try create_file(io, root, name, options.output_opened);
     };
     errdefer file.close(io);
-    try check_file(io, file, torrent.length_bytes + sidecar_header_bytes, false);
+    try check_file(io, file, torrent.length_bytes + sidecar_header_bytes, .{ .path = "" });
     if (created) {
         try file.writePositionalAll(io, &header, 0);
     } else {
@@ -1379,13 +1419,19 @@ fn open_file(io: Io, dir: Io.Dir, name: []const u8, options: Options) !Io.File {
 fn open_existing(io: Io, dir: Io.Dir, name: []const u8, options: Options) !Io.File {
     const stat = try dir.statFile(io, name, .{ .follow_symlinks = false });
     if (stat.kind != .file) return error.InvalidFileKind;
-    if (!options.read_only and stat.nlink != 1) return error.HardLinkUnsupported;
+    const linked = !options.read_only and stat.nlink != 1;
+    if (linked and !options.linked_allowed) return error.HardLinkUnsupported;
+    const read_only = options.read_only or linked;
     const flags: Io.Dir.OpenFileOptions = .{
-        .mode = if (options.read_only) .read_only else .read_write,
+        .mode = if (read_only) .read_only else .read_write,
         .allow_directory = false,
         .follow_symlinks = false,
     };
-    if (options.read_only) return file_lock.open(io, dir, name, flags, .shared);
+    if (read_only) {
+        const file = try file_lock.open(io, dir, name, flags, .shared);
+        if (linked) options.access.?.* = .linked;
+        return file;
+    }
     return file_lock.open(io, dir, name, flags, .exclusive) catch |err| {
         const access = options.access orelse return err;
         if (err != error.WouldBlock or !file_lock.convertible) return err;
@@ -1411,11 +1457,13 @@ fn create_file(
     return file;
 }
 
-fn check_file(io: Io, file: Io.File, expected_bytes: u64, read_only: bool) !void {
+fn check_file(io: Io, file: Io.File, expected_bytes: u64, options: Options) !void {
     const stat = try file.stat(io);
     if (stat.kind != .file) return error.InvalidFileKind;
-    if (!read_only and stat.nlink != 1) return error.HardLinkUnsupported;
-    if (read_only and stat.size != expected_bytes) return error.FileLengthMismatch;
+    const linked = if (options.access) |access| access.* == .linked else false;
+    if (!options.read_only and stat.nlink != 1 and
+        (!linked or stat.size < expected_bytes)) return error.HardLinkUnsupported;
+    if (options.read_only and stat.size != expected_bytes) return error.FileLengthMismatch;
     if (stat.size > expected_bytes) return error.FileTooLarge;
 }
 
@@ -1461,7 +1509,7 @@ fn open_entry_mode(
     else
         try open_existing(io, current, name, options);
     errdefer opened.close(io);
-    try check_file(io, opened, torrent.files[index].length_bytes, options.read_only);
+    try check_file(io, opened, torrent.files[index].length_bytes, options);
     return opened;
 }
 

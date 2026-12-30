@@ -5,6 +5,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `start_seed` accepts `file_priorities`. Files with priority 0 are never opened, so one can be
+  missing or different. Only pieces that lie entirely in the other files are checked and served,
+  and the torrent announces itself as a partial seed. This also seeds a file that has a second
+  hard link while another file of the torrent is absent. Without the option nothing changes
+
+### Changed
+
+- A download starts or resumes when a selected file has a second hard link. The file is opened
+  read-only and served if it is complete after the check. If pieces of it are missing or
+  damaged, the torrent stops with `HardLinkUnsupported` and the file is not changed. A v1 piece
+  shared with a neighboring file counts, so it must be complete in both files
+
+### Fixed
+
+- A download that cannot use a selected file because it is not a regular file, is another
+  symbolic link or needs a repair while it has a second hard link stops with that error. v1
+  kept trying forever in `checking_files`, and v2 and hybrid reported `LocalTransferFailure`.
+  Resume it once the file is corrected
+
 ## [0.1.6] - Unreleased
 
 Downloads faster from distant peers, uses less memory on Windows, and fixes torrents that
@@ -72,13 +93,6 @@ more than 16 trackers does not start on 0.1.5 or earlier.
 - `replace_trackers` orders entries by `tier` and keeps entries that share a tier together
 - A UDP tracker that never answered no longer keeps a socket open between attempts
 
-### Added
-
-- `start_seed` accepts `file_priorities`. Files with priority 0 are never opened, so one can be
-  missing or different. Only pieces that lie entirely in the other files are checked and served,
-  and the torrent announces itself as a partial seed. This also seeds a file that has a second
-  hard link while another file of the torrent is absent. Without the option nothing changes
-
 ### Fixed
 
 - A v2 or hybrid download calls a lost peer again, after 1 second and then with a growing
@@ -96,10 +110,6 @@ more than 16 trackers does not start on 0.1.5 or earlier.
   in the torrent, a second hard link, or a folder in its place. That file is left untouched
   and its pieces are not offered. It used to stop with `FileTooLarge` or `HardLinkUnsupported`.
   Selecting the file later still reports the error
-- A download that cannot use a selected file because it has a second hard link, is not a
-  regular file or is another symbolic link stops with that error. v1 kept trying forever in
-  `checking_files`, and v2 and hybrid reported `LocalTransferFailure`. Resume it once the file
-  is corrected
 - On Windows, a running torrent reserves memory for a peer when that peer connects, and for
   downloaded blocks as they arrive, instead of reserving its whole workspace when it starts.
   When Windows refuses that memory, connected peers stay and a new peer has to connect again
