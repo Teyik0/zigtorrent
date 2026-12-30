@@ -25,6 +25,7 @@ pub const Storage = ErrorSetOf(files.Storage.sync) || ErrorSetOf(piece_stage.Sta
     HardLinkUnsupported,
     InvalidFileKind,
     SymlinkMismatch,
+    SourceChanged,
     InvalidStorage,
     InvalidStorageRange,
     InvalidFileIndex,
@@ -124,6 +125,7 @@ test "peer failure: only local faults and the declared fatal set end a transfer"
         error.HardLinkUnsupported,
         error.InvalidFileKind,
         error.SymlinkMismatch,
+        error.SourceChanged,
     }) |err| try std.testing.expectEqual(Scope.transfer, scope(Storage, err));
 }
 

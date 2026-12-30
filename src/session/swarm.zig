@@ -965,7 +965,15 @@ const Shared = struct {
 
     fn record_failure(self: *Shared, failure: anyerror) anyerror {
         if (failure != error.Canceled) self.note_failure(failure);
+        self.post_refused_file(failure);
         return failure;
+    }
+
+    fn post_refused_file(self: *Shared, failure: anyerror) void {
+        if (failure != error.HardLinkUnsupported) return;
+        const index = verified_files.take_refused(self.options.storage) orelse return;
+        const sink = self.options.alert_sink orelse return;
+        sink.post_error(self.io, .file_error, failure, .{ .file = index });
     }
 
     fn note_failure(self: *Shared, failure: anyerror) void {
@@ -1519,11 +1527,22 @@ const Shared = struct {
                 .sha1 = info.hash,
             });
         } else self.workspace.blocks.release(slot);
-        self.workspace.streams.begin(slot);
+        self.begin_stream(slot, index);
         try self.workspace.picker.begin_piece(slot, index);
         self.core.reset_slot(&self.workspace.contributors[slot], slot);
         self.workspace.trust.clear_slot(slot);
         self.workspace.restored.clear_slot(slot);
+    }
+
+    fn begin_stream(self: *Shared, slot: u8, index: u32) void {
+        self.workspace.streams.begin(slot);
+        const offset = @as(u64, index) * self.torrent.piece_length_bytes;
+        const left = self.torrent.length_bytes - offset;
+        const range: files_module.ByteRange = .{
+            .offset_bytes = offset,
+            .length_bytes = @min(left, self.torrent.piece_length_bytes),
+        };
+        if (self.options.storage.holds_piece(range)) self.workspace.streams.keep_whole(slot);
     }
 
     fn abort_blocks(self: *Shared, worker: u8, blocks: []const block_picker.Block) void {
@@ -1761,6 +1780,7 @@ const Shared = struct {
                     if (passed) return .{ .finished = batch.chunk };
                     return .{ .settled = try self.piece_failed(worker, slot, info.index, bytes) };
                 }
+                if (self.workspace.streams.whole[slot]) continue;
                 if (batch.full()) {
                     try self.commit_mutex.lock(self.io);
                 } else if (!self.commit_mutex.tryLock()) continue;
@@ -1816,6 +1836,11 @@ const Shared = struct {
             self.abort_stream(finished.slot);
             return self.complete();
         }
+        if (self.workspace.streams.whole[finished.slot]) try self.options.storage.compare_linked(
+            self.io,
+            self.slot_view(finished.slot, info.length_bytes),
+            @as(u64, info.index) * self.torrent.piece_length_bytes,
+        );
         try self.store_chunk(finished.slot, info, finished.chunk);
         self.share_files(info);
         return self.publish_commit(finished.slot, info);
@@ -1959,7 +1984,7 @@ const Shared = struct {
                 _ = self.workspace.streams.stop(slot);
                 self.workspace.blocks.release(slot);
             }
-            self.workspace.streams.begin(slot);
+            self.begin_stream(slot, index);
             if (culprit == null and bytes == null) try self.strike_staged(slot, worker, &struck);
             self.core.reset_slot(&self.workspace.contributors[slot], slot);
             self.workspace.trust.clear_slot(slot);
@@ -2292,7 +2317,11 @@ const Shared = struct {
     }
 
     fn settle_files(self: *Shared) !bool {
-        return verified_files.settle(self.io, self.options.storage, self.verified_view());
+        const storage = self.options.storage;
+        return verified_files.settle(self.io, storage, self.verified_view()) catch |err| {
+            self.post_refused_file(err);
+            return err;
+        };
     }
 
     fn publish_commit(self: *Shared, slot: u8, info: piece_module.Info) !bool {
@@ -7991,6 +8020,88 @@ test "swarm stream: a corrupt block already on disk bans only the peer that sent
         try std.testing.expect(records[0].status != .banned);
     }
     try stream.expect_stored();
+}
+
+test "swarm stream: a piece kept whole reaches the disk only after its hash is right" {
+    var stream: TestStream = undefined;
+    try stream.init(&.{});
+    defer stream.deinit();
+    const shared = &stream.swarm.shared;
+    const slot = shared.workspace.picker.slot_index(0).?;
+    for (0..2) |round| {
+        shared.workspace.streams.keep_whole(@intCast(slot));
+        for (0..streamed_blocks_len) |index| {
+            const block: u32 = @intCast(index);
+            const completed = try stream.deliver(0, block, round == 0 and block == 2);
+            const finished = round == 1 and block + 1 == streamed_blocks_len;
+            try std.testing.expectEqual(finished, completed);
+            const stored = (try stream.swarm.file.?.stat(testing_io)).size;
+            try std.testing.expectEqual(finished, stored != 0);
+        }
+        try std.testing.expectEqual(@as(u32, 0), shared.workspace.blocks.held());
+    }
+    try stream.expect_stored();
+}
+
+test "swarm stream: a wrong block for a piece shared with a linked file blames its peer" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const peers = [_]Io.net.IpAddress{
+        try Io.net.IpAddress.parseLiteral("10.0.0.1:6881"),
+        try Io.net.IpAddress.parseLiteral("10.0.0.2:6881"),
+    };
+    var stream: TestStream = undefined;
+    try stream.init(&peers);
+    defer stream.deinit();
+    const shared = &stream.swarm.shared;
+    const directory = stream.swarm.temporary.?.dir;
+    const linked_bytes = 5 * wire.block_bytes_max + 100;
+    try directory.createDir(testing_io, "out", .default_dir);
+    try directory.writeFile(testing_io, .{
+        .sub_path = "library",
+        .data = stream.bytes[0..linked_bytes],
+    });
+    try directory.hardLink("library", directory, "out/a", testing_io, .{});
+    var torrent = shared.torrent;
+    torrent.source = "ab";
+    torrent.multi_file = true;
+    torrent.path_components = &.{ .{ .start = 0, .end = 1 }, .{ .start = 1, .end = 2 } };
+    torrent.files = &.{
+        .{ .length_bytes = linked_bytes, .path_components_start = 0, .path_components_count = 1 },
+        .{
+            .length_bytes = streamed_bytes_len - linked_bytes,
+            .path_components_start = 1,
+            .path_components_count = 1,
+        },
+    };
+    var path: [files_module.path_bytes_max]u8 = undefined;
+    const length = try directory.realPath(testing_io, &path);
+    @memcpy(path[length..][0..4], "/out");
+    const files_workspace = try std.testing.allocator.create(files_module.Workspace);
+    defer std.testing.allocator.destroy(files_workspace);
+    files_workspace.* = .{};
+    const storage = try files_module.open(testing_io, torrent, .{
+        .path = path[0 .. length + 4],
+        .resume_existing = true,
+    }, files_workspace);
+    defer storage.close(testing_io);
+    shared.options.storage = storage;
+    try std.testing.expect(try shared.settle_files());
+    shared.begin_stream(@intCast(shared.workspace.picker.slot_index(0).?), 0);
+    for (0..2) |round| {
+        for (0..streamed_blocks_len) |index| {
+            const block: u32 = @intCast(index);
+            const wrong = block == 2 and round == 0;
+            const completed = try stream.deliver(@intFromBool(wrong), block, wrong);
+            try std.testing.expectEqual(round == 1 and block + 1 == streamed_blocks_len, completed);
+            try std.testing.expect(shared.workspace.blocks.held() <= streamed_blocks_len);
+        }
+        try std.testing.expectEqual(@as(?anyerror, null), shared.failure);
+        try std.testing.expectEqual(@as(u32, 0), shared.workspace.blocks.held());
+    }
+    const output = try std.testing.allocator.alloc(u8, streamed_bytes_len);
+    defer std.testing.allocator.free(output);
+    try std.testing.expectEqual(output.len, try storage.read(testing_io, output, 0));
+    try std.testing.expect(std.mem.eql(u8, stream.bytes, output));
 }
 
 test "swarm stream: a slot dropped while its chunk is hashed writes nothing and frees up" {

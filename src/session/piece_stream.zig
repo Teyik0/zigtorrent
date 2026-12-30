@@ -15,6 +15,7 @@ pub const Streams = struct {
     busy: SlotSet,
     doomed: SlotSet,
     runs_min: [slots_max]u8,
+    whole: [slots_max]bool,
 
     pub fn reset(self: *Streams) void {
         self.busy = .empty;
@@ -25,6 +26,12 @@ pub const Streams = struct {
     pub fn begin(self: *Streams, slot: u8) void {
         self.hashers[slot] = Sha1.init(.{});
         self.next_blocks[slot] = 0;
+        self.whole[slot] = false;
+    }
+
+    pub fn keep_whole(self: *Streams, slot: u8) void {
+        std.debug.assert(self.next_blocks[slot] == 0);
+        self.whole[slot] = true;
     }
 
     pub const Ready = struct { states: []const BlockState, finished: u32, hashed: u32 = 0 };
@@ -42,6 +49,7 @@ pub const Streams = struct {
         const states = ready.states;
         const first = self.next_blocks[slot] + ready.hashed;
         const complete = ready.finished == states.len;
+        if (self.whole[slot] and !complete) return null;
         const blocks_min: u32 = if (complete) 1 else self.runs_min[slot];
         if (ready.finished -| first < blocks_min) return null;
         const limit = @min(states.len - first, chunk_blocks_max);
@@ -132,6 +140,23 @@ test "piece stream: a chunk needs a full run, except at the end of a piece" {
     try std.testing.expectEqual(Chunk{ .first = chunk_blocks_max, .count = 3, .last = true }, last);
     const hashed: Streams.Ready = .{ .states = &states, .finished = states.len, .hashed = 3 };
     try std.testing.expect(streams.chunk(3, hashed) == null);
+}
+
+test "piece stream: a piece kept whole starts only once every block is there" {
+    const streams = try test_streams();
+    defer std.testing.allocator.destroy(streams);
+    streams.keep_whole(3);
+    var states: [chunk_blocks_max + 1]BlockState = @splat(.finished);
+    states[chunk_blocks_max] = .none;
+    for (std.enums.values(Streams.Pace)) |pace| {
+        const partial: Streams.Ready = .{ .states = &states, .finished = chunk_blocks_max };
+        try std.testing.expect(!streams.start(3, partial, pace));
+    }
+    states[chunk_blocks_max] = .finished;
+    const ready: Streams.Ready = .{ .states = &states, .finished = states.len };
+    try std.testing.expect(streams.start(3, ready, .full_chunks));
+    streams.begin(3);
+    try std.testing.expect(!streams.whole[3]);
 }
 
 test "piece stream: an eager stream takes short runs until it stops" {

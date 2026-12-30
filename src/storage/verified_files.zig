@@ -19,6 +19,26 @@ pub const Verified = struct {
             all_verified(self.bits, .{ .first = published + 1, .end = span.end });
     }
 
+    pub fn interior_finished(
+        self: Verified,
+        index: usize,
+        entry: files.Entry,
+        interior: files.Interior,
+    ) bool {
+        const piece_length_bytes = switch (self.layout) {
+            .v1 => |value| value,
+            .v2 => return self.finished(index, entry),
+        };
+        const pieces_end = interior.end_bytes / piece_length_bytes;
+        const last = interior.end_bytes == interior.total_bytes and
+            interior.end_bytes % piece_length_bytes != 0;
+        const span: Span = .{
+            .first = (interior.start_bytes + piece_length_bytes - 1) / piece_length_bytes,
+            .end = pieces_end + @intFromBool(last),
+        };
+        return span.first >= span.end or all_verified(self.bits, span);
+    }
+
     fn pieces(self: Verified, index: usize, entry: files.Entry) Span {
         switch (self.layout) {
             .v1 => |piece_length_bytes| {
@@ -69,6 +89,12 @@ pub fn wait_readers(io: Io) Io.Cancelable!void {
 
 pub fn refused(io: Io, storage: files.Storage) bool {
     return storage == .multi and files.access_refused(io, storage.multi);
+}
+
+pub fn take_refused(storage: files.Storage) ?u32 {
+    if (storage == .single) return null;
+    defer storage.multi.linked_refused = null;
+    return storage.multi.linked_refused;
 }
 
 pub fn share(
@@ -134,6 +160,7 @@ const Fixture = struct {
     storage: files.Storage = undefined,
     pooled: bool,
     bits: [1]u8 = .{0},
+    piece_bytes: u32 = test_piece_bytes,
 
     fn init(self: *Fixture, pooled: bool) !void {
         self.* = .{
@@ -158,7 +185,9 @@ const Fixture = struct {
         var bytes: [files.path_bytes_max]u8 = undefined;
         const parent_length = try self.temporary.dir.realPath(testing_io, &bytes);
         const suffix = try std.fmt.bufPrint(bytes[parent_length..], "/out", .{});
-        self.storage = try files.open(testing_io, test_torrent, .{
+        var torrent = test_torrent;
+        torrent.piece_length_bytes = self.piece_bytes;
+        self.storage = try files.open(testing_io, torrent, .{
             .path = bytes[0 .. parent_length + suffix.len],
             .resume_existing = resume_existing,
             .memory = if (self.pooled) self.memory else null,
@@ -167,7 +196,7 @@ const Fixture = struct {
     }
 
     fn view(self: *const Fixture) Verified {
-        return .{ .bits = &self.bits, .layout = .{ .v1 = test_piece_bytes } };
+        return .{ .bits = &self.bits, .layout = .{ .v1 = self.piece_bytes } };
     }
 
     fn write_piece(self: *Fixture, index: u32) !void {
@@ -382,6 +411,99 @@ test "verified files: a linked file opens read-only and only its repair is refus
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     try exercise_linked_start(false);
     try exercise_linked_start(true);
+}
+
+test "verified files: a linked file replaced while the pool had it closed is refused" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var fixture: Fixture = undefined;
+    try fixture.init(true);
+    defer fixture.deinit();
+    try fixture.write_all();
+    const directory = fixture.temporary.dir;
+    try directory.hardLink("out/b", directory, "library", testing_io, .{});
+    fixture.storage.close(testing_io);
+    try fixture.open_storage(true);
+    try fixture.expect_content();
+    _ = try fixture.read_file(0);
+    try directory.writeFile(testing_io, .{ .sub_path = "new", .data = "bbbb" });
+    try directory.rename("new", directory, "out/b", testing_io);
+    try std.testing.expectError(error.SourceChanged, fixture.read_file(1));
+    try directory.hardLink("out/b", directory, "other", testing_io, .{});
+    try std.testing.expectError(error.SourceChanged, fixture.read_file(1));
+    try directory.rename("library", directory, "out/b", testing_io);
+    try fixture.expect_content();
+}
+
+fn expect_stored(directory: Io.Dir, name: []const u8, expected: []const u8) !void {
+    var bytes: [test_content.len]u8 = undefined;
+    try std.testing.expectEqualStrings(
+        expected,
+        try directory.readFile(testing_io, name, &bytes),
+    );
+}
+
+fn exercise_linked_middle(pooled: bool, damaged: bool) !void {
+    var fixture: Fixture = undefined;
+    try fixture.init(pooled);
+    defer fixture.deinit();
+    try fixture.write_all();
+    const directory = fixture.temporary.dir;
+    const content = if (damaged) "bbXb" else "bbbb";
+    try directory.writeFile(testing_io, .{ .sub_path = "out/a", .data = "...." });
+    try directory.writeFile(testing_io, .{ .sub_path = "out/b", .data = content });
+    try directory.writeFile(testing_io, .{ .sub_path = "out/c", .data = "...." });
+    try directory.hardLink("out/b", directory, "library", testing_io, .{});
+    fixture.storage.close(testing_io);
+    fixture.piece_bytes = test_content.len;
+    fixture.bits[0] = 0;
+    try fixture.open_storage(true);
+    const before = try directory.statFile(testing_io, "library", .{});
+    try std.testing.expect(try fixture.settled());
+    const piece: files.ByteRange = .{ .offset_bytes = 0, .length_bytes = test_content.len };
+    try std.testing.expect(fixture.storage.holds_piece(piece));
+    const compared = fixture.storage.compare_linked(testing_io, .contiguous(test_content), 0);
+    if (damaged) {
+        try std.testing.expectError(error.HardLinkUnsupported, compared);
+        try std.testing.expectEqual(@as(?u32, 1), take_refused(fixture.storage));
+        try expect_stored(directory, "out/a", "....");
+        try expect_stored(directory, "out/c", "....");
+        const middle = fixture.storage.write(testing_io, "bbbb", test_piece_bytes);
+        try std.testing.expectError(error.HardLinkUnsupported, middle);
+    } else {
+        try compared;
+        try fixture.storage.write(testing_io, test_content, 0);
+        try fixture.expect_content();
+        fixture.bits[0] = 0x80;
+        try std.testing.expect(try fixture.settled());
+        try std.testing.expect(!fixture.storage.holds_piece(piece));
+    }
+    const after = try directory.statFile(testing_io, "library", .{});
+    try std.testing.expectEqual(before.mtime.nanoseconds, after.mtime.nanoseconds);
+    try expect_stored(directory, "library", content);
+}
+
+test "verified files: a piece around a linked file is compared with it and never written" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    for ([_]bool{ false, true }) |pooled| {
+        for ([_]bool{ false, true }) |damaged| try exercise_linked_middle(pooled, damaged);
+    }
+}
+
+test "verified files: only pieces shared with another file may be missing around a link" {
+    var bits = [_]u8{0x20};
+    const verified: Verified = .{ .bits = &bits, .layout = .{ .v1 = 4 } };
+    const entry: files.Entry = .{ .file = undefined, .offset_bytes = 6, .length_bytes = 7 };
+    const middle: files.Interior = .{ .start_bytes = 6, .end_bytes = 13, .total_bytes = 20 };
+    try std.testing.expect(verified.interior_finished(0, entry, middle));
+    bits[0] = 0;
+    try std.testing.expect(!verified.interior_finished(0, entry, middle));
+    bits[0] = 0x20;
+    const last: files.Interior = .{ .start_bytes = 6, .end_bytes = 13, .total_bytes = 13 };
+    try std.testing.expect(!verified.interior_finished(0, entry, last));
+    bits[0] = 0x30;
+    try std.testing.expect(verified.interior_finished(0, entry, last));
+    const small: files.Interior = .{ .start_bytes = 5, .end_bytes = 7, .total_bytes = 13 };
+    try std.testing.expect(verified.interior_finished(0, entry, small));
 }
 
 fn exercise_linked_single(dynamic_selection: bool) !void {

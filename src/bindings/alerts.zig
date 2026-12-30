@@ -219,7 +219,11 @@ fn encode_alert(record: []u8, alert: alerts.Alert) void {
     write_u32(record, 16, error_code(alert.error_name));
     switch (alert.payload) {
         .none => {},
-        .piece, .file, .nodes => |value| write_u32(record, 20, value),
+        .piece, .nodes => |value| write_u32(record, 20, value),
+        .file => |value| {
+            record[1] = 1;
+            write_u32(record, 20, value);
+        },
         .state => |value| {
             fields(record, @backingInt(value.previous), @backingInt(value.current), 0);
         },

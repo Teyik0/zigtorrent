@@ -15,9 +15,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - A download starts or resumes when a selected file has a second hard link. The file is opened
-  read-only and served if it is complete after the check. If pieces of it are missing or
-  damaged, the torrent stops with `HardLinkUnsupported` and the file is not changed. A v1 piece
-  shared with a neighboring file counts, so it must be complete in both files
+  read-only and served if it is complete after the check. If a piece that lies entirely in it is
+  missing or damaged, the torrent stops with `HardLinkUnsupported` before it writes anything. A
+  v1 piece shared with another file is downloaded and compared with the linked file: if the
+  bytes are the same, only the other file is written. If not, the torrent stops with that error
+- The `file_error` alert has an optional `file_index`. It is set when a hard-linked file stops a
+  v1 torrent
 
 ### Fixed
 
