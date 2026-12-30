@@ -1,0 +1,38 @@
+name: Check slots
+on:
+  push:
+    branches: ["ci/check-slots*"]
+concurrency:
+  group: check-slots-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  waste:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+          use-cache: false
+      - run: |
+          for v in v0.1.4 c937431 547fffff v0.1.4 547fffff; do
+            git worktree add -f --detach w $v > /dev/null 2>&1
+            cp ci-waste.txt w/src/session/waste_test.zig
+            cd w
+            sed -i 's/^const Fixture = struct/pub const Fixture = struct/; s/^    fn \(init\|deinit\|path\)(self/    pub fn \1(self/' src/session/engine_capacity_test.zig
+            sed -i 's/^    _ = @import("engine_capacity_test.zig");/&\n    _ = @import("waste_test.zig");/' src/session/engine.zig
+            echo "VERSION $v"
+            zig build test-unit --summary all -Doptimize=ReleaseSafe -Dunit-filter="waste: thirty" > ../o.txt 2>&1 || grep -a "error" ../o.txt | head -20 | cut -c1-250
+            grep -a WASTE ../o.txt | sed 's/^.*WASTE/WASTE/' || true
+            cd ..; git worktree remove --force w
+          done
