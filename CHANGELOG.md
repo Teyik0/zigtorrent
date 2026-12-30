@@ -50,6 +50,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A download that cannot use a selected file because it has a second hard link, is not a
+  regular file or is another symbolic link stops with that error. v1 kept trying forever in
+  `checking_files`, and v2 and hybrid reported `LocalTransferFailure`. Resume it once the file
+  is corrected
 - On Windows, a running torrent reserves memory for a peer when that peer connects, and for
   downloaded blocks as they arrive, instead of reserving its whole workspace when it starts.
   When Windows refuses that memory, connected peers stay and a new peer has to connect again
