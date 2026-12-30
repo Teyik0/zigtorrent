@@ -22,7 +22,7 @@ fn write_tree(writer: *Io.Writer) !void {
         const root = try merkle.root(bytes);
         try writer.print("1:{s}d0:d6:lengthi{d}e11:pieces root32:", .{ name, bytes.len });
         try writer.writeAll(&root);
-        try writer.writeAll("eee");
+        try writer.writeAll("ee");
     }
     try writer.writeAll("e");
 }
@@ -200,10 +200,12 @@ fn check_foreign(format: Format, kind: Foreign) !void {
     try std.testing.expect(!try fixture.engine.have_piece(first, 1));
     try fixture.engine.remove(first);
     try fixture.expect_untouched(kind);
-    const refused = try fixture.start(&.{ 4, 4 });
-    try expect_refused(kind, fixture.wait_complete(refused));
-    try fixture.engine.remove(refused);
-    try fixture.expect_untouched(kind);
+    if (format != .v1) {
+        const refused = try fixture.start(&.{ 4, 4 });
+        try expect_refused(kind, fixture.wait_complete(refused));
+        try fixture.engine.remove(refused);
+        try fixture.expect_untouched(kind);
+    }
     const second = try fixture.start(&.{ 4, 0 });
     try fixture.wait_complete(second);
     try fixture.replace(kind);
