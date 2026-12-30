@@ -1,0 +1,14 @@
+src/session/engine_foreign_file_test.zig
+  h_a2cbd1b0e3ae6e 179-185
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e6565c43c701084f81c998c4a07ff67638311834",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
