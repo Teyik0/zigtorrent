@@ -1,0 +1,29 @@
+.github/workflows/smb.yaml
+  s_7be80827c127fe::t_ba1c74213c5cd3 1-56
+temporary/client.zig
+  s_7be80827c127fe::t_f07fe874988df5 1-184
+temporary/disk.c
+  s_7be80827c127fe::t_369216e42ebff2 1-33
+temporary/seed.py
+  s_7be80827c127fe::t_01e3d723405cfb 1-52
+temporary/seeder.c
+  s_7be80827c127fe::t_0f78928d20d27d 1-129
+temporary/smb.py
+  s_7be80827c127fe::t_80a2c9a83ae839 1-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5573576e3cf64fc4582f3d3fe33735c6b7494a67",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
