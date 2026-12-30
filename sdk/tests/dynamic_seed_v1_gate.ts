@@ -10,7 +10,7 @@ type Gate = { proxy: Proxy; flow: Flow; connection: number; answers: AnswerGate 
 function follow(entry: Gate): void {
     if (entry.connection !== entry.flow.id) {
         entry.connection = entry.flow.id;
-        entry.answers.reset();
+        entry.answers.reset((entry.flow.receive_id + 65_535) % 65_536);
     }
 }
 

@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
 const socks5 = @import("socks5.zig");
 const udp_associate = @import("udp_associate.zig");
@@ -7,6 +8,8 @@ const route = @import("route.zig");
 pub const associations_max = 8;
 pub const datagram_bytes_max = 4096;
 pub const solicited_max = 16;
+const accept_poll_ms = 20;
+const stopped_polls_max = 500;
 const relay_bytes_max = datagram_bytes_max + 3 + 4 + 255;
 
 pub const Host = struct { name: []const u8, address: Io.net.IpAddress };
@@ -92,6 +95,7 @@ pub const Server = struct {
     slots_len: std.atomic.Value(u32) = .init(0),
     counters: Counters = .{},
     refusing: std.atomic.Value(bool) = .init(false),
+    stopping: std.atomic.Value(bool) = .init(false),
 
     pub fn init(io: Io, options: Options) !Server {
         const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(options.port) };
@@ -111,6 +115,7 @@ pub const Server = struct {
     }
 
     pub fn deinit(self: *Server, io: Io) void {
+        self.stopping.store(true, .release);
         self.group.cancel(io);
         for (self.slots[0..self.slots_len.load(.acquire)]) |*slot| {
             slot.socket.close(io);
@@ -144,11 +149,29 @@ pub const Server = struct {
 
     fn accept_loop(self: *Server, io: Io) void {
         while (true) {
+            self.await_client(io) catch return;
             const stream = self.control.accept(io) catch return;
             self.handle(io, stream) catch |err| {
                 stream.close(io);
                 if (err == error.Canceled) return;
             };
+        }
+    }
+
+    fn await_client(self: *Server, io: Io) !void {
+        if (builtin.os.tag == .windows) return;
+        var stopped_polls: u32 = 0;
+        while (true) {
+            try io.checkCancel();
+            if (self.stopping.load(.acquire)) stopped_polls += 1;
+            if (stopped_polls > stopped_polls_max)
+                @panic("UDP proxy fixture: the accept loop was never canceled");
+            var descriptors = [_]std.posix.pollfd{.{
+                .fd = self.control.socket.handle,
+                .events = std.posix.POLL.IN,
+                .revents = 0,
+            }};
+            if (try std.posix.poll(&descriptors, accept_poll_ms) != 0) return;
         }
     }
 
@@ -170,7 +193,6 @@ pub const Server = struct {
         errdefer socket.close(io);
         var reply: [10]u8 = .{ 5, 0, 0, 1, 127, 0, 0, 1, 0, 0 };
         std.mem.writeInt(u16, reply[8..10], socket.address.getPort(), .big);
-        try write_all(io, stream, &reply);
         const declared = self.options.client_learning == .declared and port != 0;
         const client: ?Io.net.IpAddress = if (declared) .{ .ip4 = .loopback(port) } else null;
         const upstream = if (self.options.upstream != .none)
@@ -186,6 +208,7 @@ pub const Server = struct {
         self.slots_len.store(index + 1, .release);
         Counters.add(&self.counters.associations);
         const slot = &self.slots[index];
+        write_all(io, stream, &reply) catch |err| if (err == error.Canceled) io.recancel();
         self.group.concurrent(io, forward_loop, .{ self, io, slot }) catch {};
         if (upstream == null) return;
         self.group.concurrent(io, upstream_loop, .{ self, io, slot }) catch {};

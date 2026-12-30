@@ -157,6 +157,7 @@ const RelayTestPeer = struct {
     stream: @import("../net/utp/stream.zig").Stream = undefined,
     frame: [4096]u8 = undefined,
     layout: wire.Layout,
+    peer_id: [20]u8,
 
     fn channel(self: *RelayTestPeer) tcp.Channel {
         return .{
@@ -178,7 +179,7 @@ const RelayTestPeer = struct {
         _ = try self.channel().exchange_handshake_features(.{
             .reserved = reserved,
             .info_hash = info_hash,
-            .peer_id = @splat(@truncate(self.stream.socket.address.getPort())),
+            .peer_id = self.peer_id,
         });
         var hello: [96]u8 = undefined;
         const payload = try std.fmt.bufPrint(
@@ -311,8 +312,16 @@ test "seed relay: a uTP seed publishes holepunch PEX and relays a rendezvous to 
         .piece_length_bytes = 3,
         .last_piece_length_bytes = 3,
     };
-    var initiator: RelayTestPeer = .{ .workspace = &transports[0], .layout = layout };
-    var target: RelayTestPeer = .{ .workspace = &transports[1], .layout = layout };
+    var initiator: RelayTestPeer = .{
+        .workspace = &transports[0],
+        .layout = layout,
+        .peer_id = @splat(1),
+    };
+    var target: RelayTestPeer = .{
+        .workspace = &transports[1],
+        .layout = layout,
+        .peer_id = @splat(2),
+    };
     try initiator.open(io, seed_address, torrent.info_hash);
     defer initiator.stream.deinit();
     try target.open(io, seed_address, torrent.info_hash);

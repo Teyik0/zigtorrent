@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createSocket } from "node:dgram";
+import { report_socket_errors } from "./udp_errors.ts";
 
 const announced_port_pattern = /4:porti(?<port>\d{1,5})e/u;
 
@@ -19,6 +20,9 @@ export class Dht {
     constructor(good: string, readonly_mode = false) {
         this.good = good;
         this.readonly_mode = readonly_mode;
+        report_socket_errors(this.socket, (error) => {
+            this.failure ??= error;
+        });
         this.socket.on("message", (bytes, remote) => {
             try {
                 assert(bytes.length <= 1024);

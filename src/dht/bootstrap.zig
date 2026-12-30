@@ -58,12 +58,70 @@ pub const Config = struct {
     resolver: Io.net.IpAddress,
     timeout_ms: u32 = 1000,
 };
+const NameLookup = struct {
+    options: dns.Options = undefined,
+    result: anyerror![]const Io.net.IpAddress = error.NoAddress,
+    packet: [4096]u8 = undefined,
+    addresses: [16]Io.net.IpAddress = undefined,
+    task: ?Io.Future(void) = null,
+    started: bool = false,
+    completed: std.atomic.Value(bool) = .init(false),
+
+    fn begin(self: *NameLookup, io: Io, options: dns.Options) void {
+        std.debug.assert(!self.started);
+        self.options = options;
+        self.started = true;
+        self.completed.store(false, .release);
+        self.task = io.concurrent(run, .{ self, io }) catch null;
+        if (self.task == null) self.run(io);
+    }
+
+    fn run(self: *NameLookup, io: Io) void {
+        self.result = dns.resolve(io, self.options, .{
+            .packet = &self.packet,
+            .addresses = &self.addresses,
+        });
+        self.completed.store(true, .release);
+    }
+
+    fn resolving(self: *const NameLookup) bool {
+        return self.started and !self.completed.load(.acquire);
+    }
+
+    fn take(self: *NameLookup, io: Io) ?anyerror![]const Io.net.IpAddress {
+        if (!self.started or !self.completed.load(.acquire)) return null;
+        if (self.task) |*task| task.await(io);
+        self.task = null;
+        self.started = false;
+        return self.result;
+    }
+
+    fn cancel(self: *NameLookup, io: Io) void {
+        if (self.task) |*task| task.cancel(io);
+        self.task = null;
+        self.started = false;
+    }
+};
+
 pub const State = struct {
     next_ms: u64 = 0,
     host_next: u8 = 0,
     failures: u64 = 0,
-    packet: [4096]u8 = undefined,
-    addresses: [16]Io.net.IpAddress = undefined,
+    lookup: NameLookup = .{},
+
+    pub fn pending(self: *const State) bool {
+        return self.lookup.started;
+    }
+
+    pub fn cancel(self: *State, io: Io) void {
+        self.lookup.cancel(io);
+    }
+
+    pub fn restart(self: *State, io: Io) void {
+        self.lookup.cancel(io);
+        self.next_ms = 0;
+        self.host_next = 0;
+    }
 
     pub fn refresh(
         self: *State,
@@ -72,17 +130,26 @@ pub const State = struct {
         session: *routes.Session,
         now_ms: u64,
     ) !void {
-        if (now_ms < self.next_ms) return;
+        if (self.lookup.take(io)) |result| try self.admit(result, session);
+        if (self.lookup.started or now_ms < self.next_ms) return;
         const router = default_routers[self.host_next];
         self.host_next = @intCast((self.host_next + 1) % default_routers.len);
         self.next_ms = if (self.host_next == 0) now_ms +| retry_interval_ms else now_ms;
-        const addresses = dns.resolve(io, .{
+        self.lookup.begin(io, .{
             .server = config.resolver,
             .host = router.host,
             .port = router.port,
             .family = if (session.ipv6) .ip6 else .ip4,
             .timeout_ms = config.timeout_ms,
-        }, .{ .packet = &self.packet, .addresses = &self.addresses }) catch |err| {
+        });
+    }
+
+    fn admit(
+        self: *State,
+        result: anyerror![]const Io.net.IpAddress,
+        session: *routes.Session,
+    ) !void {
+        const addresses = result catch |err| {
             if (err == error.Canceled) return err;
             self.failures +|= 1;
             return;
@@ -108,12 +175,26 @@ pub const RouterState = struct {
     router_next: u8 = 0,
     failures: u64 = 0,
     resolved: u64 = 0,
-    packet: [4096]u8 = undefined,
-    addresses: [16]Io.net.IpAddress = undefined,
+    lookup: NameLookup = .{},
+
+    pub fn pending(self: *const RouterState) bool {
+        return self.lookup.started;
+    }
+
+    pub fn cancel(self: *RouterState, io: Io) void {
+        self.lookup.cancel(io);
+    }
+
+    pub fn restart(self: *RouterState, io: Io) void {
+        self.lookup.cancel(io);
+        self.next_ms = 0;
+        self.router_next = 0;
+    }
 
     pub fn refresh(self: *RouterState, io: Io, options: RouterRefresh) !void {
+        if (self.lookup.take(io)) |result| try self.admit(result, .public, options.session);
         const routers = options.routers;
-        if (routers.len == 0 or options.now_ms < self.next_ms) return;
+        if (routers.len == 0 or self.lookup.started or options.now_ms < self.next_ms) return;
         const index = self.router_next;
         self.router_next = (self.router_next + 1) % routers.len;
         self.next_ms = if (self.router_next == 0)
@@ -123,42 +204,45 @@ pub const RouterState = struct {
         const family: Io.net.IpAddress.Family = if (options.session.ipv6) .ip6 else .ip4;
         const host = routers.host(index);
         const port = routers.ports[index];
-        const literal = dns.resolve_local(host, port, family, &self.addresses) catch |err| {
+        const literal = dns.resolve_local(host, port, family, &self.lookup.addresses) catch |err| {
             if (err != error.NoAddress) self.failures +|= 1;
             return;
         };
-        const addresses = literal orelse self.resolve(io, routers, index, family) catch |err| {
+        if (literal) |addresses| return self.admit(addresses, .any, options.session);
+        const resolver = routers.resolver orelse {
+            self.failures +|= 1;
+            return;
+        };
+        self.lookup.begin(io, .{
+            .server = resolver,
+            .host = host,
+            .port = port,
+            .family = family,
+            .timeout_ms = routers.timeout_ms,
+        });
+    }
+
+    fn admit(
+        self: *RouterState,
+        result: anyerror![]const Io.net.IpAddress,
+        scope: enum { any, public },
+        session: *routes.Session,
+    ) !void {
+        const addresses = result catch |err| {
             if (err == error.Canceled) return err;
             self.failures +|= 1;
             return;
         };
         for (addresses) |address| {
-            if (literal == null) validate_public(address) catch continue;
-            if ((address == .ip6) != options.session.ipv6) continue;
-            options.session.add(.{ .address = address }) catch |err| switch (err) {
+            if (scope == .public) validate_public(address) catch continue;
+            if ((address == .ip6) != session.ipv6) continue;
+            session.add(.{ .address = address }) catch |err| switch (err) {
                 error.TooManyDhtNodes => break,
                 error.InvalidDhtAddress, error.InvalidPort => continue,
                 else => return err,
             };
             self.resolved +|= 1;
         }
-    }
-
-    fn resolve(
-        self: *RouterState,
-        io: Io,
-        routers: *const Routers,
-        index: u8,
-        family: Io.net.IpAddress.Family,
-    ) ![]const Io.net.IpAddress {
-        const resolver = routers.resolver orelse return error.DhtResolverRequired;
-        return dns.resolve(io, .{
-            .server = resolver,
-            .host = routers.host(index),
-            .port = routers.ports[index],
-            .family = family,
-            .timeout_ms = routers.timeout_ms,
-        }, .{ .packet = &self.packet, .addresses = &self.addresses });
     }
 };
 
@@ -192,12 +276,14 @@ test "DHT public bootstrap tries every public router before the retry interval" 
     for (0..default_routers.len) |index| {
         try std.testing.expectEqual(@as(u8, @intCast(index)), state.host_next);
         try state.refresh(testing_io, .{ .resolver = resolver, .timeout_ms = 1 }, &session, 0);
+        while (state.lookup.resolving()) try testing_io.sleep(.fromMilliseconds(1), .awake);
         const last = index + 1 == default_routers.len;
         const expected_ms: u64 = if (last) retry_interval_ms else 0;
         try std.testing.expectEqual(expected_ms, state.next_ms);
     }
-    try std.testing.expectEqual(@as(u64, default_routers.len), state.failures);
     try state.refresh(testing_io, .{ .resolver = resolver, .timeout_ms = 1 }, &session, 1);
+    try std.testing.expectEqual(@as(u64, default_routers.len), state.failures);
+    try std.testing.expect(!state.lookup.started);
     try std.testing.expectEqual(@as(u8, 0), state.host_next);
 }
 
@@ -254,4 +340,37 @@ test "DHT routers: literal routers queue without a resolver and names require on
     try std.testing.expectEqual(@as(u64, retry_interval_ms), state.next_ms);
     try state.refresh(testing_io, .{ .routers = &routers, .session = &session, .now_ms = 1 });
     try std.testing.expectEqual(@as(u64, 1), state.resolved);
+}
+
+test "DHT routers: a restart drops the pending lookup and begins again with the first router" {
+    const io = testing_io;
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const silent_resolver = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer silent_resolver.close(io);
+    const routers = try Routers.init(.{
+        .routers = &default_routers,
+        .resolver = silent_resolver.address,
+        .timeout_ms = 1,
+    });
+    var session = routes.Session.init(.{
+        .node_id = @splat(1),
+        .ipv6 = false,
+        .secret = @splat(2),
+    });
+    const options: RouterRefresh = .{ .routers = &routers, .session = &session, .now_ms = 0 };
+    var state: RouterState = .{};
+    defer state.cancel(io);
+    try state.refresh(io, options);
+    try std.testing.expect(state.lookup.started);
+    try std.testing.expectEqual(@as(u8, 1), state.router_next);
+    state.restart(io);
+    try std.testing.expect(state.lookup.take(io) == null);
+    try std.testing.expectEqual(@as(u8, 0), state.router_next);
+    try std.testing.expectEqual(@as(u64, 0), state.failures);
+    try state.refresh(io, options);
+    while (state.lookup.resolving()) try io.sleep(.fromMilliseconds(1), .awake);
+    try state.refresh(io, options);
+    try std.testing.expectEqual(@as(u64, 1), state.failures);
+    try std.testing.expectEqual(@as(u8, 2), state.router_next);
+    try std.testing.expectEqual(@as(u8, 0), session.snapshot().queued);
 }

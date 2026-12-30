@@ -22,7 +22,14 @@ pub fn network_submission(batch: *const Io.Batch) ?Io.Operation.OptionalIndex {
 pub fn await_network(io: Io, batch: *Io.Batch, timeout: Io.Timeout) Error!void {
     const index = network_submission(batch).?;
     const operation = batch.storage[index.toIndex()].submission.operation;
-    const result = try operate(io, operation, timeout);
+    complete(batch, index, try operate(io, operation, timeout));
+}
+
+pub fn complete(
+    batch: *Io.Batch,
+    index: Io.Operation.OptionalIndex,
+    result: Io.Operation.Result,
+) void {
     batch.storage[index.toIndex()] = .{ .completion = .{
         .node = .{ .next = .none },
         .result = result,

@@ -113,6 +113,8 @@ fn primary_catalog(primary: *const discovery.Source) !tiers.Catalog {
     return catalog;
 }
 
+pub const Next = union(enum) { address: Io.net.IpAddress, waiting, exhausted };
+
 pub const Work = struct {
     source: *discovery.Source,
     context: discovery.Context,
@@ -172,7 +174,7 @@ pub const Work = struct {
         }
     }
 
-    pub fn next_address(self: *Work, io: Io, deadline_ms: i64) !?Io.net.IpAddress {
+    pub fn next_address(self: *Work, io: Io, deadline_ms: i64) !Next {
         try self.join_preparation(io);
         var context = self.context;
         context.announce_only = false;
@@ -182,32 +184,32 @@ pub const Work = struct {
             if (self.peer_cursor < peers.len) {
                 const address = peers[self.peer_cursor];
                 self.peer_cursor += 1;
-                return address;
+                return .{ .address = address };
             }
-            if (self.mirrored) |other| if (other.take_address()) |address| return address;
+            if (self.mirrored) |other| if (other.take_address()) |address|
+                return .{ .address = address };
             if (try self.next_batch(io, context)) |batch| {
                 self.peer_cursor = batch.start;
                 continue;
             }
-            const other = self.mirrored orelse return null;
+            if (self.source.waits_for_peers()) return .waiting;
+            const other = self.mirrored orelse return .exhausted;
             var mirrored_context = other.context;
             mirrored_context.announce_only = false;
             mirrored_context.deadline_ms = deadline_ms;
             _ = try other.source.adopt_exchanged(io);
             const found = other.source.next_available_batch(io, mirrored_context) catch |err| {
                 if (err == error.Canceled or discovery.scope(err) == .transfer) return err;
-                return null;
+                return .exhausted;
             };
-            const batch = found orelse return null;
+            const batch = found orelse return .exhausted;
             other.peer_cursor = batch.start;
         }
     }
 
     fn next_batch(self: *Work, io: Io, context: discovery.Context) !?discovery.Batch {
         _ = try self.source.adopt_exchanged(io);
-        if (self.source.refreshes_dht() and self.source.peer_inbox != null)
-            return self.source.next_refreshed_batch(io, context);
-        return self.source.next_available_batch(io, context);
+        return self.source.poll_batch(io, context);
     }
 
     pub fn maintain(self: *Work) !void {
@@ -385,11 +387,11 @@ test "v2 discovery work: cached data candidates are consumed once without requir
             .operation_timeout_ms = 1000,
         },
     };
-    const first = (try work.next_address(io, work.context.deadline_ms)).?;
+    const first = (try work.next_address(io, work.context.deadline_ms)).address;
     try std.testing.expectEqual(@as(u16, 1234), first.getPort());
-    const second = (try work.next_address(io, work.context.deadline_ms)).?;
+    const second = (try work.next_address(io, work.context.deadline_ms)).address;
     try std.testing.expectEqual(@as(u16, 1235), second.getPort());
-    try std.testing.expect(try work.next_address(io, work.context.deadline_ms) == null);
+    try std.testing.expectEqual(.exhausted, try work.next_address(io, work.context.deadline_ms));
     try std.testing.expectEqual(@as(usize, 2), work.peer_cursor);
 }
 

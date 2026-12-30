@@ -18,6 +18,7 @@ const stream_module = @import("stream.zig");
 const download = @import("v2_download.zig");
 const v2_swarm = @import("v2_swarm.zig");
 const v2_leaves = @import("v2_leaves.zig");
+const v2_pex = @import("v2_pex.zig");
 const incoming_tcp = @import("incoming_tcp.zig");
 const incoming_routes = @import("incoming_routes.zig");
 const class_rates = @import("class_rates.zig");
@@ -26,6 +27,9 @@ const download_peers = @import("download_peers.zig");
 const resume_controls = @import("resume_controls.zig");
 const job_pool = @import("../io/job_pool.zig");
 const CommitLimit = @import("engine_commit_limit_test.zig").CommitLimit;
+const discovery = @import("discovery.zig");
+const discovery_work = @import("v2_discovery_work.zig");
+const dial_control = @import("dial_control.zig");
 
 const piece_bytes = 32768;
 const file_a_bytes = 20 * piece_bytes + 8192;
@@ -154,6 +158,21 @@ const Presence = struct {
     }
 };
 
+const Outage = struct {
+    refusals: u32 = 0,
+    blocks_before: u32,
+    dropped_ms: ?i64 = null,
+    returned_ms: ?i64 = null,
+
+    fn due(self: *const Outage, blocks_served: u32) bool {
+        return self.dropped_ms == null and blocks_served >= self.blocks_before;
+    }
+};
+
+fn now_ms(io: Io) i64 {
+    return Io.Clock.awake.now(io).toMilliseconds();
+}
+
 fn timeout_ms(value: u32) Io.Timeout {
     return .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(value) } };
 }
@@ -169,11 +188,15 @@ const Seed = struct {
     blocks_served: u32 = 0,
     accepted: bool = false,
     dial: ?Io.net.IpAddress = null,
+    listen_port: ?u16 = null,
     legacy: bool = false,
     pieces_mask: ?[3]u8 = null,
     presence: ?*Presence = null,
+    connections: u32 = 0,
+    outage: ?Outage = null,
 
     fn run(self: *Seed) anyerror!void {
+        try self.refuse_connections();
         for (0..accepts_max) |attempt| {
             const stream = if (self.dial) |address|
                 try connect.connect(self.io, address, timeout_ms(8000))
@@ -191,12 +214,25 @@ const Seed = struct {
                 if (err != error.InfoHashMismatch or attempt + 1 == accepts_max) return err;
                 continue;
             };
+            self.connections += 1;
+            if (self.outage) |*outage| if (outage.dropped_ms != null) {
+                outage.returned_ms = now_ms(self.io);
+            };
             if (self.presence) |presence| try presence.enter(self.io);
             defer if (self.presence) |presence| presence.leave();
             self.serve(channel) catch |err| {
                 if (!closed(err)) return err;
+                return;
             };
-            return;
+            self.outage.?.dropped_ms = now_ms(self.io);
+        }
+    }
+
+    fn refuse_connections(self: *Seed) !void {
+        const outage = self.outage orelse return;
+        for (0..outage.refusals) |_| {
+            const stream = try connect.accept(self.io, &self.server, timeout_ms(8000));
+            stream.close(self.io);
         }
     }
 
@@ -208,8 +244,10 @@ const Seed = struct {
     fn greet(self: *Seed, channel: tcp.Channel) !void {
         var hello: [handshake.handshake_bytes_len]u8 = undefined;
         const expected = self.info_hash();
+        var reserved: [8]u8 = @splat(0);
+        if (self.listen_port != null) reserved[5] = 0x10;
         const local: handshake.Handshake = .{
-            .reserved = @splat(0),
+            .reserved = reserved,
             .info_hash = expected,
             .peer_id = @splat(self.identity),
         };
@@ -228,6 +266,11 @@ const Seed = struct {
         }
         if (self.hidden_piece) |index| bits[index / 8] &= ~(@as(u8, 0x80) >> @intCast(index % 8));
         try channel.send(.{ .bitfield = &bits });
+        if (self.listen_port) |port| {
+            var payload: [32]u8 = undefined;
+            const hello_fields = try std.fmt.bufPrint(&payload, "d1:mde1:pi{d}ee", .{port});
+            try channel.send(.{ .extended = .{ .id = 0, .payload = hello_fields } });
+        }
         try channel.send(.unchoke);
     }
 
@@ -238,6 +281,7 @@ const Seed = struct {
                 revealed = true;
                 try channel.send(.{ .have = self.hidden_piece.? });
             }
+            if (self.outage) |outage| if (outage.due(self.blocks_served)) return;
             const bytes = try channel.receive_frame();
             if (bytes.len < 5) continue;
             switch (bytes[4]) {
@@ -357,6 +401,9 @@ const FetchPatch = struct {
     peers_max: u8 = 4,
     inbound: ?incoming_tcp.Inbound = null,
     class_limiter: ?*class_rates.Limiter = null,
+    work: ?*discovery_work.Work = null,
+    dialing: ?dial_control.Dialing = null,
+    pex_nodes: ?[]bencode.Node = null,
 };
 
 const Run = struct {
@@ -401,6 +448,9 @@ const Run = struct {
             .inbound = patch.inbound,
             .class_limiter = patch.class_limiter,
             .peer_memory = self.peer_memory,
+            .work = patch.work,
+            .dialing = patch.dialing,
+            .pex_nodes = patch.pex_nodes,
         }, self.scratch);
     }
 
@@ -919,6 +969,47 @@ test "v2 swarm verification: a helper reports a corrupt piece to the peer that s
     try std.testing.expectEqual(candidates_module.Status.banned, bench.pool.records[1].status);
 }
 
+fn help_verifying(shared: *v2_swarm.Shared) Io.Cancelable!void {
+    _ = shared.verify_jobs.assist(shared.io);
+    try shared.io.checkCancel();
+}
+
+fn unlock_later(shared: *v2_swarm.Shared) void {
+    shared.io.sleep(.fromMilliseconds(100), .awake) catch {};
+    shared.commit_mutex.unlock(shared.io);
+}
+
+test "v2 swarm verification: a stop order given while a peer verifies still stops the peer" {
+    const io = testing_io;
+    var bench: Bench = undefined;
+    try bench.init(.{});
+    defer bench.deinit();
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "stopped", .{ .read = true });
+    defer file.close(io);
+    const shared = &bench.shared;
+    shared.storage = .{ .single = file };
+    shared.open_verifying(null);
+    defer shared.close_verifying();
+    shared.verify_jobs.jobs_limit = 1;
+    for (&shared.verify_jobs.helpers) |*helper| helper.phase = .running;
+    var blocks: [2]block_picker.Block = undefined;
+    const picked = try bench.pick(0, &blocks);
+    for (picked) |block|
+        try std.testing.expectEqual(v2_swarm.Received.stored, try bench.deliver(0, block, false));
+    try std.testing.expectEqual(@as(u8, 1), shared.verify_jobs.len);
+    shared.commit_mutex.lockUncancelable(io);
+    var helping = try io.concurrent(help_verifying, .{shared});
+    while (shared.commit_mutex.state.load(.acquire) != .contended)
+        try io.sleep(.fromMilliseconds(1), .awake);
+    var unlocking = try io.concurrent(unlock_later, .{shared});
+    defer unlocking.await(io);
+    try std.testing.expectError(error.Canceled, helping.cancel(io));
+    try std.testing.expectEqual(@as(?anyerror, null), shared.failure);
+    try std.testing.expect(v2_swarm.has(&bench.verified, picked[0].piece_index));
+}
+
 test "v2 swarm verification: helpers store every piece and signal the end of the transfer" {
     const io = testing_io;
     const pool = try std.testing.allocator.create(job_pool.Pool);
@@ -1011,6 +1102,11 @@ fn PieceOf(comptime piece_length_bytes: u32) type {
         }
 
         fn deliver_blocks(self: *Self, count: usize, poisoned: bool) !void {
+            try self.queue_blocks(count, poisoned);
+            while (self.shared.verify_jobs.assist(testing_io)) {}
+        }
+
+        fn queue_blocks(self: *Self, count: usize, poisoned: bool) !void {
             var blocks: [block_count]block_picker.Block = undefined;
             const picked = try self.shared.pick(0, "\x80", blocks[0..count]);
             try std.testing.expectEqual(count, picked.len);
@@ -1029,7 +1125,6 @@ fn PieceOf(comptime piece_length_bytes: u32) type {
                 });
                 try std.testing.expect(received != .ignored);
             }
-            while (self.shared.verify_jobs.assist(testing_io)) {}
         }
     };
 }
@@ -1159,6 +1254,43 @@ test "v2 swarm resume: a killed early write resumes from the file without a stri
     try std.testing.expect(try large.shared.complete());
     for (large.candidates.records[0..2]) |record|
         try std.testing.expect(record.status != .banned);
+}
+
+test "v2 swarm resume: blocks of jobs dropped at a stop are requested again" {
+    const io = testing_io;
+    const pool = try std.testing.allocator.create(job_pool.Pool);
+    defer std.testing.allocator.destroy(pool);
+    pool.* = .{};
+    defer pool.close(io);
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const output = try temporary.dir.createFile(io, "dropped", .{ .read = true });
+    defer output.close(io);
+    const fixture = try LiveFixture.create();
+    defer std.testing.allocator.destroy(fixture);
+    const large = try std.testing.allocator.create(LargePiece);
+    defer std.testing.allocator.destroy(large);
+    try large.init(output, pool);
+    defer large.shared.close_verifying();
+    large.shared.config.live = &fixture.live;
+    for (&large.shared.verify_jobs.helpers) |*helper| helper.phase = .running;
+    const jobs_waiting = 3;
+    try large.queue_blocks(jobs_waiting * v2_leaves.chunk_blocks_max, false);
+    try std.testing.expectEqual(@as(u8, jobs_waiting), large.shared.verify_jobs.len);
+    large.shared.close_verifying();
+    try std.testing.expectEqual(@as(u8, 0), large.shared.verify_jobs.len);
+    large.shared.publish_live();
+    try large.init(output, pool);
+    large.shared.config.live = &fixture.live;
+    try large.shared.capture_unfinished();
+    try large.shared.restore_unfinished();
+    try std.testing.expectEqual(@as(u32, 0), large.shared.restored_blocks);
+    try large.deliver_piece(false);
+    try std.testing.expect(try large.shared.complete());
+    const stored = try std.testing.allocator.alloc(u8, LargePiece.length_bytes);
+    defer std.testing.allocator.free(stored);
+    try std.testing.expectEqual(stored.len, try output.readPositionalAll(io, stored, 0));
+    try std.testing.expectEqualSlices(u8, &large.content, stored);
 }
 
 test "v2 swarm smart ban: a corrupt block is traced after its bytes left memory" {
@@ -1342,6 +1474,26 @@ test "v2 swarm upload mode: no blocks are picked until upload mode is cleared" {
     try std.testing.expect((try bench.pick(0, &blocks)).len != 0);
 }
 
+test "v2 swarm duplicates: the closed address waits for the connection that stays" {
+    for ([_]v2_swarm.Direction{ .outgoing, .incoming }, 0..) |second, kept| {
+        var bench: Bench = undefined;
+        try bench.init(.{ .local_peer_id = @splat(1) });
+        defer bench.deinit();
+        const remote: [20]u8 = @splat(2);
+        try std.testing.expect(try bench.shared.identified(0, remote, .outgoing));
+        try std.testing.expectEqual(kept == 1, try bench.shared.identified(1, remote, second));
+        const dropped: u8 = @intCast(1 - kept);
+        bench.shared.release_worker(dropped);
+        bench.pool.finish(dropped);
+        try std.testing.expect(!bench.pool.requeue_due(100_000));
+        bench.shared.release_worker(@intCast(kept));
+        bench.pool.finish(@intCast(kept));
+        try std.testing.expect(bench.pool.requeue_due(100_000));
+        const waiting = bench.pool.records[dropped];
+        try std.testing.expectEqual(candidates_module.Status.queued, waiting.status);
+    }
+}
+
 test "v2 swarm duplicates: the connection opened by the greater peer id survives" {
     var bench: Bench = undefined;
     try bench.init(.{ .local_peer_id = @splat(1) });
@@ -1436,11 +1588,180 @@ test "v2 swarm inbound: routed v2 and v1 hash peers that dial us complete a hybr
 const BackgroundFetch = struct {
     run: *Run,
     patch: FetchPatch,
+    done: Io.Event = .unset,
 
     fn fetch(self: *BackgroundFetch) anyerror!void {
+        defer self.done.set(testing_io);
         return self.run.fetch_with(self.patch);
     }
 };
+
+fn fetch_discovered(run: *Run, swarm: *const Swarm, peers_max: u8) !void {
+    const io = testing_io;
+    const workspace = try std.testing.allocator.create(discovery.Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    for (0..swarm.count) |index| workspace.peers[index] = swarm.address(index);
+    run.live.bind_inboxes(&run.live_inboxes);
+    var source: discovery.Source = .{
+        .workspace = workspace,
+        .peers_len = swarm.count,
+        .peer_inbox = &run.live.peers,
+        .wait_for_peers = true,
+    };
+    var work: discovery_work.Work = .{
+        .source = &source,
+        .tracker_mask = 0,
+        .replay_required = false,
+        .context = .{
+            .info_hash = run.fixture.torrent.info_hash[0..20].*,
+            .peer_id = @splat(0x71),
+            .key = 3,
+            .deadline_ms = now_ms(io) + 15000,
+            .operation_timeout_ms = 1000,
+        },
+    };
+    defer work.stop(io);
+    try run.fetch_with(.{ .peers_max = peers_max, .work = &work });
+}
+
+test "v2 swarm redial: a peer that gave data then left is dialed one second later" {
+    const io = testing_io;
+    var run = try Run.init(false);
+    defer run.deinit();
+    var swarm: Swarm = .{};
+    defer swarm.deinit(io);
+    try swarm.start(io, run.fixture, 1);
+    const seed = &swarm.seeds[0];
+    seed.outage = .{ .refusals = 2, .blocks_before = 4 };
+    try swarm.launch(io);
+    try fetch_discovered(&run, &swarm, 4);
+    try run.expect_files();
+    const outage = seed.outage.?;
+    const absent_ms = outage.returned_ms.? - outage.dropped_ms.?;
+    try std.testing.expect(absent_ms >= 950);
+    try std.testing.expect(absent_ms < 3000);
+    try std.testing.expectEqual(@as(u32, 2), seed.connections);
+}
+
+test "v2 swarm redial: a returning peer respects the limit and keeps healthy peers" {
+    const io = testing_io;
+    for ([_]usize{ 2, 3 }) |known| {
+        var run = try Run.init(false);
+        defer run.deinit();
+        var swarm: Swarm = .{};
+        defer swarm.deinit(io);
+        var presence: Presence = .{ .expected = 0 };
+        try swarm.start(io, run.fixture, known);
+        for (swarm.seeds[0..known]) |*seed| {
+            seed.delay_ms = 100;
+            seed.presence = &presence;
+        }
+        swarm.seeds[0].outage = .{ .blocks_before = 4 };
+        try swarm.launch(io);
+        try fetch_discovered(&run, &swarm, 2);
+        try run.expect_files();
+        try std.testing.expectEqual(@as(u32, 2), presence.peak.load(.acquire));
+        for (swarm.seeds[1..known]) |seed|
+            try std.testing.expectEqual(@as(u32, 1), seed.connections);
+        if (known == 2) try std.testing.expectEqual(@as(u32, 2), swarm.seeds[0].connections);
+    }
+}
+
+test "v2 swarm dialing: the connect boost caps the dials of a session at speed zero" {
+    const io = testing_io;
+    var control: dial_control.Control = .{};
+    control.configure(io, .{ .attempts_per_s = 0 });
+    var run = try Run.init(false);
+    defer run.deinit();
+    var swarm: Swarm = .{};
+    defer swarm.deinit(io);
+    try swarm.start(io, run.fixture, 3);
+    for (swarm.seeds[0..3]) |*seed| seed.delay_ms = 100;
+    try swarm.launch(io);
+    run.live.bind_inboxes(&run.live_inboxes);
+    for (1..3) |index| try run.live.peers.push(io, swarm.address(index));
+    try run.fetch_with(.{
+        .address = swarm.address(0),
+        .peers_max = 3,
+        .dialing = .{ .control = &control, .connect_boost = 2 },
+    });
+    try run.expect_files();
+    var connections: u32 = 0;
+    for (swarm.seeds[0..3]) |seed| connections += seed.connections;
+    try std.testing.expectEqual(@as(u32, 2), connections);
+}
+
+test "v2 swarm dialing: a peer that calls us completes a session at speed zero" {
+    const io = testing_io;
+    var control: dial_control.Control = .{};
+    control.configure(io, .{ .attempts_per_s = 0 });
+    var run = try Run.init(false);
+    defer run.deinit();
+    var route: InboundRoute = .{
+        .io = io,
+        .server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{}),
+        .layout = try layout_module.layout_for_native(run.fixture.torrent),
+    };
+    defer route.server.deinit(io);
+    try route.queue.activate(io, route.ticket);
+    defer route.queue.retire(io, route.ticket);
+    var swarm: Swarm = .{};
+    defer swarm.deinit(io);
+    try swarm.start(io, run.fixture, 2);
+    swarm.seeds[0].dial = route.server.socket.address;
+    swarm.seeds[0].delay_ms = 1;
+    var router = try io.concurrent(InboundRoute.run, .{ &route, 1 });
+    defer _ = router.cancel(io) catch {};
+    try swarm.launch(io);
+    run.live.bind_inboxes(&run.live_inboxes);
+    run.live.keep_discovering = true;
+    try run.live.peers.push(io, swarm.address(1));
+    try run.fetch_with(.{
+        .inbound = route.inbound(),
+        .dialing = .{ .control = &control, .connect_boost = 0 },
+    });
+    try run.expect_files();
+    try std.testing.expect(swarm.seeds[0].blocks_served != 0);
+    try std.testing.expectEqual(@as(u32, 0), swarm.seeds[1].connections);
+}
+
+test "v2 swarm inbound: a peer that announces its listen port does not stop the download" {
+    const io = testing_io;
+    var run = try Run.init(false);
+    defer run.deinit();
+    var route: InboundRoute = .{
+        .io = io,
+        .server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{}),
+        .layout = try layout_module.layout_for_native(run.fixture.torrent),
+    };
+    defer route.server.deinit(io);
+    try route.queue.activate(io, route.ticket);
+    defer route.queue.retire(io, route.ticket);
+    var swarm: Swarm = .{};
+    defer swarm.deinit(io);
+    try swarm.start(io, run.fixture, 1);
+    swarm.seeds[0].dial = route.server.socket.address;
+    swarm.seeds[0].listen_port = 6882;
+    var router = try io.concurrent(InboundRoute.run, .{ &route, 1 });
+    defer _ = router.cancel(io) catch {};
+    try swarm.launch(io);
+    run.live.keep_discovering = true;
+    var nodes: [v2_pex.nodes_min]bencode.Node = undefined;
+    var background: BackgroundFetch = .{
+        .run = &run,
+        .patch = .{ .inbound = route.inbound(), .pex_nodes = &nodes },
+    };
+    var fetching = try io.concurrent(BackgroundFetch.fetch, .{&background});
+    background.done.waitTimeout(io, timeout_ms(10000)) catch |err| {
+        _ = fetching.cancel(io) catch {};
+        return err;
+    };
+    try fetching.await(io);
+    try run.expect_files();
+    const record = run.scratch.candidates.records[0];
+    try std.testing.expectEqual(@as(u16, 6882), record.address.getPort());
+    try std.testing.expect(!record.incoming);
+}
 
 test "v2 swarm classes: a zero TCP download class stalls requests until it is lifted" {
     const io = testing_io;

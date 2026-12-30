@@ -33,7 +33,7 @@ pub fn admits_ssl_peer(origin: ?Origin, ssl_torrent_hash: ?[20]u8) bool {
 pub const Ticket = struct { owner: *Table, index: u16, generation: u32 };
 
 const Entry = struct {
-    loopback: ?Io.net.IpAddress = null,
+    source: ?Io.net.IpAddress = null,
     origin: Origin = .{ .address = null, .transport = .utp },
     generation: u32 = 0,
 };
@@ -55,18 +55,18 @@ pub const Table = struct {
     pub fn publish(
         self: *Table,
         io: Io,
-        loopback: Io.net.IpAddress,
+        source: Io.net.IpAddress,
         origin: Origin,
     ) !Ticket {
-        if (!is_loopback(loopback) or loopback.getPort() == 0) return error.InvalidRelayOrigin;
+        if (is_unspecified(source) or source.getPort() == 0) return error.InvalidRelayOrigin;
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const index = self.find_locked(loopback) orelse self.vacant_locked() orelse
+        const index = self.find_locked(source) orelse self.vacant_locked() orelse
             return error.RelayOriginsFull;
         if (self.generation == std.math.maxInt(u32)) return error.GenerationExhausted;
         self.generation += 1;
         self.entries[index] = .{
-            .loopback = loopback,
+            .source = source,
             .origin = origin,
             .generation = self.generation,
         };
@@ -85,11 +85,10 @@ pub const Table = struct {
         entry.* = .{};
     }
 
-    pub fn lookup(self: *Table, io: Io, loopback: Io.net.IpAddress) ?Origin {
-        if (!is_loopback(loopback)) return null;
+    pub fn lookup(self: *Table, io: Io, source: Io.net.IpAddress) ?Origin {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        const index = self.find_locked(loopback) orelse return null;
+        const index = self.find_locked(source) orelse return null;
         self.counters.resolved +|= 1;
         return self.entries[index].origin;
     }
@@ -99,7 +98,7 @@ pub const Table = struct {
         defer self.mutex.unlock(io);
         var result = self.counters;
         result.active = 0;
-        for (self.used()) |entry| result.active += @intFromBool(entry.loopback != null);
+        for (self.used()) |entry| result.active += @intFromBool(entry.source != null);
         return result;
     }
 
@@ -113,16 +112,16 @@ pub const Table = struct {
         return self.entries[0..self.entries_used];
     }
 
-    fn find_locked(self: *const Table, loopback: Io.net.IpAddress) ?usize {
+    fn find_locked(self: *const Table, source: Io.net.IpAddress) ?usize {
         for (self.used(), 0..) |entry, index| {
-            const key = entry.loopback orelse continue;
-            if (key.eql(&loopback)) return index;
+            const key = entry.source orelse continue;
+            if (key.eql(&source)) return index;
         }
         return null;
     }
 
     fn vacant_locked(self: *const Table) ?usize {
-        for (self.used(), 0..) |entry, index| if (entry.loopback == null) return index;
+        for (self.used(), 0..) |entry, index| if (entry.source == null) return index;
         if (self.entries_used == entries_max) return null;
         return self.entries_used;
     }
@@ -141,22 +140,37 @@ pub const Publisher = struct {
         };
     }
 
-    pub fn publish(self: Publisher, io: Io, local: Io.net.Stream, origin: Origin) !?Ticket {
+    pub fn publish(
+        self: Publisher,
+        io: Io,
+        local: Io.net.Stream,
+        target: Io.net.IpAddress,
+        origin: Origin,
+    ) !?Ticket {
         const table = self.table orelse return null;
-        return try table.publish(io, loopback_source(local.socket.address), origin);
+        return try table.publish(io, local_source(local.socket.address, target), origin);
     }
 };
 
-fn loopback_source(local: Io.net.IpAddress) Io.net.IpAddress {
-    return switch (local) {
-        .ip4 => |value| if (std.mem.allEqual(u8, &value.bytes, 0))
-            .{ .ip4 = .loopback(value.port) }
-        else
-            local,
-        .ip6 => |value| if (std.mem.allEqual(u8, &value.bytes, 0))
-            .{ .ip6 = .loopback(value.port) }
-        else
-            local,
+fn local_source(local: Io.net.IpAddress, target: Io.net.IpAddress) Io.net.IpAddress {
+    if (!is_unspecified(local)) return local;
+    var source = listener_target(target);
+    source.setPort(local.getPort());
+    return source;
+}
+
+fn is_unspecified(address: Io.net.IpAddress) bool {
+    return switch (address) {
+        .ip4 => |value| std.mem.allEqual(u8, &value.bytes, 0),
+        .ip6 => |value| std.mem.allEqual(u8, &value.bytes, 0),
+    };
+}
+
+pub fn listener_target(listener: Io.net.IpAddress) Io.net.IpAddress {
+    if (!is_unspecified(listener)) return listener;
+    return switch (listener) {
+        .ip4 => |value| .{ .ip4 = .loopback(value.port) },
+        .ip6 => |value| .{ .ip6 = .loopback(value.port) },
     };
 }
 
@@ -179,7 +193,7 @@ fn loopback6(bytes: [16]u8) bool {
     return std.mem.eql(u8, bytes[0..12], &mapped_prefix) and bytes[12] == 127;
 }
 
-test "relay origins: publish lookup retract and stale tickets are keyed by loopback source" {
+test "relay origins: publish lookup retract and stale tickets are keyed by local source" {
     const io = testing_io;
     const table = try std.testing.allocator.create(Table);
     defer std.testing.allocator.destroy(table);
@@ -208,7 +222,10 @@ test "relay origins: publish lookup retract and stale tickets are keyed by loopb
     table.retract(io, again);
     try std.testing.expectError(
         error.InvalidRelayOrigin,
-        table.publish(io, remote, .{ .address = real, .transport = .ssl }),
+        table.publish(io, .{ .ip4 = .unspecified(40001) }, .{
+            .address = real,
+            .transport = .ssl,
+        }),
     );
     try std.testing.expectEqual(@as(u32, 0), table.snapshot(io).active);
 }
@@ -236,7 +253,7 @@ test "relay origins: capacity is bounded and the filter refuses blocked real add
     try std.testing.expectEqual(@as(u64, 1), table.snapshot(io).refused);
 }
 
-test "relay origins: a wildcard local address from a Windows connect keys its loopback source" {
+test "relay origins: a wildcard local address from a Windows connect keys its target host" {
     const io = testing_io;
     const table = try std.testing.allocator.create(Table);
     defer std.testing.allocator.destroy(table);
@@ -247,34 +264,55 @@ test "relay origins: a wildcard local address from a Windows connect keys its lo
         .handle = undefined,
         .address = .{ .ip4 = .unspecified(41001) },
     } };
-    const ticket4 = try publisher.publish(io, wildcard4, .{ .address = real, .transport = .utp });
+    const ticket4 = try publisher.publish(io, wildcard4, .{ .ip4 = .loopback(9) }, .{
+        .address = real,
+        .transport = .utp,
+    });
     defer retract(io, ticket4);
     try std.testing.expect(table.lookup(io, .{ .ip4 = .loopback(41001) }).?.address.?.eql(&real));
     const wildcard6: Io.net.Stream = .{ .socket = .{
         .handle = undefined,
         .address = .{ .ip6 = .unspecified(41002) },
     } };
-    const ticket6 = try publisher.publish(io, wildcard6, .{ .address = null, .transport = .rtc });
+    const ticket6 = try publisher.publish(io, wildcard6, .{ .ip6 = .loopback(9) }, .{
+        .address = null,
+        .transport = .rtc,
+    });
     defer retract(io, ticket6);
     const found6 = table.lookup(io, .{ .ip6 = .loopback(41002) }).?;
     try std.testing.expectEqual(Transport.rtc, found6.transport);
     try std.testing.expect(table.lookup(io, .{ .ip4 = .loopback(41002) }) == null);
-    const remote: Io.net.Stream = .{ .socket = .{
+    const bound: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 1 }, .port = 9 } };
+    const wildcard_bound: Io.net.Stream = .{ .socket = .{
         .handle = undefined,
-        .address = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 1 }, .port = 41003 } },
+        .address = .{ .ip4 = .unspecified(41003) },
     } };
-    try std.testing.expectError(
-        error.InvalidRelayOrigin,
-        publisher.publish(io, remote, .{ .address = real, .transport = .utp }),
-    );
+    const bound_ticket = try publisher.publish(io, wildcard_bound, bound, .{
+        .address = real,
+        .transport = .utp,
+    });
+    defer retract(io, bound_ticket);
+    var bound_source = bound;
+    bound_source.setPort(41003);
+    try std.testing.expect(table.lookup(io, bound_source).?.address.?.eql(&real));
+    try std.testing.expect(table.lookup(io, .{ .ip4 = .loopback(41003) }) == null);
     const unbound: Io.net.Stream = .{ .socket = .{
         .handle = undefined,
         .address = .{ .ip4 = .unspecified(0) },
     } };
     try std.testing.expectError(
         error.InvalidRelayOrigin,
-        publisher.publish(io, unbound, .{ .address = real, .transport = .utp }),
+        publisher.publish(io, unbound, bound, .{ .address = real, .transport = .utp }),
     );
+}
+
+test "relay origins: a relay reaches a wildcard listener on loopback and others where bound" {
+    const wildcard4 = listener_target(.{ .ip4 = .unspecified(6881) });
+    try std.testing.expect(wildcard4.eql(&.{ .ip4 = .loopback(6881) }));
+    const wildcard6 = listener_target(.{ .ip6 = .unspecified(6881) });
+    try std.testing.expect(wildcard6.eql(&.{ .ip6 = .loopback(6881) }));
+    const bound: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 10, 0, 0, 1 }, .port = 6881 } };
+    try std.testing.expect(listener_target(bound).eql(&bound));
 }
 
 test "relay origins: SSL torrents admit only TLS origins routed to the same torrent" {

@@ -11,6 +11,7 @@ const stream_fences = @import("stream_fences.zig");
 pub const files_max = 64;
 pub const files_inline_max = files_max;
 pub const files_capacity_max = table.files_scaled_max;
+const none_verified: [table.bitmap_bytes_max]u8 = @splat(0);
 pub const Counters = table.Counters;
 pub const StorageReport = struct {
     created_files: u64 = 0,
@@ -119,6 +120,7 @@ pub const Snapshot = struct {
     first_last: bool,
     requested_first_last: bool,
     counters: Counters,
+    counters_ready: bool = false,
     failure: ?anyerror,
     created_files: u64,
     created_count: u32,
@@ -302,6 +304,18 @@ pub const Controller = struct {
         self.configured = true;
     }
 
+    pub fn count_target(
+        self: *Controller,
+        io: Io,
+        torrent: @import("../torrent/metainfo.zig").Torrent,
+    ) !void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        if (!self.configured) return error.FilePolicyNotReady;
+        if (self.counters_ready) return;
+        self.counters = try table.counters(torrent, self.applied_table(), &none_verified);
+    }
+
     pub fn snapshot(self: *Controller, io: Io) Snapshot {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
@@ -340,6 +354,7 @@ pub const Controller = struct {
             .first_last = self.first_last,
             .requested_first_last = self.requested_first_last,
             .counters = self.counters,
+            .counters_ready = self.counters_ready,
             .failure = self.failure,
             .created_files = self.storage_report.created_files,
             .created_count = self.storage_report.created_count,

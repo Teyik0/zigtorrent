@@ -4,6 +4,7 @@ const bencode = @import("../bencode.zig");
 const message = @import("message.zig");
 const identity = @import("identity.zig");
 const candidates_module = @import("candidates.zig");
+const udp_send = @import("../net/udp_send.zig");
 
 pub const Candidates = candidates_module.Candidates;
 pub const nodes_max = candidates_module.nodes_max;
@@ -240,7 +241,7 @@ pub const Driver = struct {
         };
         const timeout = deadline(@min(record.deadline_ms, self.config.timing.deadline_ms));
         self.packets += 1;
-        self.socket.sendTimeout(self.io, &record.address, request, timeout) catch |err| {
+        udp_send.send(self.io, &self.socket, &record.address, request, timeout) catch |err| {
             if (!peer_failure(err)) return err;
             self.candidates.finish(index, false);
         };
@@ -345,6 +346,43 @@ test "DHT query driver: convergence waits for eight closer responders than the f
     try std.testing.expectEqual(@as(usize, 7), selected.len);
     try std.testing.expectEqual(@as(u8, 1), selected[0]);
     try std.testing.expectEqual(@as(u8, 7), selected[6]);
+}
+
+const RefusedQuery = struct {
+    fn encode(_: *RefusedQuery, _: u8, _: [4]u8, _: []u8) !?[]const u8 {
+        return "query";
+    }
+};
+
+test "DHT query driver: a query refused for lack of system buffers waits for its deadline" {
+    const testing = @import("../io/testing.zig");
+    var refusal: testing.SendRefusal = undefined;
+    const io = refusal.install(testing.io(), .{ .period = 1 });
+    defer refusal.uninstall();
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const socket = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer socket.close(io);
+    const buffers = try std.testing.allocator.create(Buffers);
+    defer std.testing.allocator.destroy(buffers);
+    var candidates: Candidates = .{};
+    try candidates.add(socket.address, null);
+    var driver: Driver = .{
+        .io = io,
+        .socket = socket,
+        .config = .{
+            .node_id = @splat(1),
+            .target = @splat(2),
+            .timing = .{ .deadline_ms = now_ms(io) + 5000, .timeout_ms = 1000 },
+            .converge = false,
+            .transaction_seed = 0,
+        },
+        .candidates = &candidates,
+        .buffers = buffers,
+    };
+    var handler: RefusedQuery = .{};
+    try std.testing.expect(!try driver.fill(&handler));
+    try std.testing.expectEqual(@as(u32, 1), refusal.refused_count());
+    try std.testing.expectEqual(.active, candidates.records[0].status);
 }
 
 test "DHT query driver: identity acceptance rejects own and substituted node IDs" {

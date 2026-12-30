@@ -2,6 +2,7 @@ const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const Sha1 = @import("../crypto/sha1.zig").Sha1;
+const Sha256 = std.crypto.hash.sha2.Sha256;
 const torrent_module = @import("../torrent/metainfo.zig");
 const piece_module = @import("../torrent/piece.zig");
 const file_paths = @import("file_paths.zig");
@@ -23,6 +24,7 @@ pub const Request = struct {
 
 pub const Observer = struct {
     context: *anyopaque,
+    piece_checked: *const fn (context: *anyopaque) void,
     piece_verified: *const fn (context: *anyopaque, index: u32, verified_bytes: u64) void,
 };
 
@@ -60,7 +62,9 @@ pub fn scan(io: Io, request: Request) !Result {
         const index: u32 = @intCast(index_usize);
         const info = try piece_module.info(torrent, index);
         const offset_bytes = @as(u64, index) * torrent.piece_length_bytes;
-        if (!try reader.piece_matches(info, offset_bytes)) continue;
+        const matches = try reader.piece_matches(info, offset_bytes);
+        if (request.observer) |observer| observer.piece_checked(observer.context);
+        if (!matches) continue;
         request.verified[index / 8] |= @as(u8, 0x80) >> @intCast(index % 8);
         result.pieces_verified += 1;
         result.verified_bytes += info.length_bytes;
@@ -118,7 +122,9 @@ pub fn scan_v2(io: Io, request: RequestV2) !Result {
                 .local = local,
                 .file_offset_bytes = file_offset_bytes,
             });
-            if (!try reader.piece_matches_v2(piece)) continue;
+            const matches = try reader.piece_matches_v2(piece);
+            if (request.observer) |observer| observer.piece_checked(observer.context);
+            if (!matches) continue;
             request.verified[piece.index / 8] |= @as(u8, 0x80) >> @intCast(piece.index % 8);
             result.pieces_verified += 1;
             result.verified_bytes += piece.length_bytes;
@@ -185,6 +191,56 @@ fn attach_sha1(torrent: torrent_v2.Torrent, hybrid: torrent_v2.Hybrid, piece: *P
 }
 
 const zero_block: [block_bytes_max]u8 = @splat(0);
+
+pub const Identity = [Sha256.digest_length]u8;
+
+pub const IdentityRequest = struct {
+    torrent: torrent_module.Torrent,
+    root_path: []const u8,
+    file_paths: ?*const file_paths.Mapping = null,
+    unchanged_since: Io.Timestamp,
+};
+
+pub fn identity(io: Io, request: IdentityRequest) !?Identity {
+    const torrent = request.torrent;
+    if (request.root_path.len == 0 or request.root_path.len > files_module.path_bytes_max)
+        return error.InvalidOutputPath;
+    var reader: Reader = .{ .io = io, .request = .{
+        .torrent = torrent,
+        .root_path = request.root_path,
+        .file_paths = request.file_paths,
+        .verified = &.{},
+        .scratch = &.{},
+    } };
+    defer reader.close();
+    try reader.open_root();
+    var digest = Sha256.init(.{});
+    const files_count = if (torrent.multi_file) torrent.files.len else 1;
+    for (0..files_count) |index| {
+        try io.checkCancel();
+        if (torrent.multi_file) {
+            const file = torrent.files[index];
+            if (file.length_bytes == 0 or file.attributes.padding) continue;
+            if (file.attributes.symlink) return null;
+        }
+        const file = try reader.file_for(index) orelse return null;
+        const stat = try file.stat(io);
+        if (!identifiable(stat, request.unchanged_since)) return null;
+        const record = [_]i128{
+            stat.inode,
+            stat.size,
+            stat.mtime.nanoseconds,
+            stat.ctime.nanoseconds,
+        };
+        digest.update(std.mem.asBytes(&record));
+    }
+    return digest.finalResult();
+}
+
+fn identifiable(stat: Io.File.Stat, unchanged_since: Io.Timestamp) bool {
+    return stat.inode != 0 and stat.mtime.nanoseconds < unchanged_since.nanoseconds and
+        stat.ctime.nanoseconds < unchanged_since.nanoseconds;
+}
 
 const Reader = struct {
     io: Io,
@@ -504,6 +560,53 @@ test "full check: complete data verifies and a missing root reports no pieces" {
         .verified = &short,
         .scratch = &scratch,
     }));
+}
+
+const later: Io.Timestamp = .fromNanoseconds(std.math.maxInt(i96));
+
+fn expect_other_identity(before: Identity, after: ?Identity) !void {
+    const found = after orelse return error.TestUnexpectedResult;
+    try std.testing.expect(!std.mem.eql(u8, &before, &found));
+}
+
+test "full check: identity follows the size, date and number of every file" {
+    const io = testing_io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var fixture: TestTorrent = .{};
+    const torrent = fixture.init("abcdefgh");
+    var path: [files_module.path_bytes_max]u8 = undefined;
+    const root = try test_root(temporary.dir, &path);
+    const request: IdentityRequest = .{
+        .torrent = torrent,
+        .root_path = root,
+        .unchanged_since = later,
+    };
+    try std.testing.expectEqual(null, try identity(io, request));
+    try temporary.dir.createDirPath(io, "output/dir");
+    try write_test_file(temporary.dir, "output/dir/left", "abcd");
+    try std.testing.expectEqual(null, try identity(io, request));
+    try write_test_file(temporary.dir, "output/dir/right", "efgh");
+    const first = (try identity(io, request)).?;
+    try std.testing.expectEqual(first, (try identity(io, request)).?);
+    var recent = request;
+    recent.unchanged_since = .fromNanoseconds(0);
+    try std.testing.expectEqual(null, try identity(io, recent));
+    const file = try temporary.dir.openFile(io, "output/dir/right", .{ .mode = .read_write });
+    defer file.close(io);
+    const day: Io.Timestamp = .fromNanoseconds(86400 * std.time.ns_per_s);
+    try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = day } });
+    const dated = (try identity(io, request)).?;
+    try expect_other_identity(first, dated);
+    try file.writePositionalAll(io, "x", 4);
+    try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = day } });
+    const longer = (try identity(io, request)).?;
+    try expect_other_identity(dated, longer);
+    try write_test_file(temporary.dir, "output/dir/next", "efghx");
+    try temporary.dir.rename("output/dir/next", temporary.dir, "output/dir/right", io);
+    try expect_other_identity(longer, try identity(io, request));
+    try temporary.dir.deleteFile(io, "output/dir/right");
+    try std.testing.expectEqual(null, try identity(io, request));
 }
 
 const V2Fixture = struct {

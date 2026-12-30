@@ -23,7 +23,6 @@ const answer_interval_ms = peer_timeout_ms - 500;
 const fast_answers = 64;
 const slow_answers_max = 16;
 const next_frame_bytes = 9;
-const settle_ms = 20;
 const layout: wire.Layout = .{
     .piece_count = piece_count,
     .piece_length_bytes = piece_bytes,
@@ -95,9 +94,9 @@ const Seed = struct {
 
     fn pass_interval(self: *Seed) !void {
         const answered_bytes = @as(u64, self.answered) * wire.block_bytes_max;
-        while (self.received.?.received_bytes.load(.acquire) < answered_bytes)
+        while (self.received.?.received_bytes.load(.acquire) < answered_bytes or
+            !ManualClock.read_waiting())
             try testing_io.sleep(.fromMilliseconds(1), .awake);
-        try testing_io.sleep(.fromMilliseconds(settle_ms), .awake);
         ManualClock.advance(answer_interval_ms);
     }
 

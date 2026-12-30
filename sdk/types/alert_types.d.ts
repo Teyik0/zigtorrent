@@ -270,6 +270,7 @@ export type TorrentStatus = Readonly<{
     progress_ppm: number;
     num_pieces: number;
     pieces_verified: number;
+    pieces_checked: number;
     total_wanted_bytes: bigint;
     total_wanted_done_bytes: bigint;
     download_rate_bytes_s: number;

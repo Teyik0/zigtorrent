@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { bind, bytes_field, Queries } from "./dht_listener_fixture.ts";
 import { engine } from "./metadata_persistence_fixture.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 
 const [, , runtime] = process.argv;
@@ -18,6 +19,9 @@ const resolver = createSocket("udp4");
 const queries = new Queries();
 let dns_queries = 0;
 let failure: unknown = null;
+report_socket_errors(resolver, (error) => {
+    failure ??= error;
+});
 resolver.on("message", (packet, remote) => {
     try {
         assert(packet.length >= 17 && packet.length <= 512);
