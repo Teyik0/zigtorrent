@@ -1568,6 +1568,40 @@ test "v2 swarm dialing: the connect boost caps the dials of a session at speed z
     try std.testing.expectEqual(@as(u32, 2), connections);
 }
 
+test "v2 swarm dialing: a peer that calls us completes a session at speed zero" {
+    const io = testing_io;
+    var control: dial_control.Control = .{};
+    control.configure(io, .{ .attempts_per_s = 0 });
+    var run = try Run.init(false);
+    defer run.deinit();
+    var route: InboundRoute = .{
+        .io = io,
+        .server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{}),
+        .layout = try layout_module.layout_for_native(run.fixture.torrent),
+    };
+    defer route.server.deinit(io);
+    try route.queue.activate(io, route.ticket);
+    defer route.queue.retire(io, route.ticket);
+    var swarm: Swarm = .{};
+    defer swarm.deinit(io);
+    try swarm.start(io, run.fixture, 2);
+    swarm.seeds[0].dial = route.server.socket.address;
+    swarm.seeds[0].delay_ms = 1;
+    var router = try io.concurrent(InboundRoute.run, .{ &route, 1 });
+    defer _ = router.cancel(io) catch {};
+    try swarm.launch(io);
+    run.live.bind_inboxes(&run.live_inboxes);
+    run.live.keep_discovering = true;
+    try run.live.peers.push(io, swarm.address(1));
+    try run.fetch_with(.{
+        .inbound = route.inbound(),
+        .dialing = .{ .control = &control, .connect_boost = 0 },
+    });
+    try run.expect_files();
+    try std.testing.expect(swarm.seeds[0].blocks_served != 0);
+    try std.testing.expectEqual(@as(u32, 0), swarm.seeds[1].connections);
+}
+
 test "v2 swarm classes: a zero TCP download class stalls requests until it is lifted" {
     const io = testing_io;
     var registry: peer_classes.Registry = .{};
