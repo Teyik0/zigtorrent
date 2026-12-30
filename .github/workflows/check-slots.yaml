@@ -1,0 +1,35 @@
+name: Check slots
+on:
+  push:
+    branches: ["ci/check-slots*"]
+concurrency:
+  group: check-slots-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  link:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0, use-cache: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          for v in with40:HEAD~1; do
+            name=${v%%:*}
+            git worktree add -q --detach ../$name ${v##*:}
+            (cd ../$name; (cd sdk; bun install --frozen-lockfile > /dev/null); zig build node-addon -Doptimize=ReleaseSafe --summary none; ls -la zig-out/lib/zigtorrent.node)
+          done
+          for name in with40; do
+            tree=$(cd ../$name && (pwd -W 2>/dev/null || pwd))
+            LABEL=$name SDK=$tree/sdk/src/index.ts ADDON=$tree/zig-out/lib/zigtorrent.node bun .github/link_restart.ts 2>&1 | grep -a "LINK\|error" | cut -c1-400
+          done
