@@ -3,8 +3,8 @@ const round_constants = @import("sha256.zig").round_constants;
 
 const block_bytes = 64;
 
-const sha1_byte_order: [16]u8 align(16) = .{ 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0 };
-const sha256_byte_order: [16]u8 align(16) = .{
+const sha1_byte_order: [16]u8 = .{ 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0 };
+const sha256_byte_order: [16]u8 = .{
     3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12,
 };
 
@@ -63,7 +63,7 @@ const sha1_text = text: {
         \\movd 16(%[state]), %%xmm1
         \\pshufd $0x1b, %%xmm0, %%xmm0
         \\pslldq $12, %%xmm1
-        \\movdqa (%[order]), %%xmm7
+        \\movdqu (%[order]), %%xmm7
         \\1:
         \\movdqa %%xmm0, %%xmm8
         \\movdqa %%xmm1, %%xmm9
@@ -124,7 +124,7 @@ const sha256_text = text: {
         \\movdqa %%xmm7, %%xmm1
         \\palignr $8, %%xmm2, %%xmm1
         \\pblendw $0xf0, %%xmm7, %%xmm2
-        \\movdqa (%[order]), %%xmm8
+        \\movdqu (%[order]), %%xmm8
         \\1:
         \\movdqa %%xmm1, %%xmm9
         \\movdqa %%xmm2, %%xmm10
@@ -152,8 +152,8 @@ fn sha256_four_rounds(comptime group: usize) []const u8 {
     const words = message_registers(group);
     comptime var text: []const u8 = if (group < 4) load_words_with(group, 8) else "";
     text = text ++ std.fmt.comptimePrint(
-        "movdqa %%xmm{d}, %%xmm0\npaddd {d}(%[constants]), %%xmm0\nsha256rnds2 %%xmm1, %%xmm2\n",
-        .{ words[0], group * 16 },
+        "movdqu {d}(%[constants]), %%xmm0\npaddd %%xmm{d}, %%xmm0\nsha256rnds2 %%xmm1, %%xmm2\n",
+        .{ group * 16, words[0] },
     );
     if (group >= 3 and group < 15) text = text ++ std.fmt.comptimePrint(
         "movdqa %%xmm{d}, %%xmm7\npalignr $4, %%xmm{d}, %%xmm7\n" ++
