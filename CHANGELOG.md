@@ -42,6 +42,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   of for every peer it may have. Peak memory with 4 peers went from about 12 to 9 MiB
 - Peers with a deep queue fill their own pieces first, and extra hashing threads start only
   when the rate needs them, which lowers memory and CPU use
+- At the end of a download, a block is requested from a second peer only when the first one
+  will deliver it late or went silent. Before, a peer with nothing left to request asked
+  again for blocks other peers were already sending
 
 ### Fixed
 

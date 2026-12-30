@@ -36,7 +36,8 @@ contributors of mismatched 16 KiB blocks.
 
 Piece order: deadlines (`piece_deadlines`, stream required/urgent masks, live
 window) before priority, partial pieces and rarest; `sequential` replaces rarity
-with index order. Endgame adds at most one duplicate request per block. The same
+with index order. Endgame adds at most one duplicate request per block,
+and only for blocks of a peer whose queue ends late or that went silent. The same
 `piece_deadlines` and `sequential` options exist on `swarm.Options`. Each v2 peer
 keeps at most `peer_pieces_max` pieces in flight (default: every slot) and
 `max_out_request_queue` requests (default 2000, further capped by `reqq`, or by 500 when
