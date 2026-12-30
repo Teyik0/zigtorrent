@@ -164,10 +164,14 @@ const Fixture = struct {
 
     fn wait_selected(self: *Fixture, handle: u32) !void {
         const requested = try self.engine.set_file_priorities(handle, &.{ 4, 4 }, false);
+        try self.wait_applied(handle, requested.requested_generation);
+    }
+
+    fn wait_applied(self: *Fixture, handle: u32, generation: u64) !void {
         for (0..polls_max) |_| {
             const policy = try self.engine.file_policy(handle);
             if (policy.failure) |failure| return failure;
-            if (policy.applied_generation >= requested.requested_generation and
+            if (policy.applied_generation >= generation and
                 try self.engine.have_piece(handle, 1)) return;
             try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
         }
@@ -227,6 +231,53 @@ fn check_foreign(format: Format, kind: Foreign) !void {
 
 fn check_format(format: Format) !void {
     for (std.enums.values(Foreign)) |kind| try check_foreign(format, kind);
+}
+
+fn check_resumed(format: Format, kind: Foreign) !void {
+    if (kind == .hard_link and builtin.os.tag == .windows) return;
+    errdefer std.debug.print("resumed: {s} {s}\n", .{ @tagName(format), @tagName(kind) });
+    var fixture: Fixture = undefined;
+    try fixture.init(format);
+    defer fixture.deinit();
+    try fixture.place(kind);
+    const refused = try fixture.start(&.{ 4, 4 });
+    try expect_refused(kind, fixture.wait_complete(refused));
+    _ = try fixture.engine.request_resume(refused);
+    try expect_refused(kind, fixture.wait_complete(refused));
+    try expect_failed(&fixture, refused, kind);
+    try fixture.expect_untouched(kind);
+    try fixture.replace(kind);
+    _ = try fixture.engine.request_resume(refused);
+    try fixture.wait_complete(refused);
+    try std.testing.expect(try fixture.engine.have_piece(refused, 1));
+    try fixture.engine.remove(refused);
+}
+
+fn check_resumed_selection(format: Format) !void {
+    var fixture: Fixture = undefined;
+    try fixture.init(format);
+    defer fixture.deinit();
+    try fixture.place(.too_large);
+    const handle = try fixture.start(&.{ 4, 0 });
+    try fixture.wait_complete(handle);
+    try expect_refused(.too_large, fixture.wait_selected(handle));
+    try expect_failed(&fixture, handle, .too_large);
+    const generation = (try fixture.engine.file_policy(handle)).requested_generation;
+    try fixture.replace(.too_large);
+    _ = try fixture.engine.request_resume(handle);
+    try fixture.wait_applied(handle, generation);
+    try fixture.wait_complete(handle);
+    try fixture.engine.remove(handle);
+}
+
+test "engine foreign file: resume starts a refused torrent again" {
+    for (std.enums.values(Format)) |format| {
+        for (std.enums.values(Foreign)) |kind| try check_resumed(format, kind);
+    }
+}
+
+test "engine foreign file: resume applies a refused selection again" {
+    for (std.enums.values(Format)) |format| try check_resumed_selection(format);
 }
 
 test "engine foreign file: an unselected one does not stop a v1 torrent" {

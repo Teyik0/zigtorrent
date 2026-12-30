@@ -6240,6 +6240,11 @@ pub const Engine = struct {
 
     pub fn request_resume(self: *Engine, handle: u32) !Snapshot {
         const slot = try self.find(handle);
+        const cleared = try self.clear_failure(slot);
+        errdefer if (slot.state == .paused and cleared != null) {
+            slot.failure = cleared;
+            slot.state = .failed;
+        };
         if (slot.state == .paused and self.check_holds(slot)) {
             slot.waiting_active = !slot.auto_managed;
             return self.read_snapshot(handle);
@@ -6248,6 +6253,27 @@ pub const Engine = struct {
             return self.resume_transfer(handle);
         slot.check_then_pause = false;
         return self.read_snapshot(handle);
+    }
+
+    fn clear_failure(self: *Engine, slot: *Slot) !?anyerror {
+        const io = self.runtime.io();
+        slot.reap(io);
+        const dynamic = slot.dynamic_selection and slot.mode == .download;
+        if (dynamic and slot.state == .running and policy_failed(slot, io) and
+            !self.check_running(slot.handle))
+        {
+            self.lifecycle_quiet = true;
+            defer self.lifecycle_quiet = false;
+            _ = try self.pause(slot.handle);
+        }
+        const failed = slot.state == .failed and !slot.awaiting_peers.load(.acquire);
+        const failure = if (failed) slot.failure else null;
+        if (failed) {
+            slot.failure = null;
+            slot.state = .paused;
+        }
+        if (dynamic and slot.state == .paused) try slot.file_policy.retry_failed(io);
+        return failure;
     }
 
     fn check_running(self: *const Engine, handle: u32) bool {
@@ -8395,6 +8421,11 @@ fn whole_bitmap(output: []u8, piece_count: u32) []u8 {
 fn policy_files(slot: *const Slot) []const torrent_module.File {
     const torrent = slot.live.metadata() catch return &.{};
     return torrent.files;
+}
+
+fn policy_failed(slot: *Slot, io: Io) bool {
+    const external = slot.file_policy.external_error(io);
+    return visible_failure(external orelse slot.file_policy.snapshot(io).failure) != null;
 }
 
 fn policy_awaiting(slot: *Slot, io: Io) bool {

@@ -1034,7 +1034,7 @@ test "engine storage: v2 and hybrid rename_file renames on disk and round trips 
 
 const DownloadFormat = enum { v1, v2 };
 
-fn start_renamed_download(
+fn start_download(
     fixture: *Fixture,
     format: DownloadFormat,
     source: []const u8,
@@ -1042,7 +1042,7 @@ fn start_renamed_download(
     saved: []const u8,
 ) !u32 {
     var path: [engine_module.path_bytes_max]u8 = undefined;
-    const output = try fixture.path("out", &path);
+    const output = try fixture.path("disk/out", &path);
     const after: engine_module.SeedAfterDownload = .{ .address = .{ .ip4 = .loopback(0) } };
     if (format == .v2) return fixture.engine.start_v2(.{
         .torrent = source,
@@ -1080,23 +1080,60 @@ fn download_rename_file(format: DownloadFormat) !void {
         .announce_trackers = false,
     });
     const address = (try wait_seed_ready(fixture.engine, seed)).network.bound_address.?;
-    const first = try start_renamed_download(&fixture, format, source, address, &.{});
+    try fixture.temporary.dir.createDir(testing_io, "disk", .default_dir);
+    const first = try start_download(&fixture, format, source, address, &.{});
     try wait_complete(fixture.engine, first);
     try fixture.engine.rename_file(first, 1, "renamed/one");
     var resume_bytes: [engine_module.resume_bytes_max]u8 = undefined;
     const saved = try fixture.engine.save_resume_data(first, &resume_bytes);
     try fixture.engine.remove(first);
-    const second = try start_renamed_download(&fixture, format, source, address, saved);
+    const second = try start_download(&fixture, format, source, address, saved);
     try wait_complete(fixture.engine, second);
     try fixture.engine.remove(second);
     var buffer: [4]u8 = undefined;
-    try std.testing.expectEqualStrings("b", try read_file(&fixture, "out/renamed/one", &buffer));
-    try std.testing.expectError(error.FileNotFound, read_file(&fixture, "out/f0001", &buffer));
+    const renamed = try read_file(&fixture, "disk/out/renamed/one", &buffer);
+    try std.testing.expectEqualStrings("b", renamed);
+    try std.testing.expectError(error.FileNotFound, read_file(&fixture, "disk/out/f0001", &buffer));
 }
 
 test "engine storage: a download keeps the name of a renamed file after a restart" {
     try download_rename_file(.v1);
     try download_rename_file(.v2);
+}
+
+fn resume_missing_disk(format: DownloadFormat) !void {
+    const allocator = std.testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.init(.{ .transfers_limit = 2 });
+    defer fixture.deinit();
+    try write_seed_files(&fixture, 3);
+    const source = if (format == .v2) try v2_source(allocator, 3) else try v1_source(allocator, 3);
+    defer allocator.free(source);
+    var seed_path: [engine_module.path_bytes_max]u8 = undefined;
+    const seed = try fixture.engine.start_seed(.{
+        .torrent = source,
+        .source_path = try fixture.path("seed", &seed_path),
+        .announce_trackers = false,
+    });
+    const address = (try wait_seed_ready(fixture.engine, seed)).network.bound_address.?;
+    const handle = try start_download(&fixture, format, source, address, &.{});
+    for (0..2) |_| {
+        try std.testing.expectError(error.FileNotFound, wait_complete(fixture.engine, handle));
+        const failed = try fixture.engine.snapshot(handle);
+        try std.testing.expectEqual(engine_module.State.failed, failed.state);
+        try std.testing.expectEqualStrings("FileNotFound", failed.error_name);
+        _ = try fixture.engine.request_resume(handle);
+    }
+    try std.testing.expectError(error.FileNotFound, wait_complete(fixture.engine, handle));
+    try fixture.temporary.dir.createDir(testing_io, "disk", .default_dir);
+    _ = try fixture.engine.request_resume(handle);
+    try wait_complete(fixture.engine, handle);
+    try expect_files(&fixture, "disk/out", 3);
+}
+
+test "engine storage: resume starts a download again once its missing disk is back" {
+    try resume_missing_disk(.v1);
+    try resume_missing_disk(.v2);
 }
 
 fn wait_wanted(engine: *Engine, handle: u32, wanted_bytes: u64) !void {

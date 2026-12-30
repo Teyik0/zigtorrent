@@ -819,9 +819,23 @@ pub const Controller = struct {
         const failure = self.failure orelse return;
         if (failure != error.Canceled or self.requested_generation <= self.applied_generation)
             return;
-        if (self.streams) |control| try control.touch();
-        self.pending = true;
-        self.applying = false;
+        try self.retry_locked(io);
+    }
+
+    pub fn retry_failed(self: *Controller, io: Io) !void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        if (self.failure == null and self.external_failure == null) return;
+        try self.retry_locked(io);
+        self.external_failure = null;
+    }
+
+    fn retry_locked(self: *Controller, io: Io) !void {
+        if (self.requested_generation > self.applied_generation) {
+            if (self.streams) |control| try control.touch();
+            self.pending = true;
+            self.applying = false;
+        }
         self.failure = null;
         self.notify(io);
     }
@@ -1360,6 +1374,14 @@ test "file policy controller: canceled transaction retains its generation and st
     const failed = controller.snapshot(io);
     try controller.retry_cancelled(io);
     try std.testing.expectEqualDeep(failed, controller.snapshot(io));
+    controller.report_external_failure(io, error.AccessDenied);
+    try controller.retry_failed(io);
+    const retried = controller.snapshot(io);
+    try std.testing.expect(retried.pending and !retried.applying and retried.failure == null);
+    try std.testing.expectEqual(generation, retried.requested_generation);
+    try std.testing.expectEqual(@as(?anyerror, null), controller.external_error(io));
+    try controller.retry_failed(io);
+    try std.testing.expectEqualDeep(retried, controller.snapshot(io));
 }
 
 const WaitProbe = struct {

@@ -30,6 +30,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `dynamic_selection` or a file selection. They read as zeros, keep their file index and
   take the priority of the real file before them, whatever priority is set. Padding files
   that an earlier version wrote stay on disk as they are
+- `resume` starts a torrent that ended as `failed` again, once the disk is back, the file in the
+  way is gone or the limit of open files is no longer reached. It answered `TransferNotPaused`,
+  so the torrent had to be removed and added again
 
 ### Fixed
 
