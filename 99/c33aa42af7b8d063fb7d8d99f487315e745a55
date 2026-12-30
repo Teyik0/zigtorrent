@@ -1,0 +1,55 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_90476cd886325c 44-50
+build.zig
+  s_09181b50159fe6::t_6edad58b8b5bef 1207
+docs/native-partial-seeding.md
+  s_09181b50159fe6::t_dc580b30e90709 175-176
+sdk/src/engine.ts
+  s_09181b50159fe6::t_8923b24592d54d 340
+sdk/src/types.ts
+  s_09181b50159fe6::t_2f6e90adc7bd74 330
+sdk/tests/seed_selection_network.ts
+  s_09181b50159fe6::t_c6dfb5f0d13168 1-161
+src/bindings/engine.zig
+  s_09181b50159fe6::t_756b8b7ba06522 1438,1445
+src/session/engine.zig
+  s_09181b50159fe6::t_50f011c3b602dc 22,384,721,1044-1086,1495,1537,1543,1568,1575,1689,3799-3800,4460,4546-4547,4573-4574,4831-4834,13958
+src/session/engine_seed_selection_test.zig
+  s_09181b50159fe6::t_4890c0f9f44276 1-28,31-56,60-68,70-74,89-137,150-274
+  s_09181b50159fe6::t_171f9cf7c4d09d 29-30,57-59,69,75-88,138-149,275-302
+src/session/resume_session.zig
+  s_09181b50159fe6::t_484b9ff35b3a25 451-453
+src/session/seed.zig
+  s_09181b50159fe6::t_fb032cbc352e5e 14,129-130,169,621-622,626-629,639-641
+src/session/seed_core.zig
+  s_09181b50159fe6::t_69d589a854d773 480-484,521-522,529-544
+src/session/v2_seed.zig
+  s_09181b50159fe6::t_76755f48604972 39,330,334-337,346-350
+src/storage/files.zig
+  s_09181b50159fe6::t_a49300a7e7ce15 528-530,973-976
+src/storage/full_check.zig
+  s_09181b50159fe6::t_3496ae5f05d13f 13-14,22,56-60,64,67-68,71-74,88,111-115,125,134-139,212,233-235
+src/torrent/selection.zig
+  s_09181b50159fe6::t_d34e8bbe677248 215-251,314-334
+  s_09181b50159fe6::t_425a0c12f26efa 381
+src/torrent/v2_selection.zig
+  s_09181b50159fe6::t_f29a8f93ba9c26 119-131
+sdk/types/types.d.ts
+  s_09181b50159fe6::t_5fc1df46b3f05d 330
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "99c33aa42af7b8d063fb7d8d99f487315e745a55",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
