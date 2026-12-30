@@ -25,7 +25,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.4.5 }
       - run: |
-          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q libtorrent-rasterbar-dev libboost-dev pkg-config time > /dev/null
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q cmake ninja-build libssl-dev libboost-dev pkg-config time > /dev/null
+          git clone -q --depth 1 --recurse-submodules --shallow-submodules -b v2.1.2 https://github.com/arvidn/libtorrent ../lt
+          { cmake -S ../lt -B ../lt/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DCMAKE_INSTALL_PREFIX=/usr/local && cmake --build ../lt/build && sudo cmake --install ../lt/build; } > lt.txt 2>&1 || { tail -40 lt.txt; exit 1; }
+          sudo ldconfig; export PKG_CONFIG_PATH=$(dirname $(find /usr/local -name libtorrent-rasterbar.pc))
           pkg-config --modversion libtorrent-rasterbar; nproc; df -h /dev/shm | tail -1; free -m | head -2
           git worktree add -q ../before aacd3eb
           mkdir -p ../w /dev/shm/out
