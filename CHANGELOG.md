@@ -57,6 +57,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   error instead of a refused connection, and the uTP fallback was then not tried
 - A v2 download announces its last pieces before it hands its connection over to seeding,
   so the other peer no longer misses one
+- `torrent_status` of a v1 download with unselected files counts the selected files only, as
+  for v2. `total_wanted_bytes` was the size of the whole torrent, so `progress` of a finished
+  download stayed below 1. The share ratio limit uses the same size
 
 ## [0.1.5] - Unreleased
 
