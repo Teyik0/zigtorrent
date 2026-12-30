@@ -177,13 +177,24 @@ const Fixture = struct {
 
 fn expect_refused(kind: Foreign, result: anyerror!void) !void {
     const failure = if (result) |_| return error.TestUnexpectedResult else |err| err;
-    if (kind != .too_large and failure == error.LocalTransferFailure) return;
     switch (kind) {
         .too_large => try std.testing.expectEqual(error.FileTooLarge, failure),
         .hard_link => try std.testing.expectEqual(error.HardLinkUnsupported, failure),
         .folder => if (failure != error.IsDir)
             try std.testing.expectEqual(error.InvalidFileKind, failure),
     }
+}
+
+fn expect_failed(fixture: *Fixture, handle: u32, kind: Foreign) !void {
+    const snapshot = try fixture.engine.snapshot(handle);
+    try std.testing.expectEqual(engine_module.State.failed, snapshot.state);
+    if (kind == .folder and std.mem.eql(u8, snapshot.error_name, "IsDir")) return;
+    const expected: []const u8 = switch (kind) {
+        .too_large => "FileTooLarge",
+        .hard_link => "HardLinkUnsupported",
+        .folder => "InvalidFileKind",
+    };
+    try std.testing.expectEqualStrings(expected, snapshot.error_name);
 }
 
 fn check_foreign(format: Format, kind: Foreign) !void {
@@ -198,15 +209,15 @@ fn check_foreign(format: Format, kind: Foreign) !void {
     try std.testing.expect(try fixture.engine.have_piece(first, 0));
     try std.testing.expect(!try fixture.engine.have_piece(first, 1));
     try expect_refused(kind, fixture.wait_selected(first));
+    try expect_failed(&fixture, first, kind);
     try std.testing.expect(!try fixture.engine.have_piece(first, 1));
     try fixture.engine.remove(first);
     try fixture.expect_untouched(kind);
-    if (format != .v1) {
-        const refused = try fixture.start(&.{ 4, 4 });
-        try expect_refused(kind, fixture.wait_complete(refused));
-        try fixture.engine.remove(refused);
-        try fixture.expect_untouched(kind);
-    }
+    const refused = try fixture.start(&.{ 4, 4 });
+    try expect_refused(kind, fixture.wait_complete(refused));
+    try expect_failed(&fixture, refused, kind);
+    try fixture.engine.remove(refused);
+    try fixture.expect_untouched(kind);
     const second = try fixture.start(&.{ 4, 0 });
     try fixture.wait_complete(second);
     try fixture.replace(kind);

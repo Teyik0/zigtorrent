@@ -355,7 +355,8 @@ pub fn fetch_peers(io: Io, torrent: torrent_module.Torrent, attempts: Attempts) 
     }, attempts.workspace);
 }
 
-pub const Fatal = swarm.WorkerFatal || v2_download.SessionFatal || error{
+pub const Fatal = swarm.WorkerFatal || v2_download.SessionFatal ||
+    peer_failure.StorageLayout || error{
     InvalidSeedOptions,
     InvalidSwarmOptions,
     InvalidBuffers,

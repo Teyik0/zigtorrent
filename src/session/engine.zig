@@ -1223,7 +1223,8 @@ const Slot = struct {
         if (self.dynamic_selection and self.options.seed_after_download != null and
             !self.done_after_flush.load(.acquire))
             _ = try self.incoming.ensure_bound(io);
-        if (!self.dynamic_selection) try self.reopen_auto_seed_storage(io);
+        if (!self.dynamic_selection)
+            self.reopen_auto_seed_storage(io) catch |err| return swarm_module.local_failure(err);
         if (self.v2) return self.run_v2(io);
         const magnet = self.cached_magnet orelse return error.InvalidMetadata;
         const workspace = if (self.auto_seed_done()) self.work() else self.scratch_work();
@@ -7185,7 +7186,8 @@ pub const Engine = struct {
             .stage = &self.reselect_stage,
         }, .{ .deadline_ms = deadline_ms }) catch |err| {
             const update = try slot.file_policy.take_update(io) orelse return err;
-            try slot.file_policy.finalize_failure(io, update.generation, err);
+            const failure = swarm_module.local_failure(err);
+            try slot.file_policy.finalize_failure(io, update.generation, failure);
             return true;
         };
         return true;
