@@ -1,0 +1,54 @@
+src/session/engine_redial_test.zig
+  s_30bfe1abdccc68::t_4d700c9a15990e 1-225
+src/session/testing/ignoring_peer.zig
+  s_30bfe1abdccc68::t_4d700c9a15990e 1-54
+sdk/tests/long_timeout_network.ts
+  s_30bfe1abdccc68::t_4d700c9a15990e 20,22,24,174,176-181,183
+sdk/tests/long_timeout_fixture.ts
+  s_30bfe1abdccc68::t_4d700c9a15990e 34-36,40,51-53,56-57
+src/session/peer_candidates.zig
+  s_30bfe1abdccc68::t_4d700c9a15990e 9,27,267-272,313-338,478-559
+  s_30bfe1abdccc68::t_423ccd86329165 560
+src/session/v2_discovery_work.zig
+  s_30bfe1abdccc68::t_4d700c9a15990e 116-117,177,187,189-190,195-196,203,205,212,390,392,394
+docs/settings-coverage.md
+  s_30bfe1abdccc68::t_4d700c9a15990e 183,339
+src/session/v2_download.zig
+  s_30bfe1abdccc68::t_4d700c9a15990e 54,203,986,1129-1137,1160-1166,1195-1199,1203-1207,1211-1214,1217-1223,1238-1242,1249,1251-1258,1347-1350,1577,1582-1588,1649-1661,1665-1676,1746-1749,2043-2044,2137,2177-2178,5243-5262,5929-5997,6795,6808-6874
+  s_30bfe1abdccc68::t_82d85e3bbd893f 6875-6876
+src/session/dial_control.zig
+  s_30bfe1abdccc68::t_4d700c9a15990e 63-67
+src/session/v2_magnet.zig
+  s_30bfe1abdccc68::t_4d700c9a15990e 130,366,508
+src/session/discovery.zig
+  s_30bfe1abdccc68::t_4d700c9a15990e 457-467,476,484-489,502-510,513-514
+src/session/magnet.zig
+  s_30bfe1abdccc68::t_4d700c9a15990e 935-938,979
+src/session/engine.zig
+  s_30bfe1abdccc68::t_4d700c9a15990e 1238,5191-5194,6021,6024,10709-10714,11106,11945-11947,11949,11955,11958-11959,11984,12004,12009-12193,12219,13850
+src/session/hybrid_magnet.zig
+  s_30bfe1abdccc68::t_4d700c9a15990e 97,236
+src/session/v2_swarm_test.zig
+  s_30bfe1abdccc68::t_4d700c9a15990e 29-31,160-174,193-194,197,215-218,223,225-233,275,395-396,441-442,1356-1375,1476-1569
+  s_30bfe1abdccc68::t_ba8cc4062598df 1570
+src/session/v2_swarm.zig
+  s_30bfe1abdccc68::t_4d700c9a15990e 39,219,620-625,683
+CHANGELOG.md
+  s_30bfe1abdccc68::t_dcd37f5f227660 46-50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ea58b6a160ac2150873eeca8cca68d0a5f75fbc7",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
