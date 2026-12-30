@@ -13,7 +13,6 @@ const content_bytes = pieces_len * piece_bytes;
 const blocks_len = content_bytes / wire.block_bytes_max;
 const blocks_sent_max = blocks_len + blocks_len * 3 / 10;
 const seeders_max = 30;
-const peers_min = 24;
 const attempts_max = 3;
 const poll_ms = 5;
 const polls_max = 6000;
@@ -112,6 +111,7 @@ const Payload = struct {
 const Seeder = struct {
     payload: *const Payload,
     server: Io.net.Server,
+    peer_id: [20]u8,
     honors_cancel: bool,
     release: *Io.Event,
     mutex: Io.Mutex = .init,
@@ -128,7 +128,7 @@ const Seeder = struct {
         const channel = channel_of(stream, &frame);
         try channel.exchange_handshake(.{
             .info_hash = self.payload.hash[0..20].*,
-            .peer_id = @splat(7),
+            .peer_id = self.peer_id,
         });
         try channel.send(.{ .bitfield = &bitfield });
         try self.release.wait(io);
@@ -285,6 +285,7 @@ fn blocks_sent_for(payload: *const Payload, honors_cancel: bool) !u32 {
         seeder.* = .{
             .payload = payload,
             .server = try loopback.listen(io, .{}),
+            .peer_id = @splat(@intCast(started + 1)),
             .honors_cancel = honors_cancel,
             .release = &release,
         };
@@ -295,7 +296,7 @@ fn blocks_sent_for(payload: *const Payload, honors_cancel: bool) !u32 {
     try download.init();
     defer download.deinit();
     const handle = try download.start(payload, seeders);
-    try download.wait_peers(handle, peers_min);
+    try download.wait_peers(handle, seeders_max);
     release.set(io);
     try download.wait_complete(handle);
     var total: u32 = 0;
