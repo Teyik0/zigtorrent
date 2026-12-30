@@ -100,6 +100,7 @@ pub const Candidate = struct {
     download_rate_bytes_s: u32 = 0,
     upload_rate_bytes_s: u32 = 0,
     seed_limit_reached: bool = false,
+    unchecked: bool = false,
 };
 
 pub const Decision = enum { keep, start, stop };
@@ -140,10 +141,16 @@ pub fn seed_limit_reached(settings: *const Settings, progress: SeedProgress) boo
 
 pub fn is_slow(settings: *const Settings, candidate: Candidate, now_s: i64) bool {
     if (!settings.dont_count_slow_torrents or !candidate.running) return false;
+    if (candidate.unchecked) return false;
     if (now_s - candidate.started_s < settings.auto_manage_startup) return false;
     if (candidate.finished)
         return candidate.upload_rate_bytes_s < @as(u32, @intCast(settings.inactive_up_rate));
     return candidate.download_rate_bytes_s < @as(u32, @intCast(settings.inactive_down_rate));
+}
+
+pub fn is_idle_seed(settings: *const Settings, candidate: Candidate) bool {
+    if (!candidate.running or !candidate.finished or candidate.unchecked) return false;
+    return candidate.upload_rate_bytes_s < @as(u32, @intCast(settings.inactive_up_rate));
 }
 
 pub fn plan(
@@ -175,7 +182,7 @@ pub fn plan_with_order(settings: *const Settings, input: Plan, now_s: i64) Count
     const decisions = input.decisions;
     const sorted = sort_order(.{
         .candidates = candidates,
-        .prefer_seeds = settings.auto_manage_prefer_seeds,
+        .settings = settings,
     }, input.order[0..candidates.len]);
     var counts: Counts = .{};
     var active_total: u32 = 0;
@@ -209,7 +216,14 @@ fn below(used: u32, limit: i32) bool {
     return used < @as(u32, @intCast(limit));
 }
 
-const Ranking = struct { candidates: []const Candidate, prefer_seeds: bool };
+const Ranking = struct { candidates: []const Candidate, settings: *const Settings };
+const SeedRank = enum(u8) { uploading, unchecked, idle, waiting };
+
+fn seed_rank(settings: *const Settings, candidate: Candidate) SeedRank {
+    if (candidate.unchecked) return .unchecked;
+    if (!candidate.running) return .waiting;
+    return if (is_idle_seed(settings, candidate)) .idle else .uploading;
+}
 
 fn sort_order(ranking: Ranking, order: []Index) []const Index {
     for (order, 0..) |*slot, index| slot.* = @intCast(index);
@@ -220,13 +234,19 @@ fn sort_order(ranking: Ranking, order: []Index) []const Index {
 fn ranks_before(ranking: Ranking, left_index: Index, right_index: Index) bool {
     const left = ranking.candidates[left_index];
     const right = ranking.candidates[right_index];
-    if (left.finished != right.finished) return left.finished == ranking.prefer_seeds;
+    if (left.finished != right.finished)
+        return left.finished == ranking.settings.auto_manage_prefer_seeds;
     if (!left.finished) {
         if (left.queue_position != right.queue_position)
             return position_key(left.queue_position) < position_key(right.queue_position);
         return left.handle < right.handle;
     }
-    if (left.seed_limit_reached != right.seed_limit_reached) return right.seed_limit_reached;
+    const left_spent = left.seed_limit_reached and !left.unchecked;
+    const right_spent = right.seed_limit_reached and !right.unchecked;
+    if (left_spent != right_spent) return right_spent;
+    const left_rank = @backingInt(seed_rank(ranking.settings, left));
+    const right_rank = @backingInt(seed_rank(ranking.settings, right));
+    if (left_rank != right_rank) return left_rank < right_rank;
     if (left.running != right.running) return left.running;
     return left.handle < right.handle;
 }
@@ -342,6 +362,50 @@ test "queue: auto-managed downloads start in queue order and excess are stopped"
     try std.testing.expectEqual(@as(u32, 1), counts.seeding);
     try std.testing.expectEqual(@as(u32, 1), counts.queued_downloads);
     try std.testing.expectEqual(@as(u32, 1), counts.queued_seeds);
+}
+
+test "queue: a seed that was never checked passes idle seeds but not one that uploads" {
+    const settings: Settings = .{
+        .active_seeds = 2,
+        .dont_count_slow_torrents = false,
+    };
+    var candidates = [_]Candidate{
+        test_seed(1, true, false),
+        test_seed(2, true, false),
+        test_seed(3, false, false),
+        test_seed(4, false, false),
+    };
+    var decisions: [candidates.len]Decision = undefined;
+    _ = plan(&settings, &candidates, 0, &decisions);
+    try std.testing.expectEqualSlices(Decision, &.{ .keep, .keep, .keep, .keep }, &decisions);
+    candidates[2].unchecked = true;
+    candidates[3].unchecked = true;
+    _ = plan(&settings, &candidates, 0, &decisions);
+    try std.testing.expectEqualSlices(Decision, &.{ .stop, .stop, .start, .start }, &decisions);
+    candidates[1].upload_rate_bytes_s = 4096;
+    _ = plan(&settings, &candidates, 0, &decisions);
+    try std.testing.expectEqualSlices(Decision, &.{ .stop, .keep, .start, .keep }, &decisions);
+}
+
+test "queue: a seed that was never checked goes first although it reached its limit" {
+    const settings: Settings = .{ .active_seeds = 1, .dont_count_slow_torrents = false };
+    var candidates = [_]Candidate{ test_seed(1, true, false), test_seed(2, false, true) };
+    var decisions: [candidates.len]Decision = undefined;
+    _ = plan(&settings, &candidates, 0, &decisions);
+    try std.testing.expectEqualSlices(Decision, &.{ .keep, .keep }, &decisions);
+    candidates[1].unchecked = true;
+    _ = plan(&settings, &candidates, 0, &decisions);
+    try std.testing.expectEqualSlices(Decision, &.{ .stop, .start }, &decisions);
+}
+
+test "queue: a running check is neither slow nor idle" {
+    const settings: Settings = .{ .active_seeds = 1, .auto_manage_startup = 60 };
+    var candidate = test_seed(1, true, false);
+    try std.testing.expect(is_slow(&settings, candidate, 61));
+    try std.testing.expect(is_idle_seed(&settings, candidate));
+    candidate.unchecked = true;
+    try std.testing.expect(!is_slow(&settings, candidate, 61));
+    try std.testing.expect(!is_idle_seed(&settings, candidate));
 }
 
 test "queue: active_limit caps downloads and seeds together and -1 is unlimited" {
