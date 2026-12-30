@@ -60,9 +60,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- A v2 or hybrid download no longer stops for good when a peer connects to it and announces
-  its listen port, as libtorrent and Transmission do. No block was requested any more from any
-  peer, and no error was reported
 - A v2 or hybrid download calls a lost peer again, after 1 second and then with a growing
   delay up to 1 minute. A peer that left stayed unused until the next announce, even after
   `connect_peer`, and a download with no other peer stopped. An address of a peer that is
@@ -167,10 +164,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   for v2. `total_wanted_bytes` was the size of the whole torrent, so `progress` of a finished
   download stayed below 1. The share ratio limit uses the same size
 
-## [0.1.5] - Unreleased
+## [0.1.6] - Unreleased
 
 Fixes torrents with long tracker lists and garbled peer client names. The SDK types do not
-change, but resume data with more than 16 trackers does not start on 0.1.4 or earlier.
+change, but resume data with more than 16 trackers does not start on 0.1.5 or earlier.
 
 ### Fixed
 
@@ -194,7 +191,7 @@ change, but resume data with more than 16 trackers does not start on 0.1.4 or ea
   lists keep their first trackers in tier order; malformed lists are still rejected.
   `replace_trackers` does the same instead of returning `TooManyTrackers`. `add_tracker` and
   `create_torrent` return an error beyond 64
-- Resume data and exported metainfo saved with more than 16 trackers do not start on 0.1.4 or
+- Resume data and exported metainfo saved with more than 16 trackers do not start on 0.1.5 or
   earlier. Keep a copy from before the update if you may need to go back
 - `replace_trackers` orders entries by `tier` and keeps entries that share a tier together
 - A UDP tracker that never answered no longer keeps a socket open between attempts
@@ -205,6 +202,20 @@ change, but resume data with more than 16 trackers does not start on 0.1.4 or ea
   ends only at its timeout
 - macOS x64 and Linux arm64 binaries are cross-compiled and not tested
 - The API can change before 1.0
+
+## [0.1.5] - 2026-12-30
+
+Fixes v2 and hybrid downloads that could stop for good. The SDK API does not change.
+
+### Fixed
+
+- A v2 or hybrid download no longer stops for good when a peer connects to it and announces
+  its listen port, as libtorrent and Transmission do. No block was requested any more from any
+  peer, and no error was reported
+
+### Known limitations
+
+- The known limitations of 0.1.4 still apply
 
 ## [0.1.4] - 2026-12-28
 
@@ -390,7 +401,8 @@ TypeScript SDK for Bun, Node and the browser.
 - Peer sockets disable Nagle coalescing, so small protocol messages are sent immediately
 - The DHT routing cache is synced to disk on Linux through a readable directory handle
 
-[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.6...HEAD
+[0.1.6]: https://github.com/Teyik0/zigtorrent/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/Teyik0/zigtorrent/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/Teyik0/zigtorrent/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/Teyik0/zigtorrent/compare/v0.1.2...v0.1.3
