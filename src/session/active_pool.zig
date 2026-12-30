@@ -270,6 +270,38 @@ test "active pool: discarding a download keeps only the ranges still in use" {
     }
 }
 
+test "active pool: emptying a download arena forgets its committed blocks" {
+    const allocator = std.heap.page_allocator;
+    const Small = Pool(struct { value: u8 });
+    var pool = try Small.init(allocator, .{
+        .count = 1,
+        .seed_peers_max = 2,
+        .download_peers_max = 4,
+    });
+    defer pool.deinit(allocator);
+    const Path = enum { discard_download, discard_except, release };
+    var entry = pool.acquire(1).?;
+    for (std.enums.values(Path)) |path| {
+        const committed_blocks = committed_blocks_of(entry);
+        try std.testing.expectEqual(@as(u32, 0), committed_blocks.*);
+        committed_blocks.* = 7;
+        switch (path) {
+            .discard_download => entry.discard_download(&.{}),
+            .discard_except => entry.discard_except(&.{}),
+            .release => {
+                pool.release(entry);
+                entry = pool.acquire(2).?;
+            },
+        }
+        try std.testing.expectEqual(@as(u32, 0), committed_blocks_of(entry).*);
+    }
+    pool.release(entry);
+}
+
+fn committed_blocks_of(entry: anytype) *u32 {
+    return entry.head.download_arena.?.piece_memory(&.{}).reserved.?.committed_blocks;
+}
+
 test "active pool: every entry owns a download peer arena sized at startup" {
     const allocator = std.testing.allocator;
     const Small = Pool(struct { value: u8 });
