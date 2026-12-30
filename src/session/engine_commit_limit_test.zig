@@ -781,9 +781,11 @@ test "engine commit limit: a hybrid piece larger than the memory waits and ends 
     try payload.expect_file(&leecher, "out/p");
 }
 
-fn wait_committed_above(limit_bytes: usize) !void {
+fn wait_blocks_committed(engine: *Engine, blocks_len: u32) !void {
+    const arena = engine.slots[0].active.?.head.download_arena.?;
+    const committed_blocks = arena.piece_memory(&.{}).reserved.?.committed_blocks;
     for (0..polls_max) |_| {
-        if (try committed_bytes() > limit_bytes) return;
+        if (@atomicLoad(u32, committed_blocks, .monotonic) >= blocks_len) return;
         try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
     }
     return error.Timeout;
@@ -814,10 +816,9 @@ fn finish_after_selection_change(hybrid: bool) !void {
         _ = try leecher.engine.connect_peer(handle, seeder.server.socket.address);
     try wait_peers(leecher.engine, handle, restart_seeders);
     try start_spare_threads();
-    const idle_bytes = try committed_bytes();
     seeders.withhold(true);
     seeders.release();
-    try wait_committed_above(idle_bytes + 14 * mib);
+    try wait_blocks_committed(leecher.engine, 14 * mib / piece_blocks.block_bytes_len);
     try restart_with_little_memory(&leecher, handle, &seeders, limit);
     try wait_verified(leecher.engine, handle, payload.last_file().len);
     try limit.lift();

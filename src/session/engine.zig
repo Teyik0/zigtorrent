@@ -444,7 +444,10 @@ pub const Snapshot = struct {
     error_name: []const u8,
     mode: Mode,
     network: seed_monitor_module.Snapshot,
+    wanted: Wanted = .{},
 };
+
+const Wanted = struct { total_bytes: u64 = 0, done_bytes: u64 = 0 };
 
 pub const TorrentStatus = struct {
     handle: u32,
@@ -6009,6 +6012,7 @@ pub const Engine = struct {
             .error_name = if (state == .failed) @errorName(failure.?) else "",
             .mode = if (progress.phase == .seeding) .seed else slot.mode,
             .network = network,
+            .wanted = wanted_bytes(progress, if (slot.v2) null else policy),
         };
     }
 
@@ -7359,7 +7363,7 @@ pub const Engine = struct {
         const scrape = value.network.tracker.swarm;
         const uploaded_all = slot.totals.uploaded_bytes +| value.network.uploaded_bytes;
         const downloaded_all = slot.totals.downloaded_bytes +| value.network.received_bytes;
-        const wanted = value.progress.total_bytes;
+        const wanted = value.wanted.total_bytes;
         return .{
             .handle = slot.handle,
             .state = torrent_state(slot, value, .{
@@ -7375,12 +7379,12 @@ pub const Engine = struct {
             .seed_limit_reached = slot.seed_limit_reached,
             .error_name = value.error_name,
             .progress_ppm = if (wanted == 0) @as(u32, if (finished) 1_000_000 else 0) else @intCast(
-                @min(value.progress.verified_bytes, wanted) * 1_000_000 / wanted,
+                value.wanted.done_bytes * 1_000_000 / wanted,
             ),
             .piece_count = piece_total(slot),
             .pieces_verified = pieces_verified(slot),
             .total_wanted_bytes = wanted,
-            .total_wanted_done_bytes = @min(value.progress.verified_bytes, wanted),
+            .total_wanted_done_bytes = value.wanted.done_bytes,
             .download_rate_bytes_s = slot.watch.rates.download_bytes_s,
             .upload_rate_bytes_s = slot.watch.rates.upload_bytes_s,
             .total_download_bytes = value.network.received_bytes,
@@ -7813,7 +7817,7 @@ pub const Engine = struct {
                     .uploaded_bytes = slot.totals.uploaded_bytes +| value.network.uploaded_bytes,
                     .downloaded_bytes = slot.totals.downloaded_bytes +|
                         value.network.received_bytes,
-                    .total_bytes = value.progress.total_bytes,
+                    .total_bytes = value.wanted.total_bytes,
                     .active_time_s = slot.totals.active_time_s,
                     .seeding_time_s = slot.totals.seeding_time_s,
                 });
@@ -8178,6 +8182,19 @@ fn primary_announces_v2(slot: *const Slot) bool {
 
 fn slot_finished(slot: *const Slot, value: Snapshot) bool {
     return finished_with(slot, value, slot.seed_partial.load(.acquire));
+}
+
+fn wanted_bytes(progress: progress_module.Snapshot, policy: ?file_policy_module.Snapshot) Wanted {
+    var total_bytes = progress.total_bytes;
+    if (policy) |value| if (value.files_count != 0) {
+        total_bytes = value.counters.target_bytes;
+        if (value.counters_ready and progress.phase != .verifying)
+            return .{ .total_bytes = total_bytes, .done_bytes = value.counters.verified_bytes };
+    };
+    return .{
+        .total_bytes = total_bytes,
+        .done_bytes = @min(progress.verified_bytes, total_bytes),
+    };
 }
 
 fn finished_with(slot: *const Slot, value: Snapshot, seed_partial: bool) bool {

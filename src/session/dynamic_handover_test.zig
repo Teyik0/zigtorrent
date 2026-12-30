@@ -88,6 +88,18 @@ const Swarm = struct {
         self.root_len = try self.temporary.dir.realPath(io, &self.root);
         self.leecher = try open_engine();
         self.listening = (try self.leecher.listen_tcp(.{ .ip4 = .loopback(0) })).address.?;
+        try self.start(priorities, &.{});
+        self.seeder = try open_engine();
+        var source: [engine_module.path_bytes_max]u8 = undefined;
+        self.seed_handle = try self.seeder.start_seed(.{
+            .torrent = self.setup.metainfo[0..self.setup.metainfo_len],
+            .source_path = try self.path("source", &source),
+            .announce_trackers = false,
+        });
+        _ = try self.seeder.connect_peer(self.seed_handle, self.listening);
+    }
+
+    fn start(self: *Swarm, priorities: []const u8, resume_data: []const u8) !void {
         var output: [engine_module.path_bytes_max]u8 = undefined;
         self.handle = try self.leecher.start(.{
             .magnet = self.setup.uri[0..self.setup.uri_len],
@@ -98,15 +110,28 @@ const Swarm = struct {
             .file_priorities = priorities,
             .seed_after_download = .{},
             .timeout_ms = 30000,
+            .resume_data = resume_data,
         });
-        self.seeder = try open_engine();
-        var source: [engine_module.path_bytes_max]u8 = undefined;
-        self.seed_handle = try self.seeder.start_seed(.{
-            .torrent = self.setup.metainfo[0..self.setup.metainfo_len],
-            .source_path = try self.path("source", &source),
-            .announce_trackers = false,
-        });
-        _ = try self.seeder.connect_peer(self.seed_handle, self.listening);
+    }
+
+    fn wait_wanted(self: *Swarm, total_bytes: u64, done_bytes: u64) !void {
+        for (0..poll_rounds_max) |_| {
+            const status = try self.leecher.torrent_status(self.handle);
+            if (status.total_wanted_bytes == total_bytes and
+                status.total_wanted_done_bytes == done_bytes and
+                status.finished == (total_bytes == done_bytes))
+                return std.testing.expectEqual(
+                    done_bytes * 1_000_000 / total_bytes,
+                    status.progress_ppm,
+                );
+            try testing_io.sleep(.fromMilliseconds(2), .awake);
+        }
+        return error.Timeout;
+    }
+
+    fn select_offline(self: *Swarm, priorities: []const u8) !void {
+        _ = try self.seeder.pause(self.seed_handle);
+        _ = try self.leecher.set_file_priorities(self.handle, priorities, false);
     }
 
     fn deinit(self: *Swarm) void {
@@ -357,4 +382,66 @@ test "dynamic handover: widening a handed over selection imports part file data 
     try swarm.expect_reserved_read(1, second);
     try expect_output_file(swarm, "b", second);
     try expect_parts_file_gone(swarm);
+}
+
+test "dynamic handover: the wanted size of a v1 download is the selection from the start" {
+    const swarm = try std.testing.allocator.create(Swarm);
+    defer std.testing.allocator.destroy(swarm);
+    in_place.assign_defaults(Swarm, swarm);
+    try swarm.init(&.{ 1, 0 });
+    defer swarm.deinit();
+    for (0..poll_rounds_max) |_| {
+        const status = try swarm.leecher.torrent_status(swarm.handle);
+        try std.testing.expectEqual(first_file_bytes_len, status.total_wanted_bytes);
+        try std.testing.expect(status.total_wanted_done_bytes <= first_file_bytes_len);
+        if (status.finished) break;
+        try testing_io.sleep(.fromMilliseconds(2), .awake);
+    } else return error.Timeout;
+    try swarm.wait_wanted(first_file_bytes_len, first_file_bytes_len);
+    const snapshot = try swarm.leecher.snapshot(swarm.handle);
+    try std.testing.expectEqual(content_bytes_len, snapshot.progress.total_bytes);
+}
+
+test "dynamic handover: the wanted size of a v1 download follows a changed selection" {
+    const swarm = try std.testing.allocator.create(Swarm);
+    defer std.testing.allocator.destroy(swarm);
+    in_place.assign_defaults(Swarm, swarm);
+    try swarm.init(&.{ 1, 0 });
+    defer swarm.deinit();
+    const shared_bytes_len = 2 * piece_bytes_len - first_file_bytes_len;
+    try swarm.wait_wanted(first_file_bytes_len, first_file_bytes_len);
+    try swarm.select_offline(&.{ 0, 1 });
+    try swarm.wait_wanted(second_file_bytes_len, shared_bytes_len);
+    try swarm.select_offline(&.{ 1, 1 });
+    try swarm.wait_wanted(content_bytes_len, 2 * piece_bytes_len);
+    try swarm.select_offline(&.{ 1, 0 });
+    try swarm.wait_wanted(first_file_bytes_len, first_file_bytes_len);
+    _ = try swarm.seeder.resume_transfer(swarm.seed_handle);
+    _ = try swarm.leecher.set_file_priorities(swarm.handle, &.{ 1, 1 }, false);
+    for (0..poll_rounds_max) |_| {
+        if ((try swarm.slot()).host_entry != null) break;
+        _ = swarm.seeder.connect_peer(swarm.seed_handle, swarm.listening) catch {};
+        try testing_io.sleep(.fromMilliseconds(20), .awake);
+    } else return error.Timeout;
+    try swarm.wait_wanted(content_bytes_len, content_bytes_len);
+    _ = try swarm.leecher.set_file_priorities(swarm.handle, &.{ 0, 1 }, false);
+    try swarm.wait_wanted(second_file_bytes_len, second_file_bytes_len);
+}
+
+test "dynamic handover: resume data restores the wanted size of a v1 download" {
+    const swarm = try std.testing.allocator.create(Swarm);
+    defer std.testing.allocator.destroy(swarm);
+    in_place.assign_defaults(Swarm, swarm);
+    try swarm.init(&.{ 1, 0 });
+    defer swarm.deinit();
+    const shared_bytes_len = 2 * piece_bytes_len - first_file_bytes_len;
+    try swarm.wait_wanted(first_file_bytes_len, first_file_bytes_len);
+    try swarm.select_offline(&.{ 0, 1 });
+    try swarm.wait_wanted(second_file_bytes_len, shared_bytes_len);
+    const output = try std.testing.allocator.alloc(u8, engine_module.resume_bytes_max);
+    defer std.testing.allocator.free(output);
+    const saved = try swarm.leecher.save_resume_data(swarm.handle, output);
+    try swarm.leecher.remove(swarm.handle);
+    try swarm.start(&.{}, saved);
+    try swarm.wait_wanted(second_file_bytes_len, shared_bytes_len);
 }
