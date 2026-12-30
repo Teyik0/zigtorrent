@@ -171,9 +171,12 @@ const Fixture = struct {
         }
     }
 
-    fn wait_failure(self: *Fixture, handle: u32) !anyerror {
+    fn wait_failure(self: *Fixture, handle: u32, expected: []const anyerror) !void {
         for (0..polls_max) |_| {
-            if (try self.failure(handle)) |failed| return failed;
+            if (try self.failure(handle)) |failed| {
+                if (std.mem.indexOfScalar(anyerror, expected, failed) == null) return failed;
+                return;
+            }
             try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
         }
         return error.Timeout;
@@ -263,12 +266,11 @@ test "engine seed selection: a damaged selected file and a wrong selection are r
         var super = try fixture.options(&.{ 4, 0 });
         super.super_seeding = true;
         const refused = try engine.start_seed(super);
-        const failed = try fixture.wait_failure(refused);
-        try std.testing.expectEqual(error.SuperSeedingRequiresComplete, failed);
+        try fixture.wait_failure(refused, &.{error.SuperSeedingRequiresComplete});
         try engine.remove(refused);
         try fixture.write("source/a", unwanted_data[0..fixture.file_bytes]);
         const damaged = try engine.start_seed(try fixture.options(&.{ 4, 0 }));
-        try std.testing.expectEqual(error.HashMismatch, try fixture.wait_failure(damaged));
+        try fixture.wait_failure(damaged, &.{error.HashMismatch});
         try engine.remove(damaged);
     }
 }
@@ -284,10 +286,7 @@ test "engine refused file: a download names the selected file it cannot use" {
         if (builtin.os.tag != .windows) {
             try directory.hardLink("source/a", directory, "library", io, .{});
             const linked = try fixture.download(&.{ 4, 0 });
-            try std.testing.expectEqual(
-                error.HardLinkUnsupported,
-                try fixture.wait_failure(linked),
-            );
+            try fixture.wait_failure(linked, &.{error.HardLinkUnsupported});
             const status = try fixture.engine.torrent_status(linked);
             try std.testing.expectEqualStrings("HardLinkUnsupported", status.error_name);
             try fixture.engine.remove(linked);
@@ -295,8 +294,7 @@ test "engine refused file: a download names the selected file it cannot use" {
         try directory.deleteFile(io, "source/a");
         try directory.createDir(io, "source/a", .default_dir);
         const folder = try fixture.download(&.{ 4, 0 });
-        const failed = try fixture.wait_failure(folder);
-        try std.testing.expect(failed == error.InvalidFileKind or failed == error.IsDir);
+        try fixture.wait_failure(folder, &.{ error.InvalidFileKind, error.IsDir });
         try fixture.engine.remove(folder);
     }
 }

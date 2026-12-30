@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { link, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { connect } from "node:net";
+import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -40,6 +40,20 @@ function request(index: number): Buffer {
     return message;
 }
 
+type Received = { bitfield: number; pieces: Map<number, Buffer>; upload_only: boolean };
+
+function receive(socket: Socket, received: Received, message: Buffer): void {
+    if (message[0] === 5) {
+        received.bitfield = message[1] ?? 0;
+    } else if (message[0] === 20 && message[1] === 0) {
+        received.upload_only = message.includes("11:upload_onlyi1e");
+    } else if (message[0] === 1) {
+        socket.write(Buffer.concat([request(0), request(1), request(2)]));
+    } else if (message[0] === 7) {
+        received.pieces.set(message.readUInt32BE(1), Buffer.from(message.subarray(9)));
+    }
+}
+
 async function read_served(address: string, hash: Buffer): Promise<Served> {
     const [host, port] = address.split(":");
     const socket = connect({ host, port: Number(port) });
@@ -53,9 +67,8 @@ async function read_served(address: string, hash: Buffer): Promise<Served> {
     socket.write(Buffer.concat([length, hello, Buffer.from([0, 0, 0, 1, 2])]));
     let pending = Buffer.alloc(0);
     let greeted = false;
-    let bitfield = 0;
-    let upload_only = false;
-    const pieces = new Map<number, Buffer>();
+    const received: Received = { bitfield: 0, pieces: new Map(), upload_only: false };
+    const { pieces } = received;
     for await (const chunk of socket) {
         pending = Buffer.concat([pending, chunk]);
         if (!greeted) {
@@ -68,15 +81,7 @@ async function read_served(address: string, hash: Buffer): Promise<Served> {
         while (pending.length >= 4 && pending.length >= 4 + pending.readUInt32BE(0)) {
             const message = pending.subarray(4, 4 + pending.readUInt32BE(0));
             pending = pending.subarray(4 + message.length);
-            if (message[0] === 5) {
-                bitfield = message[1] ?? 0;
-            } else if (message[0] === 20 && message[1] === 0) {
-                upload_only = message.includes("11:upload_onlyi1e");
-            } else if (message[0] === 1) {
-                socket.write(Buffer.concat([request(0), request(1), request(2)]));
-            } else if (message[0] === 7) {
-                pieces.set(message.readUInt32BE(1), Buffer.from(message.subarray(9)));
-            }
+            receive(socket, received, message);
         }
         if (pieces.size === 3) {
             break;
@@ -84,7 +89,7 @@ async function read_served(address: string, hash: Buffer): Promise<Served> {
     }
     socket.destroy();
     const data = Buffer.concat([0, 1, 2].map((index) => pieces.get(index) ?? Buffer.alloc(0)));
-    return { bitfield, data, upload_only };
+    return { bitfield: received.bitfield, data, upload_only: received.upload_only };
 }
 
 async function wait_until(ready: () => Promise<boolean>, label: string): Promise<void> {
