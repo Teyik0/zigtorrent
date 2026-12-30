@@ -29,6 +29,7 @@ pub const Pending = struct {
 };
 
 const progress_scans_per_timeout = 16;
+const canceled_max = 32;
 
 pub const Timing = struct { now_ms: u64, timeout_ms: u32 };
 
@@ -40,6 +41,7 @@ pub const Event = union(enum) {
     choked,
     block: wire.Piece,
     ignored_block,
+    late_block: u64,
     upload_request: wire.Request,
     upload_cancel: wire.Request,
     upload_reject: wire.Request,
@@ -56,6 +58,8 @@ pub const Peer = struct {
     pending_free: u32 = 0,
     sent_order: u32 = 0,
     answered_order: u32 = 0,
+    canceled: [canceled_max]?Pending = @splat(null),
+    canceled_next: u8 = 0,
     progress_scan_ms: u64 = 0,
     extensions_enabled: bool = false,
     fast_enabled: bool = false,
@@ -81,6 +85,7 @@ pub const Peer = struct {
 
     fn clear_pending(self: *Peer) void {
         @memset(self.pending, null);
+        self.canceled = @splat(null);
         self.pending_live = 0;
         self.pending_cursor = 0;
         self.pending_free = 0;
@@ -242,12 +247,20 @@ pub const Peer = struct {
             .length_bytes = @intCast(piece.block.len),
         };
         if (self.take_request(request)) |entry| {
-            const newer: i32 = @bitCast(entry.order -% self.answered_order);
-            if (newer > 0) self.answered_order = entry.order;
+            self.answered(entry);
             return .{ .block = piece };
         }
         if (self.fast_enabled) return error.UnexpectedPiece;
-        return .ignored_block;
+        const index = find_request(&self.canceled, request) orelse return .ignored_block;
+        const late = self.canceled[index].?;
+        self.canceled[index] = null;
+        self.answered(late);
+        return .{ .late_block = late.deadline_ms };
+    }
+
+    fn answered(self: *Peer, entry: Pending) void {
+        const newer: i32 = @bitCast(entry.order -% self.answered_order);
+        if (newer > 0) self.answered_order = entry.order;
     }
 
     pub fn is_seed(self: *const Peer) bool {
@@ -350,7 +363,11 @@ pub const Peer = struct {
     }
 
     pub fn cancel_request(self: *Peer, request: wire.Request) bool {
-        if (!self.fast_enabled) return self.remove_request(request);
+        if (!self.fast_enabled) {
+            self.canceled[self.canceled_next] = self.take_request(request) orelse return false;
+            self.canceled_next = (self.canceled_next + 1) % canceled_max;
+            return true;
+        }
         for (self.pending) |*slot| {
             if (slot.*) |*entry| {
                 if (!same_request(entry.request, request)) continue;
@@ -402,13 +419,13 @@ pub const Peer = struct {
         if (now_ms < self.progress_scan_ms) return;
         self.progress_scan_ms = now_ms +| extension.timeout_ms / progress_scans_per_timeout;
         const deadline_ms = now_ms +| extension.timeout_ms;
-        for (self.pending) |*slot| {
+        for ([_][]?Pending{ self.pending, &self.canceled }) |slots| for (slots) |*slot| {
             if (slot.*) |*entry| {
                 const queued: i32 = @bitCast(entry.order -% self.answered_order);
                 if (queued <= 0 or queued > extension.blocks_max) continue;
                 entry.deadline_ms = @max(entry.deadline_ms, deadline_ms);
             }
-        }
+        };
     }
 };
 
@@ -1087,4 +1104,60 @@ test "peer request deadlines: a late answer does not renew the requests skipped 
     }
     try std.testing.expectEqual(@as(u64, 3000), pending[1].?.deadline_ms);
     try std.testing.expectEqual(@as(u64, 5000), pending[3].?.deadline_ms);
+}
+
+test "peer request deadlines: a canceled block that still arrives counts once as progress" {
+    const layout = wire.Layout{
+        .piece_count = 1,
+        .piece_length_bytes = 4 * wire.block_bytes_max,
+        .last_piece_length_bytes = 4 * wire.block_bytes_max,
+    };
+    var bits: [1]u8 = undefined;
+    var pending: [4]?Pending = undefined;
+    var peer = try Peer.init(layout, &bits, &pending);
+    _ = try peer.receive(.{ .bitfield = "\x80" });
+    _ = try peer.receive(.unchoke);
+    peer.local_interested = true;
+    var requests: [4]wire.Request = undefined;
+    for (&requests, 0..) |*request, index| {
+        request.* = .{
+            .piece_index = 0,
+            .begin_bytes = @intCast(index * wire.block_bytes_max),
+            .length_bytes = wire.block_bytes_max,
+        };
+        try peer.start_request(request.*, .{ .now_ms = 0, .timeout_ms = 3000 });
+    }
+    for (requests[0..2]) |request| try std.testing.expect(peer.cancel_request(request));
+    try std.testing.expect(!peer.cancel_request(requests[0]));
+    try std.testing.expectEqual(@as(u32, 2), peer.pending_live);
+    const block: [wire.block_bytes_max]u8 = @splat(0);
+    const first: wire.Message = .{ .piece = .{
+        .piece_index = 0,
+        .begin_bytes = 0,
+        .block = &block,
+    } };
+    const short: wire.Message = .{ .piece = .{
+        .piece_index = 0,
+        .begin_bytes = 0,
+        .block = block[0..1],
+    } };
+    try std.testing.expect(try peer.receive(short) == .ignored_block);
+    try std.testing.expectEqual(@as(u64, 3000), (try peer.receive(first)).late_block);
+    peer.extend_queued(.{ .now_ms = 2000, .timeout_ms = 3000, .blocks_max = 4 });
+    for (pending[2..4]) |entry| try std.testing.expectEqual(@as(u64, 5000), entry.?.deadline_ms);
+    try std.testing.expect(try peer.receive(first) == .ignored_block);
+    const second: wire.Message = .{ .piece = .{
+        .piece_index = 0,
+        .begin_bytes = wire.block_bytes_max,
+        .block = &block,
+    } };
+    try std.testing.expectEqual(@as(u64, 5000), (try peer.receive(second)).late_block);
+    try std.testing.expect(peer.cancel_request(requests[2]));
+    _ = try peer.receive(.choke);
+    const third: wire.Message = .{ .piece = .{
+        .piece_index = 0,
+        .begin_bytes = 2 * wire.block_bytes_max,
+        .block = &block,
+    } };
+    try std.testing.expect(try peer.receive(third) == .ignored_block);
 }
