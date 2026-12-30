@@ -6,6 +6,7 @@ import type { Engine } from "../src/types.ts";
 import { block_bytes, fill } from "./large_v2_fixture.ts";
 import type { Remote } from "./large_v2_remote.ts";
 import { unwrap } from "./unwrap.ts";
+import { assert_running } from "./v2_peer_fixture.ts";
 
 async function gate(
     engine: Engine,
@@ -20,6 +21,7 @@ async function gate(
         if (gated && snapshot.verified_bytes >= verified_bytes) {
             return;
         }
+        await assert_running(peer);
         await delay(5);
     }
     throw new Error("LargeV2GateDeadline");
@@ -37,6 +39,7 @@ async function disconnected(peer: Remote): Promise<void> {
         if (bytes && JSON.parse(bytes).active_connections === 0) {
             return;
         }
+        await assert_running(peer);
         await delay(5);
     }
     throw new Error("LargeV2PauseDisconnectDeadline");

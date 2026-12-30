@@ -10,12 +10,13 @@ import { block_bytes, fill, request_queue_max } from "./large_v2_fixture.ts";
 import { finish, type Remote, remote, verify } from "./large_v2_remote.ts";
 import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
-import { stop } from "./v2_peer_fixture.ts";
+import { assert_running, stop } from "./v2_peer_fixture.ts";
 
 type Options = { size: number; hybrid: boolean; mode: string };
 async function terminal(
     engine: Engine,
     handle: number,
+    peer: Remote,
     options: Options
 ): Promise<TransferSnapshot> {
     const started_ms = performance.now();
@@ -54,6 +55,7 @@ async function terminal(
             }
             return value;
         }
+        await assert_running(peer);
         await delay(5);
     }
     console.error("LargeV2ObservationDeadline", {
@@ -143,7 +145,7 @@ async function run(engine: Engine, options: Options): Promise<void> {
         if (options.mode === "capture") {
             await before_data(engine, handle, peer);
         }
-        const result = await terminal(engine, handle, options);
+        const result = await terminal(engine, handle, peer, options);
         if (
             result.state === "failed" &&
             options.mode !== "bad_sha1" &&

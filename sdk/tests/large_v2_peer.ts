@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { renameSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { block_bytes, fill, fixture, proof, request_queue_max } from "./large_v2_fixture.ts";
+import { replace_file } from "./replace_file.ts";
 
 const [, , size, route, mode = "exact"] = process.argv;
 assert(route === "pure" || route === "hybrid");
@@ -49,7 +50,7 @@ function stats(): void {
             reversed,
         })
     );
-    renameSync("peer.stats.tmp", "peer.stats");
+    replace_file("peer.stats.tmp", "peer.stats");
 }
 function fail(cause: unknown, socket: Socket): void {
     failure ??= cause;
@@ -205,7 +206,7 @@ function accept(socket: Socket): void {
         }
     });
     socket.on("error", (error: NodeJS.ErrnoException) => {
-        if (error.code !== "ECONNRESET") {
+        if (error.code !== "ECONNRESET" && error.code !== "ECONNABORTED") {
             fail(error, socket);
         }
     });
