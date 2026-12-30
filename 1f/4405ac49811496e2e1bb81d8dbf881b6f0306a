@@ -1,0 +1,33 @@
+src/io/lazy_memory.zig
+  s_09181b50159fe6::t_b8afd902484345 164,166,168-171
+src/session/download_peers.zig
+  s_09181b50159fe6::t_57fa800470081f 3,38,53-60,80-84
+src/session/engine_commit_limit_test.zig
+  s_09181b50159fe6::t_bfd0b58381d072 304,322-323,336,342-368,371-372,375,377,384-391,428,445,453-454,456-457,476-477,522,534-542,545-546,574-585,587-590,592,773-848
+src/session/memory_relief.zig
+  s_09181b50159fe6::t_942d70eccbd19d 66,68-70,72,89,106-109,139-142,212-224
+src/session/piece_blocks.zig
+  s_09181b50159fe6::t_e06be2bb485e42 16-18,32,39,68,99,102-103,108,113-114,118,122-126,181-184,200,205-210,214-215,224-231,238-241
+src/session/swarm.zig
+  s_09181b50159fe6::t_10f6742ca71a5d 1505,2389,5550
+src/session/v2_download.zig
+  s_09181b50159fe6::t_a07db30075defe 834
+src/session/v2_swarm.zig
+  s_09181b50159fe6::t_8a7862479b7d65 438,1766-1769
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1f4405ac49811496e2e1bb81d8dbf881b6f0306a",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
