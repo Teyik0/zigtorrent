@@ -39,7 +39,7 @@ const Session = struct {
         const paused = try self.engine.pause(self.handle);
         const paused_ms: i64 = @intCast(@divTrunc(started.untilNow(self.io, .awake).nanoseconds, 1000000));
         self.pause_max_ms = @max(self.pause_max_ms, paused_ms);
-        if (paused_ms > 1000) std.debug.print("pause {d} took {d} ms\n", .{ self.pauses, paused_ms });
+        std.debug.print("pause {d} took {d} ms\n", .{ self.pauses, paused_ms });
         if (paused.state != .paused) return;
         if (gap_ms != 0) try self.io.sleep(.fromMilliseconds(gap_ms), .awake);
         const again = Io.Clock.awake.now(self.io);
@@ -136,6 +136,7 @@ pub fn main(init: std.process.Init) !void {
 
 fn drive(session: *Session, mode: Mode, step_ms: i64, started: Io.Timestamp) ![]const u8 {
     var pauses: u32 = 0;
+    var paused_mib: u64 = 0;
     var last = started;
     while (true) {
         session.engine.lock_calls();
@@ -144,6 +145,15 @@ fn drive(session: *Session, mode: Mode, step_ms: i64, started: Io.Timestamp) ![]
         const snapshot = try observed;
         if (snapshot.state == .complete) return "complete";
         if (snapshot.state == .failed) return snapshot.error_name;
+        const done_mib = snapshot.wanted.done_bytes >> 20;
+        if (mode == .pause) {
+            if (done_mib < paused_mib + 12 + 4 * (pauses % 4)) {
+                try session.io.sleep(.fromMicroseconds(500), .awake);
+                continue;
+            }
+            paused_mib = done_mib;
+            try session.io.sleep(.fromMilliseconds(7 * (pauses % 9)), .awake);
+        }
         const waited_ns = last.untilNow(session.io, .awake).nanoseconds;
         if (waited_ns >= step_ms * std.time.ns_per_ms) {
             last = Io.Clock.awake.now(session.io);

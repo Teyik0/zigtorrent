@@ -24,5 +24,4 @@ jobs:
             git worktree add -q --detach "w/src-$n" "${e##*:}"
             zig build-exe -OReleaseSafe -lc --dep zigtorrent -Mroot=temporary/client.zig "-Mzigtorrent=w/src-$n/src/root.zig" "-femit-bin=w/client-$n.exe"
           done
-          for n in before head; do (cd "w/src-$n" && zig build test-unit --summary all -Dunit-filter="a stop order" > ../unit-$n.txt 2>&1; echo "RESULT unit $n exit $?"); grep -aE "failed:|expected|passed" w/unit-$n.txt | head -5 | sed 's/^/RESULT /' || true; done
-          python temporary/many_files.py w 45 before head
+          python temporary/many_files.py w 20 before head
