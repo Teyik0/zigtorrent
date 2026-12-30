@@ -38,9 +38,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - v2 peers that share a download no longer search for new blocks after each block when memory
   limits their queue, and wait briefly before sleeping on the shared lock. With 4 local peers,
   a v2 download takes about 8 % less time and 10 % less CPU
-- v2 downloads hash two blocks at once on ARM processors with SHA-2 instructions, which takes
-  about 17 % less CPU in a local download with 4 peers. A finished v2 download also stops its
-  idle peer tasks together instead of one after the other
+- v2 downloads write several parts of a file at the same time, and hash two blocks at once on
+  ARM processors with SHA-2 instructions. With 30 fast local peers, a 128 MiB download takes
+  about 20 % less time on x86-64 and 37 % less on ARM. With 4 peers, 9 % and 16 % less
 - A v2 download starts a thread and its memory for a peer when it has one to talk to, instead
   of for every peer it may have. Peak memory with 4 peers went from about 12 to 9 MiB
 - Peers with a deep queue fill their own pieces first, and extra hashing threads start only
