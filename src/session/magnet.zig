@@ -995,6 +995,7 @@ fn transfer_sources(
     var attempts = initial;
     var context_next = context;
     var last_error: anyerror = error.NoPeers;
+    if (source.admit_addresses()) attempts.peers = source.peers();
     while (true) {
         transfer_batch(io, source, context_next, torrent, attempts, mode) catch |err| {
             const exhausted = err == error.NoPeers and !cached;
@@ -1105,12 +1106,11 @@ fn prepare_cached(io: Io, work: *discovery_work.Work, options: CachedPreparation
     };
     var context = work.context;
     context.deadline_ms = options.deadline_ms;
-    try work.source.forward_endpoints(io, context, .address);
     const prepared = prepare_trackers(io, work, options);
     if (prepared) |_| {} else |err| {
         if (err == error.Canceled or discovery.scope(err) == .transfer) return err;
     }
-    try work.source.forward_endpoints(io, context, .host_name);
+    try work.source.forward_hosts(io, context);
     return prepared;
 }
 

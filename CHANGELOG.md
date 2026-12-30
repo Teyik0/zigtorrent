@@ -82,6 +82,9 @@ more than 16 trackers does not start on 0.1.5 or earlier.
 - A v1 download started with its torrent and a magnet dials the peers the magnet names with
   `x.pe`. When the engine listened for incoming peers and no other source gave a peer, it
   stayed at 0 bytes without an error until it was paused and resumed
+- A v1 download that listens for incoming peers calls its known peers again, after 1 second and
+  then less and less often until one gives data, when none of them is connected any more
+- A download that starts to seed no longer calls again a peer whose connection it kept
 - A v2 or hybrid torrent starts when a file that is not selected cannot be used: longer than
   in the torrent, a second hard link, or a folder in its place. That file is left untouched
   and its pieces are not offered. It used to stop with `FileTooLarge` or `HardLinkUnsupported`.

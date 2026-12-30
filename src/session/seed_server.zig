@@ -565,6 +565,7 @@ fn admit_pending(self: anytype) !void {
         const options = self.session.options;
         if (options.connections_limit != 0 and self.count >= options.connections_limit) return;
         const address = try inbox.next_since(self.session.io, &self.revision) orelse return;
+        if (handed_over(self, address)) continue;
         try admit(self, .{ .outgoing = address });
     }
 }
@@ -573,6 +574,14 @@ fn expect_burst(self: anytype, limit: u8) !void {
     if (self.server.transport != .routed_tcp) return;
     const routed = self.server.transport.routed_tcp;
     try routed.queue.expect_burst(self.session.io, routed.ticket, limit -| self.active);
+}
+
+fn handed_over(self: anytype, address: Io.net.IpAddress) bool {
+    for (self.busy, self.handed) |busy, handed| {
+        const peer = handed orelse continue;
+        if (busy and peer.outgoing and peer.address.eql(&address)) return true;
+    }
+    return false;
 }
 
 fn peer_timeout(session: anytype) Io.Timeout {
