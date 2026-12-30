@@ -43,6 +43,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A v2 or hybrid torrent starts when a file that is not selected cannot be used: longer than
+  in the torrent, a second hard link, or a folder in its place. That file is left untouched
+  and its pieces are not offered. It used to stop with `FileTooLarge` or `HardLinkUnsupported`.
+  Selecting the file later still reports the error
 - On Windows, a running torrent reserves memory for a peer when that peer connects, and for
   downloaded blocks as they arrive, instead of reserving its whole workspace when it starts.
   When Windows refuses that memory, connected peers stay and a new peer has to connect again
