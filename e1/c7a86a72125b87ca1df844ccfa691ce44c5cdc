@@ -1,0 +1,21 @@
+.github/workflows/lost-stop.yaml
+  s_7be80827c127fe::t_b2dc6370f60572 27,30,50,58-61,71,75
+temporary/stop.py
+  s_7be80827c127fe::t_10f032841a852d 3,60,66,69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e1c7a86a72125b87ca1df844ccfa691ce44c5cdc",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
