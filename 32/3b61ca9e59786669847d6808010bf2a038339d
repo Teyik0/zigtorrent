@@ -1,0 +1,25 @@
+.github/workflows/v2-parallel.yaml
+  s_7be80827c127fe::t_31325a38a310e9 1-28
+temporary/bench.py
+  s_7be80827c127fe::t_f163ffaa32e40e 1-61
+temporary/client.zig
+  s_7be80827c127fe::t_ec06020bcc68af 1-89
+temporary/seeder.c
+  s_7be80827c127fe::t_d0f1397c0c0e9c 1-128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "323b61ca9e59786669847d6808010bf2a038339d",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
