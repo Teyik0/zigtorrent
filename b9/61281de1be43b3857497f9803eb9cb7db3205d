@@ -1,0 +1,29 @@
+.github/workflows/late-checks.yaml
+  s_7be80827c127fe::t_e3bb1dff582613 1-60
+temporary/bench.py
+  s_7be80827c127fe::t_51f8218d0fb692 1-63
+temporary/client.zig
+  s_7be80827c127fe::t_ed4462659eca40 1-80
+temporary/filter.py
+  s_7be80827c127fe::t_ae7570f840e937 1-2
+temporary/patch2.py
+  s_7be80827c127fe::t_7116ba13706cb0 1-16
+temporary/seeder.c
+  s_7be80827c127fe::t_13a13ac1288198 1-128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b961281de1be43b3857497f9803eb9cb7db3205d",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
