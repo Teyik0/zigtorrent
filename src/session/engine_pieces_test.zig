@@ -239,6 +239,7 @@ const NamedPeer = struct {
         self.address = self.server.?.socket.address;
         var settings = self.fixture.engine.session_settings();
         settings.dialing.min_reconnect_time_s = 0;
+        settings.encryption = .{};
         try self.fixture.engine.apply_settings(settings);
     }
 
