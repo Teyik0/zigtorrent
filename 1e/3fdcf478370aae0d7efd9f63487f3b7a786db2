@@ -1,0 +1,27 @@
+.github/workflows/pause.yaml
+  s_7be80827c127fe::t_77c5c681cc9bf2 1-30
+temporary/client.zig
+  s_7be80827c127fe::t_54a856eee16a57 1-185
+temporary/disk.c
+  s_7be80827c127fe::t_7555bea82c4678 1-33
+temporary/pause.py
+  s_7be80827c127fe::t_d4a8659e885731 1-135
+temporary/seeder.c
+  s_7be80827c127fe::t_e47fd6517c8551 1-129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1e3fdcf478370aae0d7efd9f63487f3b7a786db2",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
