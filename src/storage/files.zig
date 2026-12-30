@@ -1553,13 +1553,26 @@ pub fn reopen_materialized(io: Io, torrent: torrent_module.Torrent, workspace: *
             .resume_existing = true,
             .file_paths = workspace.file_paths,
         }, false) catch |err| {
-            if (err == error.FileNotFound) continue;
+            if (err == error.FileNotFound or foreign_entry(err)) continue;
             return err;
         };
         entry.materialized = true;
         entry.handle_open = true;
         admit_handle(io, workspace, index);
     }
+}
+
+fn foreign_entry(err: anyerror) bool {
+    return switch (err) {
+        error.FileTooLarge,
+        error.HardLinkUnsupported,
+        error.InvalidFileKind,
+        error.IsDir,
+        error.NotDir,
+        error.SymLinkLoop,
+        => true,
+        else => false,
+    };
 }
 
 fn validate_selected_range(workspace: *Workspace, offset_bytes: u64, length: usize) !void {
