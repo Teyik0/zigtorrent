@@ -831,7 +831,7 @@ const Connection = struct {
 
     fn piece_memory(self: Connection) piece_blocks.Memory {
         const arena = self.options.peer_memory orelse return .{ .bytes = &.{} };
-        return .{ .bytes = PeerLayout.pieces(arena), .region = arena.region() };
+        return arena.piece_memory(PeerLayout.pieces(arena));
     }
 
     fn claim_transport(self: Connection) !*utp.Workspace {

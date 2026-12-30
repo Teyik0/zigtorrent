@@ -301,6 +301,7 @@ const Shape = struct {
     pieces: u32 = 32,
     hybrid: bool = false,
     salt: u8 = 0,
+    first_file_pieces: u32 = 0,
 };
 
 const Payload = struct {
@@ -317,14 +318,9 @@ const Payload = struct {
         for (self.data, 0..) |*byte, index|
             byte.* = @truncate((index *% 131) ^ (index >> 11) ^ shape.salt);
         var writer: Io.Writer = .fixed(&self.source);
-        const root = if (shape.hybrid) try merkle.root(self.data) else undefined;
         try writer.writeAll("d4:infod");
-        if (shape.hybrid) {
-            try writer.print("9:file treed1:pd0:d6:lengthi{d}e11:pieces root32:", .{bytes_len});
-            try writer.writeAll(&root);
-            try writer.writeAll("eee");
-        }
-        try writer.print("6:lengthi{d}e", .{bytes_len});
+        if (shape.hybrid) try self.write_tree(&writer);
+        try self.write_files(&writer);
         if (shape.hybrid) try writer.writeAll("12:meta versioni2e");
         try writer.print("4:name1:p12:piece lengthi{d}e6:pieces{d}:", .{
             shape.piece_bytes,
@@ -337,26 +333,60 @@ const Payload = struct {
         }
         try writer.writeAll("e");
         self.info_end = writer.end;
-        if (shape.hybrid) try self.write_layers(&writer, root);
+        if (shape.hybrid) try self.write_layers(&writer);
         try writer.writeAll("e");
         self.source_len = writer.end;
         return self;
     }
 
-    fn write_layers(self: *const Payload, writer: *Io.Writer, root: merkle.Hash) !void {
+    fn write_tree(self: *const Payload, writer: *Io.Writer) !void {
+        try writer.writeAll("9:file treed");
+        const first = self.first_file();
+        if (first.len != 0) try write_leaf(writer, 'a', first);
+        try write_leaf(writer, if (first.len != 0) 'b' else 'p', self.last_file());
+        try writer.writeAll("e");
+    }
+
+    fn write_leaf(writer: *Io.Writer, name: u8, bytes: []const u8) !void {
+        const root = try merkle.root(bytes);
+        try writer.print("1:{c}d0:d6:lengthi{d}e11:pieces root32:", .{ name, bytes.len });
+        try writer.writeAll(&root);
+        try writer.writeAll("ee");
+    }
+
+    fn write_files(self: *const Payload, writer: *Io.Writer) !void {
+        const first = self.first_file();
+        const last = self.last_file();
+        if (first.len == 0) return writer.print("6:lengthi{d}e", .{last.len});
+        try writer.print("5:filesld6:lengthi{d}e4:pathl1:aeed6:lengthi{d}e4:pathl1:beee", .{
+            first.len, last.len,
+        });
+    }
+
+    fn write_layers(self: *const Payload, writer: *Io.Writer) !void {
+        const file = self.last_file();
+        const root = try merkle.root(file);
         try writer.writeAll("12:piece layersd32:");
         try writer.writeAll(&root);
-        try writer.print("{d}:", .{self.shape.pieces * 32});
-        for (0..self.shape.pieces) |index| {
+        try writer.print("{d}:", .{(self.shape.pieces - self.shape.first_file_pieces) * 32});
+        for (self.shape.first_file_pieces..self.shape.pieces) |index| {
             const hash = try merkle.piece_root(.{
                 .bytes = self.piece(index),
-                .file_length_bytes = self.data.len,
+                .file_length_bytes = file.len,
                 .piece_length_bytes = self.shape.piece_bytes,
-                .piece_index = index,
+                .piece_index = index - self.shape.first_file_pieces,
             });
             try writer.writeAll(&hash);
         }
         try writer.writeAll("e");
+    }
+
+    fn first_file(self: *const Payload) []const u8 {
+        return self.data[0 .. @as(usize, self.shape.first_file_pieces) * self.shape.piece_bytes];
+    }
+
+    fn last_file(self: *const Payload) []const u8 {
+        return self.data[self.first_file().len..];
     }
 
     fn piece(self: *const Payload, index: usize) []const u8 {
@@ -395,6 +425,7 @@ const Payload = struct {
             .timeout_ms = 60000,
             .peer_timeout_ms = 30000,
             .keep_discovering = true,
+            .dynamic_selection = self.shape.first_file_pieces != 0,
             .swarm = .{ .peers_max = 40 },
         });
     }
@@ -411,6 +442,7 @@ const Payload = struct {
             .address = address,
             .output_path = try fixture.path(name, &path),
             .timeout_ms = 60000,
+            .dynamic_selection = self.shape.first_file_pieces != 0,
         });
     }
 
@@ -418,10 +450,11 @@ const Payload = struct {
         const io = testing_io;
         const file = try fixture.temporary.dir.openFile(io, name, .{});
         defer file.close(io);
-        const written = try std.testing.allocator.alloc(u8, self.data.len);
+        const expected = self.last_file();
+        const written = try std.testing.allocator.alloc(u8, expected.len);
         defer std.testing.allocator.free(written);
-        try std.testing.expectEqual(self.data.len, try file.readPositionalAll(io, written, 0));
-        try std.testing.expect(std.mem.eql(u8, self.data, written));
+        try std.testing.expectEqual(expected.len, try file.readPositionalAll(io, written, 0));
+        try std.testing.expect(std.mem.eql(u8, expected, written));
     }
 };
 
@@ -440,6 +473,8 @@ const HeldSeed = struct {
     release: Io.Event = .unset,
     handshakes: std.atomic.Value(u32) = .init(0),
     blocks_sent: std.atomic.Value(u32) = .init(0),
+    quota: std.atomic.Value(u32) = .init(std.math.maxInt(u32)),
+    withholding: std.atomic.Value(bool) = .init(false),
 
     fn init(payload: *const Payload, host: u8) !HeldSeed {
         const address: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 127, 0, 0, host }, .port = 0 } };
@@ -484,6 +519,7 @@ const HeldSeed = struct {
         try channel.send(.unchoke);
         while (true) switch (try channel.receive()) {
             .request => |request| {
+                if (try self.withheld(request)) continue;
                 const bytes = self.payload.piece(request.piece_index);
                 try channel.send(.{ .piece = .{
                     .piece_index = request.piece_index,
@@ -495,7 +531,18 @@ const HeldSeed = struct {
             else => {},
         };
     }
+
+    fn withheld(self: *HeldSeed, request: wire.Request) !bool {
+        if (self.withholding.load(.acquire) and request.begin_bytes % withheld_step_bytes == 0)
+            return true;
+        while (self.quota.load(.acquire) == 0)
+            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+        _ = self.quota.fetchSub(1, .acq_rel);
+        return false;
+    }
 };
+
+const withheld_step_bytes = 16 * wire.block_bytes_max;
 
 const Seeders = struct {
     items: [seeders_max]HeldSeed = undefined,
@@ -524,9 +571,25 @@ const Seeders = struct {
         for (self.items[0..self.len]) |*seeder| seeder.release.set(testing_io);
     }
 
+    fn withhold(self: *Seeders, withholding: bool) void {
+        for (self.items[0..self.len]) |*seeder| seeder.withholding.store(withholding, .release);
+    }
+
+    fn grant(self: *Seeders, quota: u32) void {
+        for (self.items[0..self.len]) |*seeder| seeder.quota.store(quota, .release);
+    }
+
+    fn hold(self: *Seeders) void {
+        for (self.items[0..self.len]) |*seeder| seeder.release.reset();
+    }
+
     fn wait_sent(self: *const Seeders) !void {
+        return self.wait_total("blocks_sent", 1);
+    }
+
+    fn wait_total(self: *const Seeders, comptime counter: []const u8, least: u32) !void {
         for (0..polls_max) |_| {
-            if (self.total("blocks_sent") != 0) return;
+            if (self.total(counter) >= least) return;
             try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
         }
         return error.Timeout;
@@ -563,6 +626,16 @@ fn wait_downloaded(engine: *Engine, handle: u32) !void {
         engine.tick();
         const status = try engine.torrent_status(handle);
         if (status.total_wanted_done_bytes == status.total_wanted_bytes) return;
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
+fn wait_verified(engine: *Engine, handle: u32, bytes_len: u64) !void {
+    for (0..polls_max) |_| {
+        engine.tick();
+        const status = try engine.torrent_status(handle);
+        if (status.total_wanted_done_bytes >= bytes_len) return;
         try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
     }
     return error.Timeout;
@@ -706,4 +779,79 @@ test "engine commit limit: a hybrid piece larger than the memory waits and ends 
     try limit.lift();
     try wait_downloaded(leecher.engine, handle);
     try payload.expect_file(&leecher, "out/p");
+}
+
+fn wait_committed_above(limit_bytes: usize) !void {
+    for (0..polls_max) |_| {
+        if (try committed_bytes() > limit_bytes) return;
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
+fn finish_after_selection_change(hybrid: bool) !void {
+    const limit: CommitLimit = try .init();
+    defer limit.deinit();
+    const payload: Payload = try .init(std.testing.allocator, .{
+        .piece_bytes = 8 * mib,
+        .pieces = 8,
+        .hybrid = hybrid,
+        .first_file_pieces = 1,
+    });
+    defer std.testing.allocator.free(payload.data);
+    var seeders: Seeders = .{};
+    defer seeders.deinit();
+    for (0..restart_seeders) |_| _ = try seeders.start(&payload);
+    var leecher: capacity.Fixture = undefined;
+    try leecher.init(.{ .transfers_limit = 1, .download_peers_max = 40 });
+    defer leecher.deinit();
+    const address = seeders.items[0].server.socket.address;
+    const handle = if (hybrid)
+        try payload.start_hybrid(&leecher, "out", address)
+    else
+        try payload.start_download(&leecher, "out");
+    for (seeders.items[@intFromBool(hybrid)..seeders.len]) |*seeder|
+        _ = try leecher.engine.connect_peer(handle, seeder.server.socket.address);
+    try wait_peers(leecher.engine, handle, restart_seeders);
+    try start_spare_threads();
+    const idle_bytes = try committed_bytes();
+    seeders.withhold(true);
+    seeders.release();
+    try wait_committed_above(idle_bytes + 14 * mib);
+    try restart_with_little_memory(&leecher, handle, &seeders, limit);
+    try wait_verified(leecher.engine, handle, payload.last_file().len);
+    try limit.lift();
+    try payload.expect_file(&leecher, "out/b");
+}
+
+const restart_seeders = 4;
+
+fn restart_with_little_memory(
+    leecher: *capacity.Fixture,
+    handle: u32,
+    seeders: *Seeders,
+    limit: CommitLimit,
+) !void {
+    seeders.hold();
+    const handshakes = seeders.total("handshakes");
+    _ = try leecher.engine.set_file_priorities(handle, &.{ 0, 4 }, false);
+    try seeders.wait_total("handshakes", handshakes + 1);
+    seeders.withhold(false);
+    seeders.grant(1);
+    const sent_blocks = seeders.total("blocks_sent");
+    seeders.release();
+    try seeders.wait_total("blocks_sent", sent_blocks + 1);
+    try testing_io.sleep(.fromMilliseconds(300), .awake);
+    try limit.allow(5 * mib);
+    seeders.grant(std.math.maxInt(u32));
+}
+
+test "engine commit limit: a v1 selection change keeps the memory the download already has" {
+    if (comptime builtin.os.tag != .windows) return error.SkipZigTest;
+    try finish_after_selection_change(false);
+}
+
+test "engine commit limit: a hybrid selection change keeps the memory the download already has" {
+    if (comptime builtin.os.tag != .windows) return error.SkipZigTest;
+    try finish_after_selection_change(true);
 }
