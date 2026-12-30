@@ -989,6 +989,7 @@ fn transfer_sources(
     var attempts = initial;
     var context_next = context;
     var last_error: anyerror = error.NoPeers;
+    if (source.admit_addresses()) attempts.peers = source.peers();
     while (true) {
         transfer_batch(io, source, context_next, torrent, attempts, mode) catch |err| {
             const exhausted = err == error.NoPeers and !cached;
@@ -1097,6 +1098,17 @@ fn prepare_cached(io: Io, work: *discovery_work.Work, options: CachedPreparation
     if (work.source.trackers_len != 0) if (work.source.tracking) |service| {
         service.monitor.phase.store(.announcing, .release);
     };
+    var context = work.context;
+    context.deadline_ms = options.deadline_ms;
+    const prepared = prepare_trackers(io, work, options);
+    if (prepared) |_| {} else |err| {
+        if (err == error.Canceled or discovery.scope(err) == .transfer) return err;
+    }
+    try work.source.forward_hosts(io, context);
+    return prepared;
+}
+
+fn prepare_trackers(io: Io, work: *discovery_work.Work, options: CachedPreparation) !void {
     work.prepare(io, options.deadline_ms) catch |err| {
         if (err == error.Canceled) return err;
         if (discovery.scope(err) == .transfer) {

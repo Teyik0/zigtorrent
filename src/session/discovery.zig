@@ -122,7 +122,7 @@ pub const SharedDhtOptions = struct {
 pub const known_retry_ms_min = 1000;
 pub const known_retry_ms_max = 60_000;
 
-fn known_retry_delay_ms(retries: u8) i64 {
+pub fn known_retry_delay_ms(retries: u8) i64 {
     const shift: u6 = @intCast(@min(retries, 6));
     return @min(@as(i64, known_retry_ms_min) << shift, known_retry_ms_max);
 }
@@ -579,6 +579,37 @@ pub const Source = struct {
         const retry = self.peer_retries orelse return null;
         self.peer_retries = null;
         return retry;
+    }
+
+    pub fn admit_addresses(self: *Source) bool {
+        const start = self.peers_len;
+        var kept = self.endpoint_next;
+        for (self.workspace.endpoints[self.endpoint_next..self.endpoints_len]) |value| {
+            if (value.literal) |address| {
+                self.admit_discovered(address);
+            } else {
+                self.workspace.endpoints[kept] = value;
+                kept += 1;
+            }
+        }
+        self.endpoints_len = kept;
+        return self.peers_len != start;
+    }
+
+    pub fn forward_hosts(self: *Source, io: Io, context: Context) !void {
+        const inbox = self.peer_inbox orelse return;
+        while (self.endpoint_next < self.endpoints_len) : (self.endpoint_next += 1) {
+            const value = self.workspace.endpoints[self.endpoint_next];
+            const addresses = self.resolve(io, value, context) catch |err| {
+                if (scope(err) == .transfer) return err;
+                self.last_error = err;
+                continue;
+            };
+            for (addresses) |address| inbox.push(io, address) catch |err| switch (err) {
+                error.InvalidPort, error.TooManyPeers => self.last_error = err,
+                else => return err,
+            };
+        }
     }
 
     pub fn replay_trackers(self: *Source, io: Io, context: Context, mask: TrackerMask) !void {
@@ -1725,6 +1756,38 @@ test "torrent envelope: announcement only replay feeds tracker peers to the live
     const delivered = (try inbox.next_since(io, &revision)) orelse return error.TestExpectedPeer;
     try std.testing.expect(delivered.eql(&.{ .ip4 = .loopback(80) }));
     try std.testing.expectEqual(@as(?Io.net.IpAddress, null), try inbox.next_since(io, &revision));
+}
+
+test "discovery: peers named by the magnet are given out once, hosts through the inbox" {
+    const io = testing_io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var parameters: [8]magnet_module.Parameter = undefined;
+    var decoded: [256]u8 = undefined;
+    const magnet = try magnet_module.parse(
+        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567" ++
+            "&x.pe=localhost:90&x.pe=127.0.0.1:80&x.pe=127.0.0.1:81",
+        .{ .parameters = &parameters, .decoded = &decoded },
+    );
+    var source = try Source.init(magnet, workspace);
+    const context = v2_context(io);
+    try source.forward_hosts(io, context);
+    try std.testing.expect(source.admit_addresses());
+    try std.testing.expect(!source.admit_addresses());
+    try std.testing.expectEqual(@as(usize, 2), source.peers_len);
+    try std.testing.expect(source.peers()[0].eql(&.{ .ip4 = .loopback(80) }));
+    try std.testing.expect(source.peers()[1].eql(&.{ .ip4 = .loopback(81) }));
+    var inbox_records: peer_inbox_module.Records = undefined;
+    var inbox: peer_inbox_module.Inbox = .{ .records = &inbox_records };
+    source.peer_inbox = &inbox;
+    var revision: u64 = 0;
+    var addresses: [peer_inbox_module.peers_max]Io.net.IpAddress = undefined;
+    try source.forward_hosts(io, context);
+    const named = try inbox.copy_since(io, &revision, &addresses);
+    try std.testing.expect(named.len != 0);
+    for (named) |address| try std.testing.expectEqual(@as(u16, 90), address.getPort());
+    try source.forward_hosts(io, context);
+    try std.testing.expectEqual(revision, try inbox.current_revision(io));
 }
 
 test "v2 discovery: finite capacities and initialization budgets reject excess" {
