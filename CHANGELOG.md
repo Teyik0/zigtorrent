@@ -43,6 +43,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A v2 or hybrid download no longer stops for good when a peer connects to it and announces
+  its listen port, as libtorrent and Transmission do. No block was requested any more from any
+  peer, and no error was reported
 - A v2 or hybrid download calls a lost peer again, after 1 second and then with a growing
   delay up to 1 minute. A peer that left stayed unused until the next announce, even after
   `connect_peer`, and a download with no other peer stopped. An address of a peer that is

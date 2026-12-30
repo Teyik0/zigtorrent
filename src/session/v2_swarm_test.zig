@@ -18,6 +18,7 @@ const stream_module = @import("stream.zig");
 const download = @import("v2_download.zig");
 const v2_swarm = @import("v2_swarm.zig");
 const v2_leaves = @import("v2_leaves.zig");
+const v2_pex = @import("v2_pex.zig");
 const incoming_tcp = @import("incoming_tcp.zig");
 const incoming_routes = @import("incoming_routes.zig");
 const class_rates = @import("class_rates.zig");
@@ -187,6 +188,7 @@ const Seed = struct {
     blocks_served: u32 = 0,
     accepted: bool = false,
     dial: ?Io.net.IpAddress = null,
+    listen_port: ?u16 = null,
     legacy: bool = false,
     pieces_mask: ?[3]u8 = null,
     presence: ?*Presence = null,
@@ -242,8 +244,10 @@ const Seed = struct {
     fn greet(self: *Seed, channel: tcp.Channel) !void {
         var hello: [handshake.handshake_bytes_len]u8 = undefined;
         const expected = self.info_hash();
+        var reserved: [8]u8 = @splat(0);
+        if (self.listen_port != null) reserved[5] = 0x10;
         const local: handshake.Handshake = .{
-            .reserved = @splat(0),
+            .reserved = reserved,
             .info_hash = expected,
             .peer_id = @splat(self.identity),
         };
@@ -262,6 +266,11 @@ const Seed = struct {
         }
         if (self.hidden_piece) |index| bits[index / 8] &= ~(@as(u8, 0x80) >> @intCast(index % 8));
         try channel.send(.{ .bitfield = &bits });
+        if (self.listen_port) |port| {
+            var payload: [32]u8 = undefined;
+            const hello_fields = try std.fmt.bufPrint(&payload, "d1:mde1:pi{d}ee", .{port});
+            try channel.send(.{ .extended = .{ .id = 0, .payload = hello_fields } });
+        }
         try channel.send(.unchoke);
     }
 
@@ -394,6 +403,7 @@ const FetchPatch = struct {
     class_limiter: ?*class_rates.Limiter = null,
     work: ?*discovery_work.Work = null,
     dialing: ?dial_control.Dialing = null,
+    pex_nodes: ?[]bencode.Node = null,
 };
 
 const Run = struct {
@@ -440,6 +450,7 @@ const Run = struct {
             .peer_memory = self.peer_memory,
             .work = patch.work,
             .dialing = patch.dialing,
+            .pex_nodes = patch.pex_nodes,
         }, self.scratch);
     }
 
@@ -1467,8 +1478,10 @@ test "v2 swarm inbound: routed v2 and v1 hash peers that dial us complete a hybr
 const BackgroundFetch = struct {
     run: *Run,
     patch: FetchPatch,
+    done: Io.Event = .unset,
 
     fn fetch(self: *BackgroundFetch) anyerror!void {
+        defer self.done.set(testing_io);
         return self.run.fetch_with(self.patch);
     }
 };
@@ -1600,6 +1613,44 @@ test "v2 swarm dialing: a peer that calls us completes a session at speed zero" 
     try run.expect_files();
     try std.testing.expect(swarm.seeds[0].blocks_served != 0);
     try std.testing.expectEqual(@as(u32, 0), swarm.seeds[1].connections);
+}
+
+test "v2 swarm inbound: a peer that announces its listen port does not stop the download" {
+    const io = testing_io;
+    var run = try Run.init(false);
+    defer run.deinit();
+    var route: InboundRoute = .{
+        .io = io,
+        .server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{}),
+        .layout = try layout_module.layout_for_native(run.fixture.torrent),
+    };
+    defer route.server.deinit(io);
+    try route.queue.activate(io, route.ticket);
+    defer route.queue.retire(io, route.ticket);
+    var swarm: Swarm = .{};
+    defer swarm.deinit(io);
+    try swarm.start(io, run.fixture, 1);
+    swarm.seeds[0].dial = route.server.socket.address;
+    swarm.seeds[0].listen_port = 6882;
+    var router = try io.concurrent(InboundRoute.run, .{ &route, 1 });
+    defer _ = router.cancel(io) catch {};
+    try swarm.launch(io);
+    run.live.keep_discovering = true;
+    var nodes: [v2_pex.nodes_min]bencode.Node = undefined;
+    var background: BackgroundFetch = .{
+        .run = &run,
+        .patch = .{ .inbound = route.inbound(), .pex_nodes = &nodes },
+    };
+    var fetching = try io.concurrent(BackgroundFetch.fetch, .{&background});
+    background.done.waitTimeout(io, timeout_ms(10000)) catch |err| {
+        _ = fetching.cancel(io) catch {};
+        return err;
+    };
+    try fetching.await(io);
+    try run.expect_files();
+    const record = run.scratch.candidates.records[0];
+    try std.testing.expectEqual(@as(u16, 6882), record.address.getPort());
+    try std.testing.expect(!record.incoming);
 }
 
 test "v2 swarm classes: a zero TCP download class stalls requests until it is lifted" {

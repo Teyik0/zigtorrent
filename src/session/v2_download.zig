@@ -3605,10 +3605,10 @@ const Transfer = struct {
         );
     }
 
-    fn extension_handshake_received(self: *Transfer) !void {
+    fn extension_handshake_received_locked(self: *Transfer) !void {
         const remote = &self.pex_state.remote;
         self.stats.identify_version(self.io, remote.client_version());
-        if (self.incoming) try self.learn_listen_port(remote.listen_port);
+        if (self.incoming) try self.learn_listen_port_locked(remote.listen_port);
         if (self.hub) |hub| hub.handshake(self.io, self.worker, remote.holepunch_id);
         const registry = self.publication orelse return;
         if (self.publication_registration == null) return;
@@ -3622,13 +3622,11 @@ const Transfer = struct {
         shared.consider_eviction_locked(self.strict_utp);
     }
 
-    fn learn_listen_port(self: *Transfer, port: ?u16) !void {
+    fn learn_listen_port_locked(self: *Transfer, port: ?u16) !void {
         const listen_port = port orelse return;
         if (self.publication) |registry| if (self.publication_registration != null)
             try registry.listen_port(self.io, self.publication_index, listen_port);
         const index = self.candidate_index orelse return;
-        try self.lock_pool();
-        defer self.unlock_pool();
         _ = try self.scratch.candidates.learn_listen_port(index, listen_port);
     }
 
@@ -3664,7 +3662,7 @@ const Transfer = struct {
                 .private_torrent = false,
                 .now_ms = time_ms,
             }) orelse {
-                if (message.id == 0) try self.extension_handshake_received();
+                if (message.id == 0) try self.extension_handshake_received_locked();
                 if (message.id == 0) self.learn_external(message.payload, nodes);
                 return;
             };
