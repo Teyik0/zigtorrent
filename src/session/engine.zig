@@ -648,6 +648,8 @@ test "engine slot: head fields and the live head share the first hot page" {
     try std.testing.expect(verified_start < @sizeOf(ColdSlot) + slot_page_alignment);
 }
 
+const FilesCheck = struct { identity: ?full_check.Identity = null, unchanged: bool = false };
+
 const Slot = struct {
     cold: ColdSlot align(slot_page_alignment) = .{},
     webseeds_ready: bool align(slot_head_alignment) = false,
@@ -730,8 +732,7 @@ const Slot = struct {
     class_limiter: ?*class_rates.Limiter align(slot_head_alignment) = null,
     seed_verified: ?[]const u8 align(slot_head_alignment) = null,
     seed_selection: ?seed.Selection align(slot_head_alignment) = null,
-    files_checked: ?full_check.Identity align(slot_head_alignment) = null,
-    files_unchanged: bool align(slot_head_alignment) = false,
+    files_check: FilesCheck align(slot_head_alignment) = .{},
     alert_sink: alerts.Sink align(slot_head_alignment) = .{},
     failure_alerted: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
     posted_update: ?alerts.StatusUpdate align(slot_head_alignment) = null,
@@ -1482,11 +1483,11 @@ const Slot = struct {
     fn run_seed(self: *Slot, io: Io) !void {
         const reads_all = self.check_full or (!self.seed_mode and self.seed_verified == null);
         const found = if (reads_all) try self.files_identity(io) else null;
-        self.files_unchanged = same_files(self.files_checked, found);
-        if (self.files_unchanged) return self.serve_seed(io);
-        self.files_checked = null;
+        self.files_check.unchanged = same_files(self.files_check.identity, found);
+        if (self.files_check.unchanged) return self.serve_seed(io);
+        self.files_check.identity = null;
         try self.serve_seed(io);
-        if (!self.seed_partial.load(.acquire)) self.files_checked = found;
+        if (!self.seed_partial.load(.acquire)) self.files_check.identity = found;
     }
 
     fn same_files(checked: ?full_check.Identity, found: ?full_check.Identity) bool {
@@ -1516,24 +1517,24 @@ const Slot = struct {
     }
 
     fn served_damage(self: *Slot) bool {
-        if (!self.files_unchanged or self.active == null) return false;
+        if (!self.files_check.unchanged or self.active == null) return false;
         if (self.v2) return self.work().v2_seed_workspace().server.lazy.recheck_required();
         return self.work().seed_workspace().server.lazy.recheck_required();
     }
 
     fn serve_seed(self: *Slot, io: Io) !void {
-        const scans = self.check_full and !self.files_unchanged;
+        const scans = self.check_full and !self.files_check.unchanged;
         var options = self.seed_options();
-        options.seed_mode = options.seed_mode or self.files_unchanged;
+        options.seed_mode = options.seed_mode or self.files_check.unchanged;
         self.attach_hooks(seed.Options, &options);
         if (self.v2) {
             const server = &self.work().v2_seed_workspace().server;
-            if (self.files_unchanged) server.lazy.recheck.store(false, .release);
+            if (self.files_check.unchanged) server.lazy.recheck.store(false, .release);
             if (scans and !try self.check_all_pieces_v2(io, &options, server)) return;
             return v2_seed.serve_with_workspace(io, self.v2_torrent, options, server);
         }
         const workspace = &self.work().seed_workspace().server;
-        if (self.files_unchanged) workspace.lazy.recheck.store(false, .release);
+        if (self.files_check.unchanged) workspace.lazy.recheck.store(false, .release);
         if (scans and !try self.check_all_pieces(io, &options, workspace)) return;
         try seed.serve_with_workspace(io, self.seed_torrent, options, workspace);
     }
@@ -2004,7 +2005,7 @@ const Slot = struct {
         if (self.future) |*future| future.cancel(io);
         self.join_host(io);
         self.future = null;
-        if (self.served_damage()) self.files_checked = null;
+        if (self.served_damage()) self.files_check.identity = null;
         self.release_route(io);
         if (self.failure) |err| {
             self.state = if (err == error.Canceled) .paused else .failed;
@@ -6663,7 +6664,7 @@ pub const Engine = struct {
         slot.v2_options.verified_pieces = null;
         slot.seed_verified = null;
         slot.seed_mode = false;
-        slot.files_checked = null;
+        slot.files_check.identity = null;
     }
 
     pub fn rename_file(self: *Engine, handle: u32, index: u32, name: []const u8) !void {
@@ -8402,7 +8403,7 @@ fn unbound_port(address: Io.net.IpAddress) Io.net.IpAddress {
 
 fn configure_seed_check(slot: *Slot, check_full: bool) !void {
     slot.check_full = check_full;
-    slot.files_checked = null;
+    slot.files_check.identity = null;
     slot.seed_partial.store(false, .release);
 }
 
@@ -11082,7 +11083,7 @@ const ResumeCheck = struct {
     fn resumed_unread(self: *ResumeCheck, handle: u32) !bool {
         _ = try self.fixture.engine.resume_transfer(handle);
         _ = try wait_seed_ready(self.fixture.engine, handle);
-        return (try self.fixture.engine.find(handle)).files_unchanged;
+        return (try self.fixture.engine.find(handle)).files_check.unchanged;
     }
 
     fn serve_damage(self: *ResumeCheck, handle: u32) !void {
@@ -11102,7 +11103,7 @@ const ResumeCheck = struct {
         const engine = self.fixture.engine;
         const handle = try self.start(change);
         errdefer engine.remove(handle) catch {};
-        try std.testing.expect(!(try engine.find(handle)).files_unchanged);
+        try std.testing.expect(!(try engine.find(handle)).files_check.unchanged);
         _ = try engine.pause(handle);
         try std.testing.expect(try self.resumed_unread(handle));
         try std.testing.expect(try engine.have_piece(handle, 0));
@@ -11115,7 +11116,7 @@ const ResumeCheck = struct {
                 try std.testing.expect(!try self.resumed_unread(handle));
             },
             .recheck => {
-                try std.testing.expect(!(try engine.find(handle)).files_unchanged);
+                try std.testing.expect(!(try engine.find(handle)).files_check.unchanged);
                 try std.testing.expect(try self.resumed_unread(handle));
             },
             .size, .missing, .damaged => {
@@ -11123,7 +11124,7 @@ const ResumeCheck = struct {
                     error.UnexpectedTransferFailure,
                     self.resumed_unread(handle),
                 );
-                try std.testing.expect(!(try engine.find(handle)).files_unchanged);
+                try std.testing.expect(!(try engine.find(handle)).files_check.unchanged);
             },
         }
         try engine.remove(handle);
@@ -11162,13 +11163,13 @@ test "engine check: another torrent over files already checked is checked itself
     };
     _ = try wait_seed_ready(engine, try engine.start_seed(options));
     const slot = try engine.find(first);
-    const checked = slot.files_checked;
+    const checked = slot.files_check.identity;
     try std.testing.expect(checked != null);
     try engine.remove(first);
     bytes[name_index] = 'c';
     bytes[source.len - 3] ^= 0xff;
     for ([_]?full_check.Identity{ null, checked }) |left_behind| {
-        if (left_behind != null) slot.files_checked = left_behind;
+        if (left_behind != null) slot.files_check.identity = left_behind;
         const wrong = try engine.start_seed(options);
         try std.testing.expectEqual(slot, try engine.find(wrong));
         const result = wait_seed_ready(engine, wrong);
