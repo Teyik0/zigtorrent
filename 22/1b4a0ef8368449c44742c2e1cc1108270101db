@@ -1,0 +1,24 @@
+sdk/tests/foreign_file_network.ts
+  s_09181b50159fe6::t_181dd2aad72a47 13,31-32,34,38,68,76
+src/session/engine_foreign_file_test.zig
+  s_09181b50159fe6::t_052b59297b1a3f 25,203-208
+  s_09181b50159fe6::t_6dcb9e59fe69de 181-183
+src/storage/v2_reselection.zig
+  s_09181b50159fe6::t_d412f380c14450 887,911,915-925
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "221b4a0ef8368449c44742c2e1cc1108270101db",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
