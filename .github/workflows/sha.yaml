@@ -60,7 +60,7 @@ jobs:
           { cmake -S ../lt -B ../lt/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DCMAKE_INSTALL_PREFIX=/usr/local && cmake --build ../lt/build && sudo cmake --install ../lt/build; } > lt.txt 2>&1 || { tail -40 lt.txt; exit 1; }
           sudo ldconfig; export PKG_CONFIG_PATH=$(dirname $(find /usr/local -name libtorrent-rasterbar.pc))
           grep -m1 "model name" /proc/cpuinfo || true; nproc
-          git worktree add -q ../before 90740a0fc6ddd65e31081bc70e642d00d8cc0d63
+          git worktree add -q ../before f5bd1ffe19f8c88b5b7a88df7653ffec57f2257d
           mkdir -p ../w /dev/shm/out
           python3 bench/peers/run.py --work ../w build --zigtorrent before=../before --zigtorrent current=. --zigtorrent native=. > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
           cases=(); for c in ${{ matrix.set.cases }}; do cases+=(--case $c); done
