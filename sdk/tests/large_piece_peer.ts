@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { renameSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { is_data_handshake } from "./data_handshake.ts";
 import {
@@ -9,6 +9,7 @@ import {
     request_batch,
     request_queue_max,
 } from "./large_piece_fixture.ts";
+import { replace_file } from "./replace_file.ts";
 
 const [, , size, mode = "exact", layout = "single"] = process.argv;
 assert(["exact", "corrupt", "pause", "streaming", "selected"].includes(mode));
@@ -59,7 +60,7 @@ function stats(): void {
             reversed,
         })
     );
-    renameSync("peer.stats.tmp", "peer.stats");
+    replace_file("peer.stats.tmp", "peer.stats");
 }
 function fail(cause: unknown, socket?: Socket): void {
     failure ??= cause;
@@ -242,7 +243,7 @@ function accept(socket: Socket): void {
         }
     });
     socket.on("error", (error: NodeJS.ErrnoException) => {
-        if (error.code !== "ECONNRESET") {
+        if (error.code !== "ECONNRESET" && error.code !== "ECONNABORTED") {
             fail(error, socket);
         }
     });

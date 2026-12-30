@@ -308,7 +308,10 @@ pub const Webseeds = struct {
     pub fn refresh(self: Webseeds, io: Io) bool {
         const owner = self.owner orelse return false;
         if (!owner.pending()) return false;
-        const report = owner.sync(io) catch return false;
+        const report = owner.sync(io) catch |err| {
+            if (err == error.Canceled) io.recancel();
+            return false;
+        };
         return report.added != 0;
     }
 };
@@ -4936,6 +4939,12 @@ const Worker = struct {
                 self.measure_latency(block, current_ms);
                 return self.accept(block, current_ms);
             },
+            .late_block => |due_ms| {
+                const current_ms: u64 = @intCast(@max(now_ms(self.shared.io), 0));
+                if (current_ms >= due_ms) return false;
+                try self.extend_queued(current_ms);
+                self.refresh_deadline();
+            },
             .extended => |message_extension| try self.receive_extension(message_extension),
             .upload_request => |request| {
                 if (self.uploads.gate.limited()) {
@@ -5203,8 +5212,7 @@ const Worker = struct {
         }
     }
 
-    fn accept(self: *Worker, block: wire.Piece, started_ms: i64) !bool {
-        const time_ms: u64 = @intCast(@max(started_ms, 0));
+    fn extend_queued(self: *Worker, time_ms: u64) !void {
         const timeout_ms = self.request_timeout_ms();
         const rate_bytes_s = try self.download_meter.rate_bytes_s(time_ms);
         self.peer.extend_queued(.{
@@ -5212,6 +5220,11 @@ const Worker = struct {
             .timeout_ms = timeout_ms,
             .blocks_max = request_window.drainable_blocks(rate_bytes_s, timeout_ms),
         });
+    }
+
+    fn accept(self: *Worker, block: wire.Piece, started_ms: i64) !bool {
+        const time_ms: u64 = @intCast(@max(started_ms, 0));
+        try self.extend_queued(time_ms);
         self.shared.arrivals.received(self.index, .{
             .now_ms = started_ms,
             .blocks = self.peer.pending_live,
@@ -5244,7 +5257,7 @@ const Worker = struct {
         self.post_block(.block_finished, block.piece_index, block.begin_bytes);
         const relaxed = self.pace.relaxed();
         const urgent = relaxed and self.shared.crowded(self.pace.held_bytes());
-        const pace: piece_stream.Streams.Pace = if (urgent) .immediate else .full_chunks;
+        const pace: piece_stream.Streams.Pace = if (urgent) .eager else .full_chunks;
         const ready = try self.shared.finish_block(writing, pace);
         self.unhashed = if (ready) null else writing;
         if (!ready) return false;
@@ -7491,6 +7504,36 @@ test "swarm request queue: a slow steady peer keeps the requests queued behind i
     }
 }
 
+test "swarm request queue: a canceled block that still arrives keeps the queue alive once" {
+    var source = try SharedPieces.init();
+    defer source.deinit();
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init_sized(&source.pieces, &.{}, shared_piece_bytes_len);
+    defer fixture.deinit();
+    try fixture.with_storage();
+    fixture.shared.options.max_out_request_queue = 4;
+    var worker = try fixture.worker(0, false);
+    _ = try worker.handle(.{ .bitfield = &.{0x80} });
+    _ = try worker.handle(.unchoke);
+    try worker.prepare_request();
+    const first = worker.peer.pending[0].?.request;
+    const sent_ms = worker.peer.clock_ms;
+    const wait_ms = worker.request_timeout_ms();
+    try std.testing.expect(worker.peer.cancel_request(first));
+    const late: wire.Message = .{
+        .piece = shared_block(source.pieces[0], first.begin_bytes / wire.block_bytes_max),
+    };
+    for ([_]bool{ true, false }) |alive| {
+        for (worker.peer.pending[1..]) |*slot| slot.*.?.deadline_ms = sent_ms + 1;
+        worker.peer.progress_scan_ms = 0;
+        worker.deadline_ms = 0;
+        _ = try worker.handle(late);
+        try std.testing.expectEqual(alive, worker.deadline_ms != 0);
+        for (worker.peer.pending[1..]) |slot|
+            try std.testing.expectEqual(alive, slot.?.deadline_ms >= sent_ms + wait_ms);
+    }
+}
+
 test "swarm choker: configured slot limits keep an interested peer choked" {
     var fixture: TestSwarm = .{ .workspace = undefined };
     try fixture.init(&test_pieces, &.{});
@@ -8118,6 +8161,29 @@ test "swarm stream: hashing and writing here is never charged to the peer" {
     const shifted_ms = start_ms + 1000 + SlowClock.step_ms;
     try std.testing.expect(worker.deadline_ms >= shifted_ms);
     try std.testing.expect(worker.peer.pending[0].?.deadline_ms >= shifted_ms);
+}
+
+test "swarm stream: blocks held above the limit are written four at a time" {
+    var stream: TestStream = undefined;
+    try stream.init(&.{});
+    defer stream.deinit();
+    const shared = &stream.swarm.shared;
+    var worker = try stream.swarm.worker(0, false);
+    const held_blocks = worker.pace.held_bytes() / wire.block_bytes_max + 1;
+    const run_blocks = 4;
+    for (run_blocks + 1..run_blocks + 1 + held_blocks) |block|
+        try std.testing.expect(try stream.receive(1, @intCast(block), false) == null);
+    try std.testing.expect(worker.pace.relaxed());
+    try std.testing.expect(shared.crowded(worker.pace.held_bytes()));
+    for (0..run_blocks) |block| {
+        const message = stream.block_message(@intCast(block));
+        const writing = (try shared.begin_block(0, message)).?;
+        const written = &shared.workspace.streams.next_blocks[writing.slot];
+        try std.testing.expectEqual(@as(u32, 0), written.*);
+        try std.testing.expect(!try worker.store(writing, message));
+        const expected: u32 = if (block + 1 == run_blocks) run_blocks else 0;
+        try std.testing.expectEqual(expected, written.*);
+    }
 }
 
 fn help_verifying(shared: *Shared) Io.Cancelable!void {
