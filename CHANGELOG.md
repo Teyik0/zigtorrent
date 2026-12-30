@@ -59,7 +59,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   so the other peer no longer misses one
 - File and piece priorities apply to a v1 download with `sequential_download`: the highest
   priority comes first, in order inside each priority. They were ignored, except for skipped
-  files. v2 downloads already followed them
+  files, and so were the first and last pieces raised by `first_last`. v2 downloads already
+  followed them
+- A file raised while a v1 download runs, in any order, comes before the pieces already started
+  for other files. With a rate limit most of a small torrent could be started, and the raised
+  file came last
 
 ## [0.1.5] - Unreleased
 
