@@ -1,0 +1,78 @@
+name: Package 0.1.6
+on:
+  push:
+    branches: ["ci/package-016"]
+permissions:
+  contents: read
+env:
+  RELEASE: f88872ba3c82488418c5e1ad23bf3ce08a980cc0
+jobs:
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: release, ref: "${{ env.RELEASE }}" }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Build and pack
+        run: |
+          set -euo pipefail
+          mkdir -p out; cd release
+          echo "SOURCE $(git rev-parse HEAD)"
+          (cd sdk && bun install --frozen-lockfile > /dev/null)
+          zig build sdk-cross -Doptimize=ReleaseSafe --summary failures
+          cp LICENSE sdk/LICENSE
+          (cd sdk && bun pm pack --filename $GITHUB_WORKSPACE/out/zigtorrent-sdk-0.1.6.tgz > /dev/null)
+          rm sdk/LICENSE
+          git status --short | sed "s/^/DIRTY /"
+          cd ../out; shasum -a 256 zigtorrent-sdk-0.1.6.tgz > SHA256SUMS; sed "s/^/TARBALL /" SHA256SUMS
+          echo "INTEGRITY sha512-$(openssl dgst -sha512 -binary zigtorrent-sdk-0.1.6.tgz | openssl base64 -A)"
+      - name: Compare with the published 0.1.5
+        run: |
+          set +e
+          npm pack @zigtorrent/sdk@0.1.5 --silent
+          list() { mkdir -p x/$1; tar xzf $2 -C x/$1; (cd x/$1/package; find . -type f | sort) > x/$1.files; }
+          list published zigtorrent-sdk-0.1.5.tgz; list release out/zigtorrent-sdk-0.1.6.tgz
+          echo "FILES $(wc -l < x/published.files) before, $(wc -l < x/release.files) now"
+          diff x/published.files x/release.files | grep '^[<>]' | sed 's/^/FILELIST /'
+          (cd x/release/package; ls -l native native/* | grep zigtorrent | awk '{print "SIZE", $5, $9}')
+          (cd x/release/package; file native/*/zigtorrent.node native/zigtorrent.node | cut -c1-140 | sed 's/^/KIND /')
+          grep '"version"' x/release/package/package.json | sed 's/^/VERSION /'
+          (cd out && npm publish --dry-run --access public ./zigtorrent-sdk-0.1.6.tgz 2>&1 | grep -E "name:|version:|size:|total files|^\+|ERR" | sed 's/^/DRYRUN /')
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with: { name: zigtorrent-sdk-0.1.6, path: out, if-no-files-found: error, retention-days: 30 }
+  load:
+    needs: package
+    runs-on: ${{ matrix.os }}
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest, macos-latest] } }
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: zigtorrent-sdk-0.1.6, path: artifact }
+      - name: Install in empty folders, load and transfer
+        run: |
+          set -euo pipefail
+          HERE=$PWD; P=$RUNNER_TEMP/projects; mkdir -p $P/bun $P/npm
+          cd artifact; if command -v sha256sum > /dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi
+          for kind in bun npm; do
+            cd $P/$kind; cp $HERE/artifact/*.tgz .; echo '{"name":"empty","private":true,"type":"module"}' > package.json
+            if [ $kind = bun ]; then bun add ./zigtorrent-sdk-0.1.6.tgz; else npm install --no-audit --no-fund ./zigtorrent-sdk-0.1.6.tgz; fi
+            cp $HERE/temporary/load.mjs $HERE/sdk/tests/retarget_storm_network.ts .
+            for runtime in bun node; do
+              $runtime load.mjs $kind $runtime
+              $runtime retarget_storm_network.ts $runtime --sdk=@zigtorrent/sdk --rounds=2 | grep "passed$"
+            done
+          done
