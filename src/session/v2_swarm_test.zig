@@ -969,6 +969,47 @@ test "v2 swarm verification: a helper reports a corrupt piece to the peer that s
     try std.testing.expectEqual(candidates_module.Status.banned, bench.pool.records[1].status);
 }
 
+fn help_verifying(shared: *v2_swarm.Shared) Io.Cancelable!void {
+    _ = shared.verify_jobs.assist(shared.io);
+    try shared.io.checkCancel();
+}
+
+fn unlock_later(shared: *v2_swarm.Shared) void {
+    shared.io.sleep(.fromMilliseconds(100), .awake) catch {};
+    shared.commit_mutex.unlock(shared.io);
+}
+
+test "v2 swarm verification: a stop order given while a peer verifies still stops the peer" {
+    const io = testing_io;
+    var bench: Bench = undefined;
+    try bench.init(.{});
+    defer bench.deinit();
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "stopped", .{ .read = true });
+    defer file.close(io);
+    const shared = &bench.shared;
+    shared.storage = .{ .single = file };
+    shared.open_verifying(null);
+    defer shared.close_verifying();
+    shared.verify_jobs.jobs_limit = 1;
+    for (&shared.verify_jobs.helpers) |*helper| helper.phase = .running;
+    var blocks: [2]block_picker.Block = undefined;
+    const picked = try bench.pick(0, &blocks);
+    for (picked) |block|
+        try std.testing.expectEqual(v2_swarm.Received.stored, try bench.deliver(0, block, false));
+    try std.testing.expectEqual(@as(u8, 1), shared.verify_jobs.len);
+    shared.commit_mutex.lockUncancelable(io);
+    var helping = try io.concurrent(help_verifying, .{shared});
+    while (shared.commit_mutex.state.load(.acquire) != .contended)
+        try io.sleep(.fromMilliseconds(1), .awake);
+    var unlocking = try io.concurrent(unlock_later, .{shared});
+    defer unlocking.await(io);
+    try std.testing.expectError(error.Canceled, helping.cancel(io));
+    try std.testing.expectEqual(@as(?anyerror, null), shared.failure);
+    try std.testing.expect(v2_swarm.has(&bench.verified, picked[0].piece_index));
+}
+
 test "v2 swarm verification: helpers store every piece and signal the end of the transfer" {
     const io = testing_io;
     const pool = try std.testing.allocator.create(job_pool.Pool);
@@ -1061,6 +1102,11 @@ fn PieceOf(comptime piece_length_bytes: u32) type {
         }
 
         fn deliver_blocks(self: *Self, count: usize, poisoned: bool) !void {
+            try self.queue_blocks(count, poisoned);
+            while (self.shared.verify_jobs.assist(testing_io)) {}
+        }
+
+        fn queue_blocks(self: *Self, count: usize, poisoned: bool) !void {
             var blocks: [block_count]block_picker.Block = undefined;
             const picked = try self.shared.pick(0, "\x80", blocks[0..count]);
             try std.testing.expectEqual(count, picked.len);
@@ -1079,7 +1125,6 @@ fn PieceOf(comptime piece_length_bytes: u32) type {
                 });
                 try std.testing.expect(received != .ignored);
             }
-            while (self.shared.verify_jobs.assist(testing_io)) {}
         }
     };
 }
@@ -1209,6 +1254,43 @@ test "v2 swarm resume: a killed early write resumes from the file without a stri
     try std.testing.expect(try large.shared.complete());
     for (large.candidates.records[0..2]) |record|
         try std.testing.expect(record.status != .banned);
+}
+
+test "v2 swarm resume: blocks of jobs dropped at a stop are requested again" {
+    const io = testing_io;
+    const pool = try std.testing.allocator.create(job_pool.Pool);
+    defer std.testing.allocator.destroy(pool);
+    pool.* = .{};
+    defer pool.close(io);
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const output = try temporary.dir.createFile(io, "dropped", .{ .read = true });
+    defer output.close(io);
+    const fixture = try LiveFixture.create();
+    defer std.testing.allocator.destroy(fixture);
+    const large = try std.testing.allocator.create(LargePiece);
+    defer std.testing.allocator.destroy(large);
+    try large.init(output, pool);
+    defer large.shared.close_verifying();
+    large.shared.config.live = &fixture.live;
+    for (&large.shared.verify_jobs.helpers) |*helper| helper.phase = .running;
+    const jobs_waiting = 3;
+    try large.queue_blocks(jobs_waiting * v2_leaves.chunk_blocks_max, false);
+    try std.testing.expectEqual(@as(u8, jobs_waiting), large.shared.verify_jobs.len);
+    large.shared.close_verifying();
+    try std.testing.expectEqual(@as(u8, 0), large.shared.verify_jobs.len);
+    large.shared.publish_live();
+    try large.init(output, pool);
+    large.shared.config.live = &fixture.live;
+    try large.shared.capture_unfinished();
+    try large.shared.restore_unfinished();
+    try std.testing.expectEqual(@as(u32, 0), large.shared.restored_blocks);
+    try large.deliver_piece(false);
+    try std.testing.expect(try large.shared.complete());
+    const stored = try std.testing.allocator.alloc(u8, LargePiece.length_bytes);
+    defer std.testing.allocator.free(stored);
+    try std.testing.expectEqual(stored.len, try output.readPositionalAll(io, stored, 0));
+    try std.testing.expectEqualSlices(u8, &large.content, stored);
 }
 
 test "v2 swarm smart ban: a corrupt block is traced after its bytes left memory" {

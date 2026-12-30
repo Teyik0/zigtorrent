@@ -1504,7 +1504,8 @@ const Shared = struct {
             const stored = self.claim_block(slot, index) catch return false;
             break :output self.block_bytes(stored)[0..length];
         };
-        const read = self.options.storage.read(self.io, output, offset) catch return false;
+        const read = self.options.storage.read(self.io, output, offset) catch |err|
+            return swarm_core.unrestored(err);
         if (read != length) return false;
         if (!self.staged) return true;
         const stage = try self.slot_stage(slot);
@@ -1512,7 +1513,7 @@ const Shared = struct {
             .piece_index = info.index,
             .begin_bytes = begin_bytes,
             .length_bytes = length,
-        }, output, self.options.deadline_ms) catch return false;
+        }, output, self.options.deadline_ms) catch |err| return swarm_core.unrestored(err);
         return true;
     }
 
@@ -8228,6 +8229,75 @@ test "swarm stream: hashing and writing here is never charged to the peer" {
     const shifted_ms = start_ms + 1000 + SlowClock.step_ms;
     try std.testing.expect(worker.deadline_ms >= shifted_ms);
     try std.testing.expect(worker.peer.pending[0].?.deadline_ms >= shifted_ms);
+}
+
+fn help_verifying(shared: *Shared) Io.Cancelable!void {
+    _ = shared.verifying.assist(shared.io);
+    try shared.io.checkCancel();
+}
+
+fn unlock_later(shared: *Shared) void {
+    shared.io.sleep(.fromMilliseconds(100), .awake) catch {};
+    shared.commit_mutex.unlock(shared.io);
+}
+
+test "swarm stream: a stop order given while a peer verifies still stops the peer" {
+    const io = testing_io;
+    var stream: TestStream = undefined;
+    try stream.init(&.{});
+    defer stream.deinit();
+    const shared = &stream.swarm.shared;
+    shared.open_verifying();
+    defer shared.verifying.close(io, false);
+    shared.verifying.jobs_limit = 1;
+    for (&shared.verifying.helpers) |*helper| helper.phase = .running;
+    const writing = try stream.receive_first_chunk();
+    try std.testing.expect(shared.verifying.push(io, writing));
+    shared.commit_mutex.lockUncancelable(io);
+    var helping = try io.concurrent(help_verifying, .{shared});
+    while (shared.commit_mutex.state.load(.acquire) != .contended)
+        try io.sleep(.fromMilliseconds(1), .awake);
+    var unlocking = try io.concurrent(unlock_later, .{shared});
+    defer unlocking.await(io);
+    try std.testing.expectError(error.Canceled, helping.cancel(io));
+    try std.testing.expectEqual(@as(?anyerror, null), shared.failure);
+    const chunk_bytes = piece_stream.chunk_blocks_max * wire.block_bytes_max;
+    try std.testing.expectEqual(chunk_bytes, (try stream.swarm.file.?.stat(io)).size);
+}
+
+const CanceledRead = struct {
+    fn read(
+        _: ?*anyopaque,
+        _: Io.File,
+        _: []const []u8,
+        _: u64,
+    ) Io.File.ReadPositionalError!usize {
+        return error.Canceled;
+    }
+
+    fn io() Io {
+        const Held = struct {
+            var vtable: Io.VTable = undefined;
+        };
+        Held.vtable = testing_io.vtable.*;
+        Held.vtable.fileReadPositional = read;
+        return .{ .userdata = testing_io.userdata, .vtable = &Held.vtable };
+    }
+};
+
+test "swarm resume: a stop order while a stored block is read is not taken for a missing block" {
+    var stream: TestStream = undefined;
+    try stream.init(&.{});
+    defer stream.deinit();
+    const shared = &stream.swarm.shared;
+    const slot: u8 = @intCast(shared.workspace.picker.slot_index(0).?);
+    const info = try piece_module.info(shared.torrent, 0);
+    shared.io = CanceledRead.io();
+    defer shared.io = testing_io;
+    try std.testing.expectError(
+        error.Canceled,
+        shared.load_block(slot, info, 0, wire.block_bytes_max),
+    );
 }
 
 test "swarm stream: helping verification is never charged to the peer" {

@@ -1710,6 +1710,8 @@ pub fn Seeder(comptime Format: type) type {
 
         pub fn source_unchanged(source: Source, start_bytes: u64, length_bytes: u64) bool {
             const verified = source.verified orelse return false;
+            const protection = source.io.swapCancelProtection(.blocked);
+            defer _ = source.io.swapCancelProtection(protection);
             return switch (source.storage) {
                 .single => |file| verified.unchanged(file.stat(source.io) catch return false),
                 .multi => |workspace| entries_unchanged(source.io, workspace, verified, .{

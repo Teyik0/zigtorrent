@@ -33,6 +33,10 @@ comptime {
     std.debug.assert(slots_max <= std.math.maxInt(u8));
 }
 
+pub fn unrestored(failure: anyerror) Io.Cancelable!bool {
+    return if (failure == error.Canceled) error.Canceled else false;
+}
+
 pub const SwarmCore = struct {
     slot_sole: [slots_max]?PeerKey = @splat(null),
     slot_mixed: [slots_max]bool = @splat(false),
