@@ -224,7 +224,7 @@ fn check_format(format: Format) !void {
     }
     try fixture.place(.absent);
     const whole = try fixture.engine.start_seed(try fixture.options(&.{}));
-    try std.testing.expectEqual(error.FileNotFound, try fixture.wait_failure(whole));
+    try fixture.wait_failure(whole, &.{error.FileNotFound});
     try fixture.engine.remove(whole);
     var bytes: [v1_file_bytes + 1]u8 = undefined;
     const kept = try directory.readFile(testing_io, "source/a", &bytes);
