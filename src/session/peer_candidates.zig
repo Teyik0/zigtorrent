@@ -300,6 +300,10 @@ pub const Pool = struct {
     pub fn restart(self: *Pool) !void {
         for (self.records[0..self.len]) |record|
             if (record.status == .active) return error.InvalidPeerIndex;
+        self.requeue_done();
+    }
+
+    pub fn requeue_done(self: *Pool) void {
         for (self.records[0..self.len]) |*record| {
             if (record.status == .done and !record.incoming) record.status = .queued;
         }

@@ -48,6 +48,7 @@ const smart_ban = @import("../peer/smart_ban.zig");
 const tracker_exchange = @import("../peer/tracker_exchange.zig");
 const candidates = @import("peer_candidates.zig");
 const dial_control = @import("dial_control.zig");
+const known_retry_delay_ms = @import("discovery.zig").known_retry_delay_ms;
 const availability = @import("availability.zig");
 const upload = @import("upload.zig");
 const network_monitor = @import("seed_monitor.zig");
@@ -438,6 +439,7 @@ const Shared = struct {
     candidates_loaded: bool = false,
     completion_queue: ?*Io.Queue(Completion) = null,
     peer_revision: u64 = 0,
+    block_received: bool = false,
     webseed_cursor: u32 = 0,
     active_webseed: u32 = 0,
     pex_notice_pending: bool = false,
@@ -1582,6 +1584,7 @@ const Shared = struct {
         try self.acquire();
         defer self.mutex.unlock(self.io);
         const completed = try self.workspace.picker.mark_finished(writing.block);
+        self.block_received = true;
         if (self.staged) return completed;
         return self.start_stream(writing, pace);
     }
@@ -3273,7 +3276,8 @@ fn run_epoch_workers(shared: *Shared, comptime operation: anytype) !Epoch {
                 try shared.io.sleep(.fromMilliseconds(wait_ms), .awake);
                 continue;
             }
-        }
+            try state.redial(shared);
+        } else state.redial_due_ms = 0;
         if (idle or starved or shared.parked != null) try state.start_tick(&select, shared);
         if (std.mem.allEqual(bool, state.active[0..allowed], true))
             try shared.consider_eviction();
@@ -3302,6 +3306,24 @@ const EpochState = struct {
     active: [workers_max]bool = @splat(false),
     last_error: anyerror = error.NoPeers,
     ticking: bool = false,
+    redial_due_ms: i64 = 0,
+    redials: u8 = 0,
+
+    fn redial(self: *EpochState, shared: *Shared) !void {
+        const time_ms = now_ms(shared.io);
+        try shared.mutex.lock(shared.io);
+        defer shared.mutex.unlock(shared.io);
+        if (shared.block_received) self.redials = 0;
+        shared.block_received = false;
+        if (self.redial_due_ms == 0) {
+            self.redial_due_ms = time_ms + known_retry_delay_ms(self.redials);
+            return;
+        }
+        if (time_ms < self.redial_due_ms) return;
+        self.redial_due_ms = 0;
+        self.redials +|= 1;
+        shared.workspace.candidates.requeue_done();
+    }
 
     fn start_tick(self: *EpochState, select: *Select, shared: *Shared) !void {
         if (self.ticking) return;
