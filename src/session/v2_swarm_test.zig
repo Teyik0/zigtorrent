@@ -969,6 +969,47 @@ test "v2 swarm verification: a helper reports a corrupt piece to the peer that s
     try std.testing.expectEqual(candidates_module.Status.banned, bench.pool.records[1].status);
 }
 
+fn help_verifying(shared: *v2_swarm.Shared) Io.Cancelable!void {
+    _ = shared.verify_jobs.assist(shared.io);
+    try shared.io.checkCancel();
+}
+
+fn unlock_later(shared: *v2_swarm.Shared) void {
+    shared.io.sleep(.fromMilliseconds(100), .awake) catch {};
+    shared.commit_mutex.unlock(shared.io);
+}
+
+test "v2 swarm verification: a stop order given while a peer verifies still stops the peer" {
+    const io = testing_io;
+    var bench: Bench = undefined;
+    try bench.init(.{});
+    defer bench.deinit();
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "stopped", .{ .read = true });
+    defer file.close(io);
+    const shared = &bench.shared;
+    shared.storage = .{ .single = file };
+    shared.open_verifying(null);
+    defer shared.close_verifying();
+    shared.verify_jobs.jobs_limit = 1;
+    for (&shared.verify_jobs.helpers) |*helper| helper.phase = .running;
+    var blocks: [2]block_picker.Block = undefined;
+    const picked = try bench.pick(0, &blocks);
+    for (picked) |block|
+        try std.testing.expectEqual(v2_swarm.Received.stored, try bench.deliver(0, block, false));
+    try std.testing.expectEqual(@as(u8, 1), shared.verify_jobs.len);
+    shared.commit_mutex.lockUncancelable(io);
+    var helping = try io.concurrent(help_verifying, .{shared});
+    while (shared.commit_mutex.state.load(.acquire) != .contended)
+        try io.sleep(.fromMilliseconds(1), .awake);
+    var unlocking = try io.concurrent(unlock_later, .{shared});
+    defer unlocking.await(io);
+    try std.testing.expectError(error.Canceled, helping.cancel(io));
+    try std.testing.expectEqual(@as(?anyerror, null), shared.failure);
+    try std.testing.expect(v2_swarm.has(&bench.verified, picked[0].piece_index));
+}
+
 test "v2 swarm verification: helpers store every piece and signal the end of the transfer" {
     const io = testing_io;
     const pool = try std.testing.allocator.create(job_pool.Pool);

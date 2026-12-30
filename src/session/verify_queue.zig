@@ -130,7 +130,9 @@ pub fn Queue(comptime Job: type) type {
         }
 
         fn run_job(self: *Self, io: Io, job: Job) void {
+            const protection = io.swapCancelProtection(.blocked);
             self.runner.run(self.runner.context, job);
+            _ = io.swapCancelProtection(protection);
             self.mutex.lockUncancelable(io);
             self.running -= 1;
             self.mutex.unlock(io);
@@ -203,6 +205,42 @@ test "verify queue: helpers start on demand and only when the ones at hand are b
         try std.testing.expectEqual(@as(usize, 1), pool.active);
     }
     queue.close(io, true);
+}
+
+const SlowJob = struct {
+    started: Io.Event = .unset,
+    interrupted: bool = false,
+    queue: Queue(u32) = .{},
+
+    fn run(context: *anyopaque, _: u32) void {
+        const self: *SlowJob = @ptrCast(@alignCast(context));
+        self.started.set(testing_io);
+        testing_io.sleep(.fromMilliseconds(200), .awake) catch {
+            self.interrupted = true;
+        };
+    }
+
+    fn help(self: *SlowJob) Io.Cancelable!void {
+        _ = self.queue.assist(testing_io);
+        try testing_io.checkCancel();
+    }
+};
+
+test "verify queue: a caller canceled during a job finishes it and is still canceled" {
+    const io = testing_io;
+    var slow: SlowJob = .{};
+    slow.queue.open(.{
+        .pool = null,
+        .runner = .{ .context = &slow, .run = SlowJob.run },
+        .jobs_limit = 1,
+    });
+    slow.queue.len = 1;
+    slow.queue.jobs[0] = 1;
+    var helping = try io.concurrent(SlowJob.help, .{&slow});
+    slow.started.waitUncancelable(io);
+    try std.testing.expectError(error.Canceled, helping.cancel(io));
+    try std.testing.expect(!slow.interrupted);
+    try std.testing.expect(!slow.queue.busy(io));
 }
 
 test "verify queue: helpers and assisting callers run every accepted job once" {
