@@ -553,3 +553,22 @@ test "verified files: a linked single file is served and never repaired" {
     try exercise_linked_single(false);
     try exercise_linked_single(true);
 }
+
+fn write_while_stopped(fixture: *Fixture) !void {
+    testing_io.sleep(.fromSeconds(60), .awake) catch testing_io.recancel();
+    try fixture.write_piece(1);
+}
+
+test "verified files: a stop order given before a write closes no other file" {
+    var fixture: Fixture = undefined;
+    try fixture.init(true);
+    defer fixture.deinit();
+    try fixture.write_piece(0);
+    const open_index = fixture.workspace.pool_slots[0];
+    var writing = try testing_io.concurrent(write_while_stopped, .{&fixture});
+    try std.testing.expectError(error.Canceled, writing.cancel(testing_io));
+    try std.testing.expectEqual(1, fixture.workspace.pool_count);
+    try std.testing.expectEqual(open_index, fixture.workspace.pool_slots[0]);
+    try fixture.write_all();
+    try std.testing.expect(try fixture.settled());
+}
