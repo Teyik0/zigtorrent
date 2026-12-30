@@ -1164,8 +1164,7 @@ const Shared = struct {
 
     fn claim_next(self: *Shared, slot: u8, worker: u8, available: []const u8) !?u32 {
         const window = self.stream_window();
-        if (window == 0 and self.sequential())
-            return self.scheduler.claim_ordered(slot, available);
+        if (self.sequential()) return self.scheduler.claim_ordered(slot, available, window);
         return self.scheduler.claim_observed(slot, available, window, try self.observed(worker));
     }
 
