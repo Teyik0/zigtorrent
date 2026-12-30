@@ -5283,7 +5283,7 @@ const Worker = struct {
         self.post_block(.block_finished, block.piece_index, block.begin_bytes);
         const relaxed = self.pace.relaxed();
         const urgent = relaxed and self.shared.crowded(self.pace.held_bytes());
-        const pace: piece_stream.Streams.Pace = if (urgent) .immediate else .full_chunks;
+        const pace: piece_stream.Streams.Pace = if (urgent) .eager else .full_chunks;
         const ready = try self.shared.finish_block(writing, pace);
         self.unhashed = if (ready) null else writing;
         if (!ready) return false;
@@ -8269,6 +8269,29 @@ test "swarm stream: hashing and writing here is never charged to the peer" {
     const shifted_ms = start_ms + 1000 + SlowClock.step_ms;
     try std.testing.expect(worker.deadline_ms >= shifted_ms);
     try std.testing.expect(worker.peer.pending[0].?.deadline_ms >= shifted_ms);
+}
+
+test "swarm stream: blocks held above the limit are written four at a time" {
+    var stream: TestStream = undefined;
+    try stream.init(&.{});
+    defer stream.deinit();
+    const shared = &stream.swarm.shared;
+    var worker = try stream.swarm.worker(0, false);
+    const held_blocks = worker.pace.held_bytes() / wire.block_bytes_max + 1;
+    const run_blocks = 4;
+    for (run_blocks + 1..run_blocks + 1 + held_blocks) |block|
+        try std.testing.expect(try stream.receive(1, @intCast(block), false) == null);
+    try std.testing.expect(worker.pace.relaxed());
+    try std.testing.expect(shared.crowded(worker.pace.held_bytes()));
+    for (0..run_blocks) |block| {
+        const message = stream.block_message(@intCast(block));
+        const writing = (try shared.begin_block(0, message)).?;
+        const written = &shared.workspace.streams.next_blocks[writing.slot];
+        try std.testing.expectEqual(@as(u32, 0), written.*);
+        try std.testing.expect(!try worker.store(writing, message));
+        const expected: u32 = if (block + 1 == run_blocks) run_blocks else 0;
+        try std.testing.expectEqual(expected, written.*);
+    }
 }
 
 fn help_verifying(shared: *Shared) Io.Cancelable!void {
