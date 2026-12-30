@@ -528,6 +528,88 @@ test "engine scale: paused post-download seeds hand workspaces to queued downloa
     try std.testing.expectEqual(@as(u32, 2), engine.active_pool.used_max);
 }
 
+const check_polls_max = 5000;
+
+fn expect_all_checked(engine: *Engine, handles: []const u32) !void {
+    var checked: std.StaticBitSet(loaded_count) = .empty;
+    for (0..check_polls_max) |_| {
+        const counts = try census(engine);
+        try std.testing.expectEqual(@as(u32, 0), counts.failed);
+        for (handles, 0..) |handle, index| {
+            const phase = (try engine.snapshot(handle)).progress.phase;
+            if (phase == .seeding) checked.set(index);
+        }
+        if (checked.count() == handles.len) return;
+        try testing_io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try std.testing.expectEqual(handles.len, checked.count());
+}
+
+fn check_more_seeds_than_slots(active_seeds: i32) !void {
+    const slots = 2;
+    var fixture: Fixture = undefined;
+    try fixture.init_with(slots);
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    var settings = engine.session_settings();
+    settings.queue.active_seeds = active_seeds;
+    settings.queue.dont_count_slow_torrents = false;
+    try engine.apply_settings(settings);
+    var handles: [12]u32 = undefined;
+    for (&handles, 0..) |*handle, index| {
+        var source: [source_bytes_max]u8 = undefined;
+        handle.* = try engine.start_seed(.{
+            .torrent = try tiny_source(&source, index),
+            .source_path = fixture.source_path(),
+            .announce_trackers = false,
+        });
+        _ = try engine.queue_control(handle.*, .{ .set_auto_managed = true });
+    }
+    try expect_all_checked(engine, &handles);
+    try std.testing.expectEqual(@as(u32, slots), engine.active_pool.used_max);
+    const settled = try running_mask(engine, &handles);
+    for (0..3) |_| _ = try census(engine);
+    try std.testing.expectEqual(settled, try running_mask(engine, &handles));
+}
+
+test "engine scale: every unchecked seed gets its check when the queue limit is full" {
+    try check_more_seeds_than_slots(2);
+}
+
+test "engine scale: every unchecked seed gets its check when the workspaces run out" {
+    try check_more_seeds_than_slots(engine_module.torrent_queue.unlimited);
+}
+
+test "engine scale: a manual download takes the slot of an idle seed" {
+    var fixture: Fixture = undefined;
+    try fixture.init_with(2);
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    var settings = engine.session_settings();
+    settings.queue.dont_count_slow_torrents = false;
+    try engine.apply_settings(settings);
+    var handles: [2]u32 = undefined;
+    for (&handles, 0..) |*handle, index| {
+        var source: [source_bytes_max]u8 = undefined;
+        handle.* = try engine.start_seed(.{
+            .torrent = try tiny_source(&source, index),
+            .source_path = fixture.source_path(),
+            .announce_trackers = false,
+        });
+        _ = try engine.queue_control(handle.*, .{ .set_auto_managed = true });
+    }
+    try expect_all_checked(engine, &handles);
+    const added = try add_download(&fixture, 2, false);
+    var progress: Progress = .{};
+    for (0..check_polls_max) |_| {
+        progress = try download_progress(engine);
+        if (progress.complete != 0 or progress.failed != 0) break;
+        try testing_io.sleep(.fromMilliseconds(1), .awake);
+    }
+    try std.testing.expectEqual(@as(u32, 0), progress.failed);
+    try std.testing.expectEqual(engine_module.State.complete, (try engine.snapshot(added)).state);
+}
+
 fn running_mask(engine: *Engine, handles: []const u32) !u32 {
     var mask: u32 = 0;
     for (handles, 0..) |handle, index| {
@@ -558,6 +640,7 @@ test "engine scale: idle auto-managed seeds rotate their workspaces to queued se
     for (handles) |handle| _ = try engine.queue_control(handle, .{ .set_auto_managed = true });
     const held = (try census(engine));
     try std.testing.expectEqual(@as(u32, 2), held.running);
+    try expect_all_checked(engine, &handles);
     const before = try running_mask(engine, &handles);
     _ = try census(engine);
     try std.testing.expectEqual(before, try running_mask(engine, &handles));
@@ -565,7 +648,9 @@ test "engine scale: idle auto-managed seeds rotate their workspaces to queued se
     settings.queue.auto_manage_startup = 0;
     try engine.apply_settings(settings);
     var seen: u32 = before;
-    for (0..8) |_| {
+    for (0..check_polls_max) |_| {
+        if (seen == 0xf) break;
+        try testing_io.sleep(.fromMilliseconds(1), .awake);
         const counts = try census(engine);
         try std.testing.expectEqual(@as(u32, 2), counts.running);
         try std.testing.expectEqual(@as(u32, 0), counts.failed);

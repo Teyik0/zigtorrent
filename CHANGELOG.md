@@ -47,6 +47,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   downloaded blocks as they arrive, instead of reserving its whole workspace when it starts.
   When Windows refuses that memory, connected peers stay and a new peer has to connect again
   later. A download goes on with the memory it has, or waits until a whole piece fits
+- With more seeds than places, a seed that was never checked no longer waits for good behind
+  seeds that nobody downloads from. It takes the place of one of them, so every seed is checked.
+  A seed that uploads keeps its place. A download started outside the queue also takes the place
+  of an idle queued seed when none is free
 - Resume data and `download_queue` report a block as `finished` only once it is in the file. A
   received block still in memory is `writing`, so a restart after a crash no longer reads
   missing bytes as received ones, nor blames the peers that sent the rest of the piece
