@@ -211,6 +211,7 @@ pub fn configure_policy(
     initial: file_policy.Initial,
 ) !void {
     try policy.configure_initial(io, torrent.files.len, initial);
+    try policy.count_target(io, torrent);
     try policy.enable_streams(io, torrent.piece_count());
 }
 

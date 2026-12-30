@@ -138,6 +138,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A file raised while a v1 download runs, in any order, comes before the pieces already started
   for other files. With a rate limit most of a small torrent could be started, and the raised
   file came last
+- `torrent_status` of a v1 download with unselected files counts the selected files only, as
+  for v2. `total_wanted_bytes` was the size of the whole torrent, so `progress` of a finished
+  download stayed below 1. The share ratio limit uses the same size
 
 ## [0.1.5] - Unreleased
 

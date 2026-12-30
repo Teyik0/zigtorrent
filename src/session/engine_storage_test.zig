@@ -1031,3 +1031,52 @@ test "engine storage: v2 and hybrid rename_file renames on disk and round trips 
     try v2_rename_file(.v2);
     try v2_rename_file(.hybrid);
 }
+
+fn wait_wanted(engine: *Engine, handle: u32, wanted_bytes: u64) !void {
+    for (0..polls_max) |_| {
+        const status = try engine.torrent_status(handle);
+        if (status.finished and status.total_wanted_bytes == wanted_bytes and
+            status.total_wanted_done_bytes == wanted_bytes)
+            return std.testing.expectEqual(@as(u32, 1_000_000), status.progress_ppm);
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
+test "engine storage: the wanted size of a hybrid download follows its selection" {
+    const allocator = std.testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.init(.{});
+    defer fixture.deinit();
+    try write_seed_files(&fixture, 3);
+    const source = try hybrid_source(allocator, 3);
+    defer allocator.free(source);
+    var seed_path: [engine_module.path_bytes_max]u8 = undefined;
+    const seed = try start_v2_seed(&fixture, source, try fixture.path("seed", &seed_path));
+    const seeding = try fixture.engine.snapshot(seed);
+    var output_path: [engine_module.path_bytes_max]u8 = undefined;
+    var start: engine_module.StartV2 = .{
+        .torrent = source,
+        .address = seeding.network.bound_address.?,
+        .output_path = try fixture.path("out", &output_path),
+        .timeout_ms = 30000,
+        .dynamic_selection = true,
+        .keep_discovering = true,
+        .file_priorities = &.{ 4, 4, 0 },
+    };
+    const handle = try fixture.engine.start_v2(start);
+    try wait_wanted(fixture.engine, handle, 2);
+    _ = try fixture.engine.set_file_priorities(handle, &.{ 4, 4, 4 }, false);
+    try wait_wanted(fixture.engine, handle, 3);
+    _ = try fixture.engine.set_file_priorities(handle, &.{ 0, 4, 0 }, false);
+    try wait_wanted(fixture.engine, handle, 1);
+    const output = try allocator.alloc(u8, engine_module.resume_bytes_max);
+    defer allocator.free(output);
+    start.resume_data = try fixture.engine.save_resume_data(handle, output);
+    start.file_priorities = &.{};
+    try fixture.engine.remove(handle);
+    const restored = try fixture.engine.start_v2(start);
+    try wait_wanted(fixture.engine, restored, 1);
+    try fixture.engine.remove(restored);
+    try fixture.engine.remove(seed);
+}
