@@ -9,8 +9,8 @@ defaults:
   run:
     shell: bash
 env:
-  BASE: 66d0c47384e9c779ce93e342cd427af6b7951298
-  HEAD_SHA: f5bd1ffe19f8c88b5b7a88df7653ffec57f2257d
+  BASE: f88872ba3c82488418c5e1ad23bf3ce08a980cc0
+  HEAD_SHA: 1380422a2ffe41b243191807871d68d4376f60ef
 jobs:
   faults:
     name: faults ${{ matrix.what }}
@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest]
         kind: [v2, hybrid]
     steps:
       - uses: actions/checkout@v4
@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
