@@ -1,0 +1,64 @@
+src/tracker/announce_network.zig
+  s_30bfe1abdccc68::t_4b34c7aa0b198d 8,21
+  s_30bfe1abdccc68::t_2b3640cfad4870 28-30
+  s_30bfe1abdccc68::t_ba7ec907db0813 31-32
+src/root.zig
+  s_30bfe1abdccc68::t_ae8bf5140d7a26 388
+  s_30bfe1abdccc68::t_2b3640cfad4870 266
+src/tracker/announcer.zig
+  s_30bfe1abdccc68::t_efc64d3de8a954 864
+  s_30bfe1abdccc68::t_2b3640cfad4870 490
+  s_30bfe1abdccc68::t_4b34c7aa0b198d 21,488-489,491,818,830-863
+src/tracker/farewell.zig
+  s_30bfe1abdccc68::t_4b34c7aa0b198d 308-311
+  s_30bfe1abdccc68::t_2b3640cfad4870 16-17,182-183,215,221-248,284-288,292-293,375-376,380,390-401,407,428,431,433-434,436
+  s_30bfe1abdccc68::t_d994a4ffe8d525 1-15,18-19,21-177,179-181,184-212,214,216-218,249-283,289-291,294-307,312-350,352-374,377-379,381-389,402-403,405-406,408-411,418-420,422-423,425-427,429-430,432,435,437-447
+  s_30bfe1abdccc68::t_f112d91cb03e89 20,178,213,219-220,351,404,412-417,421,424
+src/bindings/engine.zig
+  s_30bfe1abdccc68::t_2b3640cfad4870 155-157,195-198,219-224
+  s_30bfe1abdccc68::t_f7c4964648833a 225-226
+docs/libtorrent-parity.md
+  s_30bfe1abdccc68::t_9e544cfd5ef87c 134
+src/tracker/download_lifecycle_test.zig
+  s_30bfe1abdccc68::t_15b673a2dab690 58,74,87,95,105,117,121,141
+CHANGELOG.md
+  s_30bfe1abdccc68::t_9e544cfd5ef87c 8-17
+src/tracker/download_lifecycle.zig
+  s_30bfe1abdccc68::t_2b3640cfad4870 771-774,780
+  s_30bfe1abdccc68::t_4b34c7aa0b198d 19,481,501-537
+docs/settings-coverage.md
+  s_30bfe1abdccc68::t_9e544cfd5ef87c 333
+src/session/engine.zig
+  s_30bfe1abdccc68::t_2b3640cfad4870 2621
+  s_30bfe1abdccc68::t_9e544cfd5ef87c 2276,2642
+  s_30bfe1abdccc68::t_4b34c7aa0b198d 114,2275,2649-2653,2662,2824,5322,5558
+src/tracker/farewell_test.zig
+  s_30bfe1abdccc68::t_e0a98ec7846fde 462
+  s_30bfe1abdccc68::t_587d60733a1133 384
+  s_30bfe1abdccc68::t_ae8bf5140d7a26 13,34,38-39,42,48,53,70-74,77,83,85-97,114,323,337,350-351
+  s_30bfe1abdccc68::t_9e544cfd5ef87c 5,78,240,260,287,306,347,378,385-461,463
+  s_30bfe1abdccc68::t_15b673a2dab690 1-4,6-12,14-33,35-37,40-41,43-47,49-52,54,58-69,75-76,79-82,84,98-113,115-239,241-259,261-286,288-305,307-322,324-336,338-346,348-349,352,354-377,379-383
+  s_30bfe1abdccc68::t_026d89ef0af39d 55-57
+  s_30bfe1abdccc68::t_d57f9648008e8a 353
+src/session/engine_tracker_test.zig
+  s_30bfe1abdccc68::t_8847f86150f3cf 76,101,338
+  s_30bfe1abdccc68::t_ae8bf5140d7a26 8,98,133-151,315-337,339-340,343-348,350,352-372
+  s_30bfe1abdccc68::t_e5d51bae973b22 341-342,349,351
+  s_30bfe1abdccc68::t_3b54d37eb33e25 373
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "63639d6cc2f6f30d0ffccdb8b223a72bc83ce0dc",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
