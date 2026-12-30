@@ -55,6 +55,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Closing a uTP download drops blocks that arrive late instead of keeping up to 2 MiB per peer
 - On macOS, dialing a closed port on the same machine could rarely fail with an unexpected
   error instead of a refused connection, and the uTP fallback was then not tried
+- A resumed seed no longer reads all its data again when the size, dates and file number of
+  every file are the same as before the engine's last full check. Each piece is then hashed
+  once, before it is first sent. Any difference or error brings the full check back
 - A v2 download announces its last pieces before it hands its connection over to seeding,
   so the other peer no longer misses one
 

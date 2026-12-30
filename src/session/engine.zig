@@ -716,6 +716,8 @@ const Slot = struct {
     check_seen_verifying: bool align(slot_head_alignment) = false,
     class_limiter: ?*class_rates.Limiter align(slot_head_alignment) = null,
     seed_verified: ?[]const u8 align(slot_head_alignment) = null,
+    files_checked: ?full_check.Identity align(slot_head_alignment) = null,
+    files_unchanged: bool align(slot_head_alignment) = false,
     alert_sink: alerts.Sink align(slot_head_alignment) = .{},
     failure_alerted: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
     posted_update: ?alerts.StatusUpdate align(slot_head_alignment) = null,
@@ -1419,19 +1421,60 @@ const Slot = struct {
     }
 
     fn run_seed(self: *Slot, io: Io) !void {
+        const reads_all = self.check_full or (!self.seed_mode and self.seed_verified == null);
+        const found = if (reads_all) try self.files_identity(io) else null;
+        self.files_unchanged = same_files(self.files_checked, found);
+        if (self.files_unchanged) return self.serve_seed(io);
+        self.files_checked = null;
+        try self.serve_seed(io);
+        if (!self.seed_partial.load(.acquire)) self.files_checked = found;
+    }
+
+    fn same_files(checked: ?full_check.Identity, found: ?full_check.Identity) bool {
+        const before = checked orelse return false;
+        const after = found orelse return false;
+        return std.mem.eql(u8, &before, &after);
+    }
+
+    fn files_identity(self: *Slot, io: Io) !?full_check.Identity {
+        const torrent = if (self.v2)
+            try v2_storage.file_view(self.v2_torrent, self.storage_memory.translated)
+        else
+            self.seed_torrent;
+        const now = Io.Clock.real.now(io);
+        return full_check.identity(io, .{
+            .torrent = torrent,
+            .root_path = self.path[0..self.path_length],
+            .file_paths = self.file_mapping(),
+            .unchanged_since = .fromNanoseconds(
+                now.nanoseconds - seed_mode_module.source_change_margin_ns,
+            ),
+        }) catch |err| switch (err) {
+            error.Canceled => return err,
+            else => return null,
+        };
+    }
+
+    fn served_damage(self: *Slot) bool {
+        if (!self.files_unchanged or self.active == null) return false;
+        if (self.v2) return self.work().v2_seed_workspace().server.lazy.recheck_required();
+        return self.work().seed_workspace().server.lazy.recheck_required();
+    }
+
+    fn serve_seed(self: *Slot, io: Io) !void {
+        const scans = self.check_full and !self.files_unchanged;
         var options = self.seed_options();
+        options.seed_mode = options.seed_mode or self.files_unchanged;
         self.attach_hooks(seed.Options, &options);
         if (self.v2) {
             const server = &self.work().v2_seed_workspace().server;
-            if (self.check_full) {
-                if (!try self.check_all_pieces_v2(io, &options, server)) return;
-            }
+            if (self.files_unchanged) server.lazy.recheck.store(false, .release);
+            if (scans and !try self.check_all_pieces_v2(io, &options, server)) return;
             return v2_seed.serve_with_workspace(io, self.v2_torrent, options, server);
         }
         const workspace = &self.work().seed_workspace().server;
-        if (self.check_full) {
-            if (!try self.check_all_pieces(io, &options, workspace)) return;
-        }
+        if (self.files_unchanged) workspace.lazy.recheck.store(false, .release);
+        if (scans and !try self.check_all_pieces(io, &options, workspace)) return;
         try seed.serve_with_workspace(io, self.seed_torrent, options, workspace);
     }
 
@@ -1883,6 +1926,7 @@ const Slot = struct {
         if (self.future) |*future| future.cancel(io);
         self.join_host(io);
         self.future = null;
+        if (self.served_damage()) self.files_checked = null;
         self.release_route(io);
         if (self.failure) |err| {
             self.state = if (err == error.Canceled) .paused else .failed;
@@ -4935,6 +4979,7 @@ pub const Engine = struct {
         if (slot.state == .running) _ = try self.pause(handle);
         if (slot.state == .complete or slot.state == .failed) slot.state = .paused;
         slot.seed_mode = false;
+        slot.files_checked = null;
         slot.done_after_flush.store(false, .release);
         if (slot.mode == .download) {
             slot.options.resume_existing = true;
@@ -6445,6 +6490,7 @@ pub const Engine = struct {
         slot.v2_options.verified_pieces = null;
         slot.seed_verified = null;
         slot.seed_mode = false;
+        slot.files_checked = null;
     }
 
     pub fn rename_file(self: *Engine, handle: u32, index: u32, name: []const u8) !void {
@@ -8137,6 +8183,7 @@ fn unbound_port(address: Io.net.IpAddress) Io.net.IpAddress {
 
 fn configure_seed_check(slot: *Slot, check_full: bool) !void {
     slot.check_full = check_full;
+    slot.files_checked = null;
     slot.seed_partial.store(false, .release);
 }
 
@@ -10639,6 +10686,190 @@ test "engine v2 check: hybrid full check verifies merkle and v1 hashes then seed
     try std.testing.expectEqual(@as(u32, 0), corrupt.pieces_verified);
     try std.testing.expect(!try fixture.engine.have_piece(handle, 0));
     try fixture.engine.remove(handle);
+}
+
+const ResumeFormat = enum { v1, v2, hybrid };
+const FileChange = enum { none, date, replaced, recheck, damage_served, size, missing, damaged };
+
+const ResumeCheck = struct {
+    fixture: V2Test = undefined,
+    format: ResumeFormat,
+    v1_source: [256]u8 = undefined,
+
+    fn init(self: *ResumeCheck) !void {
+        const io = testing_io;
+        try self.fixture.init();
+        errdefer self.fixture.deinit();
+        if (self.format == .hybrid) try hybrid_fixture(&self.fixture);
+        for (std.enums.values(FileChange)) |change| {
+            try self.fixture.temporary.dir.createDir(io, @tagName(change), .default_dir);
+            try self.write(change, "a", "abc");
+        }
+        const margin_ns = seed_mode_module.source_change_margin_ns;
+        try io.sleep(.fromNanoseconds(margin_ns + 100 * std.time.ns_per_ms), .awake);
+    }
+
+    fn write(self: *ResumeCheck, change: FileChange, name: []const u8, data: []const u8) !void {
+        var path: [64]u8 = undefined;
+        const sub_path = try std.fmt.bufPrint(&path, "{s}/{s}", .{ @tagName(change), name });
+        try self.fixture.temporary.dir.writeFile(testing_io, .{
+            .sub_path = sub_path,
+            .data = data,
+        });
+    }
+
+    fn start(self: *ResumeCheck, change: FileChange) !u32 {
+        var name: [64]u8 = undefined;
+        var path: [path_bytes_max]u8 = undefined;
+        const v1 = self.format == .v1;
+        const source = if (v1)
+            try v1_seed_source(&self.v1_source)
+        else
+            self.fixture.source[0..self.fixture.source_length];
+        const suffix = if (v1) "/a" else "";
+        const relative = try std.fmt.bufPrint(&name, "{s}{s}", .{ @tagName(change), suffix });
+        const handle = try self.fixture.engine.start_seed(.{
+            .torrent = source,
+            .source_path = try self.fixture.path(relative, &path),
+            .announce_trackers = false,
+        });
+        _ = try wait_seed_ready(self.fixture.engine, handle);
+        return handle;
+    }
+
+    fn apply(self: *ResumeCheck, change: FileChange, handle: u32) !void {
+        const dir = self.fixture.temporary.dir;
+        switch (change) {
+            .none, .damage_served => {},
+            .date => {
+                const file = try dir.openFile(testing_io, "date/a", .{ .mode = .read_write });
+                defer file.close(testing_io);
+                const day: Io.Timestamp = .fromNanoseconds(86400 * std.time.ns_per_s);
+                try file.setTimestamps(testing_io, .{ .modify_timestamp = .{ .new = day } });
+            },
+            .replaced => {
+                try self.write(.replaced, "next", "abc");
+                try dir.rename("replaced/next", dir, "replaced/a", testing_io);
+            },
+            .recheck => {
+                _ = try self.fixture.engine.force_recheck(handle, 0);
+                _ = try wait_check_paused(self.fixture.engine, handle);
+            },
+            .size => try self.write(.size, "a", "abcd"),
+            .missing => try dir.deleteFile(testing_io, "missing/a"),
+            .damaged => try self.write(.damaged, "a", "abx"),
+        }
+    }
+
+    fn resumed_unread(self: *ResumeCheck, handle: u32) !bool {
+        _ = try self.fixture.engine.resume_transfer(handle);
+        _ = try wait_seed_ready(self.fixture.engine, handle);
+        return (try self.fixture.engine.find(handle)).files_unchanged;
+    }
+
+    fn serve_damage(self: *ResumeCheck, handle: u32) !void {
+        const slot = try self.fixture.engine.find(handle);
+        const lazy = if (self.format == .v1)
+            &slot.work().seed_workspace().server.lazy
+        else
+            &slot.work().v2_seed_workspace().server.lazy;
+        try std.testing.expectEqual(seed_mode_module.Outcome.drop, try lazy.record(
+            testing_io,
+            0,
+            false,
+        ));
+    }
+
+    fn check(self: *ResumeCheck, change: FileChange) !void {
+        const engine = self.fixture.engine;
+        const handle = try self.start(change);
+        errdefer engine.remove(handle) catch {};
+        try std.testing.expect(!(try engine.find(handle)).files_unchanged);
+        _ = try engine.pause(handle);
+        try std.testing.expect(try self.resumed_unread(handle));
+        try std.testing.expect(try engine.have_piece(handle, 0));
+        if (change == .damage_served) try self.serve_damage(handle);
+        _ = try engine.pause(handle);
+        try self.apply(change, handle);
+        switch (change) {
+            .none => try std.testing.expect(try self.resumed_unread(handle)),
+            .date, .replaced, .damage_served => {
+                try std.testing.expect(!try self.resumed_unread(handle));
+            },
+            .recheck => {
+                try std.testing.expect(!(try engine.find(handle)).files_unchanged);
+                try std.testing.expect(try self.resumed_unread(handle));
+            },
+            .size, .missing, .damaged => {
+                try std.testing.expectError(
+                    error.UnexpectedTransferFailure,
+                    self.resumed_unread(handle),
+                );
+                try std.testing.expect(!(try engine.find(handle)).files_unchanged);
+            },
+        }
+        try engine.remove(handle);
+    }
+};
+
+fn check_resumed_seed(format: ResumeFormat) !void {
+    const resumed = try std.testing.allocator.create(ResumeCheck);
+    defer std.testing.allocator.destroy(resumed);
+    resumed.* = .{ .format = format };
+    try resumed.init();
+    defer resumed.fixture.deinit();
+    for (std.enums.values(FileChange)) |change| {
+        errdefer std.debug.print("{t} seed, change {t}\n", .{ format, change });
+        try resumed.check(change);
+    }
+}
+
+test "engine check: another torrent over files already checked is checked itself" {
+    const resumed = try std.testing.allocator.create(ResumeCheck);
+    defer std.testing.allocator.destroy(resumed);
+    resumed.* = .{ .format = .v1 };
+    try resumed.init();
+    defer resumed.fixture.deinit();
+    const engine = resumed.fixture.engine;
+    const first = try resumed.start(.none);
+    var bytes: [256]u8 = undefined;
+    const source = try v1_seed_source(&bytes);
+    const name_index = std.mem.indexOf(u8, source, "4:name1:a").? + 8;
+    bytes[name_index] = 'b';
+    var path: [path_bytes_max]u8 = undefined;
+    const options: StartSeed = .{
+        .torrent = source,
+        .source_path = try resumed.fixture.path("none/a", &path),
+        .announce_trackers = false,
+    };
+    _ = try wait_seed_ready(engine, try engine.start_seed(options));
+    const slot = try engine.find(first);
+    const checked = slot.files_checked;
+    try std.testing.expect(checked != null);
+    try engine.remove(first);
+    bytes[name_index] = 'c';
+    bytes[source.len - 3] ^= 0xff;
+    for ([_]?full_check.Identity{ null, checked }) |left_behind| {
+        if (left_behind != null) slot.files_checked = left_behind;
+        const wrong = try engine.start_seed(options);
+        try std.testing.expectEqual(slot, try engine.find(wrong));
+        const result = wait_seed_ready(engine, wrong);
+        try std.testing.expectError(error.UnexpectedTransferFailure, result);
+        try std.testing.expect(!try engine.have_piece(wrong, 0));
+        try engine.remove(wrong);
+    }
+}
+
+test "engine check: a resumed v1 seed reads its data again only when a file changed" {
+    try check_resumed_seed(.v1);
+}
+
+test "engine check: a resumed v2 seed reads its data again only when a file changed" {
+    try check_resumed_seed(.v2);
+}
+
+test "engine check: a resumed hybrid seed reads its data again only when a file changed" {
+    try check_resumed_seed(.hybrid);
 }
 
 test "engine: automatic btmh keeps authenticated layers through seeding and offline resume" {
