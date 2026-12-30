@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { create_https_tracker, tls_root_der } from "./https_tracker.ts";
 import { create_tracker } from "./seed_tracker.ts";
+import { tracker_stopped } from "./tracker_stopped.ts";
 import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
@@ -171,6 +172,7 @@ async function udp(
         assert.equal(paused.tracker.phase, "stopped");
         assert.equal(paused.tracker.failures, 0);
         assert.equal(tracker.failure, undefined);
+        await tracker_stopped(() => tracker.events);
         assert.equal(tracker.events[0], 2);
         assert.equal(tracker.events.at(-1), 3);
         assert(tracker.events.slice(1, -1).length >= 1);
@@ -223,6 +225,7 @@ async function http(
         assert.equal(paused.tracker.phase, "stopped");
         assert.equal(paused.tracker.failures, 0);
         assert.equal(tracker.failure, null);
+        await tracker_stopped(() => tracker.events);
         assert.equal(tracker.events[0], "started");
         assert.equal(tracker.events.at(-1), "stopped");
         assert(tracker.events.slice(1, -1).length >= 1);
