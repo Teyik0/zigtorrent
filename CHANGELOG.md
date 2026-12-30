@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Pausing, removing or closing a transfer is no longer missed when it arrives while a seed checks
+  that its files are unchanged, while web seeds are updated or, on Windows, while a file is saved
+
 ## [0.1.6] - Unreleased
 
 Downloads faster from distant peers, uses less memory on Windows, and fixes torrents that

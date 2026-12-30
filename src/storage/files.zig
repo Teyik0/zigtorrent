@@ -562,7 +562,8 @@ fn evict_one(io: Io, workspace: *Workspace) void {
 
 fn flush_shared(io: Io, entry: *Entry) void {
     if (file_lock.convertible or !entry.writable or entry.access != .shared) return;
-    entry.file.sync(io) catch {
+    entry.file.sync(io) catch |err| {
+        if (err == error.Canceled) io.recancel();
         entry.access = .exclusive;
     };
 }
