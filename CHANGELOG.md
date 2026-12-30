@@ -51,6 +51,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `connect_peer`, and a download with no other peer stopped. An address of a peer that is
   already connected through another one is only called once that connection ends
 - `connection_speed` and `torrent_connect_boost` also limit the calls of v2 downloads
+- A v1 download started with its torrent and a magnet dials the peers the magnet names with
+  `x.pe`. When the engine listened for incoming peers and no other source gave a peer, it
+  stayed at 0 bytes without an error until it was paused and resumed
 - On Windows, a running torrent reserves memory for a peer when that peer connects, and for
   downloaded blocks as they arrive, instead of reserving its whole workspace when it starts.
   When Windows refuses that memory, connected peers stay and a new peer has to connect again

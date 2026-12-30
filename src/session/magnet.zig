@@ -1101,6 +1101,18 @@ fn prepare_cached(io: Io, work: *discovery_work.Work, options: CachedPreparation
     if (work.source.trackers_len != 0) if (work.source.tracking) |service| {
         service.monitor.phase.store(.announcing, .release);
     };
+    var context = work.context;
+    context.deadline_ms = options.deadline_ms;
+    try work.source.forward_endpoints(io, context, .address);
+    const prepared = prepare_trackers(io, work, options);
+    if (prepared) |_| {} else |err| {
+        if (err == error.Canceled or discovery.scope(err) == .transfer) return err;
+    }
+    try work.source.forward_endpoints(io, context, .host_name);
+    return prepared;
+}
+
+fn prepare_trackers(io: Io, work: *discovery_work.Work, options: CachedPreparation) !void {
     work.prepare(io, options.deadline_ms) catch |err| {
         if (err == error.Canceled) return err;
         if (discovery.scope(err) == .transfer) {
