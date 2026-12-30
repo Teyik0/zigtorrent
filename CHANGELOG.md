@@ -72,6 +72,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   at each restart
 - A download keeps the name of a file renamed with `rename_file` after a pause or a restart.
   It created the file again under the old name, unless other names were given when it was added
+- A tracker address that the engine refuses, such as one with `key`, `ip` or `port` in its
+  query, no longer refuses the whole torrent at `start`. Only that tracker is left out, the
+  others keep their tiers, and `trackers` lists the address with the reason in `last_error`.
+  A torrent with no other tracker starts too: it uses DHT and peers added by hand, and a private
+  one starts without peers. `start_seed` already did this
+- An empty, unreadable or too long tracker text in a torrent or a magnet leaves out that entry
+  instead of refusing the torrent. Such an entry is not listed
 
 ## [0.1.6] - 2026-12-31
 
