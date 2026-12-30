@@ -330,7 +330,7 @@ writes the other name.
 | `smooth_connects` | bool | `1` | gap |  | Swarm and peer internals use fixed constants (session/swarm.zig, peer/); needs swarm plumbing |
 | `socks5_udp_send_local_ep` | bool | `0` | gap |  | Proxy wire options are fixed |
 | `ssrf_mitigation` | bool | `1` | partial | `tracker/ssrf.zig`, `engine.zig tracker_limits` | HTTP trackers on loopback, private, link-local, CGNAT or unique-local addresses must use a path ending in `/announce`; tracker URLs received from peers (lt_tex) on such hosts are dropped. Web seeds and `xs=` sources on those addresses are refused unless added by the user or `allow_local_web_seeds` (ZigTorrent key, default `0`) is set; applied to torrents started after the change |
-| `stop_tracker_timeout` | int | `5` | partial | `engine.zig apply_tracker_settings` | Default 1 s instead of 5 s; maximum 60 s |
+| `stop_tracker_timeout` | int | `5` | partial | `engine.zig apply_tracker_settings` | Default 1 s instead of 5 s; maximum 60 s. `close` waits for all `stopped` messages together: 1 s without an answer, 3 s in total, or this value where it is longer |
 | `strict_end_game_mode` | bool | `1` | gap |  | Swarm and peer internals use fixed constants (session/swarm.zig, peer/); needs swarm plumbing |
 | `suggest_mode` | int | `0` | gap |  | Disk and cache behaviour is fixed (storage/) |
 | `support_merkle_torrents` | bool | `0` | gap |  | Not wired |

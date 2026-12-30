@@ -263,6 +263,7 @@ pub const peer_hash = @import("peer/hash.zig");
 pub const peer_wire = @import("peer/handshake.zig");
 pub const download_tracker = @import("tracker/download_lifecycle.zig");
 pub const tracker_announcer = @import("tracker/announcer.zig");
+pub const tracker_farewell = @import("tracker/farewell.zig");
 pub const tracker_monitor = @import("tracker/monitor.zig");
 pub const tracker_schedule = @import("tracker/schedule.zig");
 pub const tracker_tiers = @import("tracker/tiers.zig");
@@ -384,6 +385,7 @@ test {
     _ = @import("session/dial_control.zig");
     _ = @import("session/late_blocks.zig");
     _ = @import("session/block_waste_test.zig");
+    _ = @import("tracker/farewell_test.zig");
     _ = @import("session/peer_settings.zig");
     _ = download_upload;
     _ = peer_availability;

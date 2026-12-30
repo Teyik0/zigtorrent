@@ -16,6 +16,7 @@ const accounting = @import("download_accounting.zig");
 const dns_policy = @import("dns_policy.zig");
 const external_address = @import("external_address.zig");
 const announce_network = @import("announce_network.zig");
+const farewell = @import("farewell.zig");
 const tiers = @import("tiers.zig");
 const http_scrape = @import("http_scrape.zig");
 const tracker_status = @import("tracker_status.zig");
@@ -477,6 +478,7 @@ pub const Service = struct {
         self.workspace.mutex.lockUncancelable(self.io);
         defer self.workspace.mutex.unlock(self.io);
         defer self.workspace.clear_records(self.io);
+        self.hand_over();
         const finish_ms = now_ms(self.io) + self.stop_timeout_ms;
         if (accounting.completed(self.accounting, self.progress.snapshot())) {
             for (self.workspace.live_records()) |*record| {
@@ -494,6 +496,43 @@ pub const Service = struct {
         if (self.monitor.phase.load(.acquire) != .disabled) {
             self.monitor.phase.store(.stopped, .release);
         }
+    }
+
+    fn hand_over(self: Service) void {
+        const board = self.network.farewells() orelse return;
+        if (self.stop_timeout_ms == 0) return;
+        const completed = accounting.completed(self.accounting, self.progress.snapshot());
+        for (self.workspace.live_records()) |*record| {
+            if (!record.started_attempted) continue;
+            var message = self.farewell_message(record) orelse continue;
+            message.completed_first = completed and record.started and !record.completed_confirmed;
+            if (!board.send(self.io, message)) return;
+            record.started = false;
+            record.started_attempted = false;
+            record.session = null;
+        }
+    }
+
+    fn farewell_message(self: Service, record: *const Record) ?farewell.Message {
+        var query_options = record.query orelse return null;
+        query_options.left_bytes = self.announce_left(query_options.left_bytes);
+        query_options.num_want = 0;
+        const finish_ms = now_ms(self.io) + self.stop_timeout_ms;
+        const request: farewell.Request = if (query_options.http_url) |url| request: {
+            var options_http = self.http_options(query_options, url, .stopped, finish_ms);
+            options_http.tracker_id = record.status.tracker_id_bytes();
+            break :request .{ .http = options_http };
+        } else .{ .udp = .{
+            .session = record.session orelse return null,
+            .options = self.options(query_options, .stopped, finish_ms),
+            .hostname = query_options.host,
+            .config = self.network.proxy,
+        } };
+        return .{
+            .request = request,
+            .budget_ms = self.stop_timeout_ms,
+            .likely = record.started and record.working,
+        };
     }
 
     fn policy_port(self: Service, query_options: Query) !u16 {
@@ -729,12 +768,16 @@ pub const Service = struct {
         const attempted_before = record.started_attempted;
         const event = self.announce_event(record, query_options.left_bytes);
         const tracker_index = if (record.query) |value| value.tracker_index else 0;
+        const waited_ms = if (event != .started)
+            0
+        else
+            try self.network.wait_farewell(self.io, self.info_hash);
         self.alerting().announcing(self.io, tracker_index, @backingInt(event));
         const response = self.exchange(
             record,
             query_options,
             event,
-            finish_ms,
+            finish_ms + waited_ms,
         ) catch |err| {
             if (err != error.Canceled) try self.failed(record, err);
             return err;

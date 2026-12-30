@@ -5,6 +5,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Removing or pausing a torrent, and `close`, no longer wait for each tracker in turn. The
+  last `stopped` message goes out in the background with the counters taken at that moment,
+  and `remove` answers at once. `close` sends all of them together. It ends after 1 second
+  without any answer, and after 3 seconds even if answers still arrive; the messages left
+  are dropped. `stop_tracker_timeout` replaces either limit when it is longer. Thirty
+  torrents on a tracker that does not answer took 30 seconds and take 1 second. A torrent
+  added again waits for its own `stopped` before it announces `started`
+
 ## [0.1.6] - Unreleased
 
 Downloads faster from distant peers, uses less memory on Windows, and fixes torrents that

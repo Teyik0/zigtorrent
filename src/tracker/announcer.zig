@@ -18,6 +18,7 @@ const discovery = @import("../session/discovery.zig");
 const monitor_module = @import("monitor.zig");
 const schedule_module = @import("schedule.zig");
 const announce_network = @import("announce_network.zig");
+const farewell = @import("farewell.zig");
 const tracker_status = @import("tracker_status.zig");
 const alerts = @import("../session/alerts.zig");
 
@@ -484,6 +485,10 @@ pub const Task = struct {
     }
 
     fn announce(self: Task, resolver: *discovery.Source, url: []const u8) !u32 {
+        const known = self.find_record(url);
+        if (known == null or !known.?.started) {
+            _ = try self.network.wait_farewell(self.io, self.info_hash);
+        }
         self.workspace.resolver.http.retry_hint = .unspecified;
         const secure = std.ascii.startsWithIgnoreCase(url, "https://");
         if (secure and self.tls_root_der.len == 0) return error.UnsupportedTrackerScheme;
@@ -810,6 +815,7 @@ pub const Task = struct {
         defer for (self.workspace.live_records()) |*value| {
             if (value.session) |*session| session.deinit(self.io);
         };
+        self.hand_over();
         const finish_ms = now_ms(self.io) + stop_budget_ms;
         for ([_]bool{ true, false }) |confirmed| {
             for (self.workspace.live_records()) |*value| {
@@ -819,6 +825,41 @@ pub const Task = struct {
             }
         }
         self.monitor.phase.store(.stopped, .release);
+    }
+
+    fn hand_over(self: Task) void {
+        const board = self.network.farewells() orelse return;
+        for (self.workspace.live_records()) |*value| {
+            if (!value.started_attempted) continue;
+            const message = self.farewell_message(value) orelse continue;
+            if (!board.send(self.io, message)) return;
+            value.started_attempted = false;
+            value.session = null;
+        }
+    }
+
+    fn farewell_message(self: Task, value: *const Record) ?farewell.Message {
+        const finish_ms = now_ms(self.io) + stop_budget_ms;
+        const request: farewell.Request = if (value.http_address) |address| request: {
+            const parsed = http_url.parse(value.url) catch return null;
+            var options_http = self.http_options(address, parsed, .stopped, finish_ms);
+            options_http.tracker_id = value.status.tracker_id_bytes();
+            break :request .{ .http = options_http };
+        } else request: {
+            const session = value.session orelse return null;
+            const parsed = tracker_url.parse_udp(value.url) catch return null;
+            break :request .{ .udp = .{
+                .session = session,
+                .options = self.options(session.address, parsed, .stopped, finish_ms),
+                .hostname = parsed.host,
+                .config = self.network.proxy,
+            } };
+        };
+        return .{
+            .request = request,
+            .budget_ms = stop_budget_ms,
+            .likely = value.started and value.failed_rounds == 0,
+        };
     }
 
     fn stop_http(self: Task, value: *Record, finish_ms: i64) void {
