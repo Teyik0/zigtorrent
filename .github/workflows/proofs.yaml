@@ -1,0 +1,85 @@
+name: proofs
+on:
+  push:
+    branches: ["verify/pr42-proofs"]
+concurrency:
+  group: pr42-proofs
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+env:
+  BASE: 8b2f41a1e37ba6e019b488cd4ddfae552df3acde
+  HEAD_SHA: 90740a0fc6ddd65e31081bc70e642d00d8cc0d63
+jobs:
+  faults:
+    name: faults ${{ matrix.what }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: "corrupt,pause", rounds: 25 }
+          - { what: "close,full", rounds: 25 }
+          - { what: "kill,kill+corrupt", rounds: 40 }
+          - { what: "20 MB/s,50 ms per write", rounds: 10 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          mkdir -p w /dev/shm/safety; ulimit -n 4096
+          sudo mkdir -p /mnt/full; sudo mount -t tmpfs -o size=300m,mode=777 tmpfs /mnt/full
+          cc -O2 -w temporary/seeder.c -o w/seeder -lpthread; cc -O2 -Wall -shared -fPIC temporary/disk.c -o w/disk.so -ldl -lpthread
+          for e in v016:$BASE pr42:$HEAD_SHA; do n=${e%%:*}
+            git worktree add -q "w/src-$n" "${e##*:}"
+            zig build-exe -OReleaseSafe -lc --dep zigtorrent -Mroot=temporary/client.zig "-Mzigtorrent=w/src-$n/src/root.zig" "-femit-bin=w/client-$n"
+          done
+          python3 temporary/safety.py w "${{ matrix.what }}" ${{ matrix.rounds }} v016 pr42 | tee w/result.txt
+          ! grep -q "^FAIL.* pr42 " w/result.txt
+  stop:
+    name: stop ${{ matrix.kind }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        kind: [v2, hybrid]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          mkdir -p w
+          [ "$RUNNER_OS" = Linux ] && cc -O2 -Wall -shared -fPIC temporary/disk.c -o w/disk.so -ldl -lpthread
+          exe=; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          git worktree add -q w/src-fix $HEAD_SHA
+          zig build-exe -OReleaseSafe -lc --dep zigtorrent -Mroot=temporary/stop_client.zig -Mzigtorrent=w/src-fix/src/root.zig "-femit-bin=w/client-fix$exe"
+          python temporary/stop.py w ${{ matrix.kind }} 30 fix
+  link:
+    name: link ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0, use-cache: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          git worktree add -q --detach ../pr42 $HEAD_SHA
+          (cd ../pr42; (cd sdk; bun install --frozen-lockfile > /dev/null); zig build node-addon -Doptimize=ReleaseSafe --summary none; ls -la zig-out/lib/zigtorrent.node)
+          tree=$(cd ../pr42 && (pwd -W 2>/dev/null || pwd))
+          for round in 1 2 3 4 5; do
+            LABEL=pr42 SDK=$tree/sdk/src/index.ts ADDON=$tree/zig-out/lib/zigtorrent.node bun .github/link_case.ts 2>&1 | grep -a "LINK\|error" | cut -c1-400 | sed "s/^/RESULT $round /"
+          done | tee result.txt
+          [ "$(grep -c COMPLETE result.txt)" = 75 ]
