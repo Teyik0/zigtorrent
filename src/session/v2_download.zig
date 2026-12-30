@@ -3319,7 +3319,15 @@ const Transfer = struct {
         if (block.begin_bytes >= piece_bytes) return error.InvalidBlock;
         const length = @min(wire.block_bytes_max, piece_bytes - block.begin_bytes);
         if (block.block.len != length) return error.InvalidBlock;
-        if (try self.peer.receive(.{ .piece = block }) != .block) return;
+        switch (try self.peer.receive(.{ .piece = block })) {
+            .block => {},
+            .late_block => |due_ms| {
+                if (accepted_ms >= due_ms) return;
+                try self.extend_queued(accepted_ms);
+                return self.arm_useful_deadline(accepted_ms);
+            },
+            else => return,
+        }
         const shared = self.shared orelse return error.InvalidSwarmState;
         self.measure_latency(block, accepted_ms);
         shared.arrivals.working(self.worker);
@@ -7280,6 +7288,59 @@ fn expect_reserved_finish(answered_block: u32, finish_ms: i64) !void {
     try std.testing.expectEqual(@as(?i64, 2100), transfer.useful_finish_ms);
     try std.testing.expectEqual(finish_ms, transfer.active_finish_ms());
     try std.testing.expectError(error.PeerTimeout, transfer.check_activity(finish_ms));
+}
+
+test "v2 dynamic candidates: a canceled block that still arrives renews the inactivity" {
+    try expect_late_finish(.{ .answered_block = 0, .arrived_ms = 900, .finish_ms = 2100 });
+}
+
+test "v2 dynamic candidates: a block never asked for or canceled long ago renews nothing" {
+    try expect_late_finish(.{ .answered_block = 3, .arrived_ms = 900, .finish_ms = 1300 });
+    try expect_late_finish(.{ .answered_block = 0, .arrived_ms = 1299, .due_ms = 1299 });
+}
+
+const LateAnswer = struct {
+    answered_block: u32,
+    arrived_ms: i64,
+    due_ms: ?u64 = null,
+    finish_ms: i64 = 1300,
+};
+
+fn expect_late_finish(late: LateAnswer) !void {
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var output: [32]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    var transfer = try activity_transfer(scratch, &writer, .{
+        .peer_timeout_ms = 5000,
+        .global_finish_ms = 2500,
+    });
+    const first: Io.net.IpAddress = .{ .ip4 = .loopback(1) };
+    const other: Io.net.IpAddress = .{ .ip6 = .loopback(2) };
+    scratch.candidates = try candidates_module.Pool.init(&.{ first, other }, 0);
+    transfer.candidate_index = scratch.candidates.next().?.index;
+    transfer.release_initial_budget();
+    var requests: [2]wire.Request = undefined;
+    for (&requests, 0..) |*request, index| {
+        request.* = .{
+            .piece_index = 0,
+            .begin_bytes = @intCast(index * wire.block_bytes_max),
+            .length_bytes = wire.block_bytes_max,
+        };
+        try transfer.peer.start_request(request.*, .{ .now_ms = 0, .timeout_ms = 5000 });
+    }
+    try transfer.check_activity(100);
+    try std.testing.expectEqual(@as(i64, 1300), transfer.active_finish_ms());
+    if (late.due_ms) |due_ms| scratch.peers[0].pending[0].?.deadline_ms = due_ms;
+    try std.testing.expect(transfer.peer.cancel_request(requests[0]));
+    const block: [wire.block_bytes_max]u8 = @splat(0x32);
+    try transfer.accept_at(.{
+        .piece_index = 0,
+        .begin_bytes = late.answered_block * wire.block_bytes_max,
+        .block = &block,
+    }, late.arrived_ms);
+    try std.testing.expectEqual(late.finish_ms, transfer.active_finish_ms());
+    try std.testing.expectError(error.PeerTimeout, transfer.check_activity(late.finish_ms));
 }
 
 test "v2 dynamic candidates: local quota wait does not consume replacement inactivity" {
