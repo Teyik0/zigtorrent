@@ -115,7 +115,7 @@ const StartOptions = struct {
     resume_data: []const u8 = &.{},
 };
 
-fn wait_seed_ready(engine: *Engine, handle: u32) !engine_module.Snapshot {
+pub fn wait_seed_ready(engine: *Engine, handle: u32) !engine_module.Snapshot {
     for (0..polls_max) |_| {
         const snapshot = try engine.snapshot(handle);
         if (snapshot.state == .failed) return error.UnexpectedTransferFailure;
@@ -125,7 +125,7 @@ fn wait_seed_ready(engine: *Engine, handle: u32) !engine_module.Snapshot {
     return error.Timeout;
 }
 
-fn wait_metadata(engine: *Engine, handle: u32) !void {
+pub fn wait_metadata(engine: *Engine, handle: u32) !void {
     for (0..polls_max) |_| {
         if (engine.metadata(handle)) |_| return else |err| {
             if (err != error.MetadataNotReady) return err;
@@ -135,13 +135,13 @@ fn wait_metadata(engine: *Engine, handle: u32) !void {
     return error.Timeout;
 }
 
-fn enable_all_alerts(engine: *Engine) !void {
+pub fn enable_all_alerts(engine: *Engine) !void {
     var settings = engine.session_settings();
     settings.alert_mask = alerts.mask_all;
     try engine.apply_settings(settings);
 }
 
-const PieceLog = struct {
+pub const PieceLog = struct {
     finished: [64]u32 = undefined,
     finished_len: usize = 0,
     reads: [64]alerts.Alert = undefined,
@@ -170,7 +170,7 @@ const PieceLog = struct {
         }
     }
 
-    fn wait_finished(self: *PieceLog, engine: *Engine, handle: u32, count: usize) !void {
+    pub fn wait_finished(self: *PieceLog, engine: *Engine, handle: u32, count: usize) !void {
         for (0..polls_max) |_| {
             try self.drain(engine, handle);
             if (self.finished_len >= count) return;
