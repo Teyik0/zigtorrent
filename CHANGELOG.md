@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- A v2 download starts a thread and its memory for a peer when it has one to talk to, instead
+  of for every peer it may have. Peak memory with 4 peers went from about 12 to 9 MiB
+
 ## [0.1.6] - Unreleased
 
 Downloads faster from distant peers, uses less memory on Windows, and fixes torrents that
@@ -51,8 +56,6 @@ more than 16 trackers does not start on 0.1.5 or earlier.
 - v2 peers that share a download no longer search for new blocks after each block when memory
   limits their queue, and wait briefly before sleeping on the shared lock. With 4 local peers,
   a v2 download takes about 8 % less time and 10 % less CPU
-- A v2 download starts a thread and its memory for a peer when it has one to talk to, instead
-  of for every peer it may have. Peak memory with 4 peers went from about 12 to 9 MiB
 - Peers with a deep queue fill their own pieces first, and extra hashing threads start only
   when the rate needs them, which lowers memory and CPU use
 - File checks run in their own workspaces, beside `active_transfers_max`: `active_checking`
