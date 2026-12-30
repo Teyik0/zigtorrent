@@ -8183,6 +8183,7 @@ fn unbound_port(address: Io.net.IpAddress) Io.net.IpAddress {
 
 fn configure_seed_check(slot: *Slot, check_full: bool) !void {
     slot.check_full = check_full;
+    slot.files_checked = null;
     slot.seed_partial.store(false, .release);
 }
 
@@ -10820,6 +10821,42 @@ fn check_resumed_seed(format: ResumeFormat) !void {
     for (std.enums.values(FileChange)) |change| {
         errdefer std.debug.print("{t} seed, change {t}\n", .{ format, change });
         try resumed.check(change);
+    }
+}
+
+test "engine check: another torrent over files already checked is checked itself" {
+    const resumed = try std.testing.allocator.create(ResumeCheck);
+    defer std.testing.allocator.destroy(resumed);
+    resumed.* = .{ .format = .v1 };
+    try resumed.init();
+    defer resumed.fixture.deinit();
+    const engine = resumed.fixture.engine;
+    const first = try resumed.start(.none);
+    var bytes: [256]u8 = undefined;
+    const source = try v1_seed_source(&bytes);
+    const name_index = std.mem.indexOf(u8, source, "4:name1:a").? + 8;
+    bytes[name_index] = 'b';
+    var path: [path_bytes_max]u8 = undefined;
+    const options: StartSeed = .{
+        .torrent = source,
+        .source_path = try resumed.fixture.path("none/a", &path),
+        .announce_trackers = false,
+    };
+    _ = try wait_seed_ready(engine, try engine.start_seed(options));
+    const slot = try engine.find(first);
+    const checked = slot.files_checked;
+    try std.testing.expect(checked != null);
+    try engine.remove(first);
+    bytes[name_index] = 'c';
+    bytes[source.len - 3] ^= 0xff;
+    for ([_]?full_check.Identity{ null, checked }) |left_behind| {
+        if (left_behind != null) slot.files_checked = left_behind;
+        const wrong = try engine.start_seed(options);
+        try std.testing.expectEqual(slot, try engine.find(wrong));
+        const result = wait_seed_ready(engine, wrong);
+        try std.testing.expectError(error.UnexpectedTransferFailure, result);
+        try std.testing.expect(!try engine.have_piece(wrong, 0));
+        try engine.remove(wrong);
     }
 }
 
