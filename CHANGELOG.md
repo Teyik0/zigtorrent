@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.6] - Unreleased
+
+Downloads faster from distant peers, uses less memory on Windows, and fixes torrents that
+stopped or waited for good. The SDK adds one status field and removes nothing. Resume data with
+more than 16 trackers does not start on 0.1.5 or earlier.
+
 ### Added
 
 - `TorrentStatus.pieces_checked` counts the pieces read by the current check, matching or not,
@@ -57,6 +63,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - At the end of a download, a block is requested from a second peer only when the first one
   will deliver it late or went silent. Before, a peer with nothing left to request asked
   again for blocks other peers were already sending
+- A torrent keeps up to 64 trackers instead of 16, with 32 KB of URLs in total. Longer
+  lists keep their first trackers in tier order; malformed lists are still rejected.
+  `replace_trackers` does the same instead of returning `TooManyTrackers`. `add_tracker` and
+  `create_torrent` return an error beyond 64
+- Resume data and exported metainfo saved with more than 16 trackers do not start on 0.1.5 or
+  earlier. Keep a copy from before the update if you may need to go back
+- `replace_trackers` orders entries by `tier` and keeps entries that share a tier together
+- A UDP tracker that never answered no longer keeps a socket open between attempts
 
 ### Fixed
 
@@ -163,14 +177,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `torrent_status` of a v1 download with unselected files counts the selected files only, as
   for v2. `total_wanted_bytes` was the size of the whole torrent, so `progress` of a finished
   download stayed below 1. The share ratio limit uses the same size
-
-## [0.1.6] - Unreleased
-
-Fixes torrents with long tracker lists and garbled peer client names. The SDK types do not
-change, but resume data with more than 16 trackers does not start on 0.1.5 or earlier.
-
-### Fixed
-
 - A `.torrent` with more than 16 trackers starts. Downloads and seeds returned
   `TooManyTrackerTiers` or `TooManyTrackers` for such a file, while a magnet with the same
   list worked
@@ -184,17 +190,6 @@ change, but resume data with more than 16 trackers does not start on 0.1.5 or ea
 - `replace_trackers` no longer lists removed trackers until the next announce
 - `peer_info()` returns a UTF-8 client name such as `μTorrent 3.6` as sent, instead of
   `Î¼Torrent 3.6`, and no longer cuts a long name in the middle of a character
-
-### Changed
-
-- A torrent keeps up to 64 trackers instead of 16, with 32 KB of URLs in total. Longer
-  lists keep their first trackers in tier order; malformed lists are still rejected.
-  `replace_trackers` does the same instead of returning `TooManyTrackers`. `add_tracker` and
-  `create_torrent` return an error beyond 64
-- Resume data and exported metainfo saved with more than 16 trackers do not start on 0.1.5 or
-  earlier. Keep a copy from before the update if you may need to go back
-- `replace_trackers` orders entries by `tier` and keeps entries that share a tier together
-- A UDP tracker that never answered no longer keeps a socket open between attempts
 
 ### Known limitations
 
