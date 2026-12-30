@@ -338,14 +338,16 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("src/crypto/sha1.zig"),
         .target = target,
         .optimize = optimize,
-    }), .filters = &.{"bounded fragmented messages retain standard digest fuzz"} });
+    }), .use_llvm = true, .filters = &.{
+        "bounded fragmented messages retain standard digest fuzz",
+    } });
     b.step("fuzz-sha1", "Fuzz accelerated and standard SHA-1 digest equivalence")
         .dependOn(&b.addRunArtifact(sha1_fuzz).step);
     const sha256_fuzz = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/crypto/sha256_pair.zig"),
         .target = target,
         .optimize = optimize,
-    }), .filters = &.{"bounded messages match standard digests fuzz"} });
+    }), .use_llvm = true, .filters = &.{"bounded messages match standard digests fuzz"} });
     b.step("fuzz-sha256", "Fuzz paired and standard SHA-256 digest equivalence")
         .dependOn(&b.addRunArtifact(sha256_fuzz).step);
 

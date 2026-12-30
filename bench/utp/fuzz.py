@@ -52,7 +52,7 @@ def main():
         args.output.mkdir(parents=True, exist_ok=False)
         root = Path(__file__).resolve().parents[2]
         sources = [Path(__file__).resolve(), root / "build.zig",
-                   root / "src/crypto/sha1.zig", root / "src/crypto/sha256_pair.zig",
+                   *sorted((root / "src/crypto").glob("sha*.zig")),
                    *sorted((root / "src/net/utp").glob("*.zig"))]
         hashes = {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
                   for path in sources}

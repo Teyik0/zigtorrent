@@ -3,6 +3,7 @@ const merkle = @import("../torrent/merkle.zig");
 const wire = @import("../peer/message.zig");
 const piece_view = @import("../torrent/piece_view.zig");
 const sha256_pair = @import("../crypto/sha256_pair.zig");
+const Sha256 = @import("../crypto/sha256.zig").Sha256;
 const BlockState = @import("../torrent/block_picker.zig").BlockState;
 
 pub const chunk_blocks_max = 16;
@@ -96,7 +97,7 @@ pub fn Streams(comptime slots_max: usize, comptime cells_max: usize) type {
             }
             if (next == hashes.len) return;
             const last = view.block(chunk.first_block + next);
-            std.crypto.hash.sha2.Sha256.hash(last, &hashes[next], .{});
+            Sha256.hash(last, &hashes[next], .{});
         }
 
         pub fn chunk_hashed(self: *Self, slot: usize, chunk: Chunk) bool {

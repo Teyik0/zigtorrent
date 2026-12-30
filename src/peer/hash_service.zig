@@ -3,6 +3,7 @@ const testing_io = @import("../io/testing.zig").io();
 const wire = @import("hash.zig");
 const metainfo = @import("../torrent/metainfo_v2.zig");
 const merkle = @import("../torrent/merkle.zig");
+const Sha256 = @import("../crypto/sha256.zig").Sha256;
 
 pub const requests_max = 64;
 pub const NativeWorkspace = struct { nodes: [8192]merkle.Hash };
@@ -228,7 +229,7 @@ fn fill_leaves(model: Model, reader: anytype, options: PieceRead, leaves: []merk
         var cursor: usize = 0;
         while (cursor < bytes.len) : (cursor += merkle.block_bytes) {
             const block = bytes[cursor..@min(cursor + merkle.block_bytes, bytes.len)];
-            std.crypto.hash.sha2.Sha256.hash(block, &leaves[cursor / merkle.block_bytes], .{});
+            Sha256.hash(block, &leaves[cursor / merkle.block_bytes], .{});
         }
     }
 }

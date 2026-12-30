@@ -6,7 +6,7 @@ const files = @import("files.zig");
 const merkle = @import("../torrent/merkle.zig");
 const wire = @import("../peer/message.zig");
 const Sha1 = @import("../crypto/sha1.zig").Sha1;
-const Sha256 = std.crypto.hash.sha2.Sha256;
+const Sha256 = @import("../crypto/sha256.zig").Sha256;
 const private_dir_permissions: Io.File.Permissions =
     if (builtin.os.tag == .windows) .default_dir else .fromMode(0o700);
 const private_file_permissions: Io.File.Permissions =

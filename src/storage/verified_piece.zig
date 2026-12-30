@@ -1,5 +1,6 @@
 const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
+const Sha1 = @import("../crypto/sha1.zig").Sha1;
 const Io = std.Io;
 const files = @import("files.zig");
 const metainfo = @import("../torrent/metainfo.zig");
@@ -139,7 +140,7 @@ fn scan(
     const start = std.math.mul(u64, info.index, torrent.piece_length_bytes) catch
         return error.InvalidRange;
     _ = std.math.add(u64, start, info.length_bytes) catch return error.InvalidRange;
-    var sha1 = std.crypto.hash.Sha1.init(.{});
+    var sha1 = Sha1.init(.{});
     var offset: u32 = 0;
     while (offset < info.length_bytes) {
         try check(io, deadline_ms);
