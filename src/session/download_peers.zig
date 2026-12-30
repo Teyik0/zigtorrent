@@ -1,5 +1,6 @@
 const std = @import("std");
 const lazy_memory = @import("../io/lazy_memory.zig");
+const piece_blocks = @import("piece_blocks.zig");
 const availability = @import("availability.zig");
 const scheduler = @import("../torrent/scheduler.zig");
 const utp = @import("../net/utp/stream.zig");
@@ -11,6 +12,7 @@ pub const piece_slots_default = scheduler.swarm_slots_default;
 pub const piece_bytes_per_peer = 512 * 1024;
 pub const piece_region_bytes_min = 64 * 1024 * 1024;
 pub const arena_alignment = 64;
+const slot_alignment = 16 * 1024;
 
 pub fn piece_slots_target(arena: ?Arena) usize {
     return if (arena == null) piece_slots_default else scheduler.swarm_slots_max;
@@ -23,6 +25,7 @@ pub fn piece_region_bytes(peers_max: u8) usize {
 pub const Arena = struct {
     bytes: []align(arena_alignment) u8 = &.{},
     peers_count: u8 = 0,
+    base_len: usize = lazy_memory.Region.whole,
 
     pub fn init(allocator: std.mem.Allocator, peers_max: u8) !Arena {
         if (peers_max == 0 or peers_max > peers_capacity_max) return error.InvalidPeerLimit;
@@ -32,7 +35,27 @@ pub const Arena = struct {
             .fromByteUnits(arena_alignment),
             bytes_required(peers_max),
         );
-        return .{ .bytes = bytes, .peers_count = peers_max };
+        if (!lazy_memory.zeroed(allocator)) @memset(bytes[0..pieces_offset(peers_max)], 0);
+        return .{
+            .bytes = bytes,
+            .peers_count = peers_max,
+            .base_len = if (lazy_memory.zeroed(allocator))
+                pieces_offset(peers_max)
+            else
+                lazy_memory.Region.whole,
+        };
+    }
+
+    pub fn region(self: Arena) lazy_memory.Region {
+        return .{ .bytes = self.bytes, .base_len = self.base_len };
+    }
+
+    pub fn piece_memory(self: Arena, bytes: []u8) piece_blocks.Memory {
+        const committed = self.bytes[committed_offset(self.peers_count)..][0..@sizeOf(u32)];
+        return .{ .bytes = bytes, .reserved = .{
+            .region = self.region(),
+            .committed_blocks = @ptrCast(@alignCast(committed)),
+        } };
     }
 
     pub fn deinit(self: *Arena, allocator: std.mem.Allocator) void {
@@ -47,34 +70,35 @@ pub const Arena = struct {
     }
 };
 
-pub fn Layout(comptime Peer: type) type {
-    comptime std.debug.assert(@alignOf(Peer) <= arena_alignment);
+fn stride(comptime T: type) usize {
+    comptime std.debug.assert(@alignOf(T) <= arena_alignment);
+    return std.mem.alignForward(usize, @sizeOf(T), slot_alignment);
+}
+
+fn pieces_offset(count: usize) usize {
     comptime std.debug.assert(@alignOf(availability.Bitmap) <= arena_alignment);
-    comptime std.debug.assert(@alignOf(utp.Workspace) <= arena_alignment);
+    return std.mem.alignForward(usize, committed_offset(count) + @sizeOf(u32), slot_alignment);
+}
+
+fn committed_offset(count: usize) usize {
+    return std.mem.alignForward(usize, count * @sizeOf(availability.Bitmap), arena_alignment);
+}
+
+fn peers_offset(peers_max: u8) usize {
+    comptime std.debug.assert(piece_bytes_per_peer % slot_alignment == 0);
+    comptime std.debug.assert(piece_region_bytes_min % slot_alignment == 0);
+    return pieces_offset(peers_max) + piece_region_bytes(peers_max);
+}
+
+pub fn Layout(comptime Peer: type) type {
     return struct {
-        fn bitmaps_offset(count: usize) usize {
-            return std.mem.alignForward(usize, count * @sizeOf(Peer), arena_alignment);
-        }
-
-        fn transports_offset(count: usize) usize {
-            const end = bitmaps_offset(count) + count * @sizeOf(availability.Bitmap);
-            return std.mem.alignForward(usize, end, arena_alignment);
-        }
-
-        fn pieces_offset(count: usize) usize {
-            const end = transports_offset(count) + count * @sizeOf(utp.Workspace);
-            return std.mem.alignForward(usize, end, arena_alignment);
-        }
-
         pub fn bytes_required(count: usize) usize {
-            const peers_count: u8 = @intCast(count);
-            return pieces_offset(count) + piece_region_bytes(peers_count);
+            return peers_offset(@intCast(count)) + count * (stride(Peer) + stride(utp.Workspace));
         }
 
-        pub fn transports(arena: Arena) []utp.Workspace {
+        pub fn bitmaps(arena: Arena) []availability.Bitmap {
             std.debug.assert(arena.bytes.len >= bytes_required(arena.peers_count));
-            const offset = transports_offset(arena.peers_count);
-            const base: [*]utp.Workspace = @ptrCast(@alignCast(arena.bytes.ptr + offset));
+            const base: [*]availability.Bitmap = @ptrCast(arena.bytes.ptr);
             return base[0..arena.peers_count];
         }
 
@@ -84,17 +108,47 @@ pub fn Layout(comptime Peer: type) type {
             return arena.bytes[offset..][0..piece_region_bytes(arena.peers_count)];
         }
 
-        pub fn peers(arena: Arena) []Peer {
-            std.debug.assert(arena.bytes.len >= bytes_required(arena.peers_count));
-            const base: [*]Peer = @ptrCast(@alignCast(arena.bytes.ptr));
-            return base[0..arena.peers_count];
+        pub fn peer(arena: Arena, index: usize) *Peer {
+            return @ptrCast(@alignCast(peer_slot(arena, index).ptr));
         }
 
-        pub fn bitmaps(arena: Arena) []availability.Bitmap {
+        pub fn claim_peer(arena: Arena, index: usize) error{PeerCapacity}!*Peer {
+            arena.region().claim(peer_slot(arena, index)) catch return error.PeerCapacity;
+            return peer(arena, index);
+        }
+
+        pub fn claim_field(
+            arena: Arena,
+            index: usize,
+            comptime field: std.meta.FieldEnum(Peer),
+        ) error{PeerCapacity}!*@FieldType(Peer, @tagName(field)) {
+            const pointer = &@field(peer(arena, index).*, @tagName(field));
+            arena.region().claim(std.mem.asBytes(pointer)) catch return error.PeerCapacity;
+            return pointer;
+        }
+
+        pub fn claim_transport(
+            arena: Arena,
+            index: usize,
+        ) error{UtpTransportCapacity}!*utp.Workspace {
+            const slot = transport_slot(arena, index);
+            arena.region().claim(slot) catch return error.UtpTransportCapacity;
+            return @ptrCast(@alignCast(slot.ptr));
+        }
+
+        fn peer_slot(arena: Arena, index: usize) []u8 {
+            std.debug.assert(index < arena.peers_count);
             std.debug.assert(arena.bytes.len >= bytes_required(arena.peers_count));
-            const offset = bitmaps_offset(arena.peers_count);
-            const base: [*]availability.Bitmap = @ptrCast(arena.bytes.ptr + offset);
-            return base[0..arena.peers_count];
+            const offset = peers_offset(arena.peers_count) + index * stride(Peer);
+            return arena.bytes[offset..][0..stride(Peer)];
+        }
+
+        fn transport_slot(arena: Arena, index: usize) []u8 {
+            std.debug.assert(index < arena.peers_count);
+            std.debug.assert(arena.bytes.len >= bytes_required(arena.peers_count));
+            const peers_end = peers_offset(arena.peers_count) + arena.peers_count * stride(Peer);
+            const offset = peers_end + index * stride(utp.Workspace);
+            return arena.bytes[offset..][0..stride(utp.Workspace)];
         }
     };
 }
@@ -124,17 +178,19 @@ test "download peers: arena layout keeps peers and bitmaps disjoint" {
         .peers_count = 40,
     };
     defer arena.deinit(allocator);
-    const peers = Layout(Peer).peers(arena);
-    const bitmaps = Layout(Peer).bitmaps(arena);
-    try std.testing.expectEqual(@as(usize, 40), peers.len);
+    const Slots = Layout(Peer);
+    const bitmaps = Slots.bitmaps(arena);
+    const pieces = Slots.pieces(arena);
     try std.testing.expectEqual(@as(usize, 40), bitmaps.len);
-    const peers_end = @intFromPtr(peers.ptr) + peers.len * @sizeOf(Peer);
-    try std.testing.expect(peers_end <= @intFromPtr(bitmaps.ptr));
-    const bitmaps_end = @intFromPtr(bitmaps.ptr) + bitmaps.len * @sizeOf(availability.Bitmap);
-    try std.testing.expect(bitmaps_end <= @intFromPtr(arena.bytes.ptr) + arena.bytes.len);
-    peers[39].value[99] = 7;
+    try std.testing.expect(@intFromPtr(&bitmaps[39]) < @intFromPtr(pieces.ptr));
+    const last = try Slots.claim_peer(arena, 39);
+    const pieces_end = @intFromPtr(pieces.ptr) + pieces.len;
+    try std.testing.expect(pieces_end <= @intFromPtr(Slots.peer(arena, 0)));
+    const transport = try Slots.claim_transport(arena, 0);
+    try std.testing.expect(@intFromPtr(last) + @sizeOf(Peer) <= @intFromPtr(transport));
+    last.value[99] = 7;
     bitmaps[39][availability.bitmap_bytes_max - 1] = 9;
-    try std.testing.expectEqual(@as(u8, 7), peers[39].value[99]);
+    try std.testing.expectEqual(@as(u8, 7), Slots.peer(arena, 39).value[99]);
 }
 
 test "download peers: limits follow the startup arena and the inline fallback" {

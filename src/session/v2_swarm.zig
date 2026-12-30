@@ -12,6 +12,7 @@ const queue_demand = @import("../peer/queue_demand.zig");
 const verify_queue = @import("verify_queue.zig");
 const v2_leaves = @import("v2_leaves.zig");
 const piece_blocks = @import("piece_blocks.zig");
+const memory_relief = @import("memory_relief.zig");
 const piece_view = @import("../torrent/piece_view.zig");
 const brief_lock = @import("../io/brief_lock.zig");
 const job_pool = @import("../io/job_pool.zig");
@@ -132,7 +133,7 @@ pub const Init = struct {
     storage: files.Storage,
     workspace: *Workspace,
     peer_bitmaps: ?[]availability.Bitmap = null,
-    piece_memory: []u8 = &.{},
+    piece_memory: piece_blocks.Memory = .{ .bytes = &.{} },
     piece_slots_target: usize = scheduler_module.swarm_slots_default,
     candidates: *candidates_module.Pool,
     verified: []u8,
@@ -178,7 +179,7 @@ pub const Shared = struct {
     remaining: u32 = 0,
     staged: bool = false,
     slots_active: u8 = 1,
-    piece_memory: []u8 = &.{},
+    piece_memory: piece_blocks.Memory = .{ .bytes = &.{} },
     piece_slots_target: usize = scheduler_module.swarm_slots_default,
     stages: [staged_slots_max]?piece_stage.Stage = @splat(null),
     stage_mutex: [staged_slots_max]Io.Mutex = @splat(.init),
@@ -343,7 +344,7 @@ pub const Shared = struct {
         const output = if (self.staged)
             self.workspace.scratch_piece()[0..length]
         else
-            self.claim_bytes(slot, begin_bytes)[0..length];
+            (self.claim_bytes(slot, begin_bytes) catch return false)[0..length];
         const offset = piece.storage_offset_bytes + begin_bytes;
         const read = self.storage.read(self.io, output, offset) catch return false;
         if (read != length) return false;
@@ -411,10 +412,8 @@ pub const Shared = struct {
         for (0..self.slots_active) |slot| {
             const index = self.workspace.picker.slot_piece(slot) orelse continue;
             if (self.piece_wanted(index) or has(self.verified, index)) continue;
-            if (self.verifying[slot] == index or !self.workspace.picker.idle(index)) continue;
-            if (self.workspace.leaves.hashing(slot)) continue;
-            self.workspace.picker.drop(index);
-            self.close_slot(@intCast(slot));
+            if (!self.droppable(@intCast(slot), index)) continue;
+            self.drop_unfinished(@intCast(slot), index);
         }
     }
 
@@ -436,7 +435,7 @@ pub const Shared = struct {
         }
         const row_blocks = (piece_length +| wire.block_bytes_max - 1) / wire.block_bytes_max;
         self.workspace.leaves.configure(std.math.lossyCast(u32, @max(row_blocks, 1)));
-        if (!self.staged) self.workspace.blocks.reset(.{
+        if (!self.staged) self.workspace.blocks.reset(self.block_memory(), .{
             .piece_length_bytes = piece_length,
             .slots_len = self.slots_active,
         });
@@ -445,8 +444,16 @@ pub const Shared = struct {
     }
 
     fn pieces(self: *Shared) []u8 {
-        const external = self.piece_memory;
-        return if (external.len > self.workspace.arena.len) external else &self.workspace.arena;
+        return self.block_memory().bytes;
+    }
+
+    pub fn block_memory(self: *Shared) piece_blocks.Memory {
+        if (self.piece_memory.bytes.len > self.workspace.arena.len) return self.piece_memory;
+        return .{ .bytes = &self.workspace.arena };
+    }
+
+    fn claim_block(self: *Shared, slot: u8, block_index: u32) !u16 {
+        return self.workspace.blocks.claim_in(self.block_memory(), slot, block_index);
     }
 
     fn count_remaining(self: *const Shared) u32 {
@@ -746,6 +753,9 @@ pub const Shared = struct {
         defer self.unlock();
         if (self.failure) |failure| return failure;
         if (self.upload_mode()) return output[0..0];
+        const room = memory_relief.room(self, @intCast(clock_ms(self.io)));
+        const roomy_output = output[0..@min(output.len, room)];
+        if (roomy_output.len == 0) return output[0..0];
         try self.sync_live(false);
         const length = bitmap_length(self.torrent.piece_count);
         if (offered.len < length) return error.BufferTooSmall;
@@ -761,7 +771,8 @@ pub const Shared = struct {
             .sequential = self.sequential(),
             .pieces_max = self.config.peer_pieces_max,
             .fresh = self.roomy(held_bytes_max),
-            .output = output,
+            .started_max = memory_relief.pieces_max(self),
+            .output = roomy_output,
         });
         if (picked.len != 0 and listed(deadlines, picked[0].piece_index))
             self.streamed_ms.store(@intCast(clock_ms(self.io)), .monotonic);
@@ -951,9 +962,8 @@ pub const Shared = struct {
         return self.pieces()[offset..][0..wire.block_bytes_max];
     }
 
-    fn claim_bytes(self: *Shared, slot: u8, begin_bytes: u32) *[wire.block_bytes_max]u8 {
-        const block_index = begin_bytes / wire.block_bytes_max;
-        return self.block_bytes(self.workspace.blocks.claim(slot, block_index));
+    fn claim_bytes(self: *Shared, slot: u8, begin_bytes: u32) !*[wire.block_bytes_max]u8 {
+        return self.block_bytes(try self.claim_block(slot, begin_bytes / wire.block_bytes_max));
     }
 
     pub fn abort(self: *Shared, worker: u8, blocks: []const block_picker.Block) void {
@@ -1113,6 +1123,10 @@ pub const Shared = struct {
         };
         if (received.duplicate) return null;
         self.core.hint_cancels(received.cancel_peers);
+        const stored_block = self.stored_place(@intCast(slot), target.block_index) orelse {
+            try self.workspace.picker.write_failed(target);
+            return null;
+        };
         const key = self.contributor_key(worker);
         self.record_contributor(@intCast(slot), target.block_index, key);
         return .{
@@ -1120,11 +1134,23 @@ pub const Shared = struct {
             .worker = worker,
             .block = target,
             .piece = piece,
-            .stored_block = if (self.staged)
-                0
-            else
-                self.workspace.blocks.claim(@intCast(slot), target.block_index),
+            .stored_block = stored_block,
         };
+    }
+
+    fn stored_place(self: *Shared, slot: u8, block_index: u32) ?u16 {
+        if (self.staged) return 0;
+        return self.claim_block(slot, block_index) catch null;
+    }
+
+    pub fn droppable(self: *const Shared, slot: u8, index: u32) bool {
+        return self.verifying[slot] != index and self.workspace.picker.idle(index) and
+            !self.workspace.leaves.hashing(slot);
+    }
+
+    pub fn drop_unfinished(self: *Shared, slot: u8, index: u32) void {
+        self.workspace.picker.drop(index);
+        self.close_slot(slot);
     }
 
     fn contributor_key(self: *const Shared, worker: u8) ?candidates_module.PeerKey {
@@ -1270,6 +1296,7 @@ pub const Shared = struct {
                 } else try self.open_query(slot, piece, view.?);
             } else if (self.core.slot_sole[slot]) |key| self.add_key(&bans, key);
             self.reset_attribution(slot);
+            if (!self.staged) self.workspace.blocks.release(slot);
             if (self.staged) {
                 const stage = try self.slot_stage(slot);
                 try stage.begin(try v2_piece.expected_validated(self.torrent, piece.index));
@@ -1736,6 +1763,10 @@ test "v2 swarm smart ban: staged failures strike every contributor and ban repea
         .last_piece_length_bytes = 2 * wire.block_bytes_max,
     });
     try workspace.picker.begin_piece(0, 0);
+    workspace.blocks.reset(.{ .bytes = &.{} }, .{
+        .piece_length_bytes = 2 * wire.block_bytes_max,
+        .slots_len = 1,
+    });
     workspace.trust.reset();
     var shared: Shared = .{
         .io = testing_io,
@@ -1757,7 +1788,9 @@ test "v2 swarm smart ban: staged failures strike every contributor and ban repea
     for (0..3) |_| {
         shared.record_contributor(0, 0, pool.peer_key(corrupt));
         shared.record_contributor(0, 1, pool.peer_key(honest));
+        for (0..2) |block_index| _ = workspace.blocks.claim(0, @intCast(block_index));
         try std.testing.expectEqual(Received.failed, try shared.piece_failed(2, 0, piece, null));
+        try std.testing.expectEqual(@as(u32, 0), workspace.blocks.held());
     }
     try std.testing.expect(pool.records[corrupt].status != .banned);
     shared.record_contributor(0, 0, pool.peer_key(honest));

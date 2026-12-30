@@ -115,6 +115,8 @@ pub const Workspace = struct {
     pub const startup_nodes = Methods.startup_nodes;
     pub const enter_peers = Methods.enter_peers;
     pub const peer = Methods.peer;
+    pub const claim_peer = Methods.claim_peer;
+    pub const release_peer = Methods.release_peer;
     pub const transport = Methods.transport;
     pub const peers = Methods.peers;
 };

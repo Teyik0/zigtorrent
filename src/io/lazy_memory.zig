@@ -147,6 +147,43 @@ pub fn decommit(slice: anytype) void {
     clear_pages(bytes[end - @intFromPtr(bytes.ptr) ..]);
 }
 
+pub const Region = struct {
+    bytes: []u8,
+    base_len: usize = whole,
+
+    pub const whole = std.math.maxInt(usize);
+
+    pub fn commit_base(self: Region) Allocator.Error!void {
+        if (self.base_len != whole) try commit(self.bytes[0..self.base_len]);
+    }
+
+    pub fn claim(self: Region, part: []u8) Allocator.Error!void {
+        if (self.offset_of(part) + part.len > self.base_len) try commit(part);
+    }
+
+    pub fn claim_sparing(self: Region, part: []u8, spare_len: usize) Allocator.Error!void {
+        if (comptime builtin.os.tag != .windows) return;
+        if (part.len == 0) return;
+        if (self.offset_of(part) < self.base_len) return self.claim(part);
+        const pages = std.heap.page_allocator;
+        const spare = pages.rawAlloc(spare_len, .@"1", @returnAddress()) orelse
+            return error.OutOfMemory;
+        defer pages.rawFree(spare[0..spare_len], .@"1", @returnAddress());
+        try commit(part);
+    }
+
+    pub fn empty(self: Region, part: []u8) void {
+        const base_len = @min(self.base_len -| self.offset_of(part), part.len);
+        discard(part[0..base_len]);
+        decommit(part[base_len..]);
+    }
+
+    fn offset_of(self: Region, part: []const u8) usize {
+        std.debug.assert(@intFromPtr(part.ptr) >= @intFromPtr(self.bytes.ptr));
+        return @intFromPtr(part.ptr) - @intFromPtr(self.bytes.ptr);
+    }
+};
+
 fn clear_pages(bytes: []u8) void {
     const page = std.heap.pageSize();
     var cursor: usize = 0;

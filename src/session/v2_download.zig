@@ -12,6 +12,7 @@ const upload_rates = @import("upload_rates.zig");
 const seed_receive = @import("seed_receive.zig");
 const seed_handoff = @import("seed_handoff.zig");
 const download_peers = @import("download_peers.zig");
+const piece_blocks = @import("piece_blocks.zig");
 const bencode = @import("../bencode.zig");
 const pex_module = @import("v2_pex.zig");
 const pex_publish = @import("v2_pex_publish.zig");
@@ -808,7 +809,19 @@ const Connection = struct {
 
     fn space(self: Connection) *PeerWorkspace {
         const arena = self.options.peer_memory orelse return &self.scratch.peers[self.worker];
-        return &PeerLayout.peers(arena)[self.worker].space;
+        return &PeerLayout.peer(arena, self.worker).space;
+    }
+
+    fn claim_space(self: Connection) !void {
+        const arena = self.options.peer_memory orelse return;
+        _ = try PeerLayout.claim_peer(arena, self.worker);
+    }
+
+    fn claim_memory(self: Connection) bool {
+        self.claim_space() catch return false;
+        if (self.options.transport != .utp) return true;
+        _ = self.claim_transport() catch return false;
+        return true;
     }
 
     fn peer_bitmaps(self: Connection) ?[]@import("availability.zig").Bitmap {
@@ -816,15 +829,15 @@ const Connection = struct {
         return PeerLayout.bitmaps(arena);
     }
 
-    fn piece_memory(self: Connection) []u8 {
-        const arena = self.options.peer_memory orelse return &.{};
-        return PeerLayout.pieces(arena);
+    fn piece_memory(self: Connection) piece_blocks.Memory {
+        const arena = self.options.peer_memory orelse return .{ .bytes = &.{} };
+        return arena.piece_memory(PeerLayout.pieces(arena));
     }
 
-    fn utp_workspace(self: Connection) *utp.Workspace {
+    fn claim_transport(self: Connection) !*utp.Workspace {
         const arena = self.options.peer_memory orelse
             return &self.scratch.transports[self.worker % utp_transports_max];
-        return &PeerLayout.transports(arena)[self.worker];
+        return PeerLayout.claim_transport(arena, self.worker);
     }
 
     fn transports_len(self: Connection) u8 {
@@ -1195,6 +1208,10 @@ const Connection = struct {
                 self.scratch.candidates.skip_transport(entry.index);
                 continue;
             }
+            if (!self.claim_memory()) {
+                self.scratch.candidates.requeue(entry.index);
+                return false;
+            }
             self.current_candidate = entry.index;
             self.options.address = entry.address;
             if (session) {
@@ -1394,6 +1411,7 @@ const Connection = struct {
     }
 
     fn accept_inbound(self: *Connection, accepted: incoming_tcp.Accepted) !Established {
+        try self.claim_space();
         var established: Established = .{ .transport = .{ .tcp = .{
             .stream = accepted.stream,
             .filter_lease = accepted.filter_lease,
@@ -1707,6 +1725,7 @@ const Connection = struct {
     }
 
     fn attempt_inner(self: Connection, info_hash: [20]u8, upgrade: bool) !Established {
+        try self.claim_space();
         try check_deadline(self.io, self.finish_ms);
         if (self.options.transport == .utp) if (self.options.peer_filter) |filter|
             try filter.require_peer(self.io, self.options.address);
@@ -1832,7 +1851,7 @@ const Connection = struct {
             return error.TimerOverflow;
         const initial_us = std.math.cast(u64, @divTrunc(initial_ns, 1000)) orelse
             return error.TimerOverflow;
-        const transport = self.utp_workspace();
+        const transport = try self.claim_transport();
         if (self.options.utp_relay) |relay| {
             return self.connect_shared(relay, initial_us, global_us, transport);
         }
@@ -1975,34 +1994,45 @@ const SwarmRun = struct {
     primary_done: Io.Event = .unset,
     primary_failure: ?anyerror = null,
     running: std.atomic.Value(u32) = .init(0),
+    template: Connection = undefined,
+    next_helper: u8 = 1,
 
     fn run(self: *SwarmRun, storage: files.Storage, selected: u64) !void {
         const io = self.primary.io;
         const shared = self.primary.shared orelse return error.InvalidSwarmState;
         defer self.stop();
         try self.primary.claim_direct();
+        self.template = self.primary.*;
         _ = self.running.fetchAdd(1, .acq_rel);
         self.workers.concurrent(io, run_primary, .{ self, storage, selected }) catch |err| {
             _ = self.running.fetchSub(1, .acq_rel);
             return err;
         };
-        for (1..shared.config.peers_max) |index| {
-            if (!try self.start_helper(@intCast(index), storage, selected)) break;
-        }
-        try self.wait(shared);
+        try self.wait(shared, storage, selected);
         if (self.primary.handoff_stash() != null) return self.settle();
         try self.finish_engaged(shared);
     }
 
-    fn helper_slot(self: *SwarmRun, index: u8) *Connection {
+    fn start_helpers(
+        self: *SwarmRun,
+        shared: *v2_swarm.Shared,
+        storage: files.Storage,
+        selected: u64,
+    ) !void {
+        while (self.next_helper < shared.config.peers_max) : (self.next_helper += 1) {
+            if (!try self.start_helper(self.next_helper, storage, selected)) return;
+        }
+    }
+
+    fn helper_slot(self: *SwarmRun, index: u8) !*Connection {
         const arena = self.primary.options.peer_memory orelse return &self.helpers[index];
-        return &PeerLayout.peers(arena)[index].connection;
+        return PeerLayout.claim_field(arena, index, .connection);
     }
 
     fn start_helper(self: *SwarmRun, index: u8, storage: files.Storage, selected: u64) !bool {
         const io = self.primary.io;
-        const connection = self.helper_slot(index);
-        connection.* = self.primary.helper(index);
+        const connection = self.helper_slot(index) catch return false;
+        connection.* = self.template.helper(index);
         _ = self.running.fetchAdd(1, .acq_rel);
         self.workers.concurrent(
             io,
@@ -2010,7 +2040,7 @@ const SwarmRun = struct {
             .{ self, connection, storage, selected },
         ) catch |err| {
             _ = self.running.fetchSub(1, .acq_rel);
-            if (err == error.ConcurrencyUnavailable and index > 1) return false;
+            if (err == error.ConcurrencyUnavailable) return false;
             return err;
         };
         return true;
@@ -2056,10 +2086,16 @@ const SwarmRun = struct {
         };
     }
 
-    fn wait(self: *SwarmRun, shared: *v2_swarm.Shared) !void {
+    fn wait(
+        self: *SwarmRun,
+        shared: *v2_swarm.Shared,
+        storage: files.Storage,
+        selected: u64,
+    ) !void {
         const io = self.primary.io;
         while (true) {
             if (try shared.complete()) return;
+            try self.start_helpers(shared, storage, selected);
             if (self.primary.webseeds_changed()) return error.WebseedsChanged;
             try self.make_inbound_room(shared);
             if (self.primary_done.isSet()) {
@@ -4763,17 +4799,75 @@ fn wait_after_disconnect(verified_late: bool) !void {
     };
     var swarm: SwarmRun = .{ .primary = &connection, .primary_failure = error.EndOfStream };
     swarm.primary_done.set(testing_io);
-    if (!verified_late) return swarm.wait(shared);
+    if (!verified_late) return swarm.wait(shared, undefined, 0);
     shared.verify_jobs.running = 1;
     const late: LateVerification = .{ .shared = shared };
     var future = try testing_io.concurrent(LateVerification.run, .{late});
     defer future.cancel(testing_io) catch {};
-    try swarm.wait(shared);
+    try swarm.wait(shared, undefined, 0);
 }
 
 test "v2 download: a peer that leaves while its last piece is verified does not fail" {
     try wait_after_disconnect(true);
     try std.testing.expectError(error.EndOfStream, wait_after_disconnect(false));
+}
+
+fn wait_released(
+    start: *Io.Event,
+    swarm: *SwarmRun,
+    shared: *v2_swarm.Shared,
+) anyerror!void {
+    try start.wait(testing_io);
+    return swarm.wait(shared, undefined, 0);
+}
+
+test "v2 download: helpers without memory start once memory is back" {
+    if (comptime @import("builtin").os.tag != .windows) return error.SkipZigTest;
+    const CommitLimit = @import("engine_commit_limit_test.zig").CommitLimit;
+    const allocator = std.heap.page_allocator;
+    const limit: CommitLimit = try .init();
+    defer limit.deinit();
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    scratch.candidates = .{};
+    var output: [32]u8 = undefined;
+    var writer: Io.Writer = .fixed(&output);
+    const transfer = try test_transfer(scratch, &writer);
+    const shared = &test_swarm.shared;
+    shared.config.peers_max = 3;
+    var arena = try download_peers.Arena.init(allocator, 3);
+    defer arena.deinit(allocator);
+    try arena.region().commit_base();
+    var connection: Connection = .{
+        .io = testing_io,
+        .torrent = transfer.torrent,
+        .scratch = scratch,
+        .finish_ms = transfer.finish_ms,
+        .peer_id = @splat(3),
+        .layout = transfer.channel.layout,
+        .options = .{
+            .address = .{ .ip4 = .loopback(1) },
+            .output_path = "unused-helpers",
+            .peer_memory = arena,
+        },
+        .shared = shared,
+    };
+    var swarm: SwarmRun = .{ .primary = &connection, .template = connection };
+    defer swarm.stop();
+    var start: Io.Event = .unset;
+    var waiting = try testing_io.concurrent(wait_released, .{ &start, &swarm, shared });
+    defer waiting.cancel(testing_io) catch {};
+    try limit.allow(0);
+    start.set(testing_io);
+    try testing_io.sleep(.fromMilliseconds(4 * seed_receive.poll_ms), .awake);
+    try std.testing.expectEqual(@as(u32, 0), swarm.running.load(.acquire));
+    try limit.lift();
+    for (0..1000) |_| {
+        if (swarm.running.load(.acquire) == 2) break;
+        try testing_io.sleep(.fromMilliseconds(1), .awake);
+    } else return error.Timeout;
+    try (LateVerification{ .shared = shared }).run();
+    try waiting.await(testing_io);
 }
 
 test "v2 download: selection requests only wanted pieces omits files and resumes offline" {
