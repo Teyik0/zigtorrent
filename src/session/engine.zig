@@ -1100,6 +1100,8 @@ const Slot = struct {
         if (!self.file_paths_mapped) {
             lazy_memory.reset_defaults(file_paths.Mapping, &self.cold.file_paths);
             self.file_paths_mapped = true;
+            self.options.file_paths = &self.cold.file_paths;
+            self.v2_options.file_paths = &self.cold.file_paths;
         }
         return &self.cold.file_paths;
     }
