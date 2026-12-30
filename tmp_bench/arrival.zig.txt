@@ -1,0 +1,46 @@
+
+const arrival_count = 128;
+const arrival_rounds = 12;
+
+fn arrive(fixture: *Fixture, address: Io.net.IpAddress, hash: [20]u8) !i64 {
+    _ = fixture;
+    const io = testing_io;
+    const peers = try std.testing.allocator.create([arrival_count]?RawPeer);
+    defer std.testing.allocator.destroy(peers);
+    peers.* = @splat(null);
+    defer for (peers) |*peer| if (peer.*) |*active| active.stream.close(io);
+    var futures: [arrival_count]?Io.Future(anyerror!void) = @splat(null);
+    defer for (&futures) |*future| if (future.*) |*active| {
+        _ = active.cancel(io) catch {};
+    };
+    const started = Io.Clock.awake.now(io);
+    for (peers, &futures, 0..) |*peer, *future, index| {
+        peer.* = try RawPeer.open(io, address);
+        future.* = try io.concurrent(download_peer, .{ &peer.*.?, io, hash, @as(u8, @intCast(index + 1)) });
+    }
+    for (&futures) |*future| {
+        try future.*.?.await(io);
+        future.* = null;
+    }
+    return started.durationTo(Io.Clock.awake.now(io)).toMicroseconds();
+}
+
+test "commit bench: arrival" {
+    const io = testing_io;
+    var fixture: Fixture = undefined;
+    try fixture.init(.{ .transfers_limit = 1, .seed_connections_max = 128, .download_peers_max = 64 });
+    defer fixture.deinit();
+    var settings = fixture.engine.session_settings();
+    settings.swarm.connections_limit = 200;
+    try fixture.engine.apply_settings(settings);
+    const handle = try start_abc_seed(&fixture, "", &.{});
+    const ready = try wait_seed_ready(fixture.engine, handle);
+    const hash = (try fixture.engine.metadata(handle)).info_hash;
+    for (0..arrival_rounds) |round| {
+        const us = try arrive(&fixture, ready.network.bound_address.?, hash);
+        std.debug.print("bench arrival round={d} us={d}\n", .{ round, us });
+        while ((try fixture.engine.snapshot(handle)).network.active_connections != 0)
+            try io.sleep(.fromMilliseconds(2), .awake);
+    }
+    try fixture.engine.remove(handle);
+}

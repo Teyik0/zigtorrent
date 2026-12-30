@@ -1,0 +1,38 @@
+name: Check slots
+on:
+  push:
+    branches: ["ci/check-slots*"]
+concurrency:
+  group: check-slots-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - run: |
+          cp -r tmp_bench /tmp/tmp_bench
+          for pass in 1 2 3 4 5; do
+            for ref in c937431120560b34b046647d5930d11725ed8f2f 547fffff0cf99478abff687f6420210019766e68; do
+              git checkout -q -f --detach $ref
+              cat /tmp/tmp_bench/arrival.zig.txt >> src/session/engine_capacity_test.zig
+              echo "const pass_$pass = 0;" >> src/session/engine_capacity_test.zig
+              if [ $ref = c937431120560b34b046647d5930d11725ed8f2f ]; then commit='try @import("..\/io\/lazy_memory.zig").commit(arena.bytes);'; else commit='try arena.region().commit_base();'; fi
+              sed -i "s/    var arena = try download_peers.Arena.init(allocator, scenario.seeds_count);/    var arena = try download_peers.Arena.init(std.heap.page_allocator, scenario.seeds_count);\n    $commit/; s/    defer arena.deinit(allocator);/    defer arena.deinit(std.heap.page_allocator);/" src/session/download_scale_test.zig
+              echo "BENCH $ref pass=$pass"
+              zig build test-unit -Doptimize=ReleaseSafe -Dunit-filter="commit bench" -Dunit-filter="download scale" 2>&1 | grep -E "bench arrival|download scale .*MiB/s|error" || true
+            done
+          done
