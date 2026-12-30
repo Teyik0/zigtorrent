@@ -1,0 +1,31 @@
+name: link case
+on:
+  push:
+    branches: ["verify/link-016"]
+defaults:
+  run:
+    shell: bash
+jobs:
+  link:
+    name: link ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: v015, sha: fe6767d8 }
+          - { name: v016, sha: f88872ba3c82488418c5e1ad23bf3ce08a980cc0 }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0, use-cache: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          git worktree add -q --detach ../tree ${{ matrix.sha }}; cd ../tree; git rev-parse HEAD
+          (cd sdk; bun install --frozen-lockfile > /dev/null); zig build node-addon -Doptimize=ReleaseSafe --summary none
+          cd "$GITHUB_WORKSPACE"
+          LABEL=${{ matrix.name }} SDK=$PWD/../tree/sdk/src/index.ts ADDON=$PWD/../tree/zig-out/lib/zigtorrent.node bun .github/link_case.ts 2>&1 | grep -a "LINK" | cut -c1-400 | sed "s/^/RESULT /" | tee result.txt
+          [ "$(wc -l < result.txt)" = 15 ]
