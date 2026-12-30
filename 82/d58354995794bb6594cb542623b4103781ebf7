@@ -1,0 +1,27 @@
+.github/workflows/block-waste.yaml
+  s_7be80827c127fe::t_26f3341fb4f8e7 1-54
+temporary/bench.py
+  s_7be80827c127fe::t_423b0ccfb69a3a 1-62
+temporary/client.zig
+  s_7be80827c127fe::t_a72511c4b4ad08 1-80
+temporary/seeder.c
+  s_7be80827c127fe::t_9c7b86ceabbc8a 1-128
+temporary/variant.py
+  s_7be80827c127fe::t_59518e0f58c25b 1-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "82d58354995794bb6594cb542623b4103781ebf7",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
