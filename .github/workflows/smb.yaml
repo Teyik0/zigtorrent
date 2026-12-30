@@ -1,0 +1,57 @@
+name: smb writes
+on:
+  push:
+    branches: ["verify/smb-writes"]
+concurrency:
+  group: smb-writes
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  share:
+    name: share ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          mkdir -p w; exe=; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          for e in v015:fe6767d8 v016:589cd26c whole:589cd26c; do n=${e%%:*}
+            git worktree add -q --detach "w/src-$n" "${e##*:}"
+            [ $n = whole ] && sed -i "s/if (urgent) .eager else/if (urgent) .full_chunks else/" w/src-$n/src/session/swarm.zig
+            git -C "w/src-$n" diff --stat
+            zig build-exe -OReleaseSafe -lc --dep zigtorrent -Mroot=temporary/client.zig "-Mzigtorrent=w/src-$n/src/root.zig" "-femit-bin=w/client-$n$exe"
+          done
+      - if: runner.os == 'Linux'
+        run: |
+          ulimit -n 4096
+          cc -O2 -w temporary/seeder.c -o w/seeder -lpthread; cc -O2 -Wall -shared -fPIC temporary/disk.c -o w/disk.so -ldl -lpthread
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q time samba cifs-utils > /dev/null
+          sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" > /dev/null || true
+          for m in cifs sch_netem; do sudo modprobe $m && echo "module $m" || echo "no module $m"; done
+          sudo systemctl stop smbd nmbd || true
+          sudo ip netns add nas; sudo ip link add nas0 type veth peer name nas1; sudo ip link set nas1 netns nas
+          sudo ip addr add 10.99.0.1/24 dev nas0; sudo ip link set nas0 up
+          sudo ip netns exec nas ip addr add 10.99.0.2/24 dev nas1; sudo ip netns exec nas ip link set nas1 up; sudo ip netns exec nas ip link set lo up
+          sudo tc qdisc add dev nas0 root netem delay 750us limit 100000; sudo ip netns exec nas tc qdisc add dev nas1 root netem delay 750us limit 100000
+          sudo mkdir -p /srv/share /mnt/share /mnt/uncached; sudo mount -t tmpfs -o size=2g,mode=777 tmpfs /srv/share
+          printf '[global]\nmap to guest = bad user\n[share]\npath = /srv/share\nguest ok = yes\nread only = no\nforce user = %s\n' "$(id -un)" | sudo tee /tmp/smb.conf
+          (sudo setsid ip netns exec nas smbd -F --no-process-group -s /tmp/smb.conf > /tmp/smb.log 2>&1 &); sleep 4
+          own="guest,uid=$(id -u),gid=$(id -g),noperm"
+          sudo mount -t cifs //10.99.0.2/share /mnt/share -o "$own" || { sudo dmesg | tail -20; cat /tmp/smb.log; exit 1; }
+          sudo mount -t cifs //10.99.0.2/share /mnt/uncached -o "$own,cache=none,nosharesock"
+          ping -c 5 -i 0.2 10.99.0.2 | tail -2; grep cifs /proc/mounts; smbd --version
+          TARGETS="share=/mnt/share=5,uncached=/mnt/uncached=3" python3 temporary/smb.py w v015 v016 whole
+      - if: runner.os == 'Windows'
+        run: |
+          pip install -q psutil
+          powershell -Command 'New-Item -ItemType Directory C:\bench | Out-Null; New-SmbShare -Name bench -Path C:\bench -FullAccess Everyone | Out-Null; New-SmbMapping -LocalPath X: -RemotePath \\localhost\bench | Out-Null; New-SmbMapping -LocalPath Y: -RemotePath \\127.0.0.1\bench -UseWriteThrough $true | Out-Null; Get-SmbMapping | Format-Table; Get-SmbConnection | Format-Table'
+          TARGETS='share=X:\=5,write-through=Y:\=3' python temporary/smb.py w v015 v016 whole
