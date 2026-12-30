@@ -34,6 +34,7 @@ const v2_piece = @import("../storage/v2_piece.zig");
 const piece_stage = @import("../storage/piece_stage.zig");
 const request_window = @import("../peer/request_window.zig");
 const queue_latency = @import("../peer/queue_latency.zig");
+const late_blocks = @import("late_blocks.zig");
 const receive_pace = @import("receive_pace.zig");
 const swarm_settings = @import("swarm_settings.zig");
 const merkle = @import("../torrent/merkle.zig");
@@ -2832,7 +2833,10 @@ const Transfer = struct {
             self.worker,
             self.claim_mask(),
             blocks[0..free],
-            held_bytes_max,
+            .{
+                .held_bytes_max = held_bytes_max,
+                .reach = try self.duplicate_reach(current_ms),
+            },
         );
         defer self.short_refill = if (picked.len == free) null else .{
             .live_blocks = self.peer.pending_live,
@@ -2844,6 +2848,15 @@ const Transfer = struct {
             try self.arm_useful_deadline(current_ms);
         }
         try self.send_blocks(shared, picked, current_ms);
+    }
+
+    fn duplicate_reach(self: *Transfer, current_ms: i64) !?late_blocks.Reach {
+        const time_ms: u64 = @intCast(@max(current_ms, 0));
+        return .measured(.{
+            .now_ms = current_ms,
+            .blocks = self.peer.pending_live,
+            .rate_bytes_s = try self.download_meter.estimated_bytes_s(time_ms),
+        }, self.latency.round_trip_ms());
     }
 
     fn refill_due(self: *const Transfer) bool {
@@ -3172,12 +3185,21 @@ const Transfer = struct {
         if (try self.peer.receive(.{ .piece = block }) != .block) return;
         const shared = self.shared orelse return error.InvalidSwarmState;
         self.measure_latency(block, accepted_ms);
+        shared.arrivals.working(self.worker);
+        const started_ms = now_ms(self.io);
+        defer shared.arrivals.worked(self.worker, started_ms, now_ms(self.io));
         const received = try shared.accept(self.worker, block);
         try self.download_meter.record(@intCast(@max(accepted_ms, 0)), block.block.len);
         self.choke_downloaded_bytes +|= block.block.len;
         self.downloaded_total_bytes +|= block.block.len;
         if (received == .failed or received == .banned_self)
             self.hooks.hash_failed(self.io, block.piece_index);
+        shared.arrivals.received(self.worker, .{
+            .now_ms = accepted_ms,
+            .blocks = self.peer.pending_live,
+            .rate_bytes_s = try self.download_meter.estimated_bytes_s(@max(accepted_ms, 0)),
+            .backlogged = if (self.rate_receiver) |receiver| receiver.filled else false,
+        });
         self.release_initial_budget();
         try self.extend_queued(accepted_ms);
         try self.arm_useful_deadline(accepted_ms);

@@ -377,6 +377,8 @@ test {
     _ = stream;
     _ = peer_candidates;
     _ = @import("session/dial_control.zig");
+    _ = @import("session/late_blocks.zig");
+    _ = @import("session/block_waste_test.zig");
     _ = @import("session/peer_settings.zig");
     _ = download_upload;
     _ = peer_availability;
