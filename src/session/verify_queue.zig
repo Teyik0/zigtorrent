@@ -295,10 +295,11 @@ test "verify queue: closing without draining waits for the running jobs only" {
         .jobs_limit = jobs_max,
     });
     for (0..jobs_max) |_| try std.testing.expect(held.queue.push(io, 1));
+    while (held.runs.load(.acquire) != helpers_max) try io.sleep(.fromMilliseconds(1), .awake);
     var releasing = try io.concurrent(HeldJob.release_once_dropped, .{&held});
     defer releasing.await(io);
     held.queue.close(io, false);
-    try std.testing.expect(held.runs.load(.acquire) <= helpers_max);
+    try std.testing.expectEqual(@as(u32, helpers_max), held.runs.load(.acquire));
 }
 
 test "verify queue: helpers and assisting callers run every accepted job once" {
