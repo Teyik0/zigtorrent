@@ -612,7 +612,24 @@ const EngineCase = struct {
     }
 };
 
+const LeecherOrigin = enum { magnet, application };
+
 test "seed handoff engine: a leecher keeps its connection across the Engine auto-seed" {
+    try keep_leecher(.magnet);
+}
+
+test "seed handoff engine: a leecher added by hand is not called again by the auto-seed" {
+    try keep_leecher(.application);
+}
+
+fn name_peers(output: []u8, info_hash: [20]u8, ports: []const u16) ![]const u8 {
+    var writer: Io.Writer = .fixed(output);
+    try writer.print("magnet:?xt=urn:btih:{s}", .{std.fmt.bytesToHex(&info_hash, .lower)});
+    for (ports) |port| try writer.print("&x.pe=127.0.0.1:{d}", .{port});
+    return writer.buffered();
+}
+
+fn keep_leecher(origin: LeecherOrigin) !void {
     const io = testing_io;
     const allocator = std.testing.allocator;
     const data = try allocator.alloc(u8, v1_piece_count * piece_bytes);
@@ -637,12 +654,9 @@ test "seed handoff engine: a leecher keeps its connection across the Engine auto
     const info = try torrent.info_bytes();
     const torrent_bytes = try std.fmt.bufPrint(&case.torrent_bytes, "d4:info{s}e", .{info});
     var uri: [256]u8 = undefined;
-    const magnet = try std.fmt.bufPrint(&uri, "magnet:?xt=urn:btih:{s}&x.pe=127.0.0.1:{d}" ++
-        "&x.pe=127.0.0.1:{d}", .{
-        std.fmt.bytesToHex(&torrent.info_hash, .lower),
-        seed_endpoint.address().getPort(),
-        leecher_endpoint.address().getPort(),
-    });
+    const ports = [_]u16{ seed_endpoint.address().getPort(), leecher_endpoint.address().getPort() };
+    const named = if (origin == .magnet) ports[0..] else ports[0..1];
+    const magnet = try name_peers(&uri, torrent.info_hash, named);
     var path: [files_module.path_bytes_max]u8 = undefined;
     const output = try std.fmt.bufPrint(&path, "{s}/out", .{case.parent[0..case.parent_len]});
     var leecher: Leecher = .{
@@ -663,6 +677,8 @@ test "seed handoff engine: a leecher keeps its connection across the Engine auto
         .seed_after_download = .{},
     });
     leecher.stash = try case.stash(handle);
+    if (origin == .application)
+        _ = try case.engine.connect_peer(handle, leecher_endpoint.address());
     var leecher_task = try io.concurrent(Leecher.run, .{ &leecher, io });
     defer _ = leecher_task.cancel(io) catch {};
     leecher_task.await(io) catch |err| {
