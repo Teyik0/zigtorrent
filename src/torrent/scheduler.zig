@@ -29,6 +29,7 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
         wanted: ?[]const u8 = null,
         priorities: ?[]const u8 = null,
         priority_top: u8 = 0,
+        priority_top_pieces: u32 = 0,
         required: ?[]const u8 = null,
         urgent: ?[]const u8 = null,
         leases: [slots_max]?u32 = @splat(null),
@@ -72,6 +73,7 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
             self.wanted = wanted[0..length];
             self.priorities = null;
             self.priority_top = 0;
+            self.priority_top_pieces = 0;
             self.required = null;
             self.urgent = null;
             self.target_count = target_count;
@@ -145,7 +147,32 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
 
         fn prefer(self: *Self, priorities: []const u8) void {
             self.priorities = priorities;
-            for (priorities) |priority| self.priority_top = @max(self.priority_top, priority);
+            self.rank_remaining(priorities);
+        }
+
+        fn rank_remaining(self: *Self, priorities: []const u8) void {
+            self.priority_top = 0;
+            self.priority_top_pieces = 0;
+            for (priorities, 0..) |priority, index| {
+                if (priority == 0 or priority < self.priority_top) continue;
+                if (has_piece(self.verified, @intCast(index))) continue;
+                if (priority != self.priority_top) self.priority_top_pieces = 0;
+                self.priority_top = priority;
+                self.priority_top_pieces += 1;
+            }
+        }
+
+        fn leave_priority(self: *Self, index: u32) void {
+            const priorities = self.priorities orelse return;
+            if (self.priority_top == 0 or priorities[index] != self.priority_top) return;
+            self.priority_top_pieces -= 1;
+            if (self.priority_top_pieces == 0) self.rank_remaining(priorities);
+        }
+
+        pub fn best_priority(self: *const Self, available: []const u8) u8 {
+            const priorities = self.priorities orelse return 0;
+            const index = self.first_preferred(available) orelse return 0;
+            return priorities[index];
         }
 
         pub fn claim(
@@ -347,6 +374,7 @@ pub fn SchedulerFor(comptime capacity: Capacity) type {
             }
             if (self.completed_count >= self.target_count) return error.InvalidPieceLease;
             mark(self.verified, index);
+            self.leave_priority(index);
             self.completed_count += 1;
             self.leases[worker] = null;
             return self.complete();
@@ -1574,6 +1602,22 @@ test "file priority scheduler: ordered claims continue in order after the playba
         error.InvalidPriorityWindow,
         scheduler.claim_ordered(0, &available, 17),
     );
+}
+
+test "file priority scheduler: the best priority left follows verified pieces" {
+    var verified: [1]u8 = .{0};
+    const available = [1]u8{0xff};
+    var scheduler = try Scheduler.init(8, &verified);
+    try std.testing.expectEqual(@as(u8, 0), scheduler.best_priority(&available));
+    try scheduler.select_priorities(&available, &.{ 4, 1, 4, 7, 7, 4, 4, 1 });
+    for ([_]u8{ 7, 7, 4, 4, 4, 4, 1, 1 }) |priority| {
+        try std.testing.expectEqual(priority, scheduler.priority_top);
+        try std.testing.expectEqual(priority, scheduler.best_priority(&available));
+        const index = (try scheduler.claim_ordered(0, &available, 0)).?;
+        _ = try scheduler.commit(0, index);
+    }
+    try std.testing.expectEqual(@as(u8, 0), scheduler.priority_top);
+    try std.testing.expectEqual(@as(u8, 0), scheduler.best_priority(&available));
 }
 
 test "file priority scheduler: ordered claims follow the best priority a peer offers" {
