@@ -1,0 +1,25 @@
+CHANGELOG.md
+  s_30bfe1abdccc68::t_cacd58c30efaa9 54-56
+src/session/discovery.zig
+  s_30bfe1abdccc68::t_c52f85a4adf048 598-622,1769-1802
+src/session/engine_pieces_test.zig
+  s_30bfe1abdccc68::t_0c4e5fa1288cde 105-107,117,226-250
+src/session/magnet.zig
+  s_30bfe1abdccc68::t_ee2f19486400b0 1104-1115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "541480771b17fcccec552f86f02c0aa59fee9ca6",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
