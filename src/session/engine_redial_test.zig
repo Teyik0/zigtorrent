@@ -188,6 +188,17 @@ test "engine redial: a v2 peer found once in the DHT is dialed again without a l
     try fixture.finish(handle);
 }
 
+test "engine redial: a v2 peer added by hand is dialed again when it stays silent" {
+    const io = testing_io;
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const handle = try fixture.start(null);
+    _ = try fixture.engine.connect_peer(handle, fixture.peer.address);
+    try fixture.peer.ignore(io, 3);
+    try fixture.finish(handle);
+}
+
 test "engine redial: a v2 magnet dials nobody until connection_speed allows it" {
     const io = testing_io;
     var fixture: Fixture = undefined;
