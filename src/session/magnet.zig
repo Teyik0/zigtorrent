@@ -931,6 +931,10 @@ fn hybrid_options(
         .pex = options.swarm_tuning.pex,
         .peer_memory = options.peer_memory,
         .bans = options.bans,
+        .dialing = if (options.swarm_tuning.dialing) |dialing|
+            .{ .control = dialing.control, .connect_boost = dialing.connect_boost }
+        else
+            null,
         .class_limiter = options.class_limiter,
         .priority_address = try download.priority_address(io, .{
             .external = options.tracker_policy.external_address,

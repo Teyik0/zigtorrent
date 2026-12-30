@@ -180,7 +180,7 @@ writes the other name.
 | `close_file_interval` | int | `0` | gap |  | Disk and cache behaviour is fixed (storage/) |
 | `close_redundant_connections` | bool | `1` | gap |  | Swarm and peer internals use fixed constants (session/swarm.zig, peer/); needs swarm plumbing |
 | `connect_seed_every_n_download` | int | `10` | gap |  | Swarm and peer internals use fixed constants (session/swarm.zig, peer/); needs swarm plumbing |
-| `connection_speed` | int | `30` | partial | `session/dial_control.zig` | Live. A session-wide token bucket gates every outgoing v1 swarm dial; 0 stops outgoing dials as in libtorrent. v2 swarms dial ungated |
+| `connection_speed` | int | `30` | partial | `session/dial_control.zig` | Live. A session-wide token bucket gates every v1 and v2 dial of a known peer; 0 stops them as in libtorrent. Hole punched dials and magnet metadata lookups are ungated |
 | `connections_limit` | int | `200` | partial | `session/swarm_settings.zig` | Caps each torrent's peer count (libtorrent: session-wide); applied at torrent start |
 | `connections_slack` | int | `10` | gap |  | Socket buffers and DSCP are fixed |
 | `dht_aggressive_lookups` | bool | `1` | gap |  | `dht/lookup.zig` keeps `dht_search_branching` queries in flight and ends after the closest replies; the aggressive and non-aggressive termination rules are not separated |
@@ -336,7 +336,7 @@ writes the other name.
 | `support_merkle_torrents` | bool | `0` | gap |  | Not wired |
 | `support_share_mode` | bool | `1` | N/A |  | Share mode is always available |
 | `tick_interval` | int | `500` | N/A |  | libtorrent internal event-loop tick; ZigTorrent has no global tick |
-| `torrent_connect_boost` | int | `30` | partial | `session/dial_control.zig` | The first N dials of each v1 transfer round bypass `connection_speed`. Read when the transfer starts |
+| `torrent_connect_boost` | int | `30` | partial | `session/dial_control.zig` | The first N dials of each v1 or v2 transfer round bypass `connection_speed`. Read when the transfer starts |
 | `tracker_backoff` | int | `250` | partial | `tracker/schedule.zig` scaled_backoff_delay_ms | Scales the 15 s doubling retry curve by tracker_backoff/250, minimum 1 s; applied at torrent start |
 | `tracker_completion_timeout` | int | `30` | partial | `tracker/download_lifecycle.zig` via `engine.zig apply_tracker_settings` | Announce and scrape budget of download lifecycles when the torrent keeps the default source timeout; ZigTorrent default 3 s, maximum 60 s; applied at torrent start |
 | `tracker_maximum_response_length` | int | `1048576` | partial | `tracker/http_client.zig` Limits, `tracker/http_framing.zig` | HTTP tracker body limit; effectively capped by the 64 KiB response buffer; applied at torrent start |

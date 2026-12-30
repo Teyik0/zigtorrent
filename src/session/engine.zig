@@ -1233,6 +1233,7 @@ const Slot = struct {
                 .peer_filter = self.v2_options.peer_filter,
                 .peer_memory = self.v2_options.peer_memory,
                 .bans = self.v2_options.bans,
+                .dialing = self.v2_options.dialing,
                 .encryption = self.v2_options.encryption,
                 .proxy = self.v2_options.proxy,
                 .announce = self.announce,
@@ -5182,7 +5183,10 @@ pub const Engine = struct {
             slot.v2_options.proxy = slot.network_proxy;
             slot.v2_options.utp_relay = relay;
             slot.v2_options.utp_tuning = &self.utp_tuning;
-            slot.v2_options.dial_control = &self.dial_control;
+            slot.v2_options.dialing = .{
+                .control = &self.dial_control,
+                .connect_boost = settings.dialing.torrent_connect_boost,
+            };
         }
     }
 
@@ -12026,36 +12030,15 @@ test "engine deadline: a v2 peer that never answers is retried until the deadlin
     try std.testing.expect(slot.failure_alerted.load(.acquire));
 }
 
-fn ignore_connections(socket: *const Io.net.Socket, count: usize) !void {
-    const syn_type = 4;
-    var ids: [8]u16 = undefined;
-    var seen: usize = 0;
-    while (seen < count) {
-        var bytes: [2048]u8 = undefined;
-        const message = try socket.receiveTimeout(testing_io, &bytes, .{ .duration = .{
-            .clock = .awake,
-            .raw = .fromMilliseconds(complete_wait_ms),
-        } });
-        if (message.data.len < 4 or message.data[0] >> 4 != syn_type) continue;
-        const id = std.mem.readInt(u16, message.data[2..4], .big);
-        if (std.mem.indexOfScalar(u16, ids[0..seen], id) != null) continue;
-        ids[seen] = id;
-        seen += 1;
-    }
-}
-
 test "engine deadline: a direct v2 peer is dialed again until it answers" {
     const io = testing_io;
     for ([_]bool{ false, true }) |keep_discovering| {
         var fixture: V2Test = undefined;
         try fixture.init();
         defer fixture.deinit();
-        const ignoring = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
-            .mode = .dgram,
-            .protocol = .udp,
-        });
-        var ignoring_open = true;
-        defer if (ignoring_open) ignoring.close(io);
+        var ignoring: @import("testing/ignoring_peer.zig").Peer = .{};
+        try ignoring.open(io);
+        defer ignoring.close(io);
         try fixture.engine.start_ticker(20);
         const source = fixture.source[0..fixture.source_length];
         var path: [path_bytes_max]u8 = undefined;
@@ -12070,12 +12053,11 @@ test "engine deadline: a direct v2 peer is dialed again until it answers" {
                 .keep_discovering = keep_discovering,
             });
         };
-        try ignore_connections(&ignoring, 3);
+        try ignoring.ignore(io, 3);
         fixture.engine.stop_ticker();
         defer fixture.engine.remove(handle) catch {};
         try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
         ignoring.close(io);
-        ignoring_open = false;
         const seeding = try fixture.engine.start_seed(.{
             .torrent = source,
             .source_path = fixture.parent[0..fixture.parent_length],
@@ -13860,6 +13842,7 @@ test {
     _ = @import("swarm_settings.zig");
     _ = @import("tuning_settings.zig");
     _ = @import("engine_dht_test.zig");
+    _ = @import("engine_redial_test.zig");
     _ = @import("engine_parity_test.zig");
     _ = @import("engine_storage_test.zig");
     _ = @import("engine_pieces_test.zig");

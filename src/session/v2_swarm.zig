@@ -27,6 +27,7 @@ const share_mode = @import("share_mode.zig");
 const incoming_peers = @import("incoming_peers.zig");
 const piece_controls = @import("piece_controls.zig");
 const swarm_core = @import("swarm_core.zig");
+const dial_control = @import("dial_control.zig");
 
 pub const peers_capacity = scheduler_module.swarm_peers_max;
 pub const peers_default = 8;
@@ -187,6 +188,7 @@ pub const Shared = struct {
     priority_evictions: u64 = 0,
     unfinished_len: u8 = 0,
     restored_blocks: u32 = 0,
+    boost: dial_control.Boost = .{},
 
     pub fn init(options: Init) !Shared {
         const torrent = options.torrent;
@@ -564,6 +566,12 @@ pub const Shared = struct {
         self.core.clear_cancel_hint(worker);
     }
 
+    fn hold_duplicate(self: *Shared, dropped: usize, kept: usize) void {
+        const index = self.assigned[dropped] orelse return;
+        const holder = self.assigned[kept] orelse return;
+        if (index != holder) self.candidates.hold(index, holder);
+    }
+
     pub fn identified_at(
         self: *Shared,
         worker: u8,
@@ -621,6 +629,7 @@ pub const Shared = struct {
                 .existing = if (self.incoming_worker[other]) .incoming else .outgoing,
             });
             self.duplicates_closed +|= 1;
+            self.hold_duplicate(if (keep) other else worker, if (keep) worker else other);
             if (!keep) return false;
             self.evict[other].store(true, .release);
             self.remote_ids[other] = null;
