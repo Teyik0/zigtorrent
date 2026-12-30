@@ -1,0 +1,23 @@
+.github/workflows/check.yaml
+  s_30bfe1abdccc68::t_fa52efa2c95685 1-60
+src/torrent/scheduler.zig
+  s_30bfe1abdccc68::t_25c73365ed3d1a 1878-1925
+temporary/hold.ts
+  s_30bfe1abdccc68::t_be187f5b7ea0e0 1-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "03f407ed95fbad9a900699e45ca413b4be8328ec",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
