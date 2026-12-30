@@ -687,6 +687,7 @@ const Slot = struct {
     waiting_active: bool align(slot_head_alignment) = false,
     scratch_trimmed: bool align(slot_head_alignment) = false,
     queued_at_add: bool align(slot_head_alignment) = false,
+    first_check_due: bool align(slot_head_alignment) = false,
     incoming: incoming_module.Manager align(slot_head_alignment) = .{},
     tls_roots: []const u8 align(slot_head_alignment) = &.{},
     uri_length: usize align(slot_head_alignment) = 0,
@@ -2233,6 +2234,7 @@ pub const Engine = struct {
     queue_next_ms: i64 = 0,
     queue_signature: u64 = 0,
     queue_starved: bool = false,
+    place_owed: bool = false,
     relistening: bool = false,
     lifecycle_quiet: bool = false,
     listener_utp_only: bool = false,
@@ -5711,6 +5713,8 @@ pub const Engine = struct {
         self.prepare_observers(slot, self.generation + 1);
         try self.replay_resume_trackers(slot);
         self.prepare_dht(slot);
+        slot.first_check_due = slot.mode == .seed and !slot.seed_mode and
+            slot.seed_verified == null;
         const active_held = slot.active != null;
         errdefer if (!active_held) self.release_active(slot);
         if (self.reserve_active(slot)) try self.launch(slot) else slot.queue_for_active();
@@ -7709,6 +7713,7 @@ pub const Engine = struct {
         self.retry_awaiting_peers(slot, now_ms);
         if (finished and !slot.finished_seen) _ = self.torrent_order.remove(slot.handle);
         slot.finished_seen = finished;
+        slot.first_check_due = slot.first_check_due and seed_checking(slot);
         track_activity(slot, io, value);
         self.apply_resume_priorities(slot);
         self.sync_dht(slot, value);
@@ -7828,6 +7833,7 @@ pub const Engine = struct {
                 .download_rate_bytes_s = slot.watch.rates.download_bytes_s,
                 .upload_rate_bytes_s = slot.watch.rates.upload_bytes_s,
                 .seed_limit_reached = slot.seed_limit_reached,
+                .unchecked = slot.first_check_due or seed_check_running(slot),
             };
             owners[count] = @intCast(slot_index);
             count += 1;
@@ -7842,13 +7848,14 @@ pub const Engine = struct {
             if (decision == .stop) self.apply_queue(&self.slots[slot_index], decision);
         for (owners[0..count], decisions) |slot_index, decision|
             if (decision != .stop) self.apply_queue(&self.slots[slot_index], decision);
-        self.rotate_idle_seeds(.{
+        const rotation: IdleRotation = .{
             .candidates = candidates[0..count],
             .owners = owners[0..count],
             .decisions = decisions,
             .now_s = @divTrunc(now_ms, 1000),
-        });
-        self.start_waiting();
+        };
+        self.rotate_idle_seeds(rotation);
+        self.start_waiting(rotation);
         self.finish_queue_round(owners[0..count], now_ms);
     }
 
@@ -7877,6 +7884,8 @@ pub const Engine = struct {
             std.hash.autoHash(&hasher, slot.auto_managed);
             std.hash.autoHash(&hasher, slot.finished_seen);
             std.hash.autoHash(&hasher, slot.active != null);
+            std.hash.autoHash(&hasher, slot.waiting_active);
+            std.hash.autoHash(&hasher, slot.first_check_due);
         }
         return hasher.final();
     }
@@ -7920,20 +7929,28 @@ pub const Engine = struct {
         decisions: []const torrent_queue.Decision,
         now_s: i64,
     };
+    const IdleRule = enum { idle, slow };
 
     fn rotate_idle_seeds(self: *Engine, rotation: IdleRotation) void {
-        for (rotation.owners, rotation.decisions) |slot_index, decision| {
-            if (decision != .start) continue;
+        for ([_]IdleRule{ .idle, .slow }) |rule| self.rotate_seeds(rotation, rule);
+    }
+
+    fn rotate_seeds(self: *Engine, rotation: IdleRotation, rule: IdleRule) void {
+        const rows = .{ rotation.candidates, rotation.owners, rotation.decisions };
+        for (rows[0], rows[1], rows[2]) |candidate, slot_index, decision| {
+            if (decision != .start or (rule == .idle and !candidate.unchecked)) continue;
             const waiting = &self.slots[slot_index];
             if (waiting.state != .paused or waiting.active != null) continue;
-            const idle = self.idle_seed(rotation) orelse return;
-            self.apply_queue(idle, .stop);
+            const idle = self.idle_seed(rotation, rule) orelse return;
+            self.stop_idle_seed(idle);
             if (idle.active != null) return;
             self.apply_queue(waiting, .start);
         }
     }
 
-    fn idle_seed(self: *Engine, rotation: IdleRotation) ?*Slot {
+    fn idle_seed(self: *Engine, rotation: IdleRotation, rule: IdleRule) ?*Slot {
+        if (self.place_owed) return null;
+        const settings = &self.network.queue;
         var chosen: ?*Slot = null;
         const rows = .{ rotation.candidates, rotation.owners, rotation.decisions };
         for (rows[0], rows[1], rows[2]) |candidate, index, decision| {
@@ -7941,7 +7958,11 @@ pub const Engine = struct {
             const slot = &self.slots[index];
             if (slot.state != .running or slot.active == null) continue;
             if (slot.mode == .download and slot.dynamic_selection) continue;
-            if (!torrent_queue.is_slow(&self.network.queue, candidate, rotation.now_s)) continue;
+            const movable = switch (rule) {
+                .idle => torrent_queue.is_idle_seed(settings, candidate),
+                .slow => torrent_queue.is_slow(settings, candidate, rotation.now_s),
+            };
+            if (!movable) continue;
             const current = chosen orelse {
                 chosen = slot;
                 continue;
@@ -7951,18 +7972,34 @@ pub const Engine = struct {
         return chosen;
     }
 
-    fn start_waiting(self: *Engine) void {
+    fn start_waiting(self: *Engine, rotation: IdleRotation) void {
+        var full = false;
         for (self.slots) |*slot| {
             if (!slot.waiting_active or slot.state != .paused) continue;
             if (slot.auto_managed) {
                 slot.waiting_active = false;
                 continue;
             }
-            if (!self.reserve_active(slot)) return;
+            if (full or !self.reserve_active(slot)) {
+                full = true;
+                if (slot.finished_seen and !slot.first_check_due) continue;
+                if (!self.take_idle_seed(rotation, slot)) return;
+            }
             _ = self.resume_transfer(slot.handle) catch |err| {
                 self.fail_slot(slot, err);
             };
         }
+    }
+
+    fn take_idle_seed(self: *Engine, rotation: IdleRotation, waiting: *Slot) bool {
+        const idle = self.idle_seed(rotation, .idle) orelse return false;
+        self.stop_idle_seed(idle);
+        return self.reserve_active(waiting);
+    }
+
+    fn stop_idle_seed(self: *Engine, idle: *Slot) void {
+        self.place_owed = true;
+        self.apply_queue(idle, .stop);
     }
 
     fn reserve_active(self: *Engine, slot: *Slot) bool {
@@ -7982,6 +8019,7 @@ pub const Engine = struct {
                 return error.ActiveTransfersExhausted;
         };
         slot.active = entry;
+        self.place_owed = false;
     }
 
     fn trim_idle_active(self: *Engine) void {
@@ -8232,6 +8270,10 @@ fn status_update(status: TorrentStatus) alerts.StatusUpdate {
         .total_upload_bytes = status.total_upload_bytes,
         .total_wanted_done_bytes = status.total_wanted_done_bytes,
     };
+}
+
+fn seed_check_running(slot: *const Slot) bool {
+    return slot.mode == .seed and slot.state == .running and seed_checking(slot);
 }
 
 fn seed_checking(slot: *const Slot) bool {
