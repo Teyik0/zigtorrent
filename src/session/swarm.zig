@@ -4936,6 +4936,12 @@ const Worker = struct {
                 self.measure_latency(block, current_ms);
                 return self.accept(block, current_ms);
             },
+            .late_block => |due_ms| {
+                const current_ms: u64 = @intCast(@max(now_ms(self.shared.io), 0));
+                if (current_ms >= due_ms) return false;
+                try self.extend_queued(current_ms);
+                self.refresh_deadline();
+            },
             .extended => |message_extension| try self.receive_extension(message_extension),
             .upload_request => |request| {
                 if (self.uploads.gate.limited()) {
@@ -5203,8 +5209,7 @@ const Worker = struct {
         }
     }
 
-    fn accept(self: *Worker, block: wire.Piece, started_ms: i64) !bool {
-        const time_ms: u64 = @intCast(@max(started_ms, 0));
+    fn extend_queued(self: *Worker, time_ms: u64) !void {
         const timeout_ms = self.request_timeout_ms();
         const rate_bytes_s = try self.download_meter.rate_bytes_s(time_ms);
         self.peer.extend_queued(.{
@@ -5212,6 +5217,11 @@ const Worker = struct {
             .timeout_ms = timeout_ms,
             .blocks_max = request_window.drainable_blocks(rate_bytes_s, timeout_ms),
         });
+    }
+
+    fn accept(self: *Worker, block: wire.Piece, started_ms: i64) !bool {
+        const time_ms: u64 = @intCast(@max(started_ms, 0));
+        try self.extend_queued(time_ms);
         self.shared.arrivals.received(self.index, .{
             .now_ms = started_ms,
             .blocks = self.peer.pending_live,
@@ -7488,6 +7498,36 @@ test "swarm request queue: a slow steady peer keeps the requests queued behind i
     for (worker.peer.pending) |slot| {
         const entry = slot orelse continue;
         try std.testing.expect(entry.deadline_ms >= sent_ms + wait_ms);
+    }
+}
+
+test "swarm request queue: a canceled block that still arrives keeps the queue alive once" {
+    var source = try SharedPieces.init();
+    defer source.deinit();
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init_sized(&source.pieces, &.{}, shared_piece_bytes_len);
+    defer fixture.deinit();
+    try fixture.with_storage();
+    fixture.shared.options.max_out_request_queue = 4;
+    var worker = try fixture.worker(0, false);
+    _ = try worker.handle(.{ .bitfield = &.{0x80} });
+    _ = try worker.handle(.unchoke);
+    try worker.prepare_request();
+    const first = worker.peer.pending[0].?.request;
+    const sent_ms = worker.peer.clock_ms;
+    const wait_ms = worker.request_timeout_ms();
+    try std.testing.expect(worker.peer.cancel_request(first));
+    const late: wire.Message = .{
+        .piece = shared_block(source.pieces[0], first.begin_bytes / wire.block_bytes_max),
+    };
+    for ([_]bool{ true, false }) |alive| {
+        for (worker.peer.pending[1..]) |*slot| slot.*.?.deadline_ms = sent_ms + 1;
+        worker.peer.progress_scan_ms = 0;
+        worker.deadline_ms = 0;
+        _ = try worker.handle(late);
+        try std.testing.expectEqual(alive, worker.deadline_ms != 0);
+        for (worker.peer.pending[1..]) |slot|
+            try std.testing.expectEqual(alive, slot.?.deadline_ms >= sent_ms + wait_ms);
     }
 }
 

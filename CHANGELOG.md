@@ -74,6 +74,8 @@ more than 16 trackers does not start on 0.1.5 or earlier.
 
 ### Fixed
 
+- A slow peer without the Fast Extension is no longer dropped as silent while it sends blocks
+  that were asked of it and canceled because another peer was faster
 - A v2 or hybrid download calls a lost peer again, after 1 second and then with a growing
   delay up to 1 minute. A peer that left stayed unused until the next announce, even after
   `connect_peer`, and a download with no other peer stopped. An address of a peer that is
