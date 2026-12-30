@@ -14355,6 +14355,7 @@ test {
     _ = @import("engine_utp_close_test.zig");
     _ = @import("trust_store.zig");
     _ = @import("engine_capacity_test.zig");
+    _ = @import("windows_probe_test.zig");
     _ = @import("engine_commit_limit_test.zig");
     _ = @import("engine_scale_test.zig");
     _ = @import("engine_check_test.zig");

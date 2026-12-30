@@ -1,0 +1,27 @@
+name: Windows memory
+on:
+  push:
+    branches: ["ci/windows-memory*"]
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - run: zig build test-unit -Doptimize=ReleaseSafe --summary all -Dunit-filter="windows memory probe" -Dunit-filter="lazy memory" -Dunit-filter="active pool"
+  engine:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - run: zig build test-unit -Doptimize=ReleaseSafe --summary all --test-timeout 180s -Dunit-filter="engine"
