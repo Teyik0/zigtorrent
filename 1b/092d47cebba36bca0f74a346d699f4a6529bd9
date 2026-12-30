@@ -1,0 +1,21 @@
+.github/link_case.ts
+  s_7be80827c127fe::t_b7231d8ae8abc0 1-110
+.github/workflows/link.yaml
+  s_7be80827c127fe::t_9381c028c8e86e 1-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1b092d47cebba36bca0f74a346d699f4a6529bd9",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
