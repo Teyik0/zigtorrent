@@ -4,6 +4,8 @@ const in_place = @import("../io/in_place.zig");
 const lazy_memory = @import("../io/lazy_memory.zig");
 const Io = std.Io;
 const table = @import("../torrent/file_policy.zig");
+const selection = @import("../torrent/selection.zig");
+const metainfo = @import("../torrent/metainfo.zig");
 const stream_control = @import("stream_control.zig");
 const stream_reservations = @import("stream_reservations.zig");
 const stream_fences = @import("stream_fences.zig");
@@ -150,6 +152,13 @@ pub const Initial = union(enum) {
     priorities: []const u8,
 };
 
+pub const Files = struct { count: usize, list: []const metainfo.File = &.{} };
+pub const Request = struct {
+    files: []const metainfo.File = &.{},
+    priorities: []const u8,
+    first_last: bool = false,
+};
+
 pub fn is_complete(value: Snapshot) bool {
     return value.requested_generation != 0 and
         value.requested_generation == value.applied_generation and
@@ -284,6 +293,11 @@ pub const Controller = struct {
         file_count: usize,
         initial: Initial,
     ) !void {
+        return self.configure_files(io, .{ .count = file_count }, initial);
+    }
+
+    pub fn configure_files(self: *Controller, io: Io, files: Files, initial: Initial) !void {
+        const file_count = files.count;
         if (file_count == 0) return error.FilePriorityCountMismatch;
         if (file_count > self.capacity()) return error.TooManyFiles;
         self.mutex.lockUncancelable(io);
@@ -296,6 +310,7 @@ pub const Controller = struct {
         self.file_count = @intCast(file_count);
         const requested = self.requested_table();
         for (requested, 0..) |*priority, index| priority.* = initial_priority(initial, index);
+        selection.follow_padding(files.list, requested);
         @memcpy(self.applied_table(), requested);
         derive_words(requested, self.requested_set());
         @memcpy(self.selected_set(), self.requested_set());
@@ -416,6 +431,11 @@ pub const Controller = struct {
     }
 
     pub fn request(self: *Controller, io: Io, priorities: []const u8, first_last: bool) !u64 {
+        return self.request_files(io, .{ .priorities = priorities, .first_last = first_last });
+    }
+
+    pub fn request_files(self: *Controller, io: Io, wanted: Request) !u64 {
+        const priorities = wanted.priorities;
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         if (priorities.len > self.capacity()) return error.FilePriorityCountMismatch;
@@ -427,9 +447,11 @@ pub const Controller = struct {
             return error.FilePolicyGenerationExhausted;
         if (self.streams) |control| try control.touch();
         self.requested_generation += 1;
-        @memcpy(self.requested_table(), priorities);
-        derive_words(priorities, self.requested_set());
-        self.requested_first_last = first_last;
+        const requested = self.requested_table();
+        @memcpy(requested, priorities);
+        selection.follow_padding(wanted.files, requested);
+        derive_words(requested, self.requested_set());
+        self.requested_first_last = wanted.first_last;
         self.pending = true;
         self.failure = null;
         self.storage_report = .{};

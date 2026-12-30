@@ -1614,7 +1614,6 @@ const Slot = struct {
             .path = self.path[0..self.path_length],
             .file_paths = self.file_mapping(),
             .read_only = true,
-            .virtual_padding = !self.v2,
         });
         const storage = if (self.v2)
             try v2_storage.open_native(
@@ -4530,7 +4529,10 @@ pub const Engine = struct {
                 .memory = self.stamp_memory,
             },
             &self.stamp_files,
-            self.resume_workspace.stamps_buffer(),
+            .{
+                .recorded = data.file_stamps,
+                .output = self.resume_workspace.stamps_buffer(),
+            },
         );
         if (resume_data.stamps_match(data.file_stamps, stamps)) slot.seed_mode = true;
     }
@@ -4555,7 +4557,10 @@ pub const Engine = struct {
                 .memory = self.stamp_memory,
             },
             &self.stamp_files,
-            self.resume_workspace.stamps_buffer(),
+            .{
+                .recorded = data.file_stamps,
+                .output = self.resume_workspace.stamps_buffer(),
+            },
         ) catch return null;
         return resume_session.trusted_pieces(data, piece_count, stamps, &slot.cold.verified_bits);
     }
@@ -4610,7 +4615,10 @@ pub const Engine = struct {
     fn apply_resume_priorities(self: *Engine, slot: *Slot) void {
         if (!slot.resume_priorities_pending) return;
         const priorities = slot.memory.resume_priorities[0..slot.resume_priorities_len];
-        _ = slot.file_policy.request(self.runtime.io(), priorities, false) catch |err| {
+        _ = slot.file_policy.request_files(self.runtime.io(), .{
+            .files = policy_files(slot),
+            .priorities = priorities,
+        }) catch |err| {
             if (err == error.FilePolicyNotReady or err == error.FilePolicyBusy) return;
             slot.resume_priorities_pending = false;
             slot.alert_sink.post_error(self.runtime.io(), .file_prio, err, .none);
@@ -7129,7 +7137,11 @@ pub const Engine = struct {
         const slot = try self.policy_slot(handle);
         if (slot.state != .running and slot.state != .paused) return error.TransferNotRunning;
         const io = self.runtime.io();
-        _ = slot.file_policy.request(io, priorities, first_last) catch |err| {
+        _ = slot.file_policy.request_files(io, .{
+            .files = policy_files(slot),
+            .priorities = priorities,
+            .first_last = first_last,
+        }) catch |err| {
             slot.alert_sink.post_error(io, .file_prio, err, .none);
             return err;
         };
@@ -8376,6 +8388,11 @@ fn whole_bitmap(output: []u8, piece_count: u32) []u8 {
     const unused: u3 = @intCast((8 - piece_count % 8) % 8);
     if (length != 0) bits[length - 1] &= @as(u8, 0xff) << unused;
     return bits;
+}
+
+fn policy_files(slot: *const Slot) []const torrent_module.File {
+    const torrent = slot.live.metadata() catch return &.{};
+    return torrent.files;
 }
 
 fn policy_awaiting(slot: *Slot, io: Io) bool {
@@ -14363,6 +14380,7 @@ test {
     _ = @import("engine_storage_test.zig");
     _ = @import("engine_foreign_file_test.zig");
     _ = @import("engine_linked_file_test.zig");
+    _ = @import("engine_padding_test.zig");
     _ = @import("engine_pieces_test.zig");
     _ = @import("file_sharing_test.zig");
     _ = @import("engine_priorities_test.zig");

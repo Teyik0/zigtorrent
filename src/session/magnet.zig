@@ -210,7 +210,10 @@ pub fn configure_policy(
     torrent: torrent_module.Torrent,
     initial: file_policy.Initial,
 ) !void {
-    try policy.configure_initial(io, torrent.files.len, initial);
+    try policy.configure_files(io, .{
+        .count = torrent.files.len,
+        .list = torrent.files,
+    }, initial);
     try policy.count_target(io, torrent);
     try policy.enable_streams(io, torrent.piece_count());
 }
@@ -625,8 +628,6 @@ fn open_v1_storage(
         .dynamic_selection = options.policy != null,
         .selected_files = chosen.mask,
         .selected_set = chosen.words,
-        .virtual_padding = chosen.mask == null and chosen.words == null and
-            options.policy == null,
         .output_opened = if (options.progress) |progress| &progress.output_opened else null,
     }), &legacy_workspace(workspace).storage);
 }

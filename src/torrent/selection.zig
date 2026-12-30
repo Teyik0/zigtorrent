@@ -115,7 +115,32 @@ pub fn file_bits(torrent: torrent_module.Torrent, files: Files) !u64 {
         (@as(u64, 1) << @as(u6, @intCast(torrent.files.len))) - 1;
     if (!files.explicit) return all;
     if (files.bits & ~all != 0) return error.InvalidFileIndex;
-    return files.bits;
+    return padded_bits(torrent.files, files.bits);
+}
+
+fn padded_bits(files: []const torrent_module.File, bits: u64) u64 {
+    var priorities: [files_max]u8 = undefined;
+    const table = priorities[0..files.len];
+    for (table, 0..) |*priority, index| priority.* = @intFromBool(mask_selects(bits, index));
+    follow_padding(files, table);
+    var result: u64 = 0;
+    for (table, 0..) |priority, index| {
+        if (priority != 0) result |= @as(u64, 1) << @as(u6, @intCast(index));
+    }
+    return result;
+}
+
+pub fn follow_padding(files: []const torrent_module.File, priorities: []u8) void {
+    std.debug.assert(files.len == 0 or files.len == priorities.len);
+    var previous: ?u8 = null;
+    for (files, 0..) |file, index| {
+        if (file.attributes.padding) {
+            if (previous) |priority| priorities[index] = priority;
+            continue;
+        }
+        if (previous == null) @memset(priorities[0..index], priorities[index]);
+        if (previous == null or file.length_bytes != 0) previous = priorities[index];
+    }
 }
 
 pub fn piece_mask(torrent: torrent_module.Torrent, files: Files, output: []u8) ![]const u8 {
@@ -545,4 +570,26 @@ test "selection: magnet origin chooses v1 indices while direct SDK values stay r
     }
     try std.testing.expect(!(Files{}).v1_indices);
     try std.testing.expectEqual(@as(usize, 16), @sizeOf(Files));
+}
+
+test "selection: a padding file takes the priority of the real file before it" {
+    const real: torrent_module.File = .{
+        .length_bytes = 3,
+        .path_components_start = 0,
+        .path_components_count = 1,
+    };
+    var empty = real;
+    empty.length_bytes = 0;
+    var padding = real;
+    padding.attributes.padding = true;
+    const files = [_]torrent_module.File{ padding, real, padding, empty, padding, real, padding };
+    var priorities = [_]u8{ 7, 0, 7, 4, 7, 2, 0 };
+    follow_padding(&files, &priorities);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 4, 0, 2, 2 }, &priorities);
+    follow_padding(&.{}, &priorities);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 4, 0, 2, 2 }, &priorities);
+    try std.testing.expectEqual(@as(u64, 0b1101000), padded_bits(&files, 0b0101001));
+    var only = [_]u8{ 7, 0 };
+    follow_padding(&.{ padding, padding }, &only);
+    try std.testing.expectEqualSlices(u8, &.{ 7, 0 }, &only);
 }
