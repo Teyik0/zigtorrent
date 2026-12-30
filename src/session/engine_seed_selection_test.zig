@@ -309,10 +309,61 @@ fn check_linked_download(format: Format) !void {
     try expect_refused(&fixture, &.{ 4, 4 }, data[0 .. piece_bytes / 2]);
     try fixture.write("library", data);
     try directory.deleteFile(testing_io, "source/b");
-    if (format == .v1) return expect_refused(&fixture, &.{ 4, 0 }, data);
+    if (format == .v1) return;
     const alone = try fixture.download(&.{ 4, 0 });
     try fixture.wait_complete(alone);
     try fixture.engine.remove(alone);
+}
+
+const Tail = enum { intact, damaged };
+
+fn check_shared_piece(tail: Tail) !void {
+    var source: Fixture = undefined;
+    try source.init(.v1);
+    defer source.deinit();
+    try source.write("source/b", &unwanted_data);
+    const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const address = (try source.engine.listen_tcp(loopback)).address.?;
+    _ = try source.engine.start_seed(try source.options(&.{ 4, 4 }));
+    var fixture: Fixture = undefined;
+    try fixture.init(.v1);
+    defer fixture.deinit();
+    const directory = fixture.temporary.dir;
+    var library = wanted_data;
+    if (tail == .damaged) library[library.len - 1] = 'x';
+    try fixture.write("source/a", &library);
+    try fixture.write("source/b", unwanted_data[0..0]);
+    try directory.hardLink("source/a", directory, "library", testing_io, .{});
+    const handle = try fixture.download(&.{ 4, 4 });
+    for (0..polls_max) |_| {
+        if (fixture.engine.connect_peer(handle, address)) |_| break else |err| {
+            if (err != error.TransferNotRunning) return err;
+        }
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    var bytes: [v1_file_bytes + 1]u8 = undefined;
+    if (tail == .intact) {
+        try fixture.wait_complete(handle);
+        const other = try directory.readFile(testing_io, "source/b", &bytes);
+        try std.testing.expectEqualSlices(u8, &unwanted_data, other);
+    } else {
+        try fixture.wait_failure(handle, &.{error.HardLinkUnsupported});
+        const file = try directory.openFile(testing_io, "source/b", .{});
+        defer file.close(testing_io);
+        const length = try file.readPositionalAll(testing_io, bytes[0 .. piece_bytes / 2], 0);
+        try std.testing.expect(std.mem.allEqual(u8, bytes[0..length], 0));
+        try std.testing.expectEqual(@as(u64, 1), fixture.engine.alert_queue.total(.file_error));
+        _ = try fixture.engine.snapshot(handle);
+    }
+    try fixture.engine.remove(handle);
+    const kept = try directory.readFile(testing_io, "library", &bytes);
+    try std.testing.expectEqualSlices(u8, &library, kept);
+}
+
+test "engine linked file: a v1 piece shared with a missing file is compared, not refused" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    try check_shared_piece(.intact);
+    try check_shared_piece(.damaged);
 }
 
 test "engine linked file: a download serves it when complete and stops before any repair" {
