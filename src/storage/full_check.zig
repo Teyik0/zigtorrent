@@ -10,6 +10,8 @@ const files_module = @import("files.zig");
 const torrent_v2 = @import("../torrent/metainfo_v2.zig");
 const merkle = @import("../torrent/merkle.zig");
 const bencode = @import("../bencode.zig");
+const selection = @import("../torrent/selection.zig");
+const v2_selection = @import("../torrent/v2_selection.zig");
 
 pub const block_bytes_max = 16384;
 
@@ -17,6 +19,7 @@ pub const Request = struct {
     torrent: torrent_module.Torrent,
     root_path: []const u8,
     file_paths: ?*const file_paths.Mapping = null,
+    selected_files: ?[]const u64 = null,
     verified: []u8,
     scratch: []u8,
     observer: ?Observer = null,
@@ -48,24 +51,30 @@ const missing_errors = [_]anyerror{
 pub fn scan(io: Io, request: Request) !Result {
     const torrent = request.torrent;
     const count = torrent.piece_count();
-    const bitfield_bytes = count / 8 + @intFromBool(count % 8 != 0);
-    if (request.verified.len < bitfield_bytes) return error.BufferTooSmall;
     if (request.scratch.len < block_bytes_max) return error.BufferTooSmall;
     if (request.root_path.len == 0 or request.root_path.len > files_module.path_bytes_max)
         return error.InvalidOutputPath;
-    @memset(request.verified[0..bitfield_bytes], 0);
+    const verified = if (request.selected_files) |words|
+        try selection.whole_pieces(torrent, words, request.verified)
+    else
+        try selection.every_piece(count, request.verified);
+    errdefer @memset(verified, 0);
     var reader: Reader = .{ .io = io, .request = request };
     defer reader.close();
     try reader.open_root();
-    var result: Result = .{ .piece_count = count, .pieces_verified = 0, .verified_bytes = 0 };
+    var result: Result = .{ .piece_count = 0, .pieces_verified = 0, .verified_bytes = 0 };
     for (0..count) |index_usize| {
         const index: u32 = @intCast(index_usize);
+        if (!selection.has_piece(verified, index)) continue;
+        result.piece_count += 1;
         const info = try piece_module.info(torrent, index);
         const offset_bytes = @as(u64, index) * torrent.piece_length_bytes;
         const matches = try reader.piece_matches(info, offset_bytes);
         if (request.observer) |observer| observer.piece_checked(observer.context);
-        if (!matches) continue;
-        request.verified[index / 8] |= @as(u8, 0x80) >> @intCast(index % 8);
+        if (!matches) {
+            selection.clear_piece(verified, index);
+            continue;
+        }
         result.pieces_verified += 1;
         result.verified_bytes += info.length_bytes;
         if (request.observer) |observer|
@@ -79,6 +88,7 @@ pub const RequestV2 = struct {
     view: torrent_module.Torrent,
     root_path: []const u8,
     file_paths: ?*const file_paths.Mapping = null,
+    selected_files: ?[]const u64 = null,
     verified: []u8,
     scratch: []u8,
     observer: ?Observer = null,
@@ -97,13 +107,15 @@ const PieceV2 = struct {
 pub fn scan_v2(io: Io, request: RequestV2) !Result {
     const torrent = request.torrent;
     const count = torrent.piece_count;
-    const bitfield_bytes = count / 8 + @intFromBool(count % 8 != 0);
-    if (request.verified.len < bitfield_bytes) return error.BufferTooSmall;
     if (request.scratch.len < block_bytes_max) return error.BufferTooSmall;
     if (request.root_path.len == 0 or request.root_path.len > files_module.path_bytes_max)
         return error.InvalidOutputPath;
     if (request.view.files.len != torrent.files.len) return error.InvalidMetadata;
-    @memset(request.verified[0..bitfield_bytes], 0);
+    const verified = if (request.selected_files) |words|
+        try v2_selection.whole_pieces(torrent, words, request.verified)
+    else
+        try selection.every_piece(count, request.verified);
+    errdefer @memset(verified, 0);
     var reader: Reader = .{ .io = io, .request = .{
         .torrent = request.view,
         .root_path = request.root_path,
@@ -113,7 +125,7 @@ pub fn scan_v2(io: Io, request: RequestV2) !Result {
     } };
     defer reader.close();
     try reader.open_root();
-    var result: Result = .{ .piece_count = count, .pieces_verified = 0, .verified_bytes = 0 };
+    var result: Result = .{ .piece_count = 0, .pieces_verified = 0, .verified_bytes = 0 };
     var file_offset_bytes: u64 = 0;
     for (torrent.files) |file| {
         defer file_offset_bytes += file.length_bytes;
@@ -122,10 +134,14 @@ pub fn scan_v2(io: Io, request: RequestV2) !Result {
                 .local = local,
                 .file_offset_bytes = file_offset_bytes,
             });
+            if (!selection.has_piece(verified, piece.index)) continue;
+            result.piece_count += 1;
             const matches = try reader.piece_matches_v2(piece);
             if (request.observer) |observer| observer.piece_checked(observer.context);
-            if (!matches) continue;
-            request.verified[piece.index / 8] |= @as(u8, 0x80) >> @intCast(piece.index % 8);
+            if (!matches) {
+                selection.clear_piece(verified, piece.index);
+                continue;
+            }
             result.pieces_verified += 1;
             result.verified_bytes += piece.length_bytes;
             if (request.observer) |observer|
@@ -198,6 +214,7 @@ pub const IdentityRequest = struct {
     torrent: torrent_module.Torrent,
     root_path: []const u8,
     file_paths: ?*const file_paths.Mapping = null,
+    selected_files: ?[]const u64 = null,
     unchanged_since: Io.Timestamp,
 };
 
@@ -218,6 +235,9 @@ pub fn identity(io: Io, request: IdentityRequest) !?Identity {
     const files_count = if (torrent.multi_file) torrent.files.len else 1;
     for (0..files_count) |index| {
         try io.checkCancel();
+        if (request.selected_files) |words| {
+            if (!selection.word_selects(words, index)) continue;
+        }
         if (torrent.multi_file) {
             const file = torrent.files[index];
             if (file.length_bytes == 0 or file.attributes.padding) continue;

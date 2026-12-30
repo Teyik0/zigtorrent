@@ -667,8 +667,9 @@ pub fn open(
 fn validate_open_options(torrent: torrent_module.Torrent, options: Options) !void {
     if (options.file_paths) |mapping| try mapping.validate_layout(torrent);
     if (options.dynamic_selection and options.read_only) return error.InvalidStorage;
-    if (options.virtual_padding and (options.dynamic_selection or
-        options.selected_files != null or options.selected_set != null))
+    if (options.virtual_padding and options.dynamic_selection) return error.InvalidStorage;
+    if (options.virtual_padding and options.unselected_storage != .omit and
+        (options.selected_files != null or options.selected_set != null))
         return error.InvalidStorage;
     if (options.selected_files != null and options.selected_set != null)
         return error.InvalidStorage;
@@ -1127,7 +1128,10 @@ fn open_entries(
     const table = workspace.slots();
     for (torrent.files, 0..) |file, index| {
         const wanted = selection.wanted(index);
-        const virtual = try virtual_entry(io, workspace.root.?, torrent, index, options);
+        const virtual = if (wanted or !options.read_only or file.attributes.padding)
+            try virtual_entry(io, workspace.root.?, torrent, index, options)
+        else
+            false;
         std.debug.assert(workspace.count < table.len);
         var access: Access = if (options.read_only) .shared else .exclusive;
         const opened: Io.File = if (virtual)

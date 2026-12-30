@@ -11,6 +11,7 @@ const utp_address = @import("../net/utp/address.zig");
 const Io = std.Io;
 const seed_server = @import("seed_server.zig");
 const availability = @import("seed_availability.zig");
+const selection = @import("../torrent/selection.zig");
 const seed_receive = @import("seed_receive.zig");
 const super_seed = @import("super_seed.zig");
 const tcp = @import("../net/tcp.zig");
@@ -125,6 +126,8 @@ pub const TrackerPolicy = struct {
     jobs: ?*@import("../io/job_pool.zig").Pool = null,
 };
 
+pub const Selection = struct { files: []const u64, length_bytes: u64 };
+
 pub const Options = struct {
     relay_origins: ?*relay_origins.Table = null,
     pex: bool = true,
@@ -163,6 +166,7 @@ pub const Options = struct {
     client_version: extension.ClientVersion = .{},
     class_limiter: ?*class_rates.Limiter = null,
     verified_pieces: ?[]const u8 = null,
+    selection: ?Selection = null,
     alert_sink: ?*const @import("alerts.zig").Sink = null,
     peer_stats: ?*@import("peer_stats.zig").Table = null,
     storage: files_module.Tuning = .{},
@@ -622,7 +626,13 @@ const V1Format = struct {
             .file_paths = options.file_paths,
             .read_only = true,
             .virtual_padding = true,
+            .selected_set = if (options.selection) |selected| selected.files else null,
+            .unselected_storage = .omit,
         }), workspace);
+    }
+
+    pub fn selected_pieces(torrent: Torrent, files: []const u64, output: []u8) ![]u8 {
+        return selection.whole_pieces(torrent, files, output);
     }
 
     pub fn verify_startup(
@@ -634,7 +644,9 @@ const V1Format = struct {
     ) !void {
         if (verification.available) |bits| {
             try storage.validate_lengths(io);
-            return Core.publish_trusted(torrent, bits, verification);
+            if (options.verified_pieces != null or options.seed_mode)
+                return Core.publish_trusted(torrent, bits, verification);
+            return v1_verify_file(io, storage, torrent, verification);
         }
         if (options.seed_mode) {
             try storage.validate_lengths(io);

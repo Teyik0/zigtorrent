@@ -327,6 +327,7 @@ export type SeedOptions = Readonly<{
     choking?: ChokingOptions;
     resume_data?: Uint8Array;
     check_mode?: SeedCheckMode;
+    file_priorities?: readonly number[];
 }>;
 
 export type SeedCheckMode = "fast" | "full";
