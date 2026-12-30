@@ -308,7 +308,10 @@ pub const Webseeds = struct {
     pub fn refresh(self: Webseeds, io: Io) bool {
         const owner = self.owner orelse return false;
         if (!owner.pending()) return false;
-        const report = owner.sync(io) catch return false;
+        const report = owner.sync(io) catch |err| {
+            if (err == error.Canceled) io.recancel();
+            return false;
+        };
         return report.added != 0;
     }
 };
