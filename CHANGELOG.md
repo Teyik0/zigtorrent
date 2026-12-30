@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A v2 or hybrid download no longer stops for good when a peer connects to it and announces
+  its listen port, as libtorrent and Transmission do. No block was requested any more from any
+  peer, and no error was reported
+
 ## [0.1.4] - 2026-12-28
 
 Gives memory back on Windows, and fixes `snapshot()` on a seed with several peers. The SDK API
