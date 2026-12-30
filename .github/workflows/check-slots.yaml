@@ -1,0 +1,35 @@
+name: Check slots
+on:
+  push:
+    branches: ["ci/check-slots*"]
+concurrency:
+  group: check-slots-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  foreign:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      MODE: ${{ matrix.os == 'ubuntu-latest' && '-Doptimize=ReleaseSafe' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+          use-cache: false
+      - name: new code
+        run: |
+          set -o pipefail
+          zig build test-unit --summary all $MODE -Dunit-filter="foreign file" -Dunit-filter="storage" -Dunit-filter="reselection" 2>&1 | grep -a "error:\|foreign file\|expected\|tests passed\|\.zig:[0-9]*:[0-9]*:" | head -60 | cut -c1-240
+      - name: old storage, expected red
+        if: always()
+        run: |
+          sed -i 's/ or foreign_entry(err)//' src/storage/files.zig
+          zig build test-unit --summary all $MODE -Dunit-filter="foreign file" 2>&1 | grep -a "error:\|foreign file\|expected\|tests passed" | head -30 | cut -c1-240 || true
