@@ -166,6 +166,16 @@ const Fixture = struct {
         return error.Timeout;
     }
 
+    fn wait_complete(self: *Fixture, handle: u32) !void {
+        for (0..polls_max) |_| {
+            if (self.engine.completion(handle)) |_| return else |err| {
+                if (err != error.TransferNotFinished) return err;
+            }
+            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+        }
+        return error.Timeout;
+    }
+
     fn wait_failure(self: *Fixture, handle: u32, expected: []const anyerror) !void {
         for (0..polls_max) |_| {
             self.engine.completion(handle) catch |err| {
@@ -270,24 +280,58 @@ test "engine seed selection: a damaged selected file and a wrong selection are r
     }
 }
 
+fn expect_refused(fixture: *Fixture, priorities: []const u8, library: []const u8) !void {
+    const directory = fixture.temporary.dir;
+    const refused = try fixture.download(priorities);
+    try fixture.wait_failure(refused, &.{error.HardLinkUnsupported});
+    const status = try fixture.engine.torrent_status(refused);
+    try std.testing.expectEqualStrings("HardLinkUnsupported", status.error_name);
+    try fixture.engine.remove(refused);
+    var bytes: [v1_file_bytes + 1]u8 = undefined;
+    const kept = try directory.readFile(testing_io, "library", &bytes);
+    try std.testing.expectEqualSlices(u8, library, kept);
+}
+
+fn check_linked_download(format: Format) !void {
+    var fixture: Fixture = undefined;
+    try fixture.init(format);
+    defer fixture.deinit();
+    const directory = fixture.temporary.dir;
+    const data = wanted_data[0..fixture.file_bytes];
+    try directory.hardLink("source/a", directory, "library", testing_io, .{});
+    try fixture.write("source/b", unwanted_data[0..fixture.file_bytes]);
+    const complete = try fixture.download(&.{ 4, 4 });
+    try fixture.wait_complete(complete);
+    try fixture.engine.remove(complete);
+    try fixture.write("library", unwanted_data[0..fixture.file_bytes]);
+    try expect_refused(&fixture, &.{ 4, 4 }, unwanted_data[0..fixture.file_bytes]);
+    try fixture.write("library", data[0 .. piece_bytes / 2]);
+    try expect_refused(&fixture, &.{ 4, 4 }, data[0 .. piece_bytes / 2]);
+    try fixture.write("library", data);
+    try directory.deleteFile(testing_io, "source/b");
+    if (format == .v1) return expect_refused(&fixture, &.{ 4, 0 }, data);
+    const alone = try fixture.download(&.{ 4, 0 });
+    try fixture.wait_complete(alone);
+    try fixture.engine.remove(alone);
+}
+
+test "engine linked file: a download serves it when complete and stops before any repair" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    for (std.enums.values(Format)) |format| {
+        errdefer std.debug.print("linked file: {s}\n", .{@tagName(format)});
+        try check_linked_download(format);
+    }
+}
+
 test "engine refused file: a download names the selected file it cannot use" {
-    const io = testing_io;
     for (std.enums.values(Format)) |format| {
         errdefer std.debug.print("refused file: {s}\n", .{@tagName(format)});
         var fixture: Fixture = undefined;
         try fixture.init(format);
         defer fixture.deinit();
         const directory = fixture.temporary.dir;
-        if (builtin.os.tag != .windows) {
-            try directory.hardLink("source/a", directory, "library", io, .{});
-            const linked = try fixture.download(&.{ 4, 0 });
-            try fixture.wait_failure(linked, &.{error.HardLinkUnsupported});
-            const status = try fixture.engine.torrent_status(linked);
-            try std.testing.expectEqualStrings("HardLinkUnsupported", status.error_name);
-            try fixture.engine.remove(linked);
-        }
-        try directory.deleteFile(io, "source/a");
-        try directory.createDir(io, "source/a", .default_dir);
+        try directory.deleteFile(testing_io, "source/a");
+        try directory.createDir(testing_io, "source/a", .default_dir);
         const folder = try fixture.download(&.{ 4, 0 });
         try fixture.wait_failure(folder, &.{ error.InvalidFileKind, error.IsDir });
         try fixture.engine.remove(folder);

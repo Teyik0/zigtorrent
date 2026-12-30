@@ -345,3 +345,89 @@ test "verified files: storage reopens under a reader and claims the file once it
     try exercise_resume(false);
     try exercise_resume(true);
 }
+
+fn exercise_linked_start(pooled: bool) !void {
+    var fixture: Fixture = undefined;
+    try fixture.init(pooled);
+    defer fixture.deinit();
+    try fixture.write_all();
+    const directory = fixture.temporary.dir;
+    try directory.hardLink("out/b", directory, "library", testing_io, .{});
+    fixture.storage.close(testing_io);
+    try fixture.open_storage(true);
+    const before = try directory.statFile(testing_io, "library", .{});
+    try fixture.expect_content();
+    try std.testing.expect(try fixture.settled());
+    try fixture.storage.sync(testing_io);
+    fixture.storage.close(testing_io);
+    try fixture.open_storage(true);
+    fixture.bits[0] = 0xa0;
+    try std.testing.expectError(error.HardLinkUnsupported, fixture.settled());
+    try std.testing.expectError(
+        error.HardLinkUnsupported,
+        fixture.storage.write(testing_io, "XXXX", test_piece_bytes),
+    );
+    const after = try directory.statFile(testing_io, "library", .{});
+    try std.testing.expectEqual(before.mtime.nanoseconds, after.mtime.nanoseconds);
+    try fixture.expect_content();
+    try fixture.storage.write(testing_io, "aaaa", 0);
+    if (!pooled) return;
+    try directory.deleteFile(testing_io, "library");
+    try std.testing.expect(try fixture.settled());
+    try fixture.write_piece(1);
+    try fixture.expect_content();
+}
+
+test "verified files: a linked file opens read-only and only its repair is refused" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    try exercise_linked_start(false);
+    try exercise_linked_start(true);
+}
+
+fn exercise_linked_single(dynamic_selection: bool) !void {
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const directory = temporary.dir;
+    var bytes: [files.path_bytes_max]u8 = undefined;
+    const parent_length = try directory.realPath(testing_io, &bytes);
+    const suffix = try std.fmt.bufPrint(bytes[parent_length..], "/a", .{});
+    var torrent = test_torrent;
+    torrent.files = test_torrent.files[0..1];
+    torrent.length_bytes = test_piece_bytes;
+    torrent.multi_file = false;
+    const options: files.Options = .{
+        .path = bytes[0 .. parent_length + suffix.len],
+        .resume_existing = true,
+        .dynamic_selection = dynamic_selection,
+        .allocation = .allocate,
+    };
+    try directory.writeFile(testing_io, .{ .sub_path = "library", .data = "aaaa" });
+    try directory.hardLink("library", directory, "a", testing_io, .{});
+    var workspace: files.Workspace = .{};
+    const storage = try files.open(testing_io, torrent, options, &workspace);
+    {
+        defer storage.close(testing_io);
+        var content: [test_piece_bytes]u8 = undefined;
+        try std.testing.expectEqual(content.len, try storage.read(testing_io, &content, 0));
+        try std.testing.expectEqualStrings("aaaa", &content);
+        const missing: Verified = .{ .bits = &.{0}, .layout = .{ .v1 = test_piece_bytes } };
+        const refusal = settle(testing_io, storage, missing);
+        try std.testing.expectError(error.HardLinkUnsupported, refusal);
+        const verified: Verified = .{ .bits = &.{0x80}, .layout = .{ .v1 = test_piece_bytes } };
+        try std.testing.expect(try settle(testing_io, storage, verified));
+        const written = storage.write(testing_io, "XXXX", 0);
+        try std.testing.expectError(error.HardLinkUnsupported, written);
+    }
+    try directory.writeFile(testing_io, .{ .sub_path = "library", .data = "aaa" });
+    const short = files.open(testing_io, torrent, options, &workspace);
+    try std.testing.expectError(error.HardLinkUnsupported, short);
+    var kept: [8]u8 = undefined;
+    const library = try directory.readFile(testing_io, "library", &kept);
+    try std.testing.expectEqualStrings("aaa", library);
+}
+
+test "verified files: a linked single file is served and never repaired" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    try exercise_linked_single(false);
+    try exercise_linked_single(true);
+}
