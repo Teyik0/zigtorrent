@@ -701,7 +701,7 @@ fn finish_thirty_peers(limit: CommitLimit) !u32 {
     try limit.lift();
     try payload.expect_file(&leecher, "out");
     try std.testing.expectEqual(@as(u32, Seeders.seeders_max), seeders.total("handshakes"));
-    try std.testing.expect(seeders.total("blocks_sent") <= 3 * payload.blocks());
+    try std.testing.expect(seeders.total("blocks_sent") <= 2 * payload.blocks());
     const controls = &leecher.engine.slots[0].resume_controls;
     try std.testing.expectEqual(@as(usize, 0), controls.bans.count());
     return refusals;

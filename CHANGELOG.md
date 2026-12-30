@@ -54,6 +54,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   until its files are read
 - `resume` on a torrent whose check is waiting no longer skips the check: the transfer starts
   once its files are checked
+- At the end of a download, a block is requested from a second peer only when the first one
+  will deliver it late or went silent. Before, a peer with nothing left to request asked
+  again for blocks other peers were already sending
 
 ### Fixed
 
