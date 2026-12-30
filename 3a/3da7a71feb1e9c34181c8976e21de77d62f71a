@@ -1,0 +1,67 @@
+sdk/tests/seed_tracker.ts
+  s_30bfe1abdccc68::t_e6c2cb4d927bb8 6,178-179
+sdk/tests/v2_file_policy_network.ts
+  s_30bfe1abdccc68::t_e6c2cb4d927bb8 8,332-334,421-422,580
+  s_05939466d0a8c3::t_edba178941c723 423
+sdk/tests/reannounce_network.ts
+  s_30bfe1abdccc68::t_e6c2cb4d927bb8 13,70-73
+sdk/tests/v2_selection_resume.ts
+  s_30bfe1abdccc68::t_74d0b4f16340e1 8,78,93,196,298
+sdk/tests/v2_discovery_network.ts
+  s_30bfe1abdccc68::t_e6c2cb4d927bb8 9,127,274
+CHANGELOG.md
+  s_30bfe1abdccc68::t_4a9fc353add106 16-17
+sdk/tests/v2_seed_discovery.ts
+  s_30bfe1abdccc68::t_e6c2cb4d927bb8 11,175,228
+sdk/tests/utp_seed_network.ts
+  s_30bfe1abdccc68::t_e6c2cb4d927bb8 15,577
+sdk/tests/download_tracker.ts
+  s_30bfe1abdccc68::t_e6c2cb4d927bb8 10,375,403-404
+sdk/tests/auto_seed_tracker_network.ts
+  s_dc73c88c2e31e1::t_ad4760150248e4 101-103
+  s_30bfe1abdccc68::t_e6c2cb4d927bb8 11,225
+  s_30bfe1abdccc68::t_c93cc44982ea9b 106
+sdk/tests/http_tracker.ts
+  s_30bfe1abdccc68::t_e6c2cb4d927bb8 9,155,187,193
+sdk/tests/tracker_stopped.ts
+  s_30bfe1abdccc68::t_213b91a5d2a8a0 1-23
+sdk/tests/hybrid_btih_discovery.ts
+  s_30bfe1abdccc68::t_e6c2cb4d927bb8 9,124,131,133,184,229,262,278-282
+sdk/tests/rediscovery_network.ts
+  s_30bfe1abdccc68::t_1d2a17bee43148 86,88-89
+  s_30bfe1abdccc68::t_e6c2cb4d927bb8 12,87,90,100
+sdk/tests/dht_seed.ts
+  s_30bfe1abdccc68::t_e6c2cb4d927bb8 10,465,489-492,715
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3a3da7a71feb1e9c34181c8976e21de77d62f71a",
+  "prompts": {},
+  "sessions": {
+    "s_05939466d0a8c3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d305fcd8-382b-468d-a110-93b64d6f3b8c",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_dc73c88c2e31e1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a18c3c-f9b4-7912-be13-71319c71847f",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
