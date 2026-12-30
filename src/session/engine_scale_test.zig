@@ -175,11 +175,16 @@ test "engine scale: 600 loaded seeds share 8 active workspaces and rotate" {
     settings.queue.seed_time_limit = 10;
     try engine.apply_settings(settings);
     const rotated = first_with(engine, .running).?;
-    (try slot_of(engine, rotated)).totals.seeding_time_s = 10;
-    counts = try census(engine);
+    const rotated_slot = try slot_of(engine, rotated);
+    rotated_slot.totals.seeding_time_s = 10;
+    for (0..5000) |_| {
+        counts = try census(engine);
+        if (counts.running == auto_seeds_max and rotated_slot.state == .paused) break;
+        try testing_io.sleep(.fromMilliseconds(1), .awake);
+    }
     try std.testing.expectEqual(@as(u32, auto_seeds_max), counts.running);
-    try std.testing.expectEqual(engine_module.State.paused, (try slot_of(engine, rotated)).state);
-    try std.testing.expect((try slot_of(engine, rotated)).seed_limit_reached);
+    try std.testing.expectEqual(engine_module.State.paused, rotated_slot.state);
+    try std.testing.expect(rotated_slot.seed_limit_reached);
 }
 
 test "engine scale: 600 seeds save resume data and reload into the same queue" {
