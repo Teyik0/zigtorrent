@@ -5,6 +5,10 @@ const BlockState = @import("../torrent/block_picker.zig").BlockState;
 pub const slots_max = 255;
 pub const chunk_blocks_max = 16;
 pub const batch_blocks_max = 4 * chunk_blocks_max;
+const slow_write_us = 300;
+const slow_block_us = 10;
+const slow_writes_min = 8;
+const slow_writes_max = 2 * slow_writes_min;
 const SlotSet = std.StaticBitSet(slots_max);
 
 pub const Chunk = struct { first: u32, count: u32, last: bool };
@@ -15,8 +19,10 @@ pub const Streams = struct {
     busy: SlotSet,
     doomed: SlotSet,
     runs_min: [slots_max]u8,
+    slow_writes: u8,
 
     pub fn reset(self: *Streams) void {
+        self.slow_writes = 0;
         self.busy = .empty;
         self.doomed = .empty;
         @memset(&self.next_blocks, 0);
@@ -28,7 +34,23 @@ pub const Streams = struct {
     }
 
     pub const Ready = struct { states: []const BlockState, finished: u32, hashed: u32 = 0 };
-    pub const Pace = enum(u8) { immediate = 1, eager = 4, full_chunks = chunk_blocks_max };
+    pub const Pace = enum(u8) {
+        immediate = 1,
+        eager = 4,
+        full_chunks = chunk_blocks_max,
+        full_batches = batch_blocks_max,
+    };
+
+    pub fn record_write(self: *Streams, blocks: u32, elapsed_us: u64) void {
+        const slow = elapsed_us > slow_write_us + @as(u64, blocks) * slow_block_us;
+        const count = self.slow_writes;
+        const next = if (slow) @min(count + 1, slow_writes_max) else count -| 1;
+        @atomicStore(u8, &self.slow_writes, next, .monotonic);
+    }
+
+    pub fn writes_slowly(self: *const Streams) bool {
+        return @atomicLoad(u8, &self.slow_writes, .monotonic) >= slow_writes_min;
+    }
 
     pub fn start(self: *Streams, slot: u8, ready: Ready, pace: Pace) bool {
         if (self.busy.isSet(slot)) return false;
@@ -42,12 +64,15 @@ pub const Streams = struct {
         const states = ready.states;
         const first = self.next_blocks[slot] + ready.hashed;
         const complete = ready.finished == states.len;
-        const blocks_min: u32 = if (complete) 1 else self.runs_min[slot];
+        const run_min: u32 = self.runs_min[slot];
+        const next_min = if (ready.hashed == 0) run_min else @min(run_min, chunk_blocks_max);
+        const blocks_min = if (complete) 1 else next_min;
         if (ready.finished -| first < blocks_min) return null;
-        const limit = @min(states.len - first, chunk_blocks_max);
+        const limit = @min(states.len - first, @max(blocks_min, chunk_blocks_max));
         var count: u32 = 0;
         while (count < limit and states[first + count] == .finished) count += 1;
         if (count < blocks_min) return null;
+        count = @min(count, chunk_blocks_max);
         return .{ .first = first, .count = count, .last = first + count == states.len };
     }
 
@@ -147,6 +172,38 @@ test "piece stream: an eager stream takes short runs until it stops" {
     try std.testing.expectEqual(Chunk{ .first = 0, .count = eager_run, .last = false }, chunk);
     _ = streams.stop(3);
     try std.testing.expect(!streams.start(3, ready, .full_chunks));
+}
+
+test "piece stream: repeated slow writes are grouped until writes are fast again" {
+    const streams = try test_streams();
+    defer std.testing.allocator.destroy(streams);
+    for (0..slow_writes_min - 1) |_| streams.record_write(4, 2000);
+    try std.testing.expect(!streams.writes_slowly());
+    streams.record_write(4, 2000);
+    try std.testing.expect(streams.writes_slowly());
+    for (0..2 * slow_writes_max) |_| streams.record_write(batch_blocks_max, 2000);
+    try std.testing.expect(streams.writes_slowly());
+    for (0..slow_writes_min + 1) |_| streams.record_write(batch_blocks_max, 500);
+    try std.testing.expect(!streams.writes_slowly());
+}
+
+test "piece stream: a full batch starts only on a whole run and is hashed in chunks" {
+    const streams = try test_streams();
+    defer std.testing.allocator.destroy(streams);
+    var states: [batch_blocks_max + 1]BlockState = @splat(.none);
+    @memset(states[0 .. batch_blocks_max - 1], .finished);
+    var ready: Streams.Ready = .{ .states = &states, .finished = batch_blocks_max - 1 };
+    try std.testing.expect(!streams.start(3, ready, .full_batches));
+    states[batch_blocks_max - 1] = .finished;
+    ready.finished = batch_blocks_max;
+    try std.testing.expect(streams.start(3, ready, .full_batches));
+    while (ready.hashed < batch_blocks_max) : (ready.hashed += chunk_blocks_max) {
+        const chunk = streams.chunk(3, ready).?;
+        try std.testing.expectEqual(ready.hashed, chunk.first);
+        try std.testing.expectEqual(chunk_blocks_max, chunk.count);
+        try std.testing.expect(!chunk.last);
+    }
+    try std.testing.expect(streams.chunk(3, ready) == null);
 }
 
 test "piece stream: a slot dropped while busy stays reserved until its owner stops" {

@@ -1699,10 +1699,11 @@ const Shared = struct {
         const index = writing.block.piece_index;
         if (self.workspace.picker.slot_piece(writing.slot) != index) return false;
         const progress = self.workspace.picker.progress(index) orelse return false;
+        const grouped = self.workspace.streams.writes_slowly() and !self.workspace.blocks.limited;
         return self.workspace.streams.start(writing.slot, .{
             .states = progress.states,
             .finished = progress.finished,
-        }, pace);
+        }, if (grouped) .full_batches else pace);
     }
 
     fn start_eager(self: *Shared, writing: Writing) !bool {
@@ -1764,6 +1765,8 @@ const Shared = struct {
                 }
                 if (batch.full()) {
                     try self.commit_mutex.lock(self.io);
+                } else if (self.workspace.streams.writes_slowly()) {
+                    continue;
                 } else if (!self.commit_mutex.tryLock()) continue;
             } else {
                 if (batch.chunk.count == 0) return .{ .settled = false };
@@ -2235,7 +2238,10 @@ const Shared = struct {
         const offset = @as(u64, info.index) * self.torrent.piece_length_bytes +
             @as(u64, chunk.first) * wire.block_bytes_max;
         const bytes = self.slot_view(slot, info.length_bytes);
-        return self.store_piece(offset, bytes.section(chunk.first, chunk.count));
+        const started = Io.Clock.awake.now(self.io);
+        try self.store_piece(offset, bytes.section(chunk.first, chunk.count));
+        const elapsed_us = started.durationTo(Io.Clock.awake.now(self.io)).toMicroseconds();
+        self.workspace.streams.record_write(chunk.count, @intCast(@max(elapsed_us, 0)));
     }
 
     fn store_piece(self: *Shared, offset_bytes: u64, bytes: piece_view.View) !void {
@@ -8181,6 +8187,28 @@ test "swarm stream: blocks held above the limit are written four at a time" {
         const expected: u32 = if (block + 1 == run_blocks) run_blocks else 0;
         try std.testing.expectEqual(expected, written.*);
     }
+}
+
+test "swarm stream: a piece is written in one go while the disk answers slowly" {
+    var stream: TestStream = undefined;
+    try stream.init(&.{});
+    defer stream.deinit();
+    const shared = &stream.swarm.shared;
+    var worker = try stream.swarm.worker(0, false);
+    while (!shared.workspace.streams.writes_slowly())
+        shared.workspace.streams.record_write(1, std.time.us_per_s);
+    for (0..streamed_blocks_len - 1) |block| {
+        const message = stream.block_message(@intCast(block));
+        const writing = (try shared.begin_block(0, message)).?;
+        try std.testing.expect(!try worker.store(writing, message));
+        try std.testing.expect(!try worker.hash_early());
+        try std.testing.expectEqual(@as(u32, @intCast(block + 1)), shared.workspace.blocks.held());
+    }
+    const message = stream.block_message(streamed_blocks_len - 1);
+    const writing = (try shared.begin_block(0, message)).?;
+    try std.testing.expect(try worker.store(writing, message));
+    try std.testing.expectEqual(@as(u32, 0), shared.workspace.blocks.held());
+    try stream.expect_stored();
 }
 
 fn help_verifying(shared: *Shared) Io.Cancelable!void {
