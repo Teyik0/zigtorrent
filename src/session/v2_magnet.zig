@@ -127,6 +127,7 @@ pub const Options = struct {
     peer_memory: ?@import("download_peers.zig").Arena = null,
     jobs: ?*@import("../io/job_pool.zig").Pool = null,
     bans: ?*@import("resume_controls.zig").Bans = null,
+    dialing: ?@import("dial_control.zig").Dialing = null,
     ssl_route: ?@import("ssl_torrents.zig").PeerRoute = null,
     ssl_service: ?*@import("ssl_torrents.zig").Service = null,
 };
@@ -362,6 +363,7 @@ fn fetch_data(
         .peer_memory = options.peer_memory,
         .jobs = options.jobs,
         .bans = options.bans,
+        .dialing = options.dialing,
         .tracker_exchange = if (options.catalogue.private_torrent) null else &scratch.trackers,
         .handoff = handoff_stash(options),
         .priority_address = try @import("download.zig").priority_address(io, .{
@@ -503,7 +505,7 @@ fn resolve_sources(
         return;
     }
     _ = try remaining_ms(io, context.deadline_ms);
-    return if (last_error == error.NoPeers) source.last_error else last_error;
+    return source.exhausted_failure(io, last_error, context.deadline_ms);
 }
 
 fn resolve_batch(

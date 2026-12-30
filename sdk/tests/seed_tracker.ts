@@ -3,6 +3,7 @@ import { createSocket, type RemoteInfo, type Socket } from "node:dgram";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { create_https_tracker } from "./https_tracker.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 
 export type Tracker = {
@@ -92,6 +93,9 @@ export async function create_tracker(
     if (mirror_hash) {
         tracker.mirror = { events: [], interval_seconds, socket: tracker.socket };
     }
+    report_socket_errors(tracker.socket, (error) => {
+        tracker.failure ??= error;
+    });
     tracker.socket.on("message", (bytes, remote) => {
         try {
             const route = announcer(tracker, bytes, remote, hash);

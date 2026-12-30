@@ -473,6 +473,36 @@ test "rtc connection: unauthenticated junk datagrams never fail an established s
     return error.TestMessageTimeout;
 }
 
+test "rtc connection: sends refused for lack of system buffers do not end the connection" {
+    const io = testing_io;
+    var fixture: Fixture = undefined;
+    try fixture.init_at(false, @intCast(io_time_ms(io)));
+    defer fixture.deinit();
+    const sockets = [2]std.Io.net.Socket{ try bind_loopback(), try bind_loopback() };
+    defer for (sockets) |socket| socket.close(io);
+    var drivers: [2]SocketDriver = undefined;
+    try bind_drivers(&fixture, &sockets, &drivers);
+    var refusal: @import("../../io/testing.zig").SendRefusal = undefined;
+    const refused_io = refusal.install(io, .{ .period = 5 });
+    defer refusal.uninstall();
+    for (&drivers) |*driver| driver.io = refused_io;
+    const timeout = seconds_from_now(20);
+    var sent = false;
+    while (true) {
+        for (&drivers) |*driver| try driver.advance(timeout);
+        const loan = try fixture.connections[1].next_message();
+        _ = try fixture.connections[0].next_message();
+        if (loan) |message| {
+            try std.testing.expectEqualStrings("still open", message.bytes);
+            try std.testing.expect(refusal.refused_count() >= 2);
+            return fixture.connections[1].release(message.token);
+        }
+        if (sent or !fixture.connections[0].opened()) continue;
+        try fixture.connections[0].send("still open", @intCast(io_time_ms(io)));
+        sent = true;
+    }
+}
+
 test "rtc connection: real UDP socket driver authenticates and carries peer-wire bytes" {
     const io = testing_io;
     var fixture: Fixture = undefined;

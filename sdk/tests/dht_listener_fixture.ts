@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createSocket, type Socket } from "node:dgram";
+import { report_socket_errors } from "./udp_errors.ts";
 
 const length_pattern = /^(?:0|[1-9][0-9]*)$/u;
 const integer_pattern = /^-?(?:0|[1-9][0-9]*)$/u;
@@ -94,6 +95,9 @@ export class Queries {
 
     constructor(ipv6 = false) {
         this.socket = createSocket(ipv6 ? "udp6" : "udp4");
+        report_socket_errors(this.socket, (error) => {
+            throw error;
+        });
         this.host = ipv6 ? "::1" : "127.0.0.1";
     }
 
@@ -159,6 +163,9 @@ export class Bootstrap {
     count = 0;
 
     async start(): Promise<void> {
+        report_socket_errors(this.socket, (error) => {
+            this.failure ??= error;
+        });
         this.socket.on("message", (source, remote) => {
             try {
                 assert(this.count++ < 128);

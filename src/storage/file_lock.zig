@@ -6,6 +6,7 @@ const Io = std.Io;
 pub const Mode = enum { shared, exclusive };
 
 const byte_locks_mandatory = builtin.os.tag == .windows;
+pub const convertible = !byte_locks_mandatory;
 const claim_offset_bytes: u64 = 1 << 62;
 const claim_length_bytes: u64 = 1;
 
@@ -46,6 +47,17 @@ pub fn create(
     errdefer file.close(io);
     try claim(file, .exclusive);
     return file;
+}
+
+pub fn convert(io: Io, file: Io.File, mode: Mode) !void {
+    if (!convertible) return;
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    if (!try file.tryLock(io, lock_of(mode))) return error.WouldBlock;
+}
+
+pub fn release(io: Io, file: Io.File) void {
+    if (convertible) file.unlock(io);
 }
 
 fn lock_of(mode: Mode) Io.File.Lock {
@@ -117,4 +129,25 @@ test "file lock: shared claims coexist and the claim ends with its handle" {
     first.close(io);
     const writer = try open(io, temporary.dir, "data", .{ .mode = .read_write }, .exclusive);
     writer.close(io);
+}
+
+test "file lock: a claim converts in place and a held file refuses the exclusive claim" {
+    if (!convertible) return error.SkipZigTest;
+    const io = testing_io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const owner = try create(io, temporary.dir, "data", .{ .read = true });
+    defer owner.close(io);
+    try convert(io, owner, .shared);
+    const reader = try open(io, temporary.dir, "data", .{ .mode = .read_only }, .shared);
+    try std.testing.expectError(error.WouldBlock, convert(io, owner, .exclusive));
+    reader.close(io);
+    try convert(io, owner, .exclusive);
+    try std.testing.expectError(
+        error.WouldBlock,
+        open(io, temporary.dir, "data", .{ .mode = .read_only }, .shared),
+    );
+    release(io, owner);
+    const taker = try open(io, temporary.dir, "data", .{ .mode = .read_write }, .exclusive);
+    taker.close(io);
 }

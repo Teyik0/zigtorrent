@@ -3,6 +3,8 @@ const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 const Engine = engine_module.Engine;
+const tcp_module = @import("../net/tcp.zig");
+const wire = @import("../peer/message.zig");
 const alerts = engine_module.alerts;
 const ip_filter_rules = engine_module.ip_filter_rules;
 const network_settings = engine_module.network_settings;
@@ -102,6 +104,9 @@ const Fixture = struct {
             .output_path = try self.path(options.output, &output_path),
             .timeout_ms = 30000,
             .defer_storage = options.defer_storage,
+            .keep_discovering = options.dynamic,
+            .dynamic_selection = options.dynamic,
+            .seed_after_download = if (options.dynamic) .{} else null,
             .sequential_download = options.sequential,
             .resume_data = options.resume_data,
         });
@@ -111,11 +116,12 @@ const Fixture = struct {
 const StartOptions = struct {
     output: []const u8,
     defer_storage: bool = false,
+    dynamic: bool = false,
     sequential: bool = false,
     resume_data: []const u8 = &.{},
 };
 
-fn wait_seed_ready(engine: *Engine, handle: u32) !engine_module.Snapshot {
+pub fn wait_seed_ready(engine: *Engine, handle: u32) !engine_module.Snapshot {
     for (0..polls_max) |_| {
         const snapshot = try engine.snapshot(handle);
         if (snapshot.state == .failed) return error.UnexpectedTransferFailure;
@@ -125,7 +131,7 @@ fn wait_seed_ready(engine: *Engine, handle: u32) !engine_module.Snapshot {
     return error.Timeout;
 }
 
-fn wait_metadata(engine: *Engine, handle: u32) !void {
+pub fn wait_metadata(engine: *Engine, handle: u32) !void {
     for (0..polls_max) |_| {
         if (engine.metadata(handle)) |_| return else |err| {
             if (err != error.MetadataNotReady) return err;
@@ -135,13 +141,13 @@ fn wait_metadata(engine: *Engine, handle: u32) !void {
     return error.Timeout;
 }
 
-fn enable_all_alerts(engine: *Engine) !void {
+pub fn enable_all_alerts(engine: *Engine) !void {
     var settings = engine.session_settings();
     settings.alert_mask = alerts.mask_all;
     try engine.apply_settings(settings);
 }
 
-const PieceLog = struct {
+pub const PieceLog = struct {
     finished: [64]u32 = undefined,
     finished_len: usize = 0,
     reads: [64]alerts.Alert = undefined,
@@ -170,7 +176,7 @@ const PieceLog = struct {
         }
     }
 
-    fn wait_finished(self: *PieceLog, engine: *Engine, handle: u32, count: usize) !void {
+    pub fn wait_finished(self: *PieceLog, engine: *Engine, handle: u32, count: usize) !void {
         for (0..polls_max) |_| {
             try self.drain(engine, handle);
             if (self.finished_len >= count) return;
@@ -217,6 +223,171 @@ test "engine pieces: sequential download verifies pieces in index order" {
         engine.set_sequential_download(fixture.seed_handle, true),
     );
     try engine.remove(handle);
+}
+
+const NamedPeer = struct {
+    fixture: Fixture = undefined,
+    server: ?Io.net.Server = null,
+    address: Io.net.IpAddress = .{ .ip4 = .loopback(0) },
+    handle: u32 = 0,
+
+    fn init(self: *NamedPeer) !void {
+        try self.fixture.init();
+        errdefer self.fixture.deinit();
+        self.server = try self.address.listen(testing_io, .{});
+        errdefer self.hide();
+        self.address = self.server.?.socket.address;
+        var settings = self.fixture.engine.session_settings();
+        settings.dialing.min_reconnect_time_s = 0;
+        settings.encryption = .{};
+        try self.fixture.engine.apply_settings(settings);
+    }
+
+    fn deinit(self: *NamedPeer) void {
+        self.fixture.deinit();
+        self.hide();
+    }
+
+    fn hide(self: *NamedPeer) void {
+        if (self.server) |*server| server.deinit(testing_io);
+        self.server = null;
+    }
+
+    fn start(self: *NamedPeer, listening: bool) !void {
+        const fixture = &self.fixture;
+        var info_hash: [20]u8 = undefined;
+        const info = fixture.source["d4:info".len .. fixture.source_len - 1];
+        std.crypto.hash.Sha1.hash(info, &info_hash, .{});
+        const uri = try std.fmt.bufPrint(
+            &fixture.uri,
+            "magnet:?xt=urn:btih:{s}&x.pe=127.0.0.1:{d}",
+            .{ std.fmt.bytesToHex(&info_hash, .lower), self.address.getPort() },
+        );
+        fixture.uri_len = uri.len;
+        if (listening) _ = try fixture.engine.listen_tcp(.{ .ip4 = .loopback(0) });
+        self.handle = try fixture.start(.{ .output = "named-peer", .dynamic = true });
+    }
+
+    fn accept(self: *NamedPeer, wait_ms: i64) !Io.net.Stream {
+        return @import("../net/tcp_deadline.zig").accept(testing_io, &self.server.?, .{
+            .duration = .{ .clock = .awake, .raw = .fromMilliseconds(wait_ms) },
+        });
+    }
+
+    fn serve_block(self: *NamedPeer, stream: Io.net.Stream) !void {
+        const engine = self.fixture.engine;
+        const torrent = try engine.metadata(self.handle);
+        var frame: [wire.block_bytes_max + 13]u8 = undefined;
+        var channel: tcp_module.Channel = .{
+            .network = .{ .io = testing_io, .stream = stream, .timeout = .none },
+            .frame = &frame,
+            .layout = try tcp_module.layout_for(torrent),
+        };
+        channel.set_timeout(.{ .duration = .{ .clock = .awake, .raw = .fromSeconds(10) } });
+        _ = try channel.exchange_handshake_features(.{
+            .info_hash = torrent.info_hash,
+            .peer_id = @splat('s'),
+        });
+        try channel.send(.{ .bitfield = &.{0xff} });
+        while (true) switch (try channel.receive()) {
+            .interested => try channel.send(.unchoke),
+            .request => |request| {
+                try channel.send(.{ .piece = .{
+                    .piece_index = request.piece_index,
+                    .begin_bytes = request.begin_bytes,
+                    .block = self.fixture.piece(request.piece_index)[0..request.length_bytes],
+                } });
+                break;
+            },
+            else => {},
+        };
+        for (0..polls_max) |_| {
+            if ((try engine.snapshot(self.handle)).progress.verified_bytes != 0) return;
+            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+        }
+        return error.Timeout;
+    }
+
+    fn count_calls(self: *NamedPeer, window_ms: i64) !u32 {
+        const finish_ms = Io.Clock.awake.now(testing_io).toMilliseconds() + window_ms;
+        var calls: u32 = 0;
+        while (true) {
+            const left_ms = finish_ms - Io.Clock.awake.now(testing_io).toMilliseconds();
+            if (left_ms <= 0) return calls;
+            const stream = self.accept(left_ms) catch |err| {
+                if (err == error.Timeout) return calls;
+                return err;
+            };
+            stream.close(testing_io);
+            calls += 1;
+        }
+    }
+};
+
+test "engine pieces: a torrent given with its magnet calls a peer the magnet names once" {
+    for ([_]bool{ true, false }) |listening| {
+        var named: NamedPeer = .{};
+        try named.init();
+        defer named.deinit();
+        try named.start(listening);
+        const stream = try named.accept(10_000);
+        defer stream.close(testing_io);
+        try std.testing.expectError(error.Timeout, named.accept(1500));
+        try named.fixture.engine.remove(named.handle);
+    }
+}
+
+test "engine pieces: a peer the magnet names is called again after a pause when it hangs up" {
+    for ([_]bool{ true, false }) |listening| {
+        var named: NamedPeer = .{};
+        try named.init();
+        defer named.deinit();
+        try named.start(listening);
+        const stream = try named.accept(10_000);
+        stream.close(testing_io);
+        const calls = try named.count_calls(4000);
+        errdefer std.debug.print("listening {}, calls {d}\n", .{ listening, calls });
+        try std.testing.expect(calls >= 1 and calls <= 2);
+        try named.fixture.engine.remove(named.handle);
+    }
+}
+
+test "engine pieces: a lost peer that gave data is called again after the shortest pause" {
+    var named: NamedPeer = .{};
+    try named.init();
+    defer named.deinit();
+    try named.start(true);
+    for (0..3) |_| {
+        const dropped = try named.accept(10_000);
+        dropped.close(testing_io);
+    }
+    const serving = try named.accept(10_000);
+    {
+        defer serving.close(testing_io);
+        try named.serve_block(serving);
+    }
+    const lost_ms = Io.Clock.awake.now(testing_io).toMilliseconds();
+    const again = try named.accept(10_000);
+    again.close(testing_io);
+    const pause_ms = Io.Clock.awake.now(testing_io).toMilliseconds() - lost_ms;
+    errdefer std.debug.print("called again after {d} ms\n", .{pause_ms});
+    try std.testing.expect(pause_ms >= 900 and pause_ms < 4000);
+    try named.fixture.engine.remove(named.handle);
+}
+
+test "engine pieces: a peer the magnet names is called again when it comes back" {
+    for ([_]bool{ true, false }) |listening| {
+        var named: NamedPeer = .{};
+        try named.init();
+        defer named.deinit();
+        named.hide();
+        try named.start(listening);
+        try testing_io.sleep(.fromMilliseconds(500), .awake);
+        named.server = try named.address.listen(testing_io, .{ .reuse_address = true });
+        const stream = try named.accept(10_000);
+        stream.close(testing_io);
+        try named.fixture.engine.remove(named.handle);
+    }
 }
 
 test "engine pieces: deadline piece is fetched first and posts read_piece with its bytes" {
@@ -573,6 +744,7 @@ test "engine pieces: check_then_pause on a truncated file publishes the paused e
         const handle = try start_paused_check(&fixture, uri);
         const status = try wait_check_published(fixture.engine, handle, true);
         try std.testing.expectEqual(@as(u32, intact_pieces), status.pieces_verified);
+        try std.testing.expectEqual(@as(u32, pieces_count), status.pieces_checked);
         try std.testing.expectEqualStrings("", status.error_name);
         try fixture.engine.remove(handle);
     }
@@ -599,6 +771,7 @@ test "engine pieces: a pause requested during a full seed check applies after th
         _ = try fixture.engine.request_pause(handle);
         const status = try wait_check_published(fixture.engine, handle, true);
         try std.testing.expectEqual(@as(u32, intact_pieces), status.pieces_verified);
+        try std.testing.expectEqual(@as(u32, pieces_count), status.pieces_checked);
         try std.testing.expectEqualStrings("", status.error_name);
         try fixture.engine.remove(handle);
     }
@@ -616,6 +789,23 @@ test "engine pieces: a resume requested during a full seed check keeps the seed 
     try fixture.engine.remove(handle);
 }
 
+test "engine pieces: a new check restarts the count of checked pieces" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try fixture.start_seed();
+    const handle = fixture.seed_handle;
+    const first = try fixture.engine.torrent_status(handle);
+    try std.testing.expectEqual(@as(u32, pieces_count), first.pieces_checked);
+    _ = try fixture.engine.pause(handle);
+    _ = try fixture.engine.resume_transfer(handle);
+    _ = try wait_seed_ready(fixture.engine, handle);
+    const second = try fixture.engine.torrent_status(handle);
+    try std.testing.expectEqual(@as(u32, pieces_count), second.pieces_verified);
+    try std.testing.expectEqual(@as(u32, pieces_count), second.pieces_checked);
+    try fixture.engine.remove(handle);
+}
+
 test "engine pieces: a seed check cut by an immediate pause never stays checking" {
     var fixture: Fixture = undefined;
     try fixture.init();
@@ -627,6 +817,7 @@ test "engine pieces: a seed check cut by an immediate pause never stays checking
         fixture.engine.tick();
         const status = try fixture.engine.torrent_status(handle);
         try std.testing.expect(status.paused);
+        try std.testing.expect(!status.finished);
         try std.testing.expect(status.state != .checking_files);
         try fixture.engine.remove(handle);
     }

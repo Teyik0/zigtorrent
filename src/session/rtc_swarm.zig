@@ -319,11 +319,14 @@ pub const Service = struct {
         const bridge = try open_local(io, options, remote);
         defer bridge.close(io, options);
         const local = bridge.stream;
-        const ticket = if (options.role == .seed) try self.publisher.publish(io, local, .{
-            .address = remote,
-            .transport = .rtc,
-            .flags = .{ .encrypted = true },
-        }) else null;
+        const ticket = if (options.seed_target) |target|
+            try self.publisher.publish(io, local, target, .{
+                .address = remote,
+                .transport = .rtc,
+                .flags = .{ .encrypted = true },
+            })
+        else
+            null;
         defer relay_origins.retract(io, ticket);
         try self.pump(io, slot, stream, local);
     }
