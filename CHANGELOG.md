@@ -85,6 +85,8 @@ more than 16 trackers does not start on 0.1.5 or earlier.
 
 ### Fixed
 
+- A slow peer without the Fast Extension is no longer dropped as silent while it sends blocks
+  that were asked of it and canceled because another peer was faster
 - A v2 or hybrid download calls a lost peer again, after 1 second and then with a growing
   delay up to 1 minute. A peer that left stayed unused until the next announce, even after
   `connect_peer`, and a download with no other peer stopped. An address of a peer that is
@@ -211,6 +213,11 @@ more than 16 trackers does not start on 0.1.5 or earlier.
 
 - On Windows, banning a peer does not interrupt a read already in progress; that read
   ends only at its timeout
+- A v1 download is slower than with 0.1.5 on a network share that waits for each write: mounted
+  with `cache=none` on Linux, or mapped with `UseWriteThrough` on Windows. 512 MiB took about
+  1.5 to 5 times longer from peers sending 100 MB/s, and 5 to 12 times longer without a rate
+  limit. These are not the default settings of a share. With the default ones on Windows, 4
+  peers at 100 MB/s took 1 % longer
 - macOS x64 and Linux arm64 binaries are cross-compiled and not tested
 - The API can change before 1.0
 

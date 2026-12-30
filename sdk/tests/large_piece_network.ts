@@ -10,12 +10,13 @@ import { finish, type Remote, remote, untouched, verify_file } from "./large_pie
 import { seed } from "./large_piece_seed.ts";
 import { plaintext } from "./plaintext_engine.ts";
 import { unwrap } from "./unwrap.ts";
-import { stop } from "./v2_peer_fixture.ts";
+import { assert_running, stop } from "./v2_peer_fixture.ts";
 
 type Options = { size: number; mode: string; multi?: boolean };
 async function observe(
     engine: Engine,
     handle: number,
+    peer: Remote,
     accepts: (snapshot: TransferSnapshot) => boolean
 ): Promise<TransferSnapshot> {
     for (const end = performance.now() + settle_ms; performance.now() < end; ) {
@@ -23,6 +24,7 @@ async function observe(
         if (value.state === "failed" || accepts(value)) {
             return value;
         }
+        await assert_running(peer);
         await delay(5);
     }
     throw new Error("LargePieceSnapshotDeadline");
@@ -32,6 +34,7 @@ async function marker(peer: Remote): Promise<void> {
         if (await stat(join(peer.directory, "peer.gated")).catch(() => null)) {
             return;
         }
+        await assert_running(peer);
         await delay(5);
     }
     throw new Error("LargePieceGateDeadline");
@@ -75,6 +78,7 @@ async function disconnected(peer: Remote): Promise<void> {
         if (stats.active_connections === 0) {
             return;
         }
+        await assert_running(peer);
         await delay(5);
     }
     throw new Error("LargePeerPauseCloseDeadline");
@@ -84,6 +88,7 @@ async function pause(engine: Engine, handle: number, peer: Remote): Promise<void
     const committed = await observe(
         engine,
         handle,
+        peer,
         (snapshot) => snapshot.verified_bytes >= BigInt(peer.data.piece_bytes)
     );
     assert.equal(committed.state, "running", committed.error?.code ?? "LargePieceNotRunning");
@@ -188,7 +193,7 @@ async function run(engine: Engine, options: Options): Promise<void> {
         if (options.mode === "pause") {
             await pause(engine, handle, peer);
         }
-        const result = await observe(engine, handle, (value) => value.state === "complete");
+        const result = await observe(engine, handle, peer, (value) => value.state === "complete");
         if (options.mode === "corrupt") {
             assert.equal(result.state, "failed");
             assert.equal(result.error?.code, "HashMismatch");

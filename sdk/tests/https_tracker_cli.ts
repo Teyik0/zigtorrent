@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { renameSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { create_https_tracker } from "./https_tracker.ts";
+import { replace_file } from "./replace_file.ts";
 
 const [, , hash, peer_port_text, mode = "download"] = process.argv;
 const peer_port = Number(peer_port_text);
@@ -49,7 +50,7 @@ const server = create_https_tracker((request, response) => {
         Buffer.from("e"),
     ]);
     writeFileSync("tracker.events.pending", events.join("\n"));
-    renameSync("tracker.events.pending", "tracker.events");
+    replace_file("tracker.events.pending", "tracker.events");
     response.writeHead(200, { Connection: "close", "Content-Length": body.length });
     response.end(body);
     if (event === "stopped") {
