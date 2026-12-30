@@ -34,6 +34,7 @@ const Session = struct {
         defer self.engine.unlock_calls();
         if ((try self.engine.snapshot(self.handle)).state != .running) return;
         self.pauses += 1;
+        std.debug.print("pausing {d}\n", .{self.pauses});
         const started = Io.Clock.awake.now(self.io);
         const paused = try self.engine.pause(self.handle);
         const paused_ms: i64 = @intCast(@divTrunc(started.untilNow(self.io, .awake).nanoseconds, 1000000));
@@ -97,7 +98,7 @@ pub fn main(init: std.process.Init) !void {
     });
     for (0..peers) |index| {
         const address: Io.net.IpAddress = .{ .ip4 = .{
-            .bytes = .{ 127, 0, 0, @intCast(index + 2) },
+            .bytes = .{ 127, 0, 0, if (@import("builtin").os.tag == .macos) 1 else @intCast(index + 2) },
             .port = @intCast(21000 + index),
         } };
         for (0..2000) |_| {
@@ -149,7 +150,7 @@ fn drive(session: *Session, mode: Mode, step_ms: i64, started: Io.Timestamp) ![]
             switch (mode) {
                 .finish => {},
                 .save => try session.save(),
-                .pause => if (pauses < 100000) {
+                .pause => if (pauses < 300) {
                     pauses += 1;
                     try session.pause_once(0);
                 },

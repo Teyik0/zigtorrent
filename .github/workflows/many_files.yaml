@@ -10,7 +10,7 @@ defaults:
     shell: bash
 jobs:
   pause:
-    name: longest pause at the new head windows-latest
+    name: pause before and at the new head windows-latest
     runs-on: windows-latest
     timeout-minutes: 75
     steps:
@@ -20,9 +20,9 @@ jobs:
         with: { version: 0.17.0 }
       - run: |
           mkdir -p w
-          for e in head:009a17659a08d15195d23e2ca1e9ca0d4dc76fa1; do n=${e%%:*}
+          for e in before:66d0c473 head:009a17659a08d15195d23e2ca1e9ca0d4dc76fa1; do n=${e%%:*}
             git worktree add -q --detach "w/src-$n" "${e##*:}"
             zig build-exe -OReleaseSafe -lc --dep zigtorrent -Mroot=temporary/client.zig "-Mzigtorrent=w/src-$n/src/root.zig" "-femit-bin=w/client-$n.exe"
           done
-          for n in head; do (cd "w/src-$n" && zig build test-unit -Dunit-filter="a stop order" > ../unit-$n.txt 2>&1; echo "RESULT unit $n exit $?"); grep -aE "failed:|expected|passed" w/unit-$n.txt | head -5 | sed 's/^/RESULT /'; done
-          python temporary/many_files.py w 15 head
+          for n in before head; do (cd "w/src-$n" && zig build test-unit --summary all -Dunit-filter="a stop order" > ../unit-$n.txt 2>&1; echo "RESULT unit $n exit $?"); grep -aE "failed:|expected|passed" w/unit-$n.txt | head -5 | sed 's/^/RESULT /' || true; done
+          python temporary/many_files.py w 45 before head
