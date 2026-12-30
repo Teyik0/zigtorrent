@@ -884,7 +884,7 @@ test "v2 reselection: all sixty four materialized files fit the fixed descriptor
         try std.testing.expect(entry.materialized and !entry.selected);
 }
 
-test "v2 reselection: hostile omitted paths at resume close every admitted descriptor" {
+test "v2 reselection: hostile paths at resume stop only the selection that needs them" {
     const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
@@ -908,10 +908,21 @@ test "v2 reselection: hostile omitted paths at resume close every admitted descr
         .path = output,
         .dynamic_selection = true,
         .resume_existing = true,
-        .selected_files = 1,
+        .selected_files = 5,
     }, &workspace));
     try std.testing.expectEqual(@as(usize, 0), workspace.files.count);
     try std.testing.expect(workspace.files.root == null);
+    const omitted = try storage_v2.open_native(io, torrent, .{
+        .path = output,
+        .dynamic_selection = true,
+        .resume_existing = true,
+        .selected_files = 1,
+    }, &workspace);
+    try std.testing.expect(workspace.files.entries[0].materialized);
+    try std.testing.expect(!workspace.files.entries[2].materialized);
+    try expect_bytes(omitted, "abc");
+    try omitted.sync(io);
+    omitted.close(io);
     const legacy_storage = try storage_v2.open_native(io, torrent, .{
         .path = output,
         .resume_existing = true,
