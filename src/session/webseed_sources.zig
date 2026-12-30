@@ -183,6 +183,41 @@ test "webseed sources: reject conflicting endpoints and invalid peers before sta
     try std.testing.expect(sources.stage == null);
 }
 
+fn refresh_while_stopped(io: Io, webseeds: swarm.Webseeds) Io.Cancelable!bool {
+    io.sleep(.fromSeconds(60), .awake) catch io.recancel();
+    const refreshed = webseeds.refresh(io);
+    try io.checkCancel();
+    return refreshed;
+}
+
+test "webseed sources: a stop order that interrupts an update still stops the task" {
+    const io = testing_io;
+    const sources = try std.testing.allocator.create(Sources);
+    defer std.testing.allocator.destroy(sources);
+    in_place.assign_defaults(@TypeOf(sources.*), sources);
+    defer sources.close();
+    _ = try sources.table.add(io, .{
+        .bytes = "http://localhost/x",
+        .kind = .url_list,
+        .address = .{ .ip4 = .loopback(8080) },
+    });
+    const webseeds: swarm.Webseeds = .{
+        .catalog = &sources.catalog,
+        .workspace = &sources.workspace,
+        .stage = undefined,
+        .addresses = &.{},
+        .route = .direct,
+        .metadata_authenticated = true,
+        .owner = sources,
+    };
+    var refreshing = try io.concurrent(refresh_while_stopped, .{ io, webseeds });
+    try std.testing.expectError(error.Canceled, refreshing.cancel(io));
+    try std.testing.expect(sources.pending());
+    _ = webseeds.refresh(io);
+    try std.testing.expect(!sources.pending());
+    try std.testing.expect(sources.stage != null);
+}
+
 const HttpSeedServer = struct {
     io: Io,
     listener: *Io.net.Server,
