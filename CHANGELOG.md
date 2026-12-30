@@ -205,7 +205,8 @@ more than 16 trackers does not start on 0.1.5 or earlier.
 - A v1 download is slower than with 0.1.5 on a network share that waits for each write: mounted
   with `cache=none` on Linux, or mapped with `UseWriteThrough` on Windows. 512 MiB took about
   1.5 to 5 times longer from peers sending 100 MB/s, and 5 to 12 times longer without a rate
-  limit. These are not the default settings of a share
+  limit. These are not the default settings of a share. With the default ones on Windows, 4
+  peers at 100 MB/s took 1 % longer
 - macOS x64 and Linux arm64 binaries are cross-compiled and not tested
 - The API can change before 1.0
 
