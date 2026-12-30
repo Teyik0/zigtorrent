@@ -94,6 +94,7 @@ pub const Options = struct {
     pex: bool = true,
     peer_memory: ?@import("download_peers.zig").Arena = null,
     bans: ?*@import("resume_controls.zig").Bans = null,
+    dialing: ?@import("dial_control.zig").Dialing = null,
     catalogue_memory: ?CatalogueMemory = null,
 };
 
@@ -232,6 +233,7 @@ fn fetch_data(
         .pex = options.pex,
         .peer_memory = options.peer_memory,
         .bans = options.bans,
+        .dialing = options.dialing,
     }, &scratch.transfer);
     try work.finish_cached(io, result);
 }

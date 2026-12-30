@@ -454,6 +454,17 @@ pub const Source = struct {
         self.dht_refresh = null;
     }
 
+    pub fn exhausted_failure(
+        self: *const Source,
+        io: Io,
+        last_error: anyerror,
+        deadline_ms: i64,
+    ) anyerror {
+        const failure = if (last_error == error.NoPeers) self.last_error else last_error;
+        if (Io.Clock.awake.now(io).toMilliseconds() >= deadline_ms) return failure;
+        return peer_failure.peer_budget_failure(failure);
+    }
+
     pub fn next_available_batch(self: *Source, io: Io, context: Context) !?Batch {
         while (true) {
             if (try self.next_batch(io, context)) |batch| {
@@ -462,14 +473,18 @@ pub const Source = struct {
                 return batch;
             }
             if (!self.wait_for_peers) return null;
-            if (self.peer_inbox == null) return error.InvalidDiscoveryState;
-            if (self.tracking) |tracking| try tracking.refresh_waiting(context.deadline_ms);
-            if (try self.injected_batch(io)) |batch| return batch;
+            if (try self.waiting_batch(io, context)) |batch| return batch;
             if (self.known_retry_batch(Io.Clock.awake.now(io).toMilliseconds())) |batch|
                 return batch;
             const time = try operation_time(io, context);
             try io.sleep(.fromMilliseconds(@min(time.timeout_ms, 25)), .awake);
         }
+    }
+
+    fn waiting_batch(self: *Source, io: Io, context: Context) !?Batch {
+        if (self.peer_inbox == null) return error.InvalidDiscoveryState;
+        if (self.tracking) |tracking| try tracking.refresh_waiting(context.deadline_ms);
+        return self.injected_batch(io);
     }
 
     fn known_retry_batch(self: *Source, now_ms: i64) ?Batch {
@@ -484,20 +499,19 @@ pub const Source = struct {
         return .{ .start = 0, .end = self.peers_len };
     }
 
-    pub fn next_refreshed_batch(self: *Source, io: Io, context: Context) !?Batch {
-        if (self.peer_inbox == null) return error.InvalidDiscoveryState;
-        while (true) {
-            const bootstrap: BatchSources = .{ .dht = self.peers_len == 0 };
-            if (try self.next_batch_using(io, context, bootstrap)) |batch| return batch;
-            if (self.tracking) |tracking| try tracking.refresh_waiting(context.deadline_ms);
-            if (try self.injected_batch(io)) |batch| return batch;
-            const time = try operation_time(io, context);
-            try io.sleep(.fromMilliseconds(@min(time.timeout_ms, 25)), .awake);
-        }
+    pub fn poll_batch(self: *Source, io: Io, context: Context) !?Batch {
+        const sources: BatchSources = .{ .dht = !self.refreshes_dht() or self.peers_len == 0 };
+        if (try self.next_batch_using(io, context, sources)) |batch| return batch;
+        if (!self.waits_for_peers()) return null;
+        return self.waiting_batch(io, context);
     }
 
-    pub fn refreshes_dht(self: *const Source) bool {
-        return self.dht_refresh != null;
+    pub fn waits_for_peers(self: *const Source) bool {
+        return self.wait_for_peers or self.refreshes_dht();
+    }
+
+    fn refreshes_dht(self: *const Source) bool {
+        return self.dht_refresh != null and self.peer_inbox != null;
     }
 
     pub fn next_batch(self: *Source, io: Io, context: Context) !?Batch {

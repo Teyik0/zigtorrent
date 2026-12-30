@@ -932,6 +932,10 @@ fn hybrid_options(
         .pex = options.swarm_tuning.pex,
         .peer_memory = options.peer_memory,
         .bans = options.bans,
+        .dialing = if (options.swarm_tuning.dialing) |dialing|
+            .{ .control = dialing.control, .connect_boost = dialing.connect_boost }
+        else
+            null,
         .class_limiter = options.class_limiter,
         .priority_address = try download.priority_address(io, .{
             .external = options.tracker_policy.external_address,
@@ -972,7 +976,7 @@ fn resolve_sources(
         resolved.peer_index += batch.start;
         return resolved;
     }
-    return if (last_error == error.NoPeers) source.last_error else last_error;
+    return source.exhausted_failure(io, last_error, context.deadline_ms);
 }
 
 const TransferMode = struct { cached: bool };

@@ -6,6 +6,7 @@ const peer_priority = @import("../peer/peer_priority.zig");
 const bencode = @import("../bencode.zig");
 const resume_controls = @import("resume_controls.zig");
 const dial_control = @import("dial_control.zig");
+const peer_wait = @import("peer_wait.zig");
 
 pub const peers_max = 255;
 pub const source_peers_max = pex.changes_max;
@@ -23,6 +24,7 @@ pub const Record = struct {
     incoming: bool = false,
     fail_count: u8 = 0,
     failed_ms: i64 = 0,
+    held_by: ?PeerKey = null,
 };
 
 pub const Admission = struct { index: u8, recycled: bool };
@@ -262,9 +264,12 @@ pub const Pool = struct {
         var listening = record.address;
         listening.setPort(port);
         if (self.find_endpoint(listening)) |known| {
-            if (known != index and self.records[known].status == .queued)
-                self.records[known].status = .done;
-            if (known != index) return listening;
+            if (known != index) {
+                const other = &self.records[known];
+                if (other.status == .queued) other.status = .done;
+                if (other.status == .done) self.hold(known, index);
+                return listening;
+            }
         }
         record.address = listening;
         record.incoming = false;
@@ -303,6 +308,32 @@ pub const Pool = struct {
         for (self.records[0..self.len]) |*record| {
             if (record.status == .done and !record.incoming) record.status = .queued;
         }
+    }
+
+    pub fn hold(self: *Pool, index: u8, holder: u8) void {
+        std.debug.assert(index < self.len and holder < self.len and index != holder);
+        self.records[index].held_by = self.peer_key(holder);
+    }
+
+    fn held(self: *const Pool, record: Record) bool {
+        const key = record.held_by orelse return false;
+        const holder = self.key_index(key) orelse return false;
+        const status = self.records[holder].status;
+        return status == .active or status == .banned;
+    }
+
+    pub fn requeue_due(self: *Pool, now_ms: i64) bool {
+        var requeued = false;
+        for (self.records[0..self.len]) |*record| {
+            if (record.status != .done or record.incoming or self.refused(record.address)) continue;
+            if (self.held(record.*)) continue;
+            const wait_ms = peer_wait.retry_delay_ms(record.fail_count -| 1);
+            if (now_ms - record.failed_ms < wait_ms) continue;
+            record.status = .queued;
+            record.held_by = null;
+            requeued = true;
+        }
+        return requeued;
     }
 
     pub fn prioritize(self: *Pool, local: Io.net.IpAddress) void {
@@ -443,6 +474,89 @@ pub const Pool = struct {
         return null;
     }
 };
+
+test "peer candidates: finished peers are redialed with their own delay" {
+    var pool = try Pool.init(&.{
+        .{ .ip4 = .loopback(6001) },
+        .{ .ip4 = .loopback(6002) },
+    }, 0);
+    for (0..2) |index| {
+        try pool.activate(@intCast(index));
+        pool.record_failure(@intCast(index), 1000);
+        pool.finish(@intCast(index));
+    }
+    pool.record_failure(1, 1000);
+    try std.testing.expect(!pool.requeue_due(1999));
+    try std.testing.expect(pool.requeue_due(2000));
+    try std.testing.expectEqual(Status.queued, pool.records[0].status);
+    try std.testing.expectEqual(Status.done, pool.records[1].status);
+    try std.testing.expect(!pool.requeue_due(2999));
+    try std.testing.expect(pool.requeue_due(3000));
+}
+
+test "peer candidates: banned and incoming peers are never redialed" {
+    const io = testing_io;
+    const refused: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 192, 0, 2, 7 }, .port = 6003 } };
+    var pool = try Pool.init(&.{ .{ .ip4 = .loopback(6001) }, refused }, 0);
+    for (0..2) |index| {
+        try pool.activate(@intCast(index));
+        pool.finish(@intCast(index));
+    }
+    _ = try pool.ban(0);
+    var records: resume_controls.BanRecords = undefined;
+    var bans: resume_controls.Bans = .{};
+    bans.bind(&records);
+    try std.testing.expect(try bans.ban(io, refused));
+    pool.bans = &bans;
+    const caller: Io.net.IpAddress = .{ .ip4 = .{ .bytes = .{ 192, 0, 2, 8 }, .port = 6002 } };
+    const incoming = (try pool.admit_incoming(caller)).index;
+    pool.finish(incoming);
+    try std.testing.expect(!pool.requeue_due(100_000));
+    try std.testing.expect(pool.next() == null);
+    try std.testing.expectEqual(Status.banned, pool.records[0].status);
+    try std.testing.expectEqual(Status.dropped, pool.records[incoming].status);
+}
+
+test "peer candidates: another address of a connected peer waits until that peer leaves" {
+    var pool = try Pool.init(&.{
+        .{ .ip4 = .loopback(6001) },
+        .{ .ip4 = .loopback(6002) },
+    }, 0);
+    for (0..2) |index| try pool.activate(@intCast(index));
+    pool.hold(1, 0);
+    pool.record_failure(1, 1000);
+    pool.finish(1);
+    try std.testing.expect(!pool.requeue_due(100_000));
+    pool.record_failure(0, 100_000);
+    pool.finish(0);
+    try std.testing.expect(pool.requeue_due(100_500));
+    try std.testing.expectEqual(Status.done, pool.records[0].status);
+    try std.testing.expectEqual(Status.queued, pool.records[1].status);
+    try std.testing.expect(pool.records[1].held_by == null);
+}
+
+test "peer candidates: another address of a banned peer is not redialed" {
+    var pool = try Pool.init(&.{
+        .{ .ip4 = .loopback(6001) },
+        .{ .ip4 = .loopback(6002) },
+    }, 0);
+    for (0..2) |index| try pool.activate(@intCast(index));
+    pool.hold(1, 0);
+    pool.finish(1);
+    _ = try pool.ban(0);
+    try std.testing.expect(!pool.requeue_due(100_000));
+}
+
+test "peer candidates: a known address waits while its peer is connected to us" {
+    const listening: Io.net.IpAddress = .{ .ip4 = .loopback(6881) };
+    var pool = try Pool.init(&.{listening}, 0);
+    const caller = (try pool.admit_incoming(.{ .ip4 = .loopback(50_000) })).index;
+    _ = try pool.learn_listen_port(caller, 6881);
+    try std.testing.expect(!pool.requeue_due(100_000));
+    pool.finish(caller);
+    try std.testing.expect(pool.requeue_due(100_000));
+    try std.testing.expect(pool.next().?.address.eql(&listening));
+}
 
 pub fn eviction_target(
     local: Io.net.IpAddress,
