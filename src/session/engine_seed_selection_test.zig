@@ -150,7 +150,8 @@ const Fixture = struct {
     fn wait_seeding(self: *Fixture, handle: u32) !void {
         for (0..polls_max) |_| {
             const status = try self.engine.torrent_status(handle);
-            if (try self.failure(handle)) |failed| return failed;
+            self.engine.completion(handle) catch |err|
+                if (err != error.TransferNotFinished) return err;
             if (status.state == .seeding and status.pieces_verified != 0) {
                 try std.testing.expect(status.finished and status.seeding);
                 try std.testing.expectEqual(@as(u32, 1_000_000), status.progress_ppm);
@@ -165,18 +166,12 @@ const Fixture = struct {
         return error.Timeout;
     }
 
-    fn failure(self: *Fixture, handle: u32) !?anyerror {
-        if (self.engine.completion(handle)) |_| return null else |err| {
-            return if (err == error.TransferNotFinished) null else err;
-        }
-    }
-
     fn wait_failure(self: *Fixture, handle: u32, expected: []const anyerror) !void {
         for (0..polls_max) |_| {
-            if (try self.failure(handle)) |failed| {
-                if (std.mem.indexOfScalar(anyerror, expected, failed) == null) return failed;
-                return;
-            }
+            self.engine.completion(handle) catch |err| {
+                if (std.mem.indexOfScalar(anyerror, expected, err) != null) return;
+                if (err != error.TransferNotFinished) return err;
+            };
             try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
         }
         return error.Timeout;
