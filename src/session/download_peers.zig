@@ -1,5 +1,6 @@
 const std = @import("std");
 const lazy_memory = @import("../io/lazy_memory.zig");
+const piece_blocks = @import("piece_blocks.zig");
 const availability = @import("availability.zig");
 const scheduler = @import("../torrent/scheduler.zig");
 const utp = @import("../net/utp/stream.zig");
@@ -34,6 +35,7 @@ pub const Arena = struct {
             .fromByteUnits(arena_alignment),
             bytes_required(peers_max),
         );
+        if (!lazy_memory.zeroed(allocator)) @memset(bytes[0..pieces_offset(peers_max)], 0);
         return .{
             .bytes = bytes,
             .peers_count = peers_max,
@@ -46,6 +48,14 @@ pub const Arena = struct {
 
     pub fn region(self: Arena) lazy_memory.Region {
         return .{ .bytes = self.bytes, .base_len = self.base_len };
+    }
+
+    pub fn piece_memory(self: Arena, bytes: []u8) piece_blocks.Memory {
+        const committed = self.bytes[committed_offset(self.peers_count)..][0..@sizeOf(u32)];
+        return .{ .bytes = bytes, .reserved = .{
+            .region = self.region(),
+            .committed_blocks = @ptrCast(@alignCast(committed)),
+        } };
     }
 
     pub fn deinit(self: *Arena, allocator: std.mem.Allocator) void {
@@ -67,7 +77,11 @@ fn stride(comptime T: type) usize {
 
 fn pieces_offset(count: usize) usize {
     comptime std.debug.assert(@alignOf(availability.Bitmap) <= arena_alignment);
-    return std.mem.alignForward(usize, count * @sizeOf(availability.Bitmap), slot_alignment);
+    return std.mem.alignForward(usize, committed_offset(count) + @sizeOf(u32), slot_alignment);
+}
+
+fn committed_offset(count: usize) usize {
+    return std.mem.alignForward(usize, count * @sizeOf(availability.Bitmap), arena_alignment);
 }
 
 fn peers_offset(peers_max: u8) usize {

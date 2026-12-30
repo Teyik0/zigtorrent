@@ -70,7 +70,10 @@ pub const Pick = struct {
     now_ms: u64 = 0,
     urgent_ms: u64 = 0,
     duplicates_max: u8 = duplicates_default,
+    duplicable: PeerMask = std.math.maxInt(PeerMask),
+    duplicate_blocks_max: usize = std.math.maxInt(usize),
     pieces_max: u32 = std.math.maxInt(u32),
+    started_max: u32 = std.math.maxInt(u32),
     output: []Block,
 };
 
@@ -302,6 +305,13 @@ pub fn Picker(comptime capacity: Capacity) type {
             self.slot_free[slot] += 1;
         }
 
+        pub fn requested_count(self: *const Self) u32 {
+            var total: u32 = 0;
+            var slots = self.occupied_slots.iterator(.{});
+            while (slots.next()) |slot| total += self.view(slot).count(.requested);
+            return total;
+        }
+
         pub fn downloading_count(self: *const Self) u32 {
             return @intCast(self.occupied_slots.count());
         }
@@ -327,6 +337,13 @@ pub fn Picker(comptime capacity: Capacity) type {
                 picked = self.pick_busy(options, picked);
             }
             return options.output[0..picked];
+        }
+
+        pub fn pick_duplicates(self: *Self, options: Pick) Error![]Block {
+            try self.validate(options);
+            self.budget_left = self.piece_budget(options);
+            if (!self.in_endgame(options)) return options.output[0..0];
+            return options.output[0..self.pick_busy(options, 0)];
         }
 
         pub fn abort(self: *Self, peer: u8, block: Block) Error!void {
@@ -463,6 +480,8 @@ pub fn Picker(comptime capacity: Capacity) type {
                 const index = deadline.piece_index;
                 if (has_bit(options.have, index) or !has_bit(options.available, index)) continue;
                 if (!self.may_touch(index, options)) continue;
+                const startable = self.downloading_count() < options.started_max;
+                if (!startable and self.entry(index) == null) continue;
                 const slot = self.ensure(index) orelse continue;
                 picked = self.take_limited(slot, options, picked, .free);
                 if (deadline.deadline_ms <= options.now_ms +| options.urgent_ms) {
@@ -478,7 +497,8 @@ pub fn Picker(comptime capacity: Capacity) type {
             var candidate: ??u32 = null;
             while (picked < options.output.len) {
                 const partial = self.best_partial(options, used);
-                const table_full = self.downloading_count() >= self.slots_active;
+                const slots_max = @min(self.slots_active, options.started_max);
+                const table_full = self.downloading_count() >= slots_max;
                 if (table_full or !options.fresh) candidate = @as(?u32, null);
                 if (candidate == null) candidate = self.best_new(options);
                 const fresh = candidate.?;
@@ -607,8 +627,11 @@ pub fn Picker(comptime capacity: Capacity) type {
             return remaining == downloading_wanted;
         }
 
-        fn pick_busy(self: *Self, options: Pick, start: usize) usize {
+        fn pick_busy(self: *Self, requested: Pick, start: usize) usize {
             var picked = start;
+            var options = requested;
+            const room = @min(options.output.len - start, options.duplicate_blocks_max);
+            options.output = options.output[0 .. start + room];
             const duplicates_max = @min(@as(usize, options.duplicates_max), peers_max - 1);
             for (1..duplicates_max + 1) |requesters_len| {
                 var slots = self.occupied_slots.iterator(.{});
@@ -681,10 +704,12 @@ fn take_duplicates(active: anytype, options: Pick, start: usize) usize {
 fn take_shared(active: anytype, options: Pick, start: usize, requesters_len: u32) usize {
     var picked = start;
     const bit = peer_bit(options.peer);
-    for (0..active.block_count) |index| {
+    for (0..active.block_count) |offset| {
+        const index = active.block_count - 1 - offset;
         if (picked == options.output.len) return picked;
         if (active.states[index] != .requested) continue;
         const mask = active.requesters[index];
+        if (mask & ~options.duplicable != 0) continue;
         if (mask & bit != 0 or @popCount(mask) != requesters_len) continue;
         active.requesters[index] |= bit;
         options.output[picked] = .{
@@ -999,7 +1024,7 @@ test "block picker: aborting a peer keeps blocks other peers still request" {
     var output: [8]Block = undefined;
     const first = try pick_plain(&picker, 1, &all, &output);
     try std.testing.expectEqual(@as(usize, 6), first.len);
-    const shared_block = first[0];
+    const shared_block = first[3];
     var duplicate: [1]Block = undefined;
     _ = try picker.pick(.{
         .peer = 2,
@@ -1014,8 +1039,8 @@ test "block picker: aborting a peer keeps blocks other peers still request" {
     try std.testing.expectEqual(BlockState.requested, picker.block_state(shared_block));
     try std.testing.expectEqual(peer_bit(2), picker.requesters(shared_block));
     try std.testing.expectEqual(BlockState.writing, picker.block_state(first[1]));
-    for (first[2..]) |block| {
-        try std.testing.expectEqual(BlockState.none, picker.block_state(block));
+    for ([_]usize{ 0, 2, 4, 5 }) |index| {
+        try std.testing.expectEqual(BlockState.none, picker.block_state(first[index]));
     }
     try std.testing.expectError(error.InvalidPeerIndex, picker.abort_peer(peers_max));
 }
@@ -1240,6 +1265,43 @@ test "block picker: strict endgame caps duplicates and urgent deadlines respect 
         .output = &third,
     })).len);
     try std.testing.expectEqual(@as(PeerMask, 7), picker.requesters(third[0]));
+}
+
+test "block picker: endgame takes the last blocks of the peers named duplicable" {
+    var picker = try TestPicker.init(test_layout(2));
+    const none = [_]u8{0x00};
+    var output: [8]Block = undefined;
+    const punctual = try pick_plain(&picker, 0, &.{0x80}, &output);
+    try std.testing.expectEqual(@as(usize, 4), punctual.len);
+    var late_output: [8]Block = undefined;
+    var early: [8]Block = undefined;
+    const unstarted: Pick = .{
+        .peer = 2,
+        .available = &.{0xc0},
+        .have = &none,
+        .output = &early,
+    };
+    try std.testing.expectEqual(@as(usize, 0), (try picker.pick_duplicates(unstarted)).len);
+    const late = try pick_plain(&picker, 1, &.{0x40}, &late_output);
+    try std.testing.expectEqual(@as(usize, 2), late.len);
+    var again: [8]Block = undefined;
+    var options: Pick = .{
+        .peer = 2,
+        .available = &.{0xc0},
+        .have = &none,
+        .duplicable = 0,
+        .output = &again,
+    };
+    try std.testing.expectEqual(@as(usize, 0), (try picker.pick_duplicates(options)).len);
+    options.duplicable = peer_bit(1);
+    options.duplicate_blocks_max = 1;
+    const taken = try picker.pick_duplicates(options);
+    try std.testing.expectEqual(@as(usize, 1), taken.len);
+    try std.testing.expectEqual(late[1], taken[0]);
+    options.duplicate_blocks_max = 8;
+    const rest = try picker.pick_duplicates(options);
+    try std.testing.expectEqual(@as(usize, 1), rest.len);
+    try std.testing.expectEqual(late[0], rest[0]);
 }
 
 test "block picker: slot limits block fresh pieces and per piece block counts override layout" {

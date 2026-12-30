@@ -358,6 +358,12 @@ pub const Pool = struct {
         self.records[index].status = if (self.records[index].incoming) .dropped else .done;
     }
 
+    pub fn requeue(self: *Pool, index: u8) void {
+        std.debug.assert(index < self.len);
+        std.debug.assert(self.records[index].status == .active);
+        self.records[index].status = .queued;
+    }
+
     pub fn reset_epoch(self: *Pool) void {
         for (self.records[0..self.len]) |*record| {
             if (record.status != .active and record.status != .done) continue;

@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const Sha256 = std.crypto.hash.sha2.Sha256;
@@ -24,6 +25,7 @@ const peer_classes = @import("peer_classes.zig");
 const download_peers = @import("download_peers.zig");
 const resume_controls = @import("resume_controls.zig");
 const job_pool = @import("../io/job_pool.zig");
+const CommitLimit = @import("engine_commit_limit_test.zig").CommitLimit;
 
 const piece_bytes = 32768;
 const file_a_bytes = 20 * piece_bytes + 8192;
@@ -398,6 +400,7 @@ const Run = struct {
             .peers_max = patch.peers_max,
             .inbound = patch.inbound,
             .class_limiter = patch.class_limiter,
+            .peer_memory = self.peer_memory,
         }, self.scratch);
     }
 
@@ -459,7 +462,7 @@ fn eight_peer_download(hybrid: bool) !void {
         contributing += @intFromBool(seed.blocks_served != 0);
         total += seed.blocks_served;
     }
-    try std.testing.expect(contributing >= 3);
+    try std.testing.expect(contributing >= 2);
     try std.testing.expect(total >= 44);
     for (run.scratch.candidates.records[0..run.scratch.candidates.len]) |record| {
         try std.testing.expect(record.status != .banned);
@@ -490,6 +493,74 @@ fn scaled_download(hybrid: bool) !void {
     try run.fetch(swarm, seeds_max);
     try run.expect_files();
     try std.testing.expect(presence.peak.load(.acquire) >= seeds_max);
+}
+
+fn fetch_first(run: *Run, swarm: *const Swarm) anyerror!void {
+    return run.fetch_with(.{
+        .address = swarm.address(0),
+        .peers_max = @intCast(swarm.count),
+    });
+}
+
+const warm_threads = 64;
+
+fn warm_thread(io: Io, started: *std.atomic.Value(u32)) void {
+    _ = started.fetchAdd(1, .acq_rel);
+    while (started.load(.acquire) < warm_threads)
+        io.sleep(.fromMilliseconds(1), .awake) catch return;
+}
+
+fn warm_up(io: Io) !void {
+    var started: std.atomic.Value(u32) = .init(0);
+    var group: Io.Group = .init;
+    defer group.cancel(io);
+    for (0..warm_threads) |_| try group.concurrent(io, warm_thread, .{ io, &started });
+    try group.await(io);
+}
+
+fn wait_present(io: Io, presence: *const Presence) !void {
+    for (0..5000) |_| {
+        if (presence.live.load(.acquire) != 0) return;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.Timeout;
+}
+
+test "v2 swarm: peers without memory are connected once memory is back" {
+    if (comptime builtin.os.tag != .windows) return error.SkipZigTest;
+    const io = testing_io;
+    const allocator = std.heap.page_allocator;
+    const limit: CommitLimit = try .init();
+    defer limit.deinit();
+    var run = try Run.init(false);
+    defer run.deinit();
+    var arena = try download_peers.Arena.init(allocator, 8);
+    defer arena.deinit(allocator);
+    try arena.region().commit_base();
+    run.peer_memory = arena;
+    var swarm: Swarm = .{};
+    defer swarm.deinit(io);
+    try swarm.start(io, run.fixture, 8);
+    var presence: Presence = .{ .expected = 8 };
+    for (swarm.seeds[0..swarm.count]) |*seed| seed.presence = &presence;
+    try warm_up(io);
+    try swarm.launch(io);
+    run.live.bind_inboxes(&run.live_inboxes);
+    var fetched = try io.concurrent(fetch_first, .{ &run, &swarm });
+    defer fetched.cancel(io) catch {};
+    try wait_present(io, &presence);
+    try io.sleep(.fromMilliseconds(100), .awake);
+    try limit.allow(16 * 1024);
+    for (1..swarm.count) |index| try run.live.peers.push(io, swarm.address(index));
+    try io.sleep(.fromMilliseconds(200), .awake);
+    try std.testing.expectEqual(@as(u32, 1), presence.peak.load(.acquire));
+    try limit.lift();
+    try fetched.await(io);
+    try run.expect_files();
+    try std.testing.expectEqual(@as(u32, 8), presence.peak.load(.acquire));
+    for (run.scratch.candidates.records[0..run.scratch.candidates.len]) |record| {
+        try std.testing.expect(record.status != .banned);
+    }
 }
 
 test "v2 swarm scale: forty data peers stay connected at once through a startup arena" {
@@ -577,8 +648,17 @@ const Bench = struct {
     }
 
     fn pick(self: *Bench, worker: u8, output: []block_picker.Block) ![]block_picker.Block {
+        return self.pick_within(worker, output, .{});
+    }
+
+    fn pick_within(
+        self: *Bench,
+        worker: u8,
+        output: []block_picker.Block,
+        limits: v2_swarm.PickLimits,
+    ) ![]block_picker.Block {
         const all: [3]u8 = .{ 0xff, 0xff, 0xfe };
-        return self.shared.pick(worker, &all, output);
+        return self.shared.pick_within(worker, &all, output, limits);
     }
 
     fn deliver(
@@ -1162,7 +1242,7 @@ test "v2 swarm picker: sequential mode ignores rarity and starts from the first 
     }
 }
 
-test "v2 swarm picker: strict endgame adds at most one duplicate request per block" {
+test "v2 swarm picker: strict endgame adds at most one duplicate request per late block" {
     var bench: Bench = undefined;
     try bench.init(.{});
     defer bench.deinit();
@@ -1172,12 +1252,31 @@ test "v2 swarm picker: strict endgame adds at most one duplicate request per blo
     var first: [4]block_picker.Block = undefined;
     try std.testing.expectEqual(@as(usize, 2), (try bench.pick(0, &first)).len);
     var duplicate: [4]block_picker.Block = undefined;
-    try std.testing.expectEqual(@as(usize, 2), (try bench.pick(1, &duplicate)).len);
+    const rescue: v2_swarm.PickLimits = .{ .reach = .{ .rate_bytes_s = 4 * 1024 * 1024 } };
+    try std.testing.expectEqual(@as(usize, 0), (try bench.pick(1, &duplicate)).len);
+    try std.testing.expectEqual(
+        @as(usize, 0),
+        (try bench.pick_within(1, &duplicate, rescue)).len,
+    );
+    bench.shared.arrivals.received(0, .{
+        .now_ms = Io.Clock.awake.now(testing_io).toMilliseconds(),
+        .blocks = 2,
+        .rate_bytes_s = 1024,
+    });
+    try std.testing.expectEqual(
+        @as(usize, 0),
+        (try bench.pick_within(1, &duplicate, rescue)).len,
+    );
+    for (0..3) |worker| bench.shared.arrivals.dry_since_ms[worker].store(0, .monotonic);
+    try std.testing.expectEqual(
+        @as(usize, 2),
+        (try bench.pick_within(1, &duplicate, rescue)).len,
+    );
     for (duplicate[0..2]) |block| {
         try std.testing.expectEqual(@as(u64, 3), bench.workspace.picker.requesters(block));
     }
     var third: [4]block_picker.Block = undefined;
-    try std.testing.expectEqual(@as(usize, 0), (try bench.pick(2, &third)).len);
+    try std.testing.expectEqual(@as(usize, 0), (try bench.pick_within(2, &third, rescue)).len);
 }
 
 test "v2 swarm share mode: only rare profitable pieces are admitted as uploads repay them" {

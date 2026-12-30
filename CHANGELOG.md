@@ -41,14 +41,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - v2 downloads hash two blocks at once on ARM processors with SHA-2 instructions, which takes
   about 17 % less CPU in a local download with 4 peers. A finished v2 download also stops its
   idle peer tasks together instead of one after the other
+- A v2 download starts a thread and its memory for a peer when it has one to talk to, instead
+  of for every peer it may have. Peak memory with 4 peers went from about 12 to 9 MiB
 - Peers with a deep queue fill their own pieces first, and extra hashing threads start only
   when the rate needs them, which lowers memory and CPU use
+- At the end of a download, a block is requested from a second peer only when the first one
+  will deliver it late or went silent. Before, a peer with nothing left to request asked
+  again for blocks other peers were already sending
 
 ### Fixed
 
 - On Windows, a running torrent reserves memory for a peer when that peer connects, and for
   downloaded blocks as they arrive, instead of reserving its whole workspace when it starts.
-  When Windows refuses that memory, only the peer is dropped
+  When Windows refuses that memory, connected peers stay and a new peer has to connect again
+  later. A download goes on with the memory it has, or waits until a whole piece fits
 - Resume data and `download_queue` report a block as `finished` only once it is in the file. A
   received block still in memory is `writing`, so a restart after a crash no longer reads
   missing bytes as received ones, nor blames the peers that sent the rest of the piece

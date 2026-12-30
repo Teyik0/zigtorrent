@@ -19,6 +19,7 @@ pub const Receiver = struct {
     buffered_bytes: usize = 0,
     target_bytes: usize = 4,
     ready: bool = false,
+    filled: bool = false,
     last_receive_ns: i96,
     wake_ns: ?i96 = null,
     scheduled: bool = false,
@@ -67,6 +68,7 @@ pub const Receiver = struct {
                 error.EndOfStream
             else
                 error.TruncatedFrame;
+            self.filled = count == free.len;
             self.buffered_bytes += count;
             self.last_receive_ns = Io.Clock.awake.now(io).nanoseconds;
             if (try self.buffered_frame()) |frame| return frame;
