@@ -1,0 +1,42 @@
+name: Check slots
+on:
+  push:
+    branches: ["ci/check-slots*"]
+concurrency:
+  group: check-slots-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  pause:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0, use-cache: false }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: node .github/swap_race.ts
+      - run: |
+          git worktree add -q --detach ../fixed HEAD~1
+          cd ../fixed
+          (cd sdk; bun install --frozen-lockfile > /dev/null; bun run build > /dev/null 2>&1 || echo "LOOP build failed")
+          zig build node-addon --summary none
+          addon="$(pwd -W)/zig-out/lib/zigtorrent.node"
+          sed -i 's/assert.equal(command, "release");/process.exit(7);/' sdk/tests/large_piece_peer.ts sdk/tests/large_v2_peer.ts
+          for test in "large_piece_network.ts node --case=pause4" "large_v2_network.ts node --case=pure --mode=pause"; do
+            begin=$(date +%s%3N)
+            if node sdk/tests/$test --addon=$addon > ../dead.txt 2>&1; then echo "DEAD unexpected success"; exit 1; fi
+            echo "DEAD $(( $(date +%s%3N) - begin )) ms: $test"; grep -a "TestPeerExited code 7" ../dead.txt || { cat ../dead.txt; exit 1; }
+          done
+          git checkout -q -- sdk/tests
+          cd -
+          python .github/pause_loop.py ../fixed
+          export ROUNDS=100
+          bash .github/pause_loop.sh 4 1
+          bash .github/pause_loop.sh 4 2
