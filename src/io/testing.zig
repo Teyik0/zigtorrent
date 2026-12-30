@@ -30,21 +30,57 @@ pub const SlowClock = struct {
 
 pub const ManualClock = struct {
     var advanced_ms: std.atomic.Value(i64) = .init(0);
-    const vtable = clock_vtable(now);
+    var frozen_ms: std.atomic.Value(i64) = .init(0);
+    var reads_waiting: std.atomic.Value(u32) = .init(0);
+    const clocked = clock_vtable(now);
+    const vtable: Io.VTable = observed: {
+        var observed = clocked;
+        observed.batchAwaitConcurrent = await_batch;
+        break :observed observed;
+    };
 
     pub fn advance(elapsed_ms: i64) void {
         _ = advanced_ms.fetchAdd(elapsed_ms, .acq_rel);
     }
 
+    pub fn read_waiting() bool {
+        return reads_waiting.load(.acquire) != 0;
+    }
+
+    fn await_batch(
+        userdata: ?*anyopaque,
+        batch: *Io.Batch,
+        timeout: Io.Timeout,
+    ) Io.Batch.AwaitConcurrentError!void {
+        const reading = network_read(batch);
+        if (reading) _ = reads_waiting.fetchAdd(1, .acq_rel);
+        defer if (reading) {
+            _ = reads_waiting.fetchSub(1, .acq_rel);
+        };
+        const manual: Io = .{ .userdata = userdata, .vtable = &vtable };
+        const remaining = timeout.toDurationFromNow(manual) orelse
+            return clocked.batchAwaitConcurrent(userdata, batch, .none);
+        return clocked.batchAwaitConcurrent(userdata, batch, .{ .duration = remaining });
+    }
+
     pub fn io() Io {
         advanced_ms.store(0, .release);
+        frozen_ms.store(Io.Clock.awake.now(base).toMilliseconds(), .release);
         return .{ .userdata = base.userdata, .vtable = &vtable };
     }
 
     fn now(userdata: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
-        return shifted(userdata, clock, advanced_ms.load(.acquire));
+        const elapsed_ms = advanced_ms.load(.acquire);
+        if (clock != .awake) return shifted(userdata, clock, elapsed_ms);
+        const current_ms = frozen_ms.load(.acquire) + elapsed_ms;
+        return .{ .nanoseconds = @as(i96, current_ms) * std.time.ns_per_ms };
     }
 };
+
+fn network_read(batch: *const Io.Batch) bool {
+    const index = operation_deadline.network_submission(batch) orelse return false;
+    return batch.storage[index.toIndex()].submission.operation == .net_read;
+}
 
 fn clock_vtable(now: *const fn (?*anyopaque, Io.Clock) Io.Timestamp) Io.VTable {
     var vtable = if (network_deadlines_raced) raced_vtable else base.vtable.*;
@@ -98,6 +134,97 @@ fn net_accept(
         return socket_failure.replace_unexpected(err, error.ConnectionAborted);
 }
 
+pub const CpuUse = struct {
+    awake: Io.Timestamp,
+    process: Io.Timestamp,
+
+    pub fn start() CpuUse {
+        return .{
+            .awake = Io.Clock.awake.now(base),
+            .process = Io.Clock.cpu_process.now(base),
+        };
+    }
+
+    pub fn expect_mostly_idle(self: CpuUse) !void {
+        const elapsed_ms = self.awake.durationTo(Io.Clock.awake.now(base)).toMilliseconds();
+        const used_ms = self.process.durationTo(Io.Clock.cpu_process.now(base)).toMilliseconds();
+        if (used_ms * 2 < elapsed_ms) return;
+        std.debug.print("{d} ms of CPU used in {d} ms\n", .{ used_ms, elapsed_ms });
+        return error.TestUnexpectedResult;
+    }
+};
+
+pub const SendRefusal = struct {
+    pub const Options = struct {
+        first: u32 = 0,
+        period: u32,
+        failure: Io.net.Socket.SendError = error.SystemResources,
+    };
+
+    inner_await: *const fn (
+        ?*anyopaque,
+        *Io.Batch,
+        Io.Timeout,
+    ) Io.Batch.AwaitConcurrentError!void,
+    vtable: Io.VTable,
+    options: Options,
+    sends: std.atomic.Value(u32) = .init(0),
+    refused: std.atomic.Value(u32) = .init(0),
+    active: std.atomic.Value(bool) = .init(true),
+
+    var installed: std.atomic.Value(?*SendRefusal) = .init(null);
+
+    pub fn install(self: *SendRefusal, inner: Io, options: Options) Io {
+        self.* = .{
+            .inner_await = inner.vtable.batchAwaitConcurrent,
+            .vtable = inner.vtable.*,
+            .options = options,
+        };
+        self.vtable.batchAwaitConcurrent = await_batch;
+        installed.store(self, .release);
+        return .{ .userdata = inner.userdata, .vtable = &self.vtable };
+    }
+
+    pub fn uninstall(_: *SendRefusal) void {
+        installed.store(null, .release);
+    }
+
+    pub fn set_active(self: *SendRefusal, active: bool) void {
+        self.active.store(active, .release);
+    }
+
+    pub fn refused_count(self: *const SendRefusal) u32 {
+        return self.refused.load(.acquire);
+    }
+
+    fn await_batch(
+        userdata: ?*anyopaque,
+        batch: *Io.Batch,
+        timeout: Io.Timeout,
+    ) Io.Batch.AwaitConcurrentError!void {
+        const self = installed.load(.acquire) orelse return error.ConcurrencyUnavailable;
+        if (self.refuses(batch)) |index| {
+            operation_deadline.complete(batch, index, .{ .net_send = .{
+                self.options.failure,
+                0,
+            } });
+            return;
+        }
+        return self.inner_await(userdata, batch, timeout);
+    }
+
+    fn refuses(self: *SendRefusal, batch: *const Io.Batch) ?Io.Operation.OptionalIndex {
+        const index = operation_deadline.network_submission(batch) orelse return null;
+        const operation = batch.storage[index.toIndex()].submission.operation;
+        if (operation != .net_send or !self.active.load(.acquire)) return null;
+        const send_index = self.sends.fetchAdd(1, .acq_rel);
+        if (send_index < self.options.first) return null;
+        if ((send_index - self.options.first) % self.options.period != 0) return null;
+        _ = self.refused.fetchAdd(1, .acq_rel);
+        return index;
+    }
+};
+
 test "testing io: a socket receive deadline expires on every platform" {
     const test_io = io();
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -115,3 +242,97 @@ pub fn delete_directory_link(test_io: Io, directory: Io.Dir, sub_path: []const u
     if (builtin.os.tag == .windows) return directory.deleteDir(test_io, sub_path);
     return directory.deleteFile(test_io, sub_path);
 }
+
+pub const ReceiveFaults = struct {
+    pub const endless = std.math.maxInt(u32);
+
+    inner_await: *const fn (
+        ?*anyopaque,
+        *Io.Batch,
+        Io.Timeout,
+    ) Io.Batch.AwaitConcurrentError!void,
+    inner_operate: *const fn (
+        ?*anyopaque,
+        Io.Operation,
+    ) Io.Cancelable!Io.Operation.Result,
+    vtable: Io.VTable,
+    pending: std.atomic.Value(u32) = .init(0),
+    raised: std.atomic.Value(u32) = .init(0),
+
+    var installed: std.atomic.Value(?*ReceiveFaults) = .init(null);
+
+    pub fn install(self: *ReceiveFaults, inner: Io) Io {
+        self.* = .{
+            .inner_await = inner.vtable.batchAwaitConcurrent,
+            .inner_operate = inner.vtable.operate,
+            .vtable = inner.vtable.*,
+        };
+        self.vtable.batchAwaitConcurrent = await_batch;
+        self.vtable.operate = operate_one;
+        installed.store(self, .release);
+        return .{ .userdata = inner.userdata, .vtable = &self.vtable };
+    }
+
+    pub fn uninstall(_: *ReceiveFaults) void {
+        installed.store(null, .release);
+    }
+
+    pub fn raise(self: *ReceiveFaults, count: u32) void {
+        self.pending.store(count, .release);
+    }
+
+    pub fn raised_count(self: *const ReceiveFaults) u32 {
+        return self.raised.load(.acquire);
+    }
+
+    fn await_batch(
+        userdata: ?*anyopaque,
+        batch: *Io.Batch,
+        timeout: Io.Timeout,
+    ) Io.Batch.AwaitConcurrentError!void {
+        const self = installed.load(.acquire) orelse return error.ConcurrencyUnavailable;
+        if (operation_deadline.network_submission(batch)) |index| {
+            const operation = batch.storage[index.toIndex()].submission.operation;
+            if (try self.fault(operation)) |result|
+                return operation_deadline.complete(batch, index, result);
+        }
+        return self.inner_await(userdata, batch, timeout);
+    }
+
+    fn operate_one(
+        userdata: ?*anyopaque,
+        operation: Io.Operation,
+    ) Io.Cancelable!Io.Operation.Result {
+        const self = installed.load(.acquire) orelse return error.Canceled;
+        if (try self.fault(operation)) |result| return result;
+        return self.inner_operate(userdata, operation);
+    }
+
+    fn fault(
+        self: *ReceiveFaults,
+        operation: Io.Operation,
+    ) Io.Cancelable!?Io.Operation.Result {
+        if (operation != .net_receive) return null;
+        const result = try socket_failure.operate_contained(fail_receive, self, operation);
+        return if (result.net_receive[0] == null) null else result;
+    }
+
+    fn fail_receive(
+        context: ?*anyopaque,
+        _: Io.Operation,
+    ) Io.Cancelable!Io.Operation.Result {
+        const self: *ReceiveFaults = @ptrCast(@alignCast(context.?));
+        var pending = self.pending.load(.acquire);
+        while (pending != 0 and pending != endless) {
+            pending = self.pending.cmpxchgWeak(
+                pending,
+                pending - 1,
+                .acq_rel,
+                .acquire,
+            ) orelse break;
+        }
+        if (pending == 0) return .{ .net_receive = .{ null, 0 } };
+        _ = self.raised.fetchAdd(1, .acq_rel);
+        return .{ .net_receive = .{ error.Unexpected, 0 } };
+    }
+};

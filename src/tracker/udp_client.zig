@@ -4,6 +4,7 @@ const Io = std.Io;
 const codec = @import("udp.zig");
 const udp_options = @import("udp_options.zig");
 const proxy = @import("../net/proxy/root.zig");
+const udp_send = @import("../net/udp_send.zig");
 
 pub const relay_packet_bytes_max = 2048;
 
@@ -377,10 +378,16 @@ const Endpoint = struct {
 
     fn send(self: Endpoint, request: []const u8, finish_ms: i64) !void {
         const relay = self.relay orelse
-            return self.socket.sendTimeout(self.io, &self.address, request, deadline(finish_ms));
+            return udp_send.send(
+                self.io,
+                &self.socket,
+                &self.address,
+                request,
+                deadline(finish_ms),
+            );
         var wrapped: [relay_packet_bytes_max]u8 = undefined;
         const bytes = try relay.wrap(request, &wrapped);
-        try self.socket.sendTimeout(self.io, relay.address(), bytes, deadline(finish_ms));
+        try udp_send.send(self.io, &self.socket, relay.address(), bytes, deadline(finish_ms));
     }
 
     fn accept(self: Endpoint, message: Io.net.IncomingMessage) ?[]const u8 {
@@ -634,6 +641,64 @@ test "tracker UDP client: session rejects endpoint changes before using its sock
     );
     const first = session.next_transaction(testing_io);
     try std.testing.expect(first != session.next_transaction(testing_io));
+}
+
+fn answer_once(io: Io, socket: Io.net.Socket) !void {
+    const limit: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromSeconds(5) } };
+    var bytes: [16]u8 = undefined;
+    const request = try socket.receiveTimeout(io, &bytes, limit);
+    try socket.sendTimeout(io, &request.from, request.data, limit);
+}
+
+test "tracker UDP client: a request refused for lack of system buffers is sent again" {
+    const testing = @import("../io/testing.zig");
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const remote = try local.bind(testing_io, .{ .mode = .dgram, .protocol = .udp });
+    defer remote.close(testing_io);
+    const socket = try local.bind(testing_io, .{ .mode = .dgram, .protocol = .udp });
+    defer socket.close(testing_io);
+    var future = try testing_io.concurrent(answer_once, .{ testing_io, remote });
+    defer future.cancel(testing_io) catch {};
+    var refusal: testing.SendRefusal = undefined;
+    const io = refusal.install(testing_io, .{ .period = 2 });
+    defer refusal.uninstall();
+    const endpoint: Endpoint = .{
+        .io = io,
+        .socket = socket,
+        .address = remote.address,
+        .deadline_ms = now_ms(io) + 5000,
+        .retry_base_ms = 50,
+    };
+    var packet: [16]u8 = undefined;
+    const answer = try endpoint.exchange("\x00\x00\x00\x00\x00\x00\x00\x07", 7, &packet);
+    try std.testing.expectEqual(@as(usize, 8), answer.len);
+    try std.testing.expectEqual(@as(u32, 1), refusal.refused_count());
+}
+
+test "tracker UDP client: requests refused for lack of system buffers end at the deadline" {
+    const testing = @import("../io/testing.zig");
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const socket = try local.bind(testing_io, .{ .mode = .dgram, .protocol = .udp });
+    defer socket.close(testing_io);
+    var refusal: testing.SendRefusal = undefined;
+    const io = refusal.install(testing_io, .{ .period = 1 });
+    defer refusal.uninstall();
+    const endpoint: Endpoint = .{
+        .io = io,
+        .socket = socket,
+        .address = socket.address,
+        .deadline_ms = now_ms(io) + 1000,
+        .retry_base_ms = 50,
+    };
+    var packet: [16]u8 = undefined;
+    const cpu = testing.CpuUse.start();
+    try std.testing.expectError(error.Timeout, endpoint.exchange("request", 7, &packet));
+    try cpu.expect_mostly_idle();
+    const wake_early_ms_max = 50;
+    try std.testing.expect(now_ms(io) + wake_early_ms_max >= endpoint.deadline_ms);
+    const refused = refusal.refused_count();
+    errdefer std.debug.print("{d} requests refused\n", .{refused});
+    try std.testing.expect(refused >= 2 and refused <= 5);
 }
 
 const TestScrapeTracker = struct {

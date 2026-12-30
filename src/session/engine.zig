@@ -195,9 +195,15 @@ pub const InitOptions = struct {
         return if (wanted > rtc_swarm.slots_max) wanted else 0;
     }
 
+    fn checks_reserved(self: InitOptions) u16 {
+        const without_workspace = self.slot_count() -| self.active_count();
+        return @min(without_workspace, check_queue.active_checking_max);
+    }
+
     fn active_memory(self: InitOptions) active_pool.Options {
         return .{
             .count = self.active_count(),
+            .checks = self.checks_reserved(),
             .seed_peers_max = self.seed_connections_max,
             .download_peers_max = self.download_peers_max,
         };
@@ -444,7 +450,10 @@ pub const Snapshot = struct {
     error_name: []const u8,
     mode: Mode,
     network: seed_monitor_module.Snapshot,
+    wanted: Wanted = .{},
 };
+
+const Wanted = struct { total_bytes: u64 = 0, done_bytes: u64 = 0 };
 
 pub const TorrentStatus = struct {
     handle: u32,
@@ -459,6 +468,7 @@ pub const TorrentStatus = struct {
     progress_ppm: u32,
     piece_count: u32,
     pieces_verified: u32,
+    pieces_checked: u32,
     total_wanted_bytes: u64,
     total_wanted_done_bytes: u64,
     download_rate_bytes_s: u32,
@@ -687,6 +697,7 @@ const Slot = struct {
     waiting_active: bool align(slot_head_alignment) = false,
     scratch_trimmed: bool align(slot_head_alignment) = false,
     queued_at_add: bool align(slot_head_alignment) = false,
+    first_check_due: bool align(slot_head_alignment) = false,
     incoming: incoming_module.Manager align(slot_head_alignment) = .{},
     tls_roots: []const u8 align(slot_head_alignment) = &.{},
     uri_length: usize align(slot_head_alignment) = 0,
@@ -716,6 +727,8 @@ const Slot = struct {
     check_seen_verifying: bool align(slot_head_alignment) = false,
     class_limiter: ?*class_rates.Limiter align(slot_head_alignment) = null,
     seed_verified: ?[]const u8 align(slot_head_alignment) = null,
+    files_checked: ?full_check.Identity align(slot_head_alignment) = null,
+    files_unchanged: bool align(slot_head_alignment) = false,
     alert_sink: alerts.Sink align(slot_head_alignment) = .{},
     failure_alerted: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
     posted_update: ?alerts.StatusUpdate align(slot_head_alignment) = null,
@@ -1153,6 +1166,7 @@ const Slot = struct {
             }
         }
         self.done.store(true, .release);
+        self.progress.signal_check_ended();
     }
 
     fn expired_failure(self: *const Slot, err: anyerror) anyerror {
@@ -1235,6 +1249,7 @@ const Slot = struct {
                 .peer_memory = self.v2_options.peer_memory,
                 .jobs = self.v2_options.jobs,
                 .bans = self.v2_options.bans,
+                .dialing = self.v2_options.dialing,
                 .encryption = self.v2_options.encryption,
                 .proxy = self.v2_options.proxy,
                 .announce = self.announce,
@@ -1419,19 +1434,60 @@ const Slot = struct {
     }
 
     fn run_seed(self: *Slot, io: Io) !void {
+        const reads_all = self.check_full or (!self.seed_mode and self.seed_verified == null);
+        const found = if (reads_all) try self.files_identity(io) else null;
+        self.files_unchanged = same_files(self.files_checked, found);
+        if (self.files_unchanged) return self.serve_seed(io);
+        self.files_checked = null;
+        try self.serve_seed(io);
+        if (!self.seed_partial.load(.acquire)) self.files_checked = found;
+    }
+
+    fn same_files(checked: ?full_check.Identity, found: ?full_check.Identity) bool {
+        const before = checked orelse return false;
+        const after = found orelse return false;
+        return std.mem.eql(u8, &before, &after);
+    }
+
+    fn files_identity(self: *Slot, io: Io) !?full_check.Identity {
+        const torrent = if (self.v2)
+            try v2_storage.file_view(self.v2_torrent, self.storage_memory.translated)
+        else
+            self.seed_torrent;
+        const now = Io.Clock.real.now(io);
+        return full_check.identity(io, .{
+            .torrent = torrent,
+            .root_path = self.path[0..self.path_length],
+            .file_paths = self.file_mapping(),
+            .unchanged_since = .fromNanoseconds(
+                now.nanoseconds - seed_mode_module.source_change_margin_ns,
+            ),
+        }) catch |err| switch (err) {
+            error.Canceled => return err,
+            else => return null,
+        };
+    }
+
+    fn served_damage(self: *Slot) bool {
+        if (!self.files_unchanged or self.active == null) return false;
+        if (self.v2) return self.work().v2_seed_workspace().server.lazy.recheck_required();
+        return self.work().seed_workspace().server.lazy.recheck_required();
+    }
+
+    fn serve_seed(self: *Slot, io: Io) !void {
+        const scans = self.check_full and !self.files_unchanged;
         var options = self.seed_options();
+        options.seed_mode = options.seed_mode or self.files_unchanged;
         self.attach_hooks(seed.Options, &options);
         if (self.v2) {
             const server = &self.work().v2_seed_workspace().server;
-            if (self.check_full) {
-                if (!try self.check_all_pieces_v2(io, &options, server)) return;
-            }
+            if (self.files_unchanged) server.lazy.recheck.store(false, .release);
+            if (scans and !try self.check_all_pieces_v2(io, &options, server)) return;
             return v2_seed.serve_with_workspace(io, self.v2_torrent, options, server);
         }
         const workspace = &self.work().seed_workspace().server;
-        if (self.check_full) {
-            if (!try self.check_all_pieces(io, &options, workspace)) return;
-        }
+        if (self.files_unchanged) workspace.lazy.recheck.store(false, .release);
+        if (scans and !try self.check_all_pieces(io, &options, workspace)) return;
         try seed.serve_with_workspace(io, self.seed_torrent, options, workspace);
     }
 
@@ -1446,13 +1502,14 @@ const Slot = struct {
         self.live.publish_metadata(torrent);
         self.progress.metadata(torrent.length_bytes, torrent.piece_count());
         self.progress.verifying();
+        self.live.begin_check();
         const result = try full_check.scan(io, .{
             .torrent = torrent,
             .root_path = self.path[0..self.path_length],
             .file_paths = self.file_mapping(),
             .verified = &self.cold.verified_bits,
             .scratch = workspace.scratch[0..full_check.block_bytes_max],
-            .observer = .{ .context = self, .piece_verified = full_check_piece },
+            .observer = self.full_check_observer(),
         });
         if (!result.complete()) {
             self.seed_partial.store(true, .release);
@@ -1476,6 +1533,7 @@ const Slot = struct {
         self.live.publish_metadata_v2(torrent);
         self.progress.metadata(torrent.length_bytes, torrent.piece_count);
         self.progress.verifying();
+        self.live.begin_check();
         const result = try full_check.scan_v2(io, .{
             .torrent = torrent,
             .view = try v2_storage.file_view(torrent, self.storage_memory.translated),
@@ -1483,7 +1541,7 @@ const Slot = struct {
             .file_paths = self.file_mapping(),
             .verified = &self.cold.verified_bits,
             .scratch = workspace.scratch[0..full_check.block_bytes_max],
-            .observer = .{ .context = self, .piece_verified = full_check_piece },
+            .observer = self.full_check_observer(),
         });
         if (!result.complete()) {
             self.seed_partial.store(true, .release);
@@ -1494,6 +1552,19 @@ const Slot = struct {
         const verified_len = count / 8 + @intFromBool(count % 8 != 0);
         options.verified_pieces = self.cold.verified_bits[0..verified_len];
         return true;
+    }
+
+    fn full_check_observer(self: *Slot) full_check.Observer {
+        return .{
+            .context = self,
+            .piece_checked = full_check_counted,
+            .piece_verified = full_check_piece,
+        };
+    }
+
+    fn full_check_counted(context: *anyopaque) void {
+        const self: *Slot = @ptrCast(@alignCast(context));
+        self.live.count_checked();
     }
 
     fn full_check_piece(context: *anyopaque, index: u32, verified_bytes: u64) void {
@@ -1883,6 +1954,7 @@ const Slot = struct {
         if (self.future) |*future| future.cancel(io);
         self.join_host(io);
         self.future = null;
+        if (self.served_damage()) self.files_checked = null;
         self.release_route(io);
         if (self.failure) |err| {
             self.state = if (err == error.Canceled) .paused else .failed;
@@ -1941,19 +2013,6 @@ fn torrent_private(slot: *const Slot) ?bool {
 
 fn rtc_private(slot: *const Slot) bool {
     return torrent_private(slot) orelse false;
-}
-
-fn rtc_bridge_target(listener: Io.net.IpAddress) Io.net.IpAddress {
-    return switch (listener) {
-        .ip4 => |value| if (std.mem.allEqual(u8, &value.bytes, 0))
-            .{ .ip4 = .loopback(value.port) }
-        else
-            listener,
-        .ip6 => |value| if (std.mem.allEqual(u8, &value.bytes, 0))
-            .{ .ip6 = .loopback(value.port) }
-        else
-            listener,
-    };
 }
 
 const DhtSettings = network_settings.dht_settings.Dht;
@@ -2233,6 +2292,7 @@ pub const Engine = struct {
     queue_next_ms: i64 = 0,
     queue_signature: u64 = 0,
     queue_starved: bool = false,
+    place_owed: bool = false,
     relistening: bool = false,
     lifecycle_quiet: bool = false,
     listener_utp_only: bool = false,
@@ -2455,25 +2515,45 @@ pub const Engine = struct {
 
     fn run_ticker(self: *Engine) void {
         const io = self.runtime.io();
-        var turn: TickTurn = .{ .signal = self.tick_signal.load(.acquire), .parked = false };
+        var turn: TickTurn = .{ .signal = self.tick_signal.load(.acquire) };
+        var due_ms = Io.Clock.awake.now(io).toMilliseconds() + self.tick_interval_ms;
         while (true) {
-            const interval_ms = if (turn.parked) tick_parked_interval_ms else self.tick_interval_ms;
+            const left_ms = due_ms - Io.Clock.awake.now(io).toMilliseconds();
+            const interval_ms = if (turn.parked)
+                tick_parked_interval_ms
+            else
+                @max(left_ms, 1);
             io.futexWaitTimeout(u32, &self.tick_signal.raw, turn.signal, .{ .duration = .{
                 .raw = .fromMilliseconds(interval_ms),
                 .clock = .awake,
             } }) catch return;
+            const now_ms = Io.Clock.awake.now(io).toMilliseconds();
+            if (!turn.parked and now_ms < due_ms) {
+                turn = self.locked_checks(io) catch return;
+                continue;
+            }
+            due_ms = now_ms + self.tick_interval_ms;
             turn = self.locked_tick(io) catch return;
         }
+    }
+
+    fn locked_checks(self: *Engine, io: Io) Io.Cancelable!TickTurn {
+        try self.call_mutex.lock(io);
+        defer self.call_mutex.unlock(io);
+        const signal = self.tick_signal.load(.acquire);
+        self.pump_checks();
+        return .{ .signal = signal };
     }
 
     fn locked_tick(self: *Engine, io: Io) Io.Cancelable!TickTurn {
         try self.call_mutex.lock(io);
         defer self.call_mutex.unlock(io);
+        const signal = self.tick_signal.load(.acquire);
         self.tick();
         const parked = self.tick_idle();
         self.trim_runtime_pool(parked);
         self.ticker_parked.store(parked, .release);
-        return .{ .signal = self.tick_signal.load(.acquire), .parked = parked };
+        return .{ .signal = signal, .parked = parked };
     }
 
     fn trim_runtime_pool(self: *Engine, parked: bool) void {
@@ -2710,6 +2790,8 @@ pub const Engine = struct {
         self.incoming_tcp.attach(.{
             .entries = tables.route_entries,
             .queues = tables.route_queues,
+            .pending = tables.route_pending,
+            .encryption_slots = tables.encryption_slots,
         });
         self.incoming_tcp.alert_queue = &self.alert_queue;
         self.dht.attach_torrents(tables.dht_torrents);
@@ -2777,7 +2859,7 @@ pub const Engine = struct {
             .resume_bytes = resume_bytes,
             .total_bytes = count * (@sizeOf(Slot) + per_storage + per_slot) + per_storage +
                 resume_bytes,
-            .active_slots = @intCast(self.active_pool.entries.len),
+            .active_slots = self.active_pool.transfers_max,
             .active_slots_used = self.active_pool.used,
             .active_entry_bytes = ActivePool.bytes_required(.{
                 .count = 1,
@@ -2787,7 +2869,7 @@ pub const Engine = struct {
             .download_peer_bytes = download_peers.Arena.bytes_required(self.download_peers_max),
             .tables_bytes = engine_tables.Tables.bytes_required(.{
                 .slots = @intCast(count),
-                .active = @intCast(self.active_pool.entries.len),
+                .active = self.active_pool.transfers_max,
             }),
         };
     }
@@ -3204,11 +3286,7 @@ pub const Engine = struct {
 
     fn start_utp_ingress(self: *Engine, bound: Io.net.IpAddress) void {
         if (!self.network.transports.enable_incoming_utp) return;
-        const target: Io.net.IpAddress = switch (bound) {
-            .ip4 => .{ .ip4 = .loopback(bound.getPort()) },
-            .ip6 => .{ .ip6 = .loopback(bound.getPort()) },
-        };
-        _ = self.start_utp_ingress_to(bound, target) catch return;
+        _ = self.start_utp_ingress_to(bound, relay_origins.listener_target(bound)) catch return;
     }
 
     fn start_utp_ingress_to(
@@ -3366,7 +3444,7 @@ pub const Engine = struct {
                 .info_hash = primary,
                 .alternate_info_hash = hashes.secondary,
                 .role = .seed,
-                .seed_target = rtc_bridge_target(listener),
+                .seed_target = relay_origins.listener_target(listener),
             };
         }
         const transport = if (slot.v2) slot.v2_options.transport else slot.options.transport;
@@ -3388,7 +3466,7 @@ pub const Engine = struct {
 
     fn seed_bridge_listener(self: *Engine, slot: *Slot) ?Io.net.IpAddress {
         if (slot.shared_incoming != null)
-            return self.incoming_tcp.snapshot(self.runtime.io()).address;
+            return self.incoming_tcp.local_address(self.runtime.io());
         const bound = slot.seed_monitor.snapshot().bound_address orelse return null;
         if (bound.getPort() == 0) return null;
         return bound;
@@ -4589,13 +4667,20 @@ pub const Engine = struct {
             slot.options.swarm_tuning.share_mode = self.session_share_mode(.{});
         if (data.upload_mode) slot.upload_mode.store(true, .release);
         try slot.live.pieces.restore_unfinished(self.runtime.io(), data.unfinished);
-        if (!resume_data.any_piece(data)) return;
+        const written = data.file_stamps.len != 0 and self.output_exists(slot);
+        if (!resume_data.any_piece(data) and !written) return;
         slot.options.resume_existing = true;
         if (slot.v2) slot.v2_options.resume_existing = true;
         const trusted = try self.trusted_resume_pieces(slot, data);
         if (slot.v2) {
             slot.v2_options.verified_pieces = trusted;
         } else slot.options.verified_pieces = trusted;
+    }
+
+    fn output_exists(self: *Engine, slot: *const Slot) bool {
+        const path = slot.path[0..slot.path_length];
+        Io.Dir.cwd().access(self.runtime.io(), path, .{}) catch return false;
+        return true;
     }
 
     fn restore_trackers(self: *Engine, slot: *Slot, data: resume_data.ResumeData) !void {
@@ -4674,9 +4759,9 @@ pub const Engine = struct {
         const previous = self.previous_resume(slot);
         if (slot.queued_at_add) if (previous) |loaded| {
             var unchanged = loaded;
-            unchanged.paused = slot.state == .paused and !slot.waiting_active;
+            unchanged.paused = self.saved_paused(slot);
             unchanged.auto_managed = slot.auto_managed;
-            return resume_data.encode(unchanged, output);
+            return resume_data.encode(self.without_unchecked(slot, unchanged), output);
         };
         const peers = slot.peers.compact(io, &workspace.peers, &workspace.peers6);
         const data = try resume_session.build(io, .{
@@ -4686,7 +4771,7 @@ pub const Engine = struct {
             .totals = slot.totals,
             .uploaded_bytes = network.uploaded_bytes,
             .downloaded_bytes = network.received_bytes,
-            .paused = slot.state == .paused and !slot.waiting_active,
+            .paused = self.saved_paused(slot),
             .seed_mode = slot.seed_mode,
             .super_seeding = slot.live.super_seed_mode.enabled(false),
             .auto_managed = slot.auto_managed,
@@ -4705,7 +4790,29 @@ pub const Engine = struct {
             .upload_mode = slot.upload_mode.load(.acquire),
             .controls = &slot.resume_controls,
         }, workspace);
-        return resume_data.encode(data, output);
+        return resume_data.encode(self.without_unchecked(slot, data), output);
+    }
+
+    fn saved_paused(self: *const Engine, slot: *const Slot) bool {
+        if (slot.state == .paused) return !slot.waiting_active;
+        return slot.check_then_pause and self.check_running(slot.handle);
+    }
+
+    fn without_unchecked(
+        self: *Engine,
+        slot: *const Slot,
+        data: resume_data.ResumeData,
+    ) resume_data.ResumeData {
+        if (self.check_queue.find(slot.handle) == null) return data;
+        var result = data;
+        result.seed_mode = false;
+        const untrusted_on_reload = data.file_stamps.len == 0;
+        if (untrusted_on_reload) return result;
+        const pieces = &self.resume_workspace.pieces;
+        const unchecked = pieces[0..if (data.pieces.len > pieces.len) 0 else data.pieces.len];
+        @memset(unchecked, 0);
+        result.pieces = unchecked;
+        return result;
     }
 
     fn saved_piece_priorities(self: *Engine, slot: *Slot) ?[]const u8 {
@@ -4857,8 +4964,19 @@ pub const Engine = struct {
     }
 
     pub fn cancel_check(self: *Engine, handle: u32) !bool {
-        _ = try self.find(handle);
-        return self.check_queue.cancel(handle);
+        const slot = try self.find(handle);
+        const checking = self.check_running(handle);
+        if (!self.check_queue.cancel(handle)) return false;
+        if (checking) self.finish_check(slot);
+        mark_unchecked(slot);
+        self.queue_dirty = true;
+        return true;
+    }
+
+    fn mark_unchecked(slot: *Slot) void {
+        if (slot.mode != .seed or !slot.check_full or slot.state != .paused) return;
+        if (pieces_verified(slot) == piece_total(slot)) return;
+        slot.seed_partial.store(true, .release);
     }
 
     pub fn set_check_paused(self: *Engine, handle: u32, paused: bool) !check_queue.Position {
@@ -4880,7 +4998,12 @@ pub const Engine = struct {
             if (!self.check_finished(handle)) continue;
             _ = self.check_queue.cancel(handle);
             const slot = self.find(handle) catch continue;
-            self.restore_check_pause(slot);
+            const cut_by_pause = slot.state == .paused and !slot.seed_partial.load(.acquire);
+            self.finish_check(slot);
+            if (cut_by_pause) {
+                mark_unchecked(slot);
+                continue;
+            }
             slot.alert_sink.post(self.runtime.io(), .torrent_checked, .none);
         }
         self.start_checks();
@@ -4888,11 +5011,13 @@ pub const Engine = struct {
 
     fn start_checks(self: *Engine) void {
         while (self.check_queue.next_ready()) |handle| {
-            self.begin_check(handle) catch |err| {
+            const started = self.begin_check(handle) catch |err| {
                 _ = self.check_queue.cancel(handle);
                 const slot = self.find(handle) catch continue;
                 self.fail_slot(slot, err);
+                continue;
             };
+            if (!started) return self.check_queue.requeue(handle);
         }
     }
 
@@ -4909,38 +5034,48 @@ pub const Engine = struct {
         return slot.check_seen_verifying or phase != .discovering;
     }
 
-    fn restore_check_pause(self: *Engine, slot: *Slot) void {
-        if (!slot.check_then_pause) return;
+    fn finish_check(self: *Engine, slot: *Slot) void {
+        self.queue_dirty = true;
+        const then_pause = slot.check_then_pause;
         slot.check_then_pause = false;
-        if (slot.state == .failed and slot.awaiting_peers.load(.acquire)) {
-            self.park_waiting(slot);
-            self.release_active(slot);
+        const kept = if (slot.active) |entry| self.active_pool.keep_as_transfer(entry) else true;
+        const transferring = slot.state == .running or
+            (slot.state == .failed and slot.awaiting_peers.load(.acquire));
+        if (!transferring) {
+            if (!kept) self.release_active(slot);
             return;
         }
-        if (slot.state != .running) return;
-        self.lifecycle_quiet = true;
+        if (kept and !then_pause) return;
+        self.lifecycle_quiet = then_pause;
         defer self.lifecycle_quiet = false;
         _ = self.pause(slot.handle) catch |err| {
             slot.alert_sink.post_error(self.runtime.io(), .torrent_error, err, .none);
         };
+        slot.waiting_active = !then_pause and !slot.auto_managed and slot.state == .paused;
     }
 
-    fn begin_check(self: *Engine, handle: u32) !void {
+    fn check_holds(self: *const Engine, slot: *const Slot) bool {
+        const entry = self.check_queue.find(slot.handle) orelse return false;
+        return entry.state == .checking or (slot.state == .paused and !entry.paused);
+    }
+
+    fn begin_check(self: *Engine, handle: u32) !bool {
         const slot = try self.find(handle);
-        slot.check_seen_verifying = false;
-        slot.check_then_pause = slot.check_then_pause or slot.state == .paused;
+        slot.check_then_pause = slot.state == .paused and !slot.waiting_active;
+        if (slot.state != .running and !self.reserve_active(slot)) return false;
         if (slot.mode == .seed) slot.check_full = true;
         self.lifecycle_quiet = slot.check_then_pause;
         defer self.lifecycle_quiet = false;
         if (slot.state == .running) _ = try self.pause(handle);
         if (slot.state == .complete or slot.state == .failed) slot.state = .paused;
-        slot.seed_mode = false;
+        forget_verified(slot);
         slot.done_after_flush.store(false, .release);
         if (slot.mode == .download) {
             slot.options.resume_existing = true;
             if (slot.v2) slot.v2_options.resume_existing = true;
         }
         _ = try self.resume_transfer(handle);
+        return true;
     }
 
     fn owns(self: *const Engine, bytes: []const u8) bool {
@@ -5049,13 +5184,10 @@ pub const Engine = struct {
             return error.TcpListenerRequired;
         var listen_address = listener;
         listen_address.setPort(self.network.ssl_listen_port);
-        const target: Io.net.IpAddress = switch (listener) {
-            .ip4 => .{ .ip4 = .loopback(listener.getPort()) },
-            .ip6 => .{ .ip6 = .loopback(listener.getPort()) },
-        };
+        const local = self.incoming_tcp.local_address(io) orelse return error.TcpListenerRequired;
         _ = try self.ssl.start(io, .{
             .listen_address = listen_address,
-            .incoming_target = target,
+            .incoming_target = relay_origins.listener_target(local),
             .publisher = .{ .table = &self.origins, .peer_filter = &self.ip_filter },
         });
     }
@@ -5064,17 +5196,12 @@ pub const Engine = struct {
         if (!self.initialized) return error.EngineClosed;
         const bridge = self.network.i2p.bridge orelse return error.I2pSessionRequired;
         const io = self.runtime.io();
-        const listener = self.incoming_tcp.snapshot(io).address orelse
-            return error.TcpListenerRequired;
-        const target: Io.net.IpAddress = switch (listener) {
-            .ip4 => .{ .ip4 = .loopback(listener.getPort()) },
-            .ip6 => .{ .ip6 = .loopback(listener.getPort()) },
-        };
+        const local = self.incoming_tcp.local_address(io) orelse return error.TcpListenerRequired;
         return self.i2p.start(io, .{
             .sam_address = bridge,
             .nickname = nickname,
             .tunnels = self.network.i2p.tunnel,
-            .incoming_target = target,
+            .incoming_target = relay_origins.listener_target(local),
             .origins = &self.origins,
         });
     }
@@ -5187,6 +5314,10 @@ pub const Engine = struct {
             slot.v2_options.proxy = slot.network_proxy;
             slot.v2_options.utp_relay = relay;
             slot.v2_options.utp_tuning = &self.utp_tuning;
+            slot.v2_options.dialing = .{
+                .control = &self.dial_control,
+                .connect_boost = settings.dialing.torrent_connect_boost,
+            };
         }
     }
 
@@ -5549,7 +5680,9 @@ pub const Engine = struct {
     }
 
     fn set_connection_budget(self: *Engine, connections_limit: u32) void {
-        self.connection_budget.set_limit(@min(connections_limit, self.peer_connections_ceiling));
+        const limit = @min(connections_limit, self.peer_connections_ceiling);
+        self.connection_budget.set_limit(limit);
+        self.incoming_tcp.limit_encrypted(limit);
     }
 
     pub fn apply_settings(self: *Engine, requested: network_settings.Settings) !void {
@@ -5711,22 +5844,36 @@ pub const Engine = struct {
         self.prepare_observers(slot, self.generation + 1);
         try self.replay_resume_trackers(slot);
         self.prepare_dht(slot);
+        slot.first_check_due = slot.mode == .seed and !slot.seed_mode and
+            slot.seed_verified == null;
         const active_held = slot.active != null;
         errdefer if (!active_held) self.release_active(slot);
         if (self.reserve_active(slot)) try self.launch(slot) else slot.queue_for_active();
         self.generation += 1;
         self.index_handle(slot, self.generation);
+        self.track_added_check(slot);
         if (slot.state != .running) return slot.handle;
         self.subscribe_lsd(slot) catch |err| {
             _ = slot.incoming.stop(self.runtime.io()) catch {};
             slot.live.close(self.runtime.io());
             slot.state = .empty;
+            _ = self.check_queue.cancel(slot.handle);
             self.unindex_handle(slot);
             return err;
         };
         self.attach_rtc(slot);
         self.refresh_dht(slot);
         return slot.handle;
+    }
+
+    fn track_added_check(self: *Engine, slot: *Slot) void {
+        if (slot.mode != .seed or !slot.check_full) return;
+        const tracked = if (slot.state == .running)
+            self.check_queue.adopt(slot.handle)
+        else
+            self.check_queue.enqueue(slot.handle, 0);
+        tracked catch |err|
+            slot.alert_sink.post_error(self.runtime.io(), .torrent_error, err, .none);
     }
 
     fn prepare_incoming(self: *Engine, slot: *Slot) !void {
@@ -5889,6 +6036,8 @@ pub const Engine = struct {
         self.set_connection_budget(self.network.swarm.connections_limit);
         slot.seed_monitor.session = &self.connection_budget;
         slot.failure = null;
+        slot.progress.check_ended = &self.tick_signal;
+        slot.check_seen_verifying = false;
         slot.done.store(false, .release);
         try self.apply_piece_controls(slot);
         slot.attach_hooks(download.Options, &slot.options);
@@ -6009,12 +6158,15 @@ pub const Engine = struct {
             .error_name = if (state == .failed) @errorName(failure.?) else "",
             .mode = if (progress.phase == .seeding) .seed else slot.mode,
             .network = network,
+            .wanted = wanted_bytes(progress, if (slot.v2) null else policy),
         };
     }
 
     pub fn completion(self: *Engine, handle: u32) !void {
+        if (self.initialized) self.observe_on_call();
         const slot = try self.find(handle);
         slot.reap(self.runtime.io());
+        self.expire_overdue(slot);
         if (slot.shared_incoming != null and
             (slot.state == .running or slot.state == .failed))
         {
@@ -6049,7 +6201,10 @@ pub const Engine = struct {
         self.park_waiting(slot);
         retain_seed_port(slot);
         const was_running = slot.state == .running;
-        if (was_running) slot.cancel(self.runtime.io());
+        if (was_running) {
+            slot.cancel(self.runtime.io());
+            self.park_waiting(slot);
+        }
         const paused_peers_max = self.network.dialing.max_paused_peerlist_size;
         if (slot.peer_list_ready) slot.cold.peer_list.trim(paused_peers_max);
         slot.waiting_active = false;
@@ -6071,6 +6226,10 @@ pub const Engine = struct {
 
     pub fn request_resume(self: *Engine, handle: u32) !Snapshot {
         const slot = try self.find(handle);
+        if (slot.state == .paused and self.check_holds(slot)) {
+            slot.waiting_active = !slot.auto_managed;
+            return self.read_snapshot(handle);
+        }
         if (slot.state != .running or !self.check_running(handle))
             return self.resume_transfer(handle);
         slot.check_then_pause = false;
@@ -6078,15 +6237,15 @@ pub const Engine = struct {
     }
 
     fn check_running(self: *const Engine, handle: u32) bool {
-        const position = self.check_queue.position(handle) orelse return false;
-        return position.state == .checking;
+        const entry = self.check_queue.find(handle) orelse return false;
+        return entry.state == .checking;
     }
 
     fn pause_after_check(self: *Engine, slot: *Slot) bool {
         slot.reap(self.runtime.io());
         if (slot.state != .running) return false;
-        if (self.check_queue.position(slot.handle)) |position| {
-            if (position.state != .checking) return false;
+        if (self.check_queue.find(slot.handle)) |entry| {
+            if (entry.state != .checking) return false;
         } else {
             if (slot.mode != .seed or !seed_checking(slot)) return false;
             self.check_queue.adopt(slot.handle) catch return false;
@@ -6144,8 +6303,7 @@ pub const Engine = struct {
     }
 
     fn check_while_paused(self: *Engine, slot: *Slot) !void {
-        if (self.check_queue.position(slot.handle) != null) return;
-        slot.check_then_pause = true;
+        if (self.check_queue.find(slot.handle) != null) return;
         self.pump_checks();
         try self.check_queue.enqueue(slot.handle, 0);
         self.start_checks();
@@ -6445,6 +6603,7 @@ pub const Engine = struct {
         slot.v2_options.verified_pieces = null;
         slot.seed_verified = null;
         slot.seed_mode = false;
+        slot.files_checked = null;
     }
 
     pub fn rename_file(self: *Engine, handle: u32, index: u32, name: []const u8) !void {
@@ -7353,18 +7512,19 @@ pub const Engine = struct {
         const io = self.runtime.io();
         const ready = if (slot.live.metadata_format()) |_| true else |_| false;
         const seed_partial = slot.seed_partial.load(.acquire);
-        const finished = finished_with(slot, value, seed_partial);
+        const check_queued = self.check_queue.find(slot.handle) != null;
+        const finished = !check_queued and finished_with(slot, value, seed_partial);
         const counts = slot.peers.counts(io);
         const swarm = slot.peers.swarm_snapshot(io);
         const scrape = value.network.tracker.swarm;
         const uploaded_all = slot.totals.uploaded_bytes +| value.network.uploaded_bytes;
         const downloaded_all = slot.totals.downloaded_bytes +| value.network.received_bytes;
-        const wanted = value.progress.total_bytes;
+        const wanted = value.wanted.total_bytes;
         return .{
             .handle = slot.handle,
             .state = torrent_state(slot, value, .{
                 .ready = ready,
-                .check_queued = self.check_queue.position(slot.handle) != null,
+                .check_queued = check_queued,
                 .seed_partial = seed_partial,
             }),
             .paused = value.state == .paused,
@@ -7375,12 +7535,13 @@ pub const Engine = struct {
             .seed_limit_reached = slot.seed_limit_reached,
             .error_name = value.error_name,
             .progress_ppm = if (wanted == 0) @as(u32, if (finished) 1_000_000 else 0) else @intCast(
-                @min(value.progress.verified_bytes, wanted) * 1_000_000 / wanted,
+                value.wanted.done_bytes * 1_000_000 / wanted,
             ),
             .piece_count = piece_total(slot),
             .pieces_verified = pieces_verified(slot),
+            .pieces_checked = slot.live.pieces_checked.load(.acquire),
             .total_wanted_bytes = wanted,
-            .total_wanted_done_bytes = @min(value.progress.verified_bytes, wanted),
+            .total_wanted_done_bytes = value.wanted.done_bytes,
             .download_rate_bytes_s = slot.watch.rates.download_bytes_s,
             .upload_rate_bytes_s = slot.watch.rates.upload_bytes_s,
             .total_download_bytes = value.network.received_bytes,
@@ -7615,7 +7776,9 @@ pub const Engine = struct {
         const finished = slot_finished(slot, value);
         if (value.state == .failed) {
             stats.num_error_torrents += 1;
-        } else if (value.progress.phase == .verifying) {
+        } else if (value.progress.phase == .verifying or
+            self.check_queue.find(slot.handle) != null)
+        {
             stats.num_checking_torrents += 1;
         } else if (value.state == .paused and (slot.auto_managed or slot.waiting_active)) {
             if (finished) stats.num_queued_seeding_torrents += 1 else {
@@ -7666,7 +7829,8 @@ pub const Engine = struct {
         const io = self.runtime.io();
         const value = self.read_snapshot(slot.handle) catch return;
         const seed_partial = slot.seed_partial.load(.acquire);
-        const finished = finished_with(slot, value, seed_partial);
+        const check_queued = self.check_queue.find(slot.handle) != null;
+        const finished = !check_queued and finished_with(slot, value, seed_partial);
         account_time(slot, finished, now_ms);
         const ready = if (slot.live.metadata_format()) |_| true else |_| false;
         if (ready and slot.web_seeds_deferred) self.adopt_deferred_web_seeds(slot);
@@ -7681,7 +7845,7 @@ pub const Engine = struct {
             .now_ms = now_ms,
             .state = torrent_state(slot, value, .{
                 .ready = ready,
-                .check_queued = self.check_queue.position(slot.handle) != null,
+                .check_queued = check_queued,
                 .seed_partial = seed_partial,
             }),
             .finished = finished,
@@ -7709,6 +7873,7 @@ pub const Engine = struct {
         self.retry_awaiting_peers(slot, now_ms);
         if (finished and !slot.finished_seen) _ = self.torrent_order.remove(slot.handle);
         slot.finished_seen = finished;
+        slot.first_check_due = slot.first_check_due and seed_checking(slot);
         track_activity(slot, io, value);
         self.apply_resume_priorities(slot);
         self.sync_dht(slot, value);
@@ -7806,17 +7971,16 @@ pub const Engine = struct {
         const positions = self.index_queue_positions();
         for (self.slots, 0..) |*slot, slot_index| {
             if (!slot.auto_managed or (slot.state != .running and slot.state != .paused)) continue;
+            if (self.check_holds(slot)) continue;
             const value = self.read_snapshot(slot.handle) catch continue;
             const finished = slot_finished(slot, value);
-            if (finished and !slot.seed_limit_reached)
-                slot.seed_limit_reached = torrent_queue.seed_limit_reached(settings, .{
-                    .uploaded_bytes = slot.totals.uploaded_bytes +| value.network.uploaded_bytes,
-                    .downloaded_bytes = slot.totals.downloaded_bytes +|
-                        value.network.received_bytes,
-                    .total_bytes = value.progress.total_bytes,
-                    .active_time_s = slot.totals.active_time_s,
-                    .seeding_time_s = slot.totals.seeding_time_s,
-                });
+            slot.seed_limit_reached = finished and torrent_queue.seed_limit_reached(settings, .{
+                .uploaded_bytes = slot.totals.uploaded_bytes +| value.network.uploaded_bytes,
+                .downloaded_bytes = slot.totals.downloaded_bytes +| value.network.received_bytes,
+                .total_bytes = value.wanted.total_bytes,
+                .active_time_s = slot.totals.active_time_s,
+                .seeding_time_s = slot.totals.seeding_time_s,
+            });
             candidates[count] = .{
                 .handle = slot.handle,
                 .auto_managed = true,
@@ -7828,6 +7992,7 @@ pub const Engine = struct {
                 .download_rate_bytes_s = slot.watch.rates.download_bytes_s,
                 .upload_rate_bytes_s = slot.watch.rates.upload_bytes_s,
                 .seed_limit_reached = slot.seed_limit_reached,
+                .unchecked = slot.first_check_due or seed_check_running(slot),
             };
             owners[count] = @intCast(slot_index);
             count += 1;
@@ -7842,13 +8007,14 @@ pub const Engine = struct {
             if (decision == .stop) self.apply_queue(&self.slots[slot_index], decision);
         for (owners[0..count], decisions) |slot_index, decision|
             if (decision != .stop) self.apply_queue(&self.slots[slot_index], decision);
-        self.rotate_idle_seeds(.{
+        const rotation: IdleRotation = .{
             .candidates = candidates[0..count],
             .owners = owners[0..count],
             .decisions = decisions,
             .now_s = @divTrunc(now_ms, 1000),
-        });
-        self.start_waiting();
+        };
+        self.rotate_idle_seeds(rotation);
+        self.start_waiting(rotation);
         self.finish_queue_round(owners[0..count], now_ms);
     }
 
@@ -7877,6 +8043,8 @@ pub const Engine = struct {
             std.hash.autoHash(&hasher, slot.auto_managed);
             std.hash.autoHash(&hasher, slot.finished_seen);
             std.hash.autoHash(&hasher, slot.active != null);
+            std.hash.autoHash(&hasher, slot.waiting_active);
+            std.hash.autoHash(&hasher, slot.first_check_due);
         }
         return hasher.final();
     }
@@ -7920,20 +8088,28 @@ pub const Engine = struct {
         decisions: []const torrent_queue.Decision,
         now_s: i64,
     };
+    const IdleRule = enum { idle, slow };
 
     fn rotate_idle_seeds(self: *Engine, rotation: IdleRotation) void {
-        for (rotation.owners, rotation.decisions) |slot_index, decision| {
-            if (decision != .start) continue;
+        for ([_]IdleRule{ .idle, .slow }) |rule| self.rotate_seeds(rotation, rule);
+    }
+
+    fn rotate_seeds(self: *Engine, rotation: IdleRotation, rule: IdleRule) void {
+        const rows = .{ rotation.candidates, rotation.owners, rotation.decisions };
+        for (rows[0], rows[1], rows[2]) |candidate, slot_index, decision| {
+            if (decision != .start or (rule == .idle and !candidate.unchecked)) continue;
             const waiting = &self.slots[slot_index];
             if (waiting.state != .paused or waiting.active != null) continue;
-            const idle = self.idle_seed(rotation) orelse return;
-            self.apply_queue(idle, .stop);
+            const idle = self.idle_seed(rotation, rule) orelse return;
+            self.stop_idle_seed(idle);
             if (idle.active != null) return;
             self.apply_queue(waiting, .start);
         }
     }
 
-    fn idle_seed(self: *Engine, rotation: IdleRotation) ?*Slot {
+    fn idle_seed(self: *Engine, rotation: IdleRotation, rule: IdleRule) ?*Slot {
+        if (self.place_owed) return null;
+        const settings = &self.network.queue;
         var chosen: ?*Slot = null;
         const rows = .{ rotation.candidates, rotation.owners, rotation.decisions };
         for (rows[0], rows[1], rows[2]) |candidate, index, decision| {
@@ -7941,7 +8117,11 @@ pub const Engine = struct {
             const slot = &self.slots[index];
             if (slot.state != .running or slot.active == null) continue;
             if (slot.mode == .download and slot.dynamic_selection) continue;
-            if (!torrent_queue.is_slow(&self.network.queue, candidate, rotation.now_s)) continue;
+            const movable = switch (rule) {
+                .idle => torrent_queue.is_idle_seed(settings, candidate),
+                .slow => torrent_queue.is_slow(settings, candidate, rotation.now_s),
+            };
+            if (!movable) continue;
             const current = chosen orelse {
                 chosen = slot;
                 continue;
@@ -7951,18 +8131,35 @@ pub const Engine = struct {
         return chosen;
     }
 
-    fn start_waiting(self: *Engine) void {
+    fn start_waiting(self: *Engine, rotation: IdleRotation) void {
+        var full = false;
         for (self.slots) |*slot| {
             if (!slot.waiting_active or slot.state != .paused) continue;
+            if (self.check_holds(slot)) continue;
             if (slot.auto_managed) {
                 slot.waiting_active = false;
                 continue;
             }
-            if (!self.reserve_active(slot)) return;
+            if (full or !self.reserve_active(slot)) {
+                full = true;
+                if (slot.finished_seen and !slot.first_check_due) continue;
+                if (!self.take_idle_seed(rotation, slot)) return;
+            }
             _ = self.resume_transfer(slot.handle) catch |err| {
                 self.fail_slot(slot, err);
             };
         }
+    }
+
+    fn take_idle_seed(self: *Engine, rotation: IdleRotation, waiting: *Slot) bool {
+        const idle = self.idle_seed(rotation, .idle) orelse return false;
+        self.stop_idle_seed(idle);
+        return self.reserve_active(waiting);
+    }
+
+    fn stop_idle_seed(self: *Engine, idle: *Slot) void {
+        self.place_owed = true;
+        self.apply_queue(idle, .stop);
     }
 
     fn reserve_active(self: *Engine, slot: *Slot) bool {
@@ -7975,13 +8172,21 @@ pub const Engine = struct {
             entry.head.idle_ticks = 0;
             return;
         }
-        const owner = self.slot_owner(slot);
-        const entry = self.active_pool.acquire(owner) orelse entry: {
+        const entry = self.acquire_active(slot) orelse entry: {
             self.release_idle_active();
-            break :entry self.active_pool.acquire(owner) orelse
+            break :entry self.acquire_active(slot) orelse
                 return error.ActiveTransfersExhausted;
         };
         slot.active = entry;
+        self.place_owed = false;
+    }
+
+    fn acquire_active(self: *Engine, slot: *const Slot) ?*ActivePool.Entry {
+        const pool = &self.active_pool;
+        const owner = self.slot_owner(slot);
+        if (!self.check_running(slot.handle)) return pool.acquire(owner);
+        if (slot.check_then_pause) return pool.acquire_check(owner) orelse pool.acquire(owner);
+        return pool.acquire(owner) orelse pool.acquire_check(owner);
     }
 
     fn trim_idle_active(self: *Engine) void {
@@ -8137,6 +8342,7 @@ fn unbound_port(address: Io.net.IpAddress) Io.net.IpAddress {
 
 fn configure_seed_check(slot: *Slot, check_full: bool) !void {
     slot.check_full = check_full;
+    slot.files_checked = null;
     slot.seed_partial.store(false, .release);
 }
 
@@ -8178,6 +8384,19 @@ fn primary_announces_v2(slot: *const Slot) bool {
 
 fn slot_finished(slot: *const Slot, value: Snapshot) bool {
     return finished_with(slot, value, slot.seed_partial.load(.acquire));
+}
+
+fn wanted_bytes(progress: progress_module.Snapshot, policy: ?file_policy_module.Snapshot) Wanted {
+    var total_bytes = progress.total_bytes;
+    if (policy) |value| if (value.files_count != 0) {
+        total_bytes = value.counters.target_bytes;
+        if (value.counters_ready and progress.phase != .verifying)
+            return .{ .total_bytes = total_bytes, .done_bytes = value.counters.verified_bytes };
+    };
+    return .{
+        .total_bytes = total_bytes,
+        .done_bytes = @min(progress.verified_bytes, total_bytes),
+    };
 }
 
 fn finished_with(slot: *const Slot, value: Snapshot, seed_partial: bool) bool {
@@ -8234,6 +8453,10 @@ fn status_update(status: TorrentStatus) alerts.StatusUpdate {
     };
 }
 
+fn seed_check_running(slot: *const Slot) bool {
+    return slot.mode == .seed and slot.state == .running and seed_checking(slot);
+}
+
 fn seed_checking(slot: *const Slot) bool {
     if (slot.seed_partial.load(.acquire)) return false;
     const phase = slot.progress.phase.load(.acquire);
@@ -8249,16 +8472,24 @@ const StateContext = struct {
 fn torrent_state(slot: *const Slot, value: Snapshot, context: StateContext) alerts.TorrentState {
     const phase = value.progress.phase;
     const ready = context.ready;
+    if (context.check_queued) return .checking_files;
     if (slot.mode == .seed and context.seed_partial) return .downloading;
-    const check_abandoned = slot.state == .paused and !context.check_queued;
-    if (phase == .verifying and !check_abandoned) return .checking_files;
+    if (phase == .verifying and slot.state != .paused) return .checking_files;
     if (slot.mode == .seed and phase == .discovering and slot.state == .running)
         return .checking_files;
     if (slot.mode == .seed or phase == .seeding) return .seeding;
     if (value.state == .complete or phase == .completed) return .finished;
     if (!ready) return .downloading_metadata;
     if (phase == .discovering and slot.state == .running) return .checking_files;
+    if (awaits_first_check(slot)) return .checking_files;
     return .downloading;
+}
+
+fn awaits_first_check(slot: *const Slot) bool {
+    if (!slot.queued_at_add or slot.mode != .download) return false;
+    if (slot.v2)
+        return slot.v2_options.resume_existing and slot.v2_options.verified_pieces == null;
+    return slot.options.resume_existing and slot.options.verified_pieces == null;
 }
 
 fn account_time(slot: *Slot, finished: bool, now_ms: i64) void {
@@ -8443,7 +8674,7 @@ fn memory_overlaps(memory: files_module.Memory, bytes: []const u8) bool {
 
 const TickTurn = struct {
     signal: u32,
-    parked: bool,
+    parked: bool = false,
 };
 
 fn slot_idle(slot: *const Slot) bool {
@@ -10599,6 +10830,7 @@ test "engine v2 check: full seed check maps corrupt merkle pieces read-only and 
     });
     const partial = try wait_check_paused(fixture.engine, handle);
     try std.testing.expectEqual(@as(u32, 1), partial.pieces_verified);
+    try std.testing.expectEqual(@as(u32, 2), partial.pieces_checked);
     try std.testing.expect(!partial.finished);
     try std.testing.expect(!try fixture.engine.have_piece(handle, 0));
     try std.testing.expect(try fixture.engine.have_piece(handle, 1));
@@ -10609,6 +10841,7 @@ test "engine v2 check: full seed check maps corrupt merkle pieces read-only and 
     _ = try fixture.engine.force_recheck(handle, 0);
     const repaired = try wait_check_paused(fixture.engine, handle);
     try std.testing.expectEqual(@as(u32, 2), repaired.pieces_verified);
+    try std.testing.expectEqual(@as(u32, 2), repaired.pieces_checked);
     try std.testing.expect(try fixture.engine.have_piece(handle, 0));
     _ = try fixture.engine.resume_transfer(handle);
     _ = try wait_seed_ready(fixture.engine, handle);
@@ -10637,8 +10870,264 @@ test "engine v2 check: hybrid full check verifies merkle and v1 hashes then seed
     _ = try fixture.engine.force_recheck(handle, 0);
     const corrupt = try wait_check_paused(fixture.engine, handle);
     try std.testing.expectEqual(@as(u32, 0), corrupt.pieces_verified);
+    try std.testing.expectEqual(@as(u32, 1), corrupt.pieces_checked);
     try std.testing.expect(!try fixture.engine.have_piece(handle, 0));
     try fixture.engine.remove(handle);
+}
+
+fn wait_pieces_checked(engine: *Engine, handle: u32, checked: u32, verified: u32) !void {
+    for (0..3000) |_| {
+        const status = try engine.torrent_status(handle);
+        if (status.pieces_checked == checked and status.pieces_verified == verified) return;
+        try engine.runtime.io().sleep(.fromMilliseconds(2), .awake);
+    }
+    return error.Timeout;
+}
+
+test "engine v2 check: a resumed v2 download counts damaged pieces as checked" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var data: [32769]u8 = undefined;
+    for (&data, 0..) |*byte, index| byte.* = @intCast(index % 251);
+    try automatic_layered_source(&fixture, &data);
+    data[100] ^= 0xff;
+    try fixture.temporary.dir.writeFile(testing_io, .{
+        .sub_path = "layered-source/a",
+        .data = &data,
+    });
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_v2(.{
+        .torrent = fixture.source[0..fixture.source_length],
+        .address = .{ .ip4 = .loopback(1) },
+        .output_path = try fixture.path("layered-source", &path),
+        .resume_existing = true,
+    });
+    try wait_pieces_checked(fixture.engine, handle, 2, 1);
+    try fixture.engine.remove(handle);
+}
+
+test "engine v2 check: a resumed hybrid download counts damaged pieces as checked" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try hybrid_fixture(&fixture);
+    try fixture.temporary.dir.createDir(testing_io, "hybrid-resume", .default_dir);
+    try fixture.temporary.dir.writeFile(testing_io, .{
+        .sub_path = "hybrid-resume/a",
+        .data = "abx",
+    });
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_v2(.{
+        .torrent = fixture.source[0..fixture.source_length],
+        .address = .{ .ip4 = .loopback(1) },
+        .output_path = try fixture.path("hybrid-resume", &path),
+        .resume_existing = true,
+    });
+    try wait_pieces_checked(fixture.engine, handle, 1, 0);
+    try fixture.engine.remove(handle);
+}
+
+test "engine v2 check: a starting v2 seed counts the pieces it checks" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var data: [32769]u8 = undefined;
+    for (&data, 0..) |*byte, index| byte.* = @intCast(index % 251);
+    try automatic_layered_source(&fixture, &data);
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_seed(.{
+        .torrent = fixture.source[0..fixture.source_length],
+        .source_path = try fixture.path("layered-source", &path),
+        .announce_trackers = false,
+    });
+    _ = try wait_seed_ready(fixture.engine, handle);
+    try wait_pieces_checked(fixture.engine, handle, 2, 2);
+    try fixture.engine.remove(handle);
+}
+
+const ResumeFormat = enum { v1, v2, hybrid };
+const FileChange = enum { none, date, replaced, recheck, damage_served, size, missing, damaged };
+
+const ResumeCheck = struct {
+    fixture: V2Test = undefined,
+    format: ResumeFormat,
+    v1_source: [256]u8 = undefined,
+
+    fn init(self: *ResumeCheck) !void {
+        const io = testing_io;
+        try self.fixture.init();
+        errdefer self.fixture.deinit();
+        if (self.format == .hybrid) try hybrid_fixture(&self.fixture);
+        for (std.enums.values(FileChange)) |change| {
+            try self.fixture.temporary.dir.createDir(io, @tagName(change), .default_dir);
+            try self.write(change, "a", "abc");
+        }
+        const margin_ns = seed_mode_module.source_change_margin_ns;
+        try io.sleep(.fromNanoseconds(margin_ns + 100 * std.time.ns_per_ms), .awake);
+    }
+
+    fn write(self: *ResumeCheck, change: FileChange, name: []const u8, data: []const u8) !void {
+        var path: [64]u8 = undefined;
+        const sub_path = try std.fmt.bufPrint(&path, "{s}/{s}", .{ @tagName(change), name });
+        try self.fixture.temporary.dir.writeFile(testing_io, .{
+            .sub_path = sub_path,
+            .data = data,
+        });
+    }
+
+    fn start(self: *ResumeCheck, change: FileChange) !u32 {
+        var name: [64]u8 = undefined;
+        var path: [path_bytes_max]u8 = undefined;
+        const v1 = self.format == .v1;
+        const source = if (v1)
+            try v1_seed_source(&self.v1_source)
+        else
+            self.fixture.source[0..self.fixture.source_length];
+        const suffix = if (v1) "/a" else "";
+        const relative = try std.fmt.bufPrint(&name, "{s}{s}", .{ @tagName(change), suffix });
+        const handle = try self.fixture.engine.start_seed(.{
+            .torrent = source,
+            .source_path = try self.fixture.path(relative, &path),
+            .announce_trackers = false,
+        });
+        _ = try wait_seed_ready(self.fixture.engine, handle);
+        return handle;
+    }
+
+    fn apply(self: *ResumeCheck, change: FileChange, handle: u32) !void {
+        const dir = self.fixture.temporary.dir;
+        switch (change) {
+            .none, .damage_served => {},
+            .date => {
+                const file = try dir.openFile(testing_io, "date/a", .{ .mode = .read_write });
+                defer file.close(testing_io);
+                const day: Io.Timestamp = .fromNanoseconds(86400 * std.time.ns_per_s);
+                try file.setTimestamps(testing_io, .{ .modify_timestamp = .{ .new = day } });
+            },
+            .replaced => {
+                try self.write(.replaced, "next", "abc");
+                try dir.rename("replaced/next", dir, "replaced/a", testing_io);
+            },
+            .recheck => {
+                _ = try self.fixture.engine.force_recheck(handle, 0);
+                _ = try wait_check_paused(self.fixture.engine, handle);
+            },
+            .size => try self.write(.size, "a", "abcd"),
+            .missing => try dir.deleteFile(testing_io, "missing/a"),
+            .damaged => try self.write(.damaged, "a", "abx"),
+        }
+    }
+
+    fn resumed_unread(self: *ResumeCheck, handle: u32) !bool {
+        _ = try self.fixture.engine.resume_transfer(handle);
+        _ = try wait_seed_ready(self.fixture.engine, handle);
+        return (try self.fixture.engine.find(handle)).files_unchanged;
+    }
+
+    fn serve_damage(self: *ResumeCheck, handle: u32) !void {
+        const slot = try self.fixture.engine.find(handle);
+        const lazy = if (self.format == .v1)
+            &slot.work().seed_workspace().server.lazy
+        else
+            &slot.work().v2_seed_workspace().server.lazy;
+        try std.testing.expectEqual(seed_mode_module.Outcome.drop, try lazy.record(
+            testing_io,
+            0,
+            false,
+        ));
+    }
+
+    fn check(self: *ResumeCheck, change: FileChange) !void {
+        const engine = self.fixture.engine;
+        const handle = try self.start(change);
+        errdefer engine.remove(handle) catch {};
+        try std.testing.expect(!(try engine.find(handle)).files_unchanged);
+        _ = try engine.pause(handle);
+        try std.testing.expect(try self.resumed_unread(handle));
+        try std.testing.expect(try engine.have_piece(handle, 0));
+        if (change == .damage_served) try self.serve_damage(handle);
+        _ = try engine.pause(handle);
+        try self.apply(change, handle);
+        switch (change) {
+            .none => try std.testing.expect(try self.resumed_unread(handle)),
+            .date, .replaced, .damage_served => {
+                try std.testing.expect(!try self.resumed_unread(handle));
+            },
+            .recheck => {
+                try std.testing.expect(!(try engine.find(handle)).files_unchanged);
+                try std.testing.expect(try self.resumed_unread(handle));
+            },
+            .size, .missing, .damaged => {
+                try std.testing.expectError(
+                    error.UnexpectedTransferFailure,
+                    self.resumed_unread(handle),
+                );
+                try std.testing.expect(!(try engine.find(handle)).files_unchanged);
+            },
+        }
+        try engine.remove(handle);
+    }
+};
+
+fn check_resumed_seed(format: ResumeFormat) !void {
+    const resumed = try std.testing.allocator.create(ResumeCheck);
+    defer std.testing.allocator.destroy(resumed);
+    resumed.* = .{ .format = format };
+    try resumed.init();
+    defer resumed.fixture.deinit();
+    for (std.enums.values(FileChange)) |change| {
+        errdefer std.debug.print("{t} seed, change {t}\n", .{ format, change });
+        try resumed.check(change);
+    }
+}
+
+test "engine check: another torrent over files already checked is checked itself" {
+    const resumed = try std.testing.allocator.create(ResumeCheck);
+    defer std.testing.allocator.destroy(resumed);
+    resumed.* = .{ .format = .v1 };
+    try resumed.init();
+    defer resumed.fixture.deinit();
+    const engine = resumed.fixture.engine;
+    const first = try resumed.start(.none);
+    var bytes: [256]u8 = undefined;
+    const source = try v1_seed_source(&bytes);
+    const name_index = std.mem.indexOf(u8, source, "4:name1:a").? + 8;
+    bytes[name_index] = 'b';
+    var path: [path_bytes_max]u8 = undefined;
+    const options: StartSeed = .{
+        .torrent = source,
+        .source_path = try resumed.fixture.path("none/a", &path),
+        .announce_trackers = false,
+    };
+    _ = try wait_seed_ready(engine, try engine.start_seed(options));
+    const slot = try engine.find(first);
+    const checked = slot.files_checked;
+    try std.testing.expect(checked != null);
+    try engine.remove(first);
+    bytes[name_index] = 'c';
+    bytes[source.len - 3] ^= 0xff;
+    for ([_]?full_check.Identity{ null, checked }) |left_behind| {
+        if (left_behind != null) slot.files_checked = left_behind;
+        const wrong = try engine.start_seed(options);
+        try std.testing.expectEqual(slot, try engine.find(wrong));
+        const result = wait_seed_ready(engine, wrong);
+        try std.testing.expectError(error.UnexpectedTransferFailure, result);
+        try std.testing.expect(!try engine.have_piece(wrong, 0));
+        try engine.remove(wrong);
+    }
+}
+
+test "engine check: a resumed v1 seed reads its data again only when a file changed" {
+    try check_resumed_seed(.v1);
+}
+
+test "engine check: a resumed v2 seed reads its data again only when a file changed" {
+    try check_resumed_seed(.v2);
+}
+
+test "engine check: a resumed hybrid seed reads its data again only when a file changed" {
+    try check_resumed_seed(.hybrid);
 }
 
 test "engine: automatic btmh keeps authenticated layers through seeding and offline resume" {
@@ -10699,21 +11188,12 @@ test "engine: maximum global deadline retains a bounded direct v2 handshake" {
         .output_path = try fixture.path("silent", &path),
         .timeout_ms = std.math.maxInt(u32),
     });
-    while (Io.Clock.awake.now(io).toMilliseconds() - started_ms < 6000) {
-        const snapshot = try fixture.engine.snapshot(handle);
-        if (snapshot.state == .failed) {
-            try std.testing.expectEqualStrings("Timeout", snapshot.error_name);
-            try std.testing.expectError(error.Timeout, fixture.engine.completion(handle));
-            const elapsed_ms = Io.Clock.awake.now(io).toMilliseconds() - started_ms;
-            try std.testing.expect(elapsed_ms >= 2500 and elapsed_ms < 6000);
-            try fixture.engine.remove(handle);
-            try fixture.engine.runtime.quiesce();
-            try std.testing.expectEqual(@as(u32, 0), fixture.engine.runtime.pool.snapshot().used);
-            return;
-        }
-        try io.sleep(.fromMilliseconds(10), .awake);
-    }
-    return error.TestUnexpectedResult;
+    try expect_waiting_for_peers(fixture.engine, handle);
+    const elapsed_ms = Io.Clock.awake.now(io).toMilliseconds() - started_ms;
+    try std.testing.expect(elapsed_ms >= 2500 and elapsed_ms < 6000);
+    try fixture.engine.remove(handle);
+    try fixture.engine.runtime.quiesce();
+    try std.testing.expectEqual(@as(u32, 0), fixture.engine.runtime.pool.snapshot().used);
 }
 
 test "engine: uTP download transport survives pause and resume" {
@@ -10832,12 +11312,21 @@ test "engine holepunch: uTP swarms share the Engine multiplexer unless disabled 
 }
 
 test "engine holepunch: inbound uTP peers route through the TCP listener to the right torrent" {
+    try test_utp_ingress_route(.{ .ip4 = .loopback(0) });
+}
+
+test "engine holepunch: inbound uTP peers reach a listener bound to one interface address" {
+    const interface = @import("testing/interface_address.zig");
+    try test_utp_ingress_route(try interface.first_ip4(testing_io));
+}
+
+fn test_utp_ingress_route(address: Io.net.IpAddress) !void {
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
     const engine = fixture.engine;
     const io = engine.runtime.io();
-    _ = try engine.listen_tcp(.{ .ip4 = .loopback(0) });
+    _ = try engine.listen_tcp(address);
     var path: [path_bytes_max]u8 = undefined;
     const handle = try engine.start_seed(.{
         .torrent = try automatic_seed_source(&fixture),
@@ -10867,6 +11356,7 @@ test "engine holepunch: inbound uTP peers route through the TCP listener to the 
     const status = try engine.listen_utp_snapshot();
     try std.testing.expectEqual(@as(u64, 1), status.accepted);
     try std.testing.expect((try engine.listen_tcp_snapshot()).dispatched >= 1);
+    try std.testing.expect(engine.origins.snapshot(io).resolved >= 1);
     try engine.remove(handle);
 }
 
@@ -11105,7 +11595,7 @@ test "storage admission: v2 deadline expires without opening output" {
 fn expect_waiting_for_peers(engine: *Engine, handle: u32) !void {
     const io = testing_io;
     const slot = try engine.find(handle);
-    for (0..3000) |_| {
+    for (0..10_000) |_| {
         if (slot.awaiting_peers.load(.acquire) or slot.peer_retries != 0) break;
         try io.sleep(.fromMilliseconds(1), .awake);
     } else return error.Timeout;
@@ -11944,19 +12434,21 @@ test "torrent envelope: imported v2 rejects wrong identities before any worker o
 
 const deadline_test_timeout_ms: u32 = 2500;
 
-fn expect_deadline_timeout(engine: *Engine, handle: u32, started_ms: i64) !void {
+const DeadlineTest = struct { started_ms: i64, timeout_ms: u32 = deadline_test_timeout_ms };
+
+fn expect_deadline_timeout(engine: *Engine, handle: u32, options: DeadlineTest) !void {
     const io = testing_io;
-    const guard_ms = started_ms + deadline_test_timeout_ms + 3000;
+    const guard_ms = options.started_ms + options.timeout_ms + 3000;
     var snapshot = try engine.snapshot(handle);
     while (snapshot.state != .failed) : (snapshot = try engine.snapshot(handle)) {
         if (Io.Clock.awake.now(io).toMilliseconds() >= guard_ms) return error.TestUnexpectedResult;
         try io.sleep(.fromMilliseconds(1), .awake);
     }
-    const elapsed_ms = Io.Clock.awake.now(io).toMilliseconds() - started_ms;
+    const elapsed_ms = Io.Clock.awake.now(io).toMilliseconds() - options.started_ms;
     try std.testing.expectEqualStrings("Timeout", snapshot.error_name);
     try std.testing.expectError(error.Timeout, engine.completion(handle));
-    try std.testing.expect(elapsed_ms >= deadline_test_timeout_ms);
-    try std.testing.expect(elapsed_ms < deadline_test_timeout_ms + peer_wait.retry_ms_min);
+    try std.testing.expect(elapsed_ms >= options.timeout_ms);
+    try std.testing.expect(elapsed_ms < options.timeout_ms + peer_wait.retry_ms_min);
 }
 
 test "engine deadline: a v1 transfer without peers fails with Timeout at its first deadline" {
@@ -11981,7 +12473,7 @@ test "engine deadline: a v1 transfer without peers fails with Timeout at its fir
         .timeout_ms = deadline_test_timeout_ms,
     });
     try expect_waiting_for_peers(engine, handle);
-    try expect_deadline_timeout(engine, handle, started_ms);
+    try expect_deadline_timeout(engine, handle, .{ .started_ms = started_ms });
     try std.testing.expect((try engine.find(handle)).peer_retries >= 1);
     try engine.remove(handle);
 }
@@ -12001,9 +12493,194 @@ test "engine deadline: a v2 transfer without peers fails with Timeout at its fir
         .timeout_ms = deadline_test_timeout_ms,
     });
     try expect_waiting_for_peers(fixture.engine, handle);
-    try expect_deadline_timeout(fixture.engine, handle, started_ms);
+    try expect_deadline_timeout(fixture.engine, handle, .{ .started_ms = started_ms });
     try std.testing.expect((try fixture.engine.find(handle)).peer_retries >= 1);
     try fixture.engine.remove(handle);
+}
+
+test "engine deadline: a v2 peer that never answers is retried until the deadline" {
+    const io = testing_io;
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+    var path: [path_bytes_max]u8 = undefined;
+    const timeout_ms = 5000;
+    const started_ms = Io.Clock.awake.now(io).toMilliseconds();
+    const handle = try fixture.engine.start_v2(.{
+        .torrent = fixture.source[0..fixture.source_length],
+        .address = listener.socket.address,
+        .output_path = try fixture.path("silent-peer", &path),
+        .timeout_ms = timeout_ms,
+    });
+    defer fixture.engine.remove(handle) catch {};
+    try expect_waiting_for_peers(fixture.engine, handle);
+    const slot = try fixture.engine.find(handle);
+    try std.testing.expectEqual(error.PeerTimeout, slot.failure.?);
+    try std.testing.expect(!slot.failure_alerted.load(.acquire));
+    try expect_deadline_timeout(fixture.engine, handle, .{
+        .started_ms = started_ms,
+        .timeout_ms = timeout_ms,
+    });
+    try std.testing.expect(slot.peer_retries >= 1);
+    try std.testing.expect(slot.failure_alerted.load(.acquire));
+}
+
+test "engine deadline: a direct v2 peer is dialed again until it answers" {
+    const io = testing_io;
+    for ([_]bool{ false, true }) |keep_discovering| {
+        var fixture: V2Test = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        var ignoring: @import("testing/ignoring_peer.zig").Peer = .{};
+        try ignoring.open(io);
+        defer ignoring.close(io);
+        try fixture.engine.start_ticker(20);
+        const source = fixture.source[0..fixture.source_length];
+        var path: [path_bytes_max]u8 = undefined;
+        const handle = start: {
+            fixture.engine.lock_calls();
+            defer fixture.engine.unlock_calls();
+            break :start try fixture.engine.start_v2(.{
+                .torrent = source,
+                .address = ignoring.address,
+                .transport = .utp,
+                .output_path = try fixture.path("ignored-twice", &path),
+                .keep_discovering = keep_discovering,
+            });
+        };
+        try ignoring.ignore(io, 3);
+        fixture.engine.stop_ticker();
+        defer fixture.engine.remove(handle) catch {};
+        try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
+        ignoring.close(io);
+        const seeding = try fixture.engine.start_seed(.{
+            .torrent = source,
+            .source_path = fixture.parent[0..fixture.parent_length],
+            .transport = .utp,
+            .address = ignoring.address,
+            .announce_trackers = false,
+        });
+        defer fixture.engine.remove(seeding) catch {};
+        try wait_v2_complete(fixture.engine, handle);
+    }
+}
+
+test "engine deadline: polling only completion expires a silent v2 peer" {
+    const io = testing_io;
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_v2(.{
+        .torrent = fixture.source[0..fixture.source_length],
+        .address = listener.socket.address,
+        .output_path = try fixture.path("polled-completion", &path),
+        .timeout_ms = 5000,
+    });
+    defer fixture.engine.remove(handle) catch {};
+    for (0..complete_wait_ms) |_| {
+        fixture.engine.completion(handle) catch |err| {
+            if (err != error.TransferNotFinished) {
+                try std.testing.expectEqual(error.Timeout, err);
+                break;
+            }
+        };
+        try io.sleep(.fromMilliseconds(1), .awake);
+    } else return error.TransferNotFinished;
+    try std.testing.expect((try fixture.engine.find(handle)).peer_retries >= 1);
+}
+
+test "engine deadline: a v2 uTP peer that ignores the first connection is retried to completion" {
+    const io = testing_io;
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const ignoring = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
+        .mode = .dgram,
+        .protocol = .udp,
+    });
+    var ignoring_open = true;
+    defer if (ignoring_open) ignoring.close(io);
+    const source = fixture.source[0..fixture.source_length];
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_v2(.{
+        .torrent = source,
+        .address = ignoring.address,
+        .transport = .utp,
+        .output_path = try fixture.path("ignored-connection", &path),
+    });
+    defer fixture.engine.remove(handle) catch {};
+    try expect_waiting_for_peers(fixture.engine, handle);
+    try fixture.temporary.dir.writeFile(io, .{ .sub_path = "a", .data = "abc" });
+    ignoring.close(io);
+    ignoring_open = false;
+    const seeding = try fixture.engine.start_seed(.{
+        .torrent = source,
+        .source_path = fixture.parent[0..fixture.parent_length],
+        .transport = .utp,
+        .address = ignoring.address,
+        .announce_trackers = false,
+    });
+    defer fixture.engine.remove(seeding) catch {};
+    try wait_v2_complete(fixture.engine, handle);
+    try std.testing.expect((try fixture.engine.find(handle)).peer_retries >= 1);
+}
+
+test "engine deadline: a refused v2 output stays failed instead of waiting for peers" {
+    const io = testing_io;
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+    try fixture.temporary.dir.writeFile(io, .{ .sub_path = "occupied", .data = "x" });
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try fixture.engine.start_v2(.{
+        .torrent = fixture.source[0..fixture.source_length],
+        .address = listener.socket.address,
+        .output_path = try fixture.path("occupied/data", &path),
+    });
+    defer fixture.engine.remove(handle) catch {};
+    const slot = try fixture.engine.find(handle);
+    for (0..10_000) |_| {
+        if ((try fixture.engine.snapshot(handle)).state == .failed) break;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    } else return error.TestUnexpectedResult;
+    try std.testing.expect(!slot.awaiting_peers.load(.acquire));
+    try std.testing.expect(slot.failure_alerted.load(.acquire));
+    try std.testing.expectEqual(@as(u8, 0), slot.peer_retries);
+}
+
+test "engine deadline: a tracker that never answers keeps magnets waiting for peers" {
+    const io = testing_io;
+    const tracker = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
+        .mode = .dgram,
+        .protocol = .udp,
+    });
+    defer tracker.close(io);
+    for ([_][]const u8{
+        "magnet:?xt=urn:btih:1111111111111111111111111111111111111111",
+        v2_test_topic,
+    }) |topic| {
+        var fixture: V2Test = undefined;
+        try fixture.init();
+        defer fixture.deinit();
+        var uri: [256]u8 = undefined;
+        var path: [path_bytes_max]u8 = undefined;
+        const handle = try fixture.engine.start(.{
+            .magnet = try std.fmt.bufPrint(&uri, "{s}&tr=udp://127.0.0.1:{d}", .{
+                topic, tracker.address.getPort(),
+            }),
+            .output_path = try fixture.path("silent-tracker", &path),
+            .source_timeout_ms = 200,
+        });
+        defer fixture.engine.remove(handle) catch {};
+        try expect_waiting_for_peers(fixture.engine, handle);
+    }
 }
 
 test "engine deadline: resuming a paused waiting transfer arms a new deadline" {
@@ -12031,7 +12708,7 @@ test "engine deadline: resuming a paused waiting transfer arms a new deadline" {
     _ = try fixture.engine.resume_transfer(handle);
     try std.testing.expect(slot.transfer_deadline_ms > first_deadline_ms);
     try std.testing.expect(slot.transfer_deadline_ms >= resumed_ms + deadline_test_timeout_ms);
-    try expect_deadline_timeout(fixture.engine, handle, resumed_ms);
+    try expect_deadline_timeout(fixture.engine, handle, .{ .started_ms = resumed_ms });
 }
 
 test "torrent envelope: incomplete imported v2 without discovery waits after scan" {
@@ -13662,21 +14339,28 @@ test {
     _ = @import("swarm_settings.zig");
     _ = @import("tuning_settings.zig");
     _ = @import("engine_dht_test.zig");
+    _ = @import("engine_redial_test.zig");
     _ = @import("engine_parity_test.zig");
     _ = @import("engine_storage_test.zig");
+    _ = @import("engine_foreign_file_test.zig");
     _ = @import("engine_pieces_test.zig");
+    _ = @import("file_sharing_test.zig");
+    _ = @import("engine_priorities_test.zig");
     _ = @import("engine_deadline_scale_test.zig");
     _ = @import("engine_rtc_test.zig");
     _ = @import("engine_super_seed_test.zig");
     _ = @import("engine_tracker_test.zig");
     _ = @import("engine_udp_dial_test.zig");
+    _ = @import("engine_refused_sends_test.zig");
     _ = @import("engine_utp_close_test.zig");
     _ = @import("trust_store.zig");
     _ = @import("engine_capacity_test.zig");
     _ = @import("engine_commit_limit_test.zig");
     _ = @import("engine_scale_test.zig");
+    _ = @import("engine_check_test.zig");
     _ = @import("engine_memory.zig");
     _ = @import("magnet_peers.zig");
+    _ = @import("engine_receive_faults_test.zig");
     _ = @import("engine_session_test.zig");
     _ = rtc_swarm;
     _ = utp_ingress;
@@ -13964,7 +14648,7 @@ test "engine queue: auto-managed downloads honor active_downloads and queue move
     try engine.remove(second);
 }
 
-test "engine queue: seed time limit pauses an auto-managed seed until re-enabled" {
+test "engine queue: a seed past its time limit keeps running while a slot is free" {
     var fixture: V2Test = undefined;
     try fixture.init();
     defer fixture.deinit();
@@ -13983,17 +14667,119 @@ test "engine queue: seed time limit pauses an auto-managed seed until re-enabled
     _ = try engine.queue_control(handle, .{ .set_auto_managed = true });
     try std.testing.expectEqual(State.running, (try engine.snapshot(handle)).state);
     (try engine.find(handle)).totals.seeding_time_s = 10;
-    try std.testing.expectEqual(State.paused, (try engine.snapshot(handle)).state);
+    try std.testing.expectEqual(State.running, (try engine.snapshot(handle)).state);
     const status = try engine.torrent_status(handle);
     try std.testing.expect(status.seed_limit_reached);
-    try std.testing.expect(status.paused);
-    try std.testing.expectEqual(State.paused, (try engine.snapshot(handle)).state);
+    try std.testing.expect(!status.paused);
     var log: AlertLog = .{};
     try log.drain(engine);
-    try std.testing.expectEqual(@as(usize, 1), log.count(handle, .torrent_paused));
-    const cleared = try engine.queue_control(handle, .{ .set_auto_managed = false });
-    try std.testing.expect(!cleared.seed_limit_reached);
+    try std.testing.expectEqual(@as(usize, 0), log.count(handle, .torrent_paused));
+    settings.queue.seed_time_limit = -1;
+    settings.queue.seed_time_ratio_limit = -1;
+    settings.queue.share_ratio_limit = -1;
+    try engine.apply_settings(settings);
+    try std.testing.expect(!(try engine.torrent_status(handle)).seed_limit_reached);
     try engine.remove(handle);
+}
+
+test "engine queue: resume data of a seed paused past its limit starts it again" {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    var path: [path_bytes_max]u8 = undefined;
+    var options: StartSeed = .{
+        .torrent = try automatic_seed_source(&fixture),
+        .source_path = try fixture.path("a", &path),
+        .announce_trackers = false,
+    };
+    const handle = try engine.start_seed(options);
+    _ = try wait_seed_ready(engine, handle);
+    _ = try engine.queue_control(handle, .{ .set_auto_managed = true });
+    const slot = try engine.find(handle);
+    slot.totals.seeding_time_s = 2 * engine.session_settings().queue.seed_time_limit;
+    slot.totals.active_time_s = slot.totals.seeding_time_s;
+    _ = try engine.pause(handle);
+    const output = try std.testing.allocator.alloc(u8, 64 * 1024);
+    defer std.testing.allocator.free(output);
+    options.resume_data = try engine.save_resume_data(handle, output);
+    try std.testing.expect(std.mem.indexOf(u8, options.resume_data, "6:pausedi1e") != null);
+    try std.testing.expect(std.mem.indexOf(u8, options.resume_data, "12:auto_managedi1e") != null);
+    try engine.remove(handle);
+    const restored = try engine.start_seed(options);
+    _ = try wait_seed_ready(engine, restored);
+    const status = try engine.torrent_status(restored);
+    try std.testing.expect(status.seed_limit_reached);
+    try std.testing.expect(!status.paused);
+    try engine.remove(restored);
+}
+
+test "engine queue: a TCP seed past its share ratio serves several new peers" {
+    try test_seed_past_ratio(.tcp);
+}
+
+test "engine queue: a uTP seed past its share ratio serves several new peers" {
+    try test_seed_past_ratio(.utp);
+}
+
+fn test_seed_past_ratio(transport: tcp.Transport) !void {
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    try engine.close();
+    var peers: [6]u32 = undefined;
+    try engine.init_with_options(.{
+        .transfers_limit = peers.len + 1,
+        .seed_connections_max = peers.len,
+    });
+    const source = try rate_seed(&fixture, .{ .transport = transport, .format = .v1 });
+    _ = try wait_seed_ready(engine, source);
+    _ = try engine.queue_control(source, .{ .set_auto_managed = true });
+    for (peers[0..2], 0..) |*peer, index| {
+        peer.* = try start_ratio_peer(&fixture, source, transport, index);
+        try wait_v2_complete(engine, peer.*);
+    }
+    try wait_seed_limit(engine, source);
+    try expect_transfer_running(engine, source);
+    for (peers[2..], 2..) |*peer, index|
+        peer.* = try start_ratio_peer(&fixture, source, transport, index);
+    for (peers[2..]) |peer| try wait_v2_complete(engine, peer);
+    try expect_transfer_running(engine, source);
+    for (peers) |peer| try engine.remove(peer);
+    try engine.remove(source);
+    try engine.runtime.quiesce();
+    try std.testing.expectEqual(@as(u32, 0), engine.runtime.pool.snapshot().used);
+}
+
+fn start_ratio_peer(
+    fixture: *V2Test,
+    source: u32,
+    transport: tcp.Transport,
+    index: usize,
+) !u32 {
+    var uri: [256]u8 = undefined;
+    var name: [16]u8 = undefined;
+    var path: [path_bytes_max]u8 = undefined;
+    const address = (try fixture.engine.find(source)).seed_monitor.snapshot().bound_address.?;
+    const torrent = try fixture.engine.metadata(source);
+    return fixture.engine.start(.{
+        .magnet = try std.fmt.bufPrint(&uri, "magnet:?xt=urn:btih:{x}&x.pe=127.0.0.1:{d}", .{
+            &torrent.info_hash, address.getPort(),
+        }),
+        .torrent = fixture.source[0..fixture.source_length],
+        .transport = transport,
+        .output_path = try fixture.path(try std.fmt.bufPrint(&name, "peer{d}", .{index}), &path),
+        .timeout_ms = 10000,
+    });
+}
+
+fn wait_seed_limit(engine: *Engine, handle: u32) !void {
+    for (0..1000) |_| {
+        if ((try engine.torrent_status(handle)).seed_limit_reached) return;
+        try engine.runtime.io().sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.Timeout;
 }
 
 fn open_test_engine() !*Engine {

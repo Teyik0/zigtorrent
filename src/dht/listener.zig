@@ -866,3 +866,79 @@ test "DHT listener client: stopped listener refuses client operations explicitly
         workspace,
     ));
 }
+
+test "DHT listener: queries are answered while a router name is still resolving" {
+    const harness = try Harness.init();
+    defer harness.deinit();
+    const io = harness.runtime.io();
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const silent_resolver = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer silent_resolver.close(io);
+    const opened = try harness.listener.start(io, .{
+        .address = local,
+        .routers = &bootstrap_module.default_routers,
+        .resolver = silent_resolver.address,
+    });
+    const socket = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer socket.close(io);
+    const query = "d1:ad2:id20:abcdefghijklmnopqrste1:q4:ping2:roi1e1:t2:p01:y1:qe";
+    const timeout: Io.Timeout = .{ .duration = .{
+        .raw = .fromMilliseconds(500),
+        .clock = .awake,
+    } };
+    try socket.sendTimeout(io, &opened.bound_address.?, query, timeout);
+    var bytes: [512]u8 = undefined;
+    const packet = try socket.receiveTimeout(io, &bytes, timeout);
+    try std.testing.expect(std.mem.indexOf(u8, packet.data, "1:t2:p0") != null);
+}
+
+test "DHT listener: the saved table holds the first node as soon as it is published" {
+    const first = try Harness.init();
+    defer first.deinit();
+    const second = try Harness.init();
+    defer second.deinit();
+    const io = first.runtime.io();
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const opened = try first.listener.start(io, .{ .address = local });
+    _ = try second.listener.start(second.runtime.io(), .{
+        .address = local,
+        .bootstrap = opened.bound_address,
+    });
+    const poll_ms = 10;
+    for (0..1000) |_| {
+        if ((try second.listener.snapshot(second.runtime.io())).contacts_len != 0) break;
+        try io.sleep(.fromMilliseconds(poll_ms), .awake);
+    } else return error.DhtRoutesNotConverged;
+    try io.sleep(.fromMilliseconds(100), .awake);
+    var output: [cache_codec.bytes_max]u8 = undefined;
+    const saved = try second.listener.save_table(second.runtime.io(), &output);
+    try std.testing.expectEqual(@as(u16, 1), (try cache_codec.decode(saved)).count);
+}
+
+test "DHT listener: stopping during a router lookup does not wait for the resolver" {
+    const harness = try Harness.init();
+    defer harness.deinit();
+    const io = harness.runtime.io();
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const silent_resolver = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer silent_resolver.close(io);
+    var query: [512]u8 = undefined;
+    for (0..2) |_| {
+        _ = try harness.listener.start(io, .{
+            .address = local,
+            .routers = &bootstrap_module.default_routers,
+            .resolver = silent_resolver.address,
+            .router_timeout_ms = bootstrap_module.router_timeout_ms_max,
+        });
+        _ = try silent_resolver.receiveTimeout(io, &query, .{ .duration = .{
+            .raw = .fromMilliseconds(1500),
+            .clock = .awake,
+        } });
+        const started_ms = query_driver.now_ms(io);
+        const stopped = try harness.listener.stop(io);
+        try std.testing.expectEqual(Phase.stopped, stopped.phase);
+        try std.testing.expect(query_driver.now_ms(io) - started_ms < 1500);
+    }
+    try harness.runtime.quiesce();
+    try std.testing.expectEqual(@as(u32, 0), harness.runtime.pool.snapshot().used);
+}

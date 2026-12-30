@@ -115,7 +115,7 @@ const Job = struct {
                 const target = try tcp.connect(io, self.target, self.timeout);
                 errdefer target.close(io);
                 const publisher: relay_origins.Publisher = .{ .table = self.origins };
-                self.origin_ticket = try publisher.publish(io, target, .{
+                self.origin_ticket = try publisher.publish(io, target, self.target, .{
                     .address = null,
                     .transport = .i2p,
                     .flags = .{ .encrypted = true },

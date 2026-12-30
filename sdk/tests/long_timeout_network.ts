@@ -17,14 +17,11 @@ const global_ms_max = 0xff_ff_ff_ff;
 async function observe(
     engine: Engine,
     handle: number,
-    accepts: (value: TransferSnapshot) => boolean,
-    failed = false
+    accepts: (value: TransferSnapshot) => boolean
 ): Promise<TransferSnapshot> {
-    for (const finish = performance.now() + 6000; performance.now() < finish; ) {
+    for (const finish = performance.now() + 9000; performance.now() < finish; ) {
         const value = unwrap(await engine.snapshot(handle));
-        if (!failed) {
-            assert.notEqual(value.state, "failed", value.error?.message ?? "");
-        }
+        assert.notEqual(value.state, "failed", value.error?.message ?? "");
         if (accepts(value)) {
             return value;
         }
@@ -174,17 +171,16 @@ async function v2_silent(engine: Engine): Promise<void> {
             })
         );
         await bounded(silent.received.promise);
-        const failed = await observe(engine, handle, (value) => value.state === "failed", true);
+        const waiting = await observe(engine, handle, () => silent.connections === 2);
         const elapsed_ms = performance.now() - before;
-        assert.equal(failed.error?.code, "Timeout");
-        assert(elapsed_ms >= 2000 && elapsed_ms < 6000, `PerPeerDeadline:${elapsed_ms}`);
-        assert.equal(failed.received_bytes, 0n);
-        assert.equal(failed.written_bytes, 0n);
-        assert.equal(failed.verified_bytes, 0n);
-        assert.equal(silent.handshake.length, 68);
-        assert.equal(silent.connections, 1);
+        assert.equal(waiting.state, "running");
+        assert.equal(waiting.error, null);
+        assert(elapsed_ms >= 3000 && elapsed_ms < 9000, `PerPeerDeadline:${elapsed_ms}`);
+        assert.equal(waiting.received_bytes, 0n);
+        assert.equal(waiting.written_bytes, 0n);
+        assert.equal(waiting.verified_bytes, 0n);
         assert.equal(silent.failure, null);
-        process.stdout.write(`v2 silent peer timed out after ${Math.round(elapsed_ms)} ms\n`);
+        process.stdout.write(`v2 silent peer retried after ${Math.round(elapsed_ms)} ms\n`);
     } finally {
         if (handle !== undefined) {
             unwrap(await engine.remove(handle));

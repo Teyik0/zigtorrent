@@ -79,7 +79,9 @@ file. total_bytes and piece_count describe the whole torrent; verified_bytes and
 written_bytes count verified/newly written full pieces, including boundary bytes.
 State complete and phase complete mean that the chosen pieces were flushed.
 A partial selection may therefore be complete with verified_bytes < total_bytes.
-No separate selected-byte progress fields are exposed yet.
+`torrent_status` counts the selected files only, for v1 and v2: total_wanted_bytes,
+total_wanted_done_bytes and progress. A piece shared with an unselected file counts
+only the bytes of the selected one.
 
 Tracker left counts total torrent bytes minus the pieces actually verified in
 this transfer. Resume checks only wanted pieces, so this is conservative when

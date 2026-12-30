@@ -240,9 +240,7 @@ pub const Connection = struct {
         if (incoming.kind == .reset) {
             if (!self.reset_acknowledges_sent(incoming.ack_nr)) return;
             if (!self.only_fin_unconfirmed()) return self.poison(error.ConnectionReset);
-            self.send_base +%= 1;
-            self.send_count = 0;
-            self.fin_acknowledged = true;
+            self.confirm_fin();
             return self.update_state();
         }
         if (self.state == .syn_sent) return self.establish(incoming, now_us);
@@ -480,6 +478,18 @@ pub const Connection = struct {
         if (!self.remote_fin or self.send_count != 1) return false;
         const entry = self.outgoing(0);
         return entry.kind == .fin and entry.transmissions != 0;
+    }
+
+    fn confirm_fin(self: *Connection) void {
+        const fin = self.outgoing(0);
+        std.debug.assert(fin.kind == .fin and self.send_count == 1);
+        if (!fin.resend) self.release_flight(fin);
+        fin.acknowledged = true;
+        fin.resend = false;
+        self.workspace.outgoing_buffers.release(fin.buffer);
+        self.send_base +%= 1;
+        self.send_count = 0;
+        self.fin_acknowledged = true;
     }
 
     pub fn close_confirmed(self: *const Connection) bool {
@@ -1372,6 +1382,32 @@ test "uTP connection: a reset that only leaves our FIN unconfirmed closes cleanl
         try pair.server.ingest(reset, pair.now_us);
         try std.testing.expectEqual(State.closed, pair.server.state);
         try std.testing.expectEqual(@as(u16, 0), pair.server.send_count);
+    }
+}
+
+test "uTP connection: a reset that confirms our FIN releases it from the bytes in flight" {
+    for ([_]bool{ false, true }) |fin_expired| {
+        var pair = try TestPair.init();
+        defer pair.deinit();
+        try pair.client.finish(pair.now_us);
+        try std.testing.expect(try pair.move(&pair.client, &pair.server));
+        try pair.server.finish(pair.now_us);
+        while (try pair.server.poll(pair.now_us)) |_| try pair.server.sent(pair.now_us);
+        try std.testing.expectEqual(@as(u32, 1), pair.server.in_flight());
+        if (fin_expired) {
+            pair.now_us += pair.server.congestion.rto_us + 1;
+            try pair.server.tick(pair.now_us);
+            try std.testing.expect(pair.server.outgoing(0).resend);
+        }
+        var bytes: [packet.header_bytes]u8 = undefined;
+        const acknowledged = pair.server.send_base -% 1;
+        const reset = try test_control(.reset, pair.server.receive_id, acknowledged, &bytes);
+        try pair.server.ingest(reset, pair.now_us);
+        try std.testing.expectEqual(State.closed, pair.server.state);
+        try std.testing.expectEqual(@as(u32, 0), pair.server.in_flight());
+        try expect_packet_caches(&pair.server);
+        const buffers = &pair.server.workspace.outgoing_buffers;
+        try std.testing.expectEqual(buffers.fresh, buffers.free_len);
     }
 }
 

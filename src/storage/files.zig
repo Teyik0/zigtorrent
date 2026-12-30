@@ -24,6 +24,8 @@ pub const component_bytes_max = 255;
 pub const sidecar_name = ".zigtorrent.parts";
 pub const sidecar_header_bytes = 32;
 
+pub const Access = enum(u8) { exclusive, shared, waiting };
+
 pub const Entry = struct {
     file: Io.File,
     offset_bytes: u64,
@@ -32,6 +34,8 @@ pub const Entry = struct {
     materialized: bool = true,
     virtual: bool = false,
     handle_open: bool = true,
+    access: Access = .exclusive,
+    writable: bool = true,
     last_used: u64 = 0,
 };
 
@@ -249,6 +253,7 @@ pub const Options = struct {
     file_pool_size: u32 = 0,
     allocation: Allocation = .sparse,
     memory: ?Memory = null,
+    access: ?*Access = null,
 };
 
 pub const Tuning = struct {
@@ -315,7 +320,7 @@ pub const Storage = union(enum) {
                 const guard = lock_pool(io, workspace);
                 defer unlock_pool(io, workspace, guard);
                 for (workspace.active_entries()) |entry| {
-                    if (handle_live(workspace, entry)) try entry.file.sync(io);
+                    if (handle_live(workspace, entry) and syncable(entry)) try entry.file.sync(io);
                 }
                 if (workspace.sidecar) |sidecar| try sidecar.sync(io);
                 if (workspace.part) |part| try part.file.sync(io);
@@ -367,6 +372,10 @@ fn close_multi(io: Io, workspace: *Workspace) void {
     workspace.root = null;
 }
 
+fn syncable(entry: Entry) bool {
+    return entry.writable or file_lock.convertible;
+}
+
 fn handle_live(workspace: *const Workspace, entry: Entry) bool {
     return entry.materialized and (!workspace.pooled() or entry.handle_open);
 }
@@ -396,18 +405,143 @@ fn acquire_file(io: Io, workspace: *Workspace, index: usize) !Io.File {
     const torrent = workspace.pool_torrent orelse return error.InvalidStorage;
     std.debug.assert(workspace.pool_count <= workspace.pool_limit);
     if (workspace.pool_count == workspace.pool_limit) evict_one(io, workspace);
+    const read_only = workspace.read_only or entry.access == .shared;
+    var access: Access = if (read_only) .shared else .exclusive;
     entry.file = try open_entry_mode(io, workspace.root.?, torrent, index, .{
         .path = "",
-        .resume_existing = !workspace.read_only,
-        .read_only = workspace.read_only,
+        .resume_existing = !read_only,
+        .read_only = read_only,
         .file_paths = workspace.file_paths,
+        .access = &access,
     }, false);
+    entry.access = access;
+    entry.writable = !read_only;
     entry.handle_open = true;
     entry.last_used = workspace.pool_clock;
     workspace.pool_slots[workspace.pool_count] = @intCast(index);
     workspace.pool_count += 1;
     std.debug.assert(workspace.pool_count <= workspace.pool_limit);
     return entry.file;
+}
+
+fn writable_file(io: Io, workspace: *Workspace, index: usize) !Io.File {
+    const entry = &workspace.active_entries()[index];
+    if (entry.access != .exclusive) try claim_entry(io, workspace, index);
+    const file = acquire_file(io, workspace, index) catch |err| {
+        if (err == error.WouldBlock) entry.access = .waiting;
+        return err;
+    };
+    if (entry.access != .exclusive) return error.WouldBlock;
+    return file;
+}
+
+fn claim_entry(io: Io, workspace: *Workspace, index: usize) !void {
+    if (workspace.read_only) return error.InvalidStorage;
+    const entry = &workspace.active_entries()[index];
+    const previous = entry.access;
+    if (workspace.pooled()) {
+        release_handle(io, workspace, index);
+        entry.access = .exclusive;
+        _ = acquire_file(io, workspace, index) catch |err| {
+            entry.access = if (err == error.WouldBlock) .waiting else previous;
+            return err;
+        };
+        if (entry.access != .exclusive) return error.WouldBlock;
+        return;
+    }
+    file_lock.convert(io, entry.file, .exclusive) catch |err| {
+        entry.access = .waiting;
+        hold_shared(io, entry.file) catch {};
+        return err;
+    };
+    entry.access = .exclusive;
+    errdefer share_entry(io, workspace, index);
+    if ((try entry.file.stat(io)).nlink != 1) return error.HardLinkUnsupported;
+}
+
+fn share_entry(io: Io, workspace: *Workspace, index: usize) void {
+    const entry = &workspace.active_entries()[index];
+    if (entry.access == .shared or workspace.read_only) return;
+    if (!handle_live(workspace, entry.*)) {
+        if (file_lock.convertible) entry.access = .shared;
+        return;
+    }
+    entry.access = .shared;
+    hold_shared(io, entry.file) catch {
+        entry.access = .waiting;
+    };
+}
+
+fn hold_shared(io: Io, file: Io.File) !void {
+    errdefer file_lock.release(io, file);
+    try file_lock.convert(io, file, .shared);
+}
+
+fn lockable(workspace: *const Workspace, entry: Entry) bool {
+    if (!entry.materialized or entry.virtual) return false;
+    return entry.selected or retained_file(workspace, entry);
+}
+
+pub fn settle_access(io: Io, workspace: *Workspace, verified: anytype) !bool {
+    if (workspace.read_only) return true;
+    const guard = lock_pool(io, workspace);
+    defer unlock_pool(io, workspace, guard);
+    var settled = true;
+    for (workspace.active_entries(), 0..) |entry, index| {
+        if (!lockable(workspace, entry)) continue;
+        if (verified.finished(index, entry)) {
+            share_entry(io, workspace, index);
+        } else if (entry.access != .exclusive and (entry.selected or entry.access == .waiting)) {
+            claim_entry(io, workspace, index) catch |err| {
+                if (err != error.WouldBlock) return err;
+                settled = false;
+            };
+        }
+    }
+    return settled;
+}
+
+pub fn access_refused(io: Io, workspace: *Workspace) bool {
+    const guard = lock_pool(io, workspace);
+    defer unlock_pool(io, workspace, guard);
+    for (workspace.active_entries()) |entry| {
+        if (entry.materialized and entry.access == .waiting) return true;
+    }
+    return false;
+}
+
+pub const ByteRange = struct { offset_bytes: u64, length_bytes: u64 };
+
+pub fn share_finished(
+    io: Io,
+    workspace: *Workspace,
+    range: ByteRange,
+    verified: anytype,
+) void {
+    const guard = lock_pool(io, workspace);
+    defer unlock_pool(io, workspace, guard);
+    const entries = workspace.active_entries();
+    const end = range.offset_bytes + range.length_bytes;
+    var index = first_entry_at(entries, range.offset_bytes);
+    while (index < entries.len and entries[index].offset_bytes < end) : (index += 1) {
+        const entry = entries[index];
+        if (lockable(workspace, entry) and verified.finished(index, entry))
+            share_entry(io, workspace, index);
+    }
+}
+
+pub fn share_all(io: Io, storage: Storage) void {
+    const workspace = switch (storage) {
+        .single => |file| return hold_shared(io, file) catch {},
+        .multi => |value| value,
+    };
+    const guard = lock_pool(io, workspace);
+    defer unlock_pool(io, workspace, guard);
+    for (workspace.active_entries(), 0..) |entry, index| {
+        if (!lockable(workspace, entry)) continue;
+        share_entry(io, workspace, index);
+        if (!handle_live(workspace, entry)) workspace.active_entries()[index].access = .shared;
+    }
 }
 
 fn evict_one(io: Io, workspace: *Workspace) void {
@@ -419,10 +553,18 @@ fn evict_one(io: Io, workspace: *Workspace) void {
             victim = position;
     }
     const index = workspace.pool_slots[victim];
+    flush_shared(io, &entries[index]);
     entries[index].file.close(io);
     entries[index].handle_open = false;
     workspace.pool_count -= 1;
     workspace.pool_slots[victim] = workspace.pool_slots[workspace.pool_count];
+}
+
+fn flush_shared(io: Io, entry: *Entry) void {
+    if (file_lock.convertible or !entry.writable or entry.access != .shared) return;
+    entry.file.sync(io) catch {
+        entry.access = .exclusive;
+    };
 }
 
 fn admit_handle(io: Io, workspace: *Workspace, index: usize) void {
@@ -713,7 +855,7 @@ fn sync_evicted_entries(io: Io, workspace: *Workspace) !void {
     for (workspace.active_entries(), 0..) |entry, index| {
         if (!entry.materialized or entry.virtual or entry.handle_open) continue;
         const file = try acquire_file(io, workspace, index);
-        try file.sync(io);
+        if (syncable(workspace.active_entries()[index])) try file.sync(io);
     }
 }
 
@@ -774,11 +916,15 @@ fn open_mapped_single(
     const storage: Storage = .{ .multi = workspace };
     errdefer storage.close(io);
     workspace.root = try Io.Dir.cwd().openDir(io, parent, .{ .follow_symlinks = false });
-    const file = try open_entry(io, workspace.root.?, torrent, 0, options);
+    workspace.read_only = options.read_only;
+    var access: Access = if (options.read_only) .shared else .exclusive;
+    const entry_options = tracked(options, &access);
+    const file = try open_entry(io, workspace.root.?, torrent, 0, entry_options);
     workspace.entries[0] = .{
         .file = file,
         .offset_bytes = 0,
         .length_bytes = torrent.length_bytes,
+        .access = access,
     };
     workspace.count = 1;
     if (options.output_opened) |opened| opened.store(true, .release);
@@ -818,10 +964,12 @@ fn open_dynamic_single(
     workspace.unselected_store = .sidecar;
     if (options.output_opened) |opened| opened.store(true, .release);
     const wanted = selection.wanted(0);
+    var access: Access = .exclusive;
+    const entry_options = tracked(options, &access);
     const file: Io.File = if (wanted and mapped != null)
-        try open_entry(io, workspace.root.?, torrent, 0, options)
+        try open_entry(io, workspace.root.?, torrent, 0, entry_options)
     else if (wanted)
-        try open_file(io, workspace.root.?, name, options)
+        try open_file(io, workspace.root.?, name, entry_options)
     else
         undefined;
     if (wanted) {
@@ -834,6 +982,7 @@ fn open_dynamic_single(
         .length_bytes = torrent.length_bytes,
         .selected = wanted,
         .materialized = wanted,
+        .access = access,
     };
     workspace.count = 1;
     return storage;
@@ -849,19 +998,28 @@ pub fn single_sidecar_name(torrent: torrent_module.Torrent, name: []const u8, ou
     return std.fmt.bufPrint(output, ".zigtorrent-{s}.parts", .{encoded});
 }
 
+fn tracked(options: Options, access: *Access) Options {
+    var result = options;
+    result.access = access;
+    return result;
+}
+
+pub const Materialized = struct { created: *bool, access: ?*Access = null };
+
 pub fn materialize(
     io: Io,
     torrent: torrent_module.Torrent,
     workspace: *Workspace,
     index: usize,
-    created: *bool,
+    outcome: Materialized,
 ) !Io.File {
     if (!workspace.dynamic_selection or index >= workspace.count) return error.InvalidStorage;
     if (workspace.active_entries()[index].virtual) return error.VirtualFile;
     const options: Options = .{
         .path = "",
         .resume_existing = true,
-        .created = created,
+        .created = outcome.created,
+        .access = outcome.access,
         .file_paths = workspace.file_paths,
     };
     if (workspace.single_name_length != 0) {
@@ -971,10 +1129,11 @@ fn open_entries(
         const wanted = selection.wanted(index);
         const virtual = try virtual_entry(io, workspace.root.?, torrent, index, options);
         std.debug.assert(workspace.count < table.len);
+        var access: Access = if (options.read_only) .shared else .exclusive;
         const opened: Io.File = if (virtual)
             undefined
         else if (wanted)
-            try open_entry(io, workspace.root.?, torrent, index, options)
+            try open_entry(io, workspace.root.?, torrent, index, tracked(options, &access))
         else if (options.unselected_storage == .sidecar)
             workspace.sidecar orelse return error.InvalidStorage
         else
@@ -987,6 +1146,7 @@ fn open_entries(
             .materialized = wanted and !virtual,
             .virtual = virtual,
             .handle_open = wanted and !virtual,
+            .access = access,
         };
         workspace.count += 1;
         if (wanted and !virtual) admit_handle(io, workspace, index);
@@ -997,6 +1157,7 @@ fn open_entries(
 fn allocate_entries(io: Io, workspace: *Workspace) !void {
     for (workspace.active_entries(), 0..) |entry, index| {
         if (!entry.materialized or entry.length_bytes == 0) continue;
+        if (entry.access != .exclusive) continue;
         const file = try acquire_file(io, workspace, index);
         try allocate_file(io, file, entry.length_bytes);
     }
@@ -1215,11 +1376,19 @@ fn open_existing(io: Io, dir: Io.Dir, name: []const u8, options: Options) !Io.Fi
     const stat = try dir.statFile(io, name, .{ .follow_symlinks = false });
     if (stat.kind != .file) return error.InvalidFileKind;
     if (!options.read_only and stat.nlink != 1) return error.HardLinkUnsupported;
-    return file_lock.open(io, dir, name, .{
+    const flags: Io.Dir.OpenFileOptions = .{
         .mode = if (options.read_only) .read_only else .read_write,
         .allow_directory = false,
         .follow_symlinks = false,
-    }, if (options.read_only) .shared else .exclusive);
+    };
+    if (options.read_only) return file_lock.open(io, dir, name, flags, .shared);
+    return file_lock.open(io, dir, name, flags, .exclusive) catch |err| {
+        const access = options.access orelse return err;
+        if (err != error.WouldBlock or !file_lock.convertible) return err;
+        const file = try file_lock.open(io, dir, name, flags, .shared);
+        access.* = .waiting;
+        return file;
+    };
 }
 
 fn create_file(
@@ -1372,7 +1541,7 @@ fn write_segment(
     const entry = workspace.active_entries()[index];
     if (entry.virtual) return;
     if (entry.selected or retained_file(workspace, entry)) {
-        const file = try acquire_file(io, workspace, index);
+        const file = try writable_file(io, workspace, index);
         return file_parts.write_all(io, file, parts, position - entry.offset_bytes);
     }
     if (workspace.sidecar) |sidecar|
@@ -1481,8 +1650,9 @@ pub fn abort_transaction(io: Io, source: *Workspace, target: *Workspace) void {
         return;
     }
     const original = source.active_entries();
-    for (staged, original) |entry, previous| {
+    for (staged, original) |entry, *previous| {
         if (entry.materialized and !previous.materialized) entry.file.close(io);
+        if (entry.materialized and previous.materialized) previous.access = entry.access;
     }
 }
 
@@ -1494,9 +1664,12 @@ pub fn materialize_staged(
     index: usize,
     created: *bool,
 ) !void {
-    const file = try materialize(io, torrent, source, index, created);
+    var access: Access = .exclusive;
+    const outcome: Materialized = .{ .created = created, .access = &access };
+    const file = try materialize(io, torrent, source, index, outcome);
     const entry = &target.active_entries()[index];
     entry.materialized = true;
+    entry.access = access;
     if (target.pooled()) {
         file.close(io);
         entry.handle_open = false;
@@ -1515,7 +1688,7 @@ pub fn write_entry(
 ) !void {
     const guard = lock_pool(io, workspace);
     defer unlock_pool(io, workspace, guard);
-    const file = try acquire_file(io, workspace, index);
+    const file = try writable_file(io, workspace, index);
     try file.writePositionalAll(io, bytes, local_offset_bytes);
 }
 
@@ -1548,18 +1721,34 @@ pub fn reopen_materialized(io: Io, torrent: torrent_module.Torrent, workspace: *
     try validate_scaled(torrent, workspace.order);
     for (workspace.active_entries(), 0..) |*entry, index| {
         if (entry.materialized or entry.virtual) continue;
+        var access: Access = .exclusive;
         entry.file = open_entry_mode(io, workspace.root.?, torrent, index, .{
             .path = "",
             .resume_existing = true,
             .file_paths = workspace.file_paths,
+            .access = &access,
         }, false) catch |err| {
-            if (err == error.FileNotFound) continue;
+            if (err == error.FileNotFound or foreign_entry(err)) continue;
             return err;
         };
         entry.materialized = true;
         entry.handle_open = true;
+        entry.access = access;
         admit_handle(io, workspace, index);
     }
+}
+
+fn foreign_entry(err: anyerror) bool {
+    return switch (err) {
+        error.FileTooLarge,
+        error.HardLinkUnsupported,
+        error.InvalidFileKind,
+        error.IsDir,
+        error.NotDir,
+        error.SymLinkLoop,
+        => true,
+        else => false,
+    };
 }
 
 fn validate_selected_range(workspace: *Workspace, offset_bytes: u64, length: usize) !void {
@@ -2808,7 +2997,7 @@ test "file mapping storage: ignored materialization uses immutable mapping after
     try storage.write(io, "abcde", 0);
     @memset(name_bytes[0..name_bytes.len], 'x');
     var created = false;
-    const file = try materialize(io, test_torrent(), &workspace, 0, &created);
+    const file = try materialize(io, test_torrent(), &workspace, 0, .{ .created = &created });
     file.close(io);
     try std.testing.expect(created);
     const correct = try temporary.dir.openFile(io, "output/renamed/left", .{});
@@ -2878,7 +3067,7 @@ test "file mapping storage: ignored single file materializes the original mapped
     defer storage.close(io);
     @memset(name_bytes[0..name_bytes.len], 'x');
     var created = false;
-    const file = try materialize(io, mapped_single_torrent(), &workspace, 0, &created);
+    const file = try materialize(io, mapped_single_torrent(), &workspace, 0, .{ .created = &created });
     file.close(io);
     try std.testing.expect(created);
     const correct = try temporary.dir.openFile(io, "nested/new.bin", .{});

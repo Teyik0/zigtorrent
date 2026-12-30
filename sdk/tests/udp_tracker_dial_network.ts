@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { data, info, info_hash, until } from "./auto_seed_fixture.ts";
+import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
@@ -23,6 +24,9 @@ class UdpTracker {
     }
 
     async listen(): Promise<void> {
+        report_socket_errors(this.socket, (error) => {
+            throw error;
+        });
         this.socket.on("message", (bytes, remote) => this.receive(bytes, remote));
         await bounded(
             new Promise<void>((done, reject) => {

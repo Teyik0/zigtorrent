@@ -237,6 +237,7 @@ test("status stats and queue codecs decode signed and wide values", () => {
     view.setInt32(60, 2, true);
     view.setUint32(64, 250_000, true);
     view.setInt32(72, -1, true);
+    view.setUint32(76, 7, true);
     view.setBigUint64(128, 2_000_000n, true);
     const decoded = decode_torrent_status(status).status;
     expect(decoded).toMatchObject({
@@ -246,6 +247,7 @@ test("status stats and queue codecs decode signed and wide values", () => {
         is_seeding: true,
         num_complete: -1,
         paused: false,
+        pieces_checked: 7,
         progress: 1,
         queue_position: -1,
         ratio: 2,

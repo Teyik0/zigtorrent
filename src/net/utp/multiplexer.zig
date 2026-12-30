@@ -10,12 +10,14 @@ const socket_mtu = @import("socket_mtu.zig");
 const ip_filter = @import("../ip_filter.zig");
 const ip_filter_controller = @import("../ip_filter_controller.zig");
 const udp_relay = @import("../proxy/udp_relay.zig");
+const udp_send = @import("../udp_send.zig");
 const Io = std.Io;
 
 pub const queue_packets_max = 64;
 pub const queue_packets_shared_max = 256;
 pub const pending_timeout_us = 3000000;
 pub const send_timeout_us_max = 100000;
+pub const network_error_pause_ms = 10;
 pub const tombstone_replies_max = 64;
 pub const solicited_max = 16;
 pub const pending_per_source_max = 2;
@@ -1166,13 +1168,16 @@ pub const Multiplexer = struct {
         const outgoing = try self.begin_send(handle, io, options.finish_us);
         defer self.end_send(handle, io);
         if (options.probe and !outgoing.path_mtu_enabled) return error.PathMtuUnsupported;
-        try self.transmit(io, &outgoing.socket, .{
+        self.transmit(io, &outgoing.socket, .{
             .destination = &outgoing.address,
             .bytes = options.bytes,
             .finish_us = outgoing.finish_us,
             .probe = options.probe,
             .peer = handle,
-        });
+        }) catch |err| {
+            if (udp_send.refused(err)) self.note_network_error(io);
+            return err;
+        };
     }
 
     fn transmit(
@@ -1463,6 +1468,7 @@ pub const Multiplexer = struct {
                 }
                 if (!network_failure(err)) return err;
                 self.note_network_error(io);
+                try io.sleep(.fromMilliseconds(network_error_pause_ms), .awake);
                 continue;
             };
             const received = try self.unwrap_relay(io, relay, message) orelse continue;
@@ -3994,6 +4000,46 @@ fn echo_prepare(peers: []EchoPeer) void {
         peer.failure = null;
         peer.done = false;
     }
+}
+
+const refused_echo_period = 5;
+const RefusedSide = enum { client, server };
+
+test "uTP multiplexer: sends refused for lack of system buffers are sent again on the timer" {
+    for ([_]RefusedSide{ .client, .server }) |side| try echo_with_refused_sends(side);
+}
+
+fn echo_with_refused_sends(side: RefusedSide) !void {
+    const Runtime = @import("../../io/runtime.zig").Runtime;
+    const allocator = std.testing.allocator;
+    const runtime = try allocator.create(Runtime);
+    defer allocator.destroy(runtime);
+    try runtime.init();
+    defer runtime.deinit();
+    const io = runtime.io();
+    var refusal: @import("../../io/testing.zig").SendRefusal = undefined;
+    const refused_io = refusal.install(io, .{ .period = refused_echo_period });
+    defer refusal.uninstall();
+    const client_io = if (side == .client) refused_io else io;
+    const server_io = if (side == .server) refused_io else io;
+    const mux = try allocator.create(Multiplexer);
+    defer allocator.destroy(mux);
+    in_place.assign_defaults(@TypeOf(mux.*), mux);
+    try mux.start(server_io, .{ .address = .{ .ip4 = .loopback(0) } });
+    defer mux.stop(server_io) catch {};
+    const peers = try allocator.alloc(EchoPeer, 2);
+    defer allocator.free(peers);
+    echo_prepare(peers);
+    var group: Io.Group = .init;
+    defer group.cancel(io);
+    const bound = try mux.address(io);
+    try group.concurrent(io, EchoPeer.client, .{ &peers[0], client_io, bound });
+    const accepted = echo_accept_all(mux, server_io, peers[1..], &group);
+    try group.await(io);
+    for (peers) |*peer| try std.testing.expectEqual(@as(?anyerror, null), peer.failure);
+    try accepted;
+    for (peers) |*peer| try std.testing.expect(peer.done);
+    try std.testing.expect(refusal.refused_count() >= 2);
 }
 
 test "uTP multiplexer: 32 concurrent streams share one port with byte exact echo under attack" {
