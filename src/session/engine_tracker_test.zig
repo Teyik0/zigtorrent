@@ -113,6 +113,8 @@ const Fixture = struct {
             for (tracker) |byte| switch (byte) {
                 ':' => try writer.writeAll("%3A"),
                 '/' => try writer.writeAll("%2F"),
+                '?' => try writer.writeAll("%3F"),
+                '=' => try writer.writeAll("%3D"),
                 else => try writer.writeByte(byte),
             };
         }
@@ -498,4 +500,133 @@ test "engine trackers: hybrid seeds report the v1 and the v2 announce of each tr
     } else return error.TrackerEntryTimeout;
     try std.testing.expect(remote.announces.load(.acquire) >= 2);
     try fixture.engine.remove(fixture.handle());
+}
+
+const refused_url = "http://127.0.0.1:9/announce?key=1";
+
+fn expect_refused(entry: *const engine_module.TrackerEntry, tier: u8) !void {
+    try std.testing.expectEqualStrings("InvalidTrackerUrl", entry.status.entry.error_name());
+    try std.testing.expectEqual(tier, entry.status.tier);
+    try std.testing.expect(!entry.status.working);
+}
+
+test "engine trackers: a refused address is listed with its reason beside a working one" {
+    const io = testing_io;
+    var remote = try UdpTracker.open(io);
+    defer remote.socket.close(io);
+    var future = try io.concurrent(UdpTracker.serve, .{ &remote, io });
+    defer _ = future.cancel(io) catch {};
+    var url_bytes: [64]u8 = undefined;
+    const url = try remote.url(&url_bytes);
+    for ([_][2][]const u8{ .{ refused_url, url }, .{ url, refused_url } }) |trackers| {
+        var directory = std.testing.tmpDir(.{});
+        defer directory.cleanup();
+        const fixture = try Fixture.open(&trackers, &directory);
+        defer fixture.close();
+        const refused_first = trackers[0].ptr == refused_url.ptr;
+        const entry = try fixture.wait_entry(url, working);
+        try std.testing.expectEqual(@intFromBool(refused_first), entry.status.tier);
+        const refused = try fixture.listed(refused_url) orelse return error.TrackerEntryTimeout;
+        try expect_refused(refused, @intFromBool(!refused_first));
+        const snapshot = try fixture.engine.snapshot(fixture.handle());
+        try std.testing.expectEqual(engine_module.State.running, snapshot.state);
+    }
+}
+
+const Announced = struct {
+    source: [512]u8 = undefined,
+    source_len: usize = 0,
+    uri: [160]u8 = undefined,
+    uri_len: usize = 0,
+
+    fn build(self: *Announced, trackers: []const []const u8, private: bool) !void {
+        var writer: Io.Writer = .fixed(&self.source);
+        try writer.writeAll("d13:announce-listl");
+        for (trackers) |url| try writer.print("l{d}:{s}e", .{ url.len, url });
+        try writer.writeAll("e4:info");
+        const info_start = writer.end;
+        var piece: [20]u8 = undefined;
+        std.crypto.hash.Sha1.hash("abc", &piece, .{});
+        try writer.writeAll("d6:lengthi3e4:name1:a12:piece lengthi16384e6:pieces20:");
+        try writer.writeAll(&piece);
+        if (private) try writer.writeAll("7:privatei1e");
+        try writer.writeAll("e");
+        var hash: [20]u8 = undefined;
+        std.crypto.hash.Sha1.hash(writer.buffered()[info_start..], &hash, .{});
+        try writer.writeAll("e");
+        self.source_len = writer.end;
+        const uri = try std.fmt.bufPrint(&self.uri, "magnet:?xt=urn:btih:{s}", .{
+            std.fmt.bytesToHex(hash, .lower),
+        });
+        self.uri_len = uri.len;
+    }
+};
+
+fn expect_still_running(fixture: *Fixture) !void {
+    for (0..75) |_| {
+        const snapshot = try fixture.engine.snapshot(fixture.handle());
+        try std.testing.expectEqual(engine_module.State.running, snapshot.state);
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+}
+
+fn start_refused(private: bool, dynamic: bool) !void {
+    var directory = std.testing.tmpDir(.{});
+    defer directory.cleanup();
+    const fixture = try std.testing.allocator.create(Fixture);
+    defer std.testing.allocator.destroy(fixture);
+    fixture.engine.prepare();
+    try fixture.engine.init();
+    defer fixture.engine.deinit();
+    var root: [engine_module.path_bytes_max]u8 = undefined;
+    const root_len = try directory.dir.realPath(testing_io, &root);
+    const lists = [_][]const []const u8{
+        &.{refused_url}, &.{ refused_url, dead_udp }, &.{ dead_udp, refused_url },
+    };
+    for (lists) |trackers| {
+        var announced: Announced = .{};
+        try announced.build(trackers, private);
+        fixture.started = try fixture.engine.start(.{
+            .magnet = announced.uri[0..announced.uri_len],
+            .torrent = announced.source[0..announced.source_len],
+            .output_path = try std.fmt.bufPrint(&fixture.path, "{s}/out", .{root[0..root_len]}),
+            .dynamic_selection = dynamic,
+            .defer_storage = dynamic,
+        });
+        const entries = try fixture.engine.trackers(fixture.handle(), &fixture.entries);
+        try std.testing.expectEqual(trackers.len, entries.len);
+        const refused = try fixture.listed(refused_url) orelse return error.TrackerEntryTimeout;
+        try expect_refused(refused, @intFromBool(trackers[0].ptr != refused_url.ptr));
+        if (trackers.len == 1) try expect_still_running(fixture);
+        try fixture.engine.remove(fixture.handle());
+        directory.dir.deleteTree(testing_io, "out") catch {};
+    }
+}
+
+test "engine trackers: a torrent with a refused address starts" {
+    for ([_]bool{ false, true }) |dynamic| try start_refused(false, dynamic);
+}
+
+test "engine trackers: a private torrent with a refused address starts" {
+    for ([_]bool{ false, true }) |dynamic| try start_refused(true, dynamic);
+}
+
+test "engine trackers: a v2 magnet whose only address is refused starts" {
+    var directory = std.testing.tmpDir(.{});
+    defer directory.cleanup();
+    const fixture = try std.testing.allocator.create(Fixture);
+    defer std.testing.allocator.destroy(fixture);
+    fixture.engine.prepare();
+    try fixture.engine.init();
+    defer fixture.engine.deinit();
+    var root: [engine_module.path_bytes_max]u8 = undefined;
+    const root_len = try directory.dir.realPath(testing_io, &root);
+    fixture.started = try fixture.engine.start(.{
+        .magnet = "magnet:?xt=urn:btmh:1220" ++ info_hash_hex ++ info_hash_hex[0..24] ++
+            "&tr=http%3A%2F%2F127.0.0.1%3A9%2Fannounce%3Fkey%3D1",
+        .output_path = try std.fmt.bufPrint(&fixture.path, "{s}/out", .{root[0..root_len]}),
+    });
+    try expect_still_running(fixture);
+    const refused = try fixture.listed(refused_url) orelse return error.TrackerEntryTimeout;
+    try expect_refused(refused, 0);
 }

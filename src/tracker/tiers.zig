@@ -77,6 +77,7 @@ pub const Catalog = struct {
             if (!std.mem.eql(u8, magnet.text(parameter.key), "tr")) continue;
             if (catalog.len == trackers_max) break;
             const url = magnet.text(parameter.value);
+            validate_url(url) catch continue;
             if (!try catalog.append_new_fitting(url, 0)) break;
         }
         return catalog;
@@ -118,7 +119,7 @@ pub const Catalog = struct {
             const node = tree.get_node(index) orelse return error.InvalidTrackerList;
             if (node.data != .string) return error.InvalidTrackerList;
             const bytes = tree.bytes(node.data.string) orelse return error.InvalidTrackerList;
-            if (bytes.len != 0) try catalog.append(bytes, 0);
+            try catalog.append_usable(bytes, 0);
         }
         return catalog;
     }
@@ -195,21 +196,30 @@ pub const Catalog = struct {
         if (list.data != .list or list.child_count == 0) return error.InvalidTrackerList;
         var full = false;
         var current = list.first_child;
-        for (0..list.child_count) |tier_index| {
+        for (0..list.child_count) |_| {
             const tier = tree.get_node(current) orelse return error.InvalidTrackerList;
             if (tier.data != .list or tier.child_count == 0) return error.InvalidTrackerList;
+            const tier_next = self.next_tier();
             var member = tier.first_child;
             for (0..tier.child_count) |_| {
                 const node = tree.get_node(member) orelse return error.InvalidTrackerList;
                 if (node.data != .string) return error.InvalidTrackerList;
                 const bytes = tree.bytes(node.data.string) orelse return error.InvalidTrackerList;
-                if (full) try validate_url(bytes) else {
-                    full = !try self.append_fitting(bytes, @intCast(tier_index));
-                }
                 member = node.next_sibling;
+                validate_url(bytes) catch continue;
+                if (!full) full = !try self.append_fitting(bytes, tier_next);
             }
             current = tier.next_sibling;
         }
+    }
+
+    fn next_tier(self: *const Catalog) u8 {
+        return if (self.len == 0) 0 else self.entries[self.len - 1].tier + 1;
+    }
+
+    pub fn append_usable(self: *Catalog, bytes: []const u8, tier: u8) !void {
+        validate_url(bytes) catch return;
+        try self.append(bytes, tier);
     }
 
     pub fn append(self: *Catalog, bytes: []const u8, tier: u8) !void {
@@ -339,19 +349,29 @@ test "tracker tiers: malformed lists never fall back to announce" {
             &nodes,
         ));
     }
-    try std.testing.expectError(error.InvalidTrackerUrl, Catalog.init(
-        test_torrent("d13:announce-listll0:eee"),
+}
+
+test "tracker tiers: unusable text leaves out its entry and closes the tiers up" {
+    var nodes: [32]bencode.Node = undefined;
+    const empty = try Catalog.init(test_torrent("d13:announce-listll0:eee"), &nodes);
+    try std.testing.expectEqual(@as(usize, 0), empty.len);
+    const catalog = try Catalog.init(
+        test_torrent("d13:announce-listll0:1:ael1:\xffel1:\x001:b0:1:ceee"),
         &nodes,
-    ));
+    );
+    try std.testing.expectEqual(@as(usize, 3), catalog.len);
+    for ([_][]const u8{ "a", "b", "c" }, [_]u8{ 0, 1, 1 }, 0..) |url, tier, index| {
+        try std.testing.expectEqualStrings(url, catalog.entries[index].url);
+        try std.testing.expectEqual(tier, catalog.entries[index].tier);
+    }
+    try catalog.validate();
 }
 
 test "tracker tiers: URL text lengths and entry capacity are explicit" {
     var nodes: [64]bencode.Node = undefined;
     for ([_][]const u8{ "d8:announce1:\xffe", "d8:announce1:\x00e" }) |source| {
-        try std.testing.expectError(
-            error.InvalidTrackerUrl,
-            Catalog.init(test_torrent(source), &nodes),
-        );
+        const catalog = try Catalog.init(test_torrent(source), &nodes);
+        try std.testing.expectEqual(@as(usize, 0), catalog.len);
     }
     var source: [tracker_url.url_bytes_max + 64]u8 = undefined;
     var writer: std.Io.Writer = .fixed(&source);
@@ -366,10 +386,10 @@ test "tracker tiers: URL text lengths and entry capacity are explicit" {
     try writer.print("d8:announce{d}:", .{tracker_url.url_bytes_max + 1});
     try writer.splatByteAll('x', tracker_url.url_bytes_max + 1);
     try writer.writeByte('e');
-    try std.testing.expectError(error.TrackerUrlTooLarge, Catalog.init(
+    try std.testing.expectEqual(@as(usize, 0), (try Catalog.init(
         test_torrent(writer.buffered()),
         &nodes,
-    ));
+    )).len);
 }
 
 const Listing = struct {
@@ -480,8 +500,6 @@ test "tracker tiers: malformed entries past the capacity still reject the list" 
         .{ .tail = "le", .expected = error.InvalidTrackerList },
         .{ .tail = "1:a", .expected = error.InvalidTrackerList },
         .{ .tail = "li1ee", .expected = error.InvalidTrackerList },
-        .{ .tail = "l0:e", .expected = error.InvalidTrackerUrl },
-        .{ .tail = "l1:\xffe", .expected = error.InvalidTrackerUrl },
     };
     for (cases) |case| {
         try std.testing.expectError(case.expected, listing.read(.{
