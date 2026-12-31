@@ -264,6 +264,40 @@ test "engine check: a forced recheck of paused torrents runs beside busy slots" 
     try fixture.holders_running();
 }
 
+fn wait_ended(engine: *Engine, handle: u32) !void {
+    for (engine.slots) |*slot| {
+        if (slot.state != .running or slot.handle != handle) continue;
+        for (0..polls_max) |_| {
+            if (slot.done.load(.acquire)) return slot.done.store(false, .release);
+            try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+        }
+        return error.Timeout;
+    }
+    return error.TestUnexpectedResult;
+}
+
+test "engine check: a seed stopped just after its check found damage is paused" {
+    var fixture: Fixture = undefined;
+    try fixture.open(.{ .transfers_limit = 3, .active_transfers_max = 3 });
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    for (formats, 0..) |format, index| {
+        const handle = try fixture.add_seed(.{
+            .index = index,
+            .format = format,
+            .intact = false,
+            .check_full = true,
+        });
+        try wait_ended(engine, handle);
+        const stopped = try engine.pause(handle);
+        try std.testing.expectEqual(engine_module.State.paused, stopped.state);
+        var path: [engine_module.path_bytes_max]u8 = undefined;
+        _ = try fixture.write_content(.{ .index = index, .format = format }, &path);
+        _ = try engine.resume_transfer(handle);
+        try wait_seeding(engine, handle);
+    }
+}
+
 fn expect_queued(engine: *Engine, handle: u32) !void {
     const status = try engine.torrent_status(handle);
     try std.testing.expectEqual(alerts.TorrentState.checking_files, status.state);
