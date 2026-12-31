@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { inspect } from "node:util";
 import type { Engine } from "../src/types.ts";
 import { unwrap } from "./unwrap.ts";
 
@@ -149,7 +150,10 @@ async function wait_refused(host: Host, handle: number, label: string): Promise<
             assert.equal(error, "HardLinkUnsupported", label);
             return;
         }
-        assert(performance.now() < finish, `${label}: ${state}`);
+        if (performance.now() > finish) {
+            const seen = await host.call("snapshot", handle);
+            assert.fail(`${label}: ${state} ${inspect(seen)}`);
+        }
     }
 }
 
@@ -220,6 +224,7 @@ async function check(root: string, version: Version): Promise<void> {
     const first = await start(linked, torrent, version, folder);
     await linked.call("connect_peer", first, seed.address);
     await wait_finished(linked, first, `${version} linked`);
+    await linked.call("remove", first);
     const damage = { root, torrent, version };
     if (version === "v1") {
         const offset = wanted.length - 1;
@@ -227,7 +232,6 @@ async function check(root: string, version: Version): Promise<void> {
     }
     await seed.end();
     await check_damage(linked, { ...damage, offset: 1 }, wanted);
-    await linked.call("remove", first);
     const again = await start(linked, torrent, version, folder);
     await wait_finished(linked, again, `${version} linked again`);
     const client = await Host.open();
