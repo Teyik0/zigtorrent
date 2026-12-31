@@ -1,0 +1,47 @@
+src/tracker/download_race_test.zig
+  s_09181b50159fe6::t_041455bd04cd99 66
+  s_5ccd85afb11d5f::t_8f12d68a345fff 1-65,67-424,426-427,429-432,434-483
+  s_5ccd85afb11d5f::t_790bc18402d91b 425,428,433
+src/tracker/race_test.zig
+  s_09181b50159fe6::t_ca78176df5423d 20,101-102,112-114
+  s_b616f031e17969::t_dee48f350f5a1c 316,319,625,627
+  s_5ccd85afb11d5f::t_dae2809b8c3889 359
+  s_5ccd85afb11d5f::t_82025170f44d4d 165,182,186,207
+  s_b616f031e17969::t_1d38fde94fc2e5 1-19,21-25,27-29,31-45,47-48,50,52-58,60-61,67-99,103-110,115-118,126-152,159-164,166-181,194-195,197,199-200,202-206,208-271,278-315,317-318,320-334,336-349,351-358,360-365,367-503,508,516-624,626,628-661
+  s_b616f031e17969::t_d8a0f3235618ad 272-277
+  s_5ccd85afb11d5f::t_ab71b1fab85efa 26,30,46,49,51,59,62-66,100,111,119-125,153-158,183-185,187-193,196,198,201
+  s_b616f031e17969::t_1f9bdcd0fb8ab2 504-507,509-515
+  s_5ccd85afb11d5f::t_2f5f88352c8d80 335,350,366
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "79b81df2aa5bea56d8a6484825d818b46688e9eb",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_5ccd85afb11d5f": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d32afa376ffe5XR3zHUpXDKfX1",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_b616f031e17969": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d32c125a8ffeypoqB5hu3ACjWC",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
