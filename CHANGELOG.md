@@ -53,8 +53,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   of for every peer it may have. With 4 peers and `peers_max` at 32, 13 threads run instead of
   40 and the peak goes from 12.5 to 10.6 MiB on macOS. At the default of 8 it saves 0.3 MiB
 - v2 downloads write several parts of a file at the same time, and hash two blocks at once on
-  ARM processors with SHA-2 instructions. With 30 fast local peers, a 128 MiB download takes
-  about 20 % less time on x86-64 and 37 % less on ARM. With 4 peers, 9 % and 16 % less
+  ARM processors with SHA-2 instructions. With `peers_max` at 40 and 30 fast local peers, a
+  128 MiB download written to memory takes 18 % less time on x86-64 and 35 % less on ARM. With 4
+  peers, 5 % and 14 % less. With one peer the time does not change. On a disk that takes 50 ms
+  per write, it takes 6.6 to 6.9 s instead of 25.9 to 32.0 s in 0.1.6. Torrents that use the
+  file pool (more files than `file_pool_size`, or more than 64 with `dynamic_selection`) still
+  write one part at a time
 
 ### Fixed
 
