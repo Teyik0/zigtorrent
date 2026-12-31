@@ -207,6 +207,7 @@ fn initialize_lookups(
         .read_only = options.read_only,
         .branching = options.settings.search_branching,
     });
+    workspace.searches.counters = .{};
 }
 
 fn cached_identity(cached: ?cache_codec.Decoded, ipv6: bool, random: *[20]u8) !void {
@@ -1122,6 +1123,31 @@ test "DHT server identity: votes change the node ID at a bounded rate and keep c
     try std.testing.expectEqual(@as(u32, 2), service.snapshot.identity_changes);
     try std.testing.expect(!std.mem.eql(u8, &first_id, &workspace.state.node_id));
     try std.testing.expectEqual(contacts_before, workspace.table.node_count);
+}
+
+test "DHT server identity: search counters start at zero and survive a new node ID" {
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    workspace.state = .init(.{ .node_id = @splat(1), .secret = @splat(4) });
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    initialize_lookups(workspace, .{ .address = address }, 0, &@splat(5));
+    try std.testing.expectEqual(torrent_search.Snapshot{}, workspace.searches.counters);
+    var registry: torrents.Registry = .{};
+    var service: Service = .{
+        .io = testing_io,
+        .socket = undefined,
+        .workspace = workspace,
+        .finish_ms = std.math.maxInt(u64),
+        .last_maintenance_ms = 0,
+        .torrents = &registry,
+    };
+    const counters: torrent_search.Snapshot = .{ .started = 2, .responses = 3 };
+    workspace.searches.counters = counters;
+    workspace.routes.public_address = try Io.net.IpAddress.parseLiteral("8.8.8.8:1");
+    try service.update_identity(10);
+    try std.testing.expectEqual(@as(u32, 1), service.snapshot.identity_changes);
+    try std.testing.expectEqualSlices(u8, &workspace.state.node_id, &workspace.searches.node_id);
+    try std.testing.expectEqual(counters, workspace.searches.counters);
 }
 
 test "DHT routing cache: replay cursor respects candidate saturation without trusting hints" {

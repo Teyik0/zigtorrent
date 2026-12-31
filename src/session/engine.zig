@@ -2154,12 +2154,12 @@ fn validate_super_seed_storage(live: *const stream_module.Live) !void {
 }
 
 const reopened_fields = [_][]const u8{
-    "dht",           "lsd",           "natpmp",             "ip_filter",        "incoming_tcp",
+    "dht",           "lsd",           "natpmp",             "ip_filter",        "dht_from_listener",
     "utp_ingress",   "rtc",           "rates",              "external_address", "dht_job",
     "port_mapping",  "peer_classes",  "check_queue",        "alert_queue",      "session_watch",
     "torrent_order", "dht_state_len", "dht_external",       "local_trackers",   "connection_budget",
     "dht_share",     "dht_shared",    "dht_resume_pending", "network",          "listener_utp_only",
-    "dht_automatic",
+    "dht_automatic", "incoming_tcp",
 };
 
 pub const DhtListen = struct {
@@ -2307,6 +2307,7 @@ pub const Engine = struct {
     dht_shared: bool = false,
     dht_resume_pending: bool = false,
     dht_automatic: bool = false,
+    dht_from_listener: bool = false,
 
     pub fn super_seeding(self: *Engine, handle: u32) !bool {
         const slot = try self.find(handle);
@@ -2437,12 +2438,19 @@ pub const Engine = struct {
     }
 
     fn autostart_listener_dht(self: *Engine) void {
-        if (!self.network_autostart or self.dht.ip4_enabled or self.dht.ip6_enabled) return;
-        const utp = self.utp_ingress.snapshot(self.runtime.io()).address orelse return;
-        self.autostart_dht(switch (utp) {
-            .ip4 => .{ .address_ip4 = .{ .ip4 = .unspecified(0) } },
-            .ip6 => .{ .address_ip6 = .{ .ip6 = .unspecified(0) } },
+        if (!self.network_autostart or !self.network.transports.enable_incoming_utp) return;
+        const io = self.runtime.io();
+        if (self.dht_from_listener and !self.dht_shared) _ = self.release_automatic_dht();
+        if (self.dht.ip4_enabled or self.dht.ip6_enabled) return;
+        const listener = self.utp_ingress.snapshot(io).address orelse
+            self.incoming_tcp.local_address(io) orelse return;
+        const address = unbound_port(listener);
+        self.autostart_dht(switch (address) {
+            .ip4 => .{ .address_ip4 = address },
+            .ip6 => .{ .address_ip6 = address },
         });
+        self.dht_from_listener = self.dht_automatic;
+        for (self.slots) |*slot| slot.dht_port = null;
     }
 
     fn autostart_dht(self: *Engine, listen: DhtListen) void {
@@ -3894,6 +3902,8 @@ pub const Engine = struct {
         if (!status.listening()) return stored;
         const saved = self.dht.save_state(io, &self.dht_state_scratch) catch return stored;
         if (saved.len <= "de".len) return stored;
+        const known = dht_node.state_has_nodes(saved) catch return stored;
+        if (!known and stored.len > saved.len) return stored;
         @memcpy(self.dht_state[0..saved.len], saved);
         self.dht_state_len = saved.len;
         return self.dht_state[0..saved.len];

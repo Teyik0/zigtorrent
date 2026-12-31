@@ -11,8 +11,11 @@ pub const Options = struct { address: Io.net.IpAddress, kernel_backlog: u31 = 16
 pub fn listen(io: Io, options: Options) !Io.net.Server {
     try @import("utp/address.zig").validate_listen(options.address);
     const native = io.vtable.netListenIp == Threaded.global_single_threaded.io().vtable.netListenIp;
-    if (native and (builtin.os.tag == .macos or builtin.os.tag == .linux))
-        return listen_native(io, options);
+    if (native and comptime supported())
+        return if (options.address.getPort() == 0)
+            listen_native_shared_port(io, options)
+        else
+            listen_native(io, options);
     if (native and builtin.os.tag == .windows) return listen_windows(io, options);
     return options.address.listen(io, .{ .kernel_backlog = options.kernel_backlog });
 }
@@ -22,6 +25,20 @@ fn listen_windows(io: Io, options: Options) !Io.net.Server {
     if (options.address.getPort() != 0)
         return windows_listener.listen(io, options.address, backlog);
     return windows_listener.listen_shared_port(io, options.address, backlog);
+}
+
+fn listen_native_shared_port(io: Io, options: Options) !Io.net.Server {
+    for (0..windows_listener.shared_port_attempts_max) |_|
+        return try listen_if_datagram_free(io, options) orelse continue;
+    return listen_native(io, options);
+}
+
+fn listen_if_datagram_free(io: Io, options: Options) !?Io.net.Server {
+    var server = try listen_native(io, options);
+    errdefer server.deinit(io);
+    if (try windows_listener.datagram_port_free(io, server.socket.address)) return server;
+    server.deinit(io);
+    return null;
 }
 
 fn listen_native(io: Io, options: Options) !Io.net.Server {
@@ -219,4 +236,22 @@ test "TCP listener: a second listener on a bound address is refused on every pla
     defer client.close(io);
     const accepted = try first.accept(io);
     accepted.close(io);
+}
+
+test "TCP listener: a system port taken in UDP is given up and a chosen port is kept" {
+    if (comptime !supported()) return error.SkipZigTest;
+    const io = testing_io;
+    const any: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const datagram: Io.net.IpAddress.BindOptions = .{ .mode = .dgram, .protocol = .udp };
+    const holder = try any.bind(io, datagram);
+    const taken = holder.address;
+    try std.testing.expectEqual(null, try listen_if_datagram_free(io, .{ .address = taken }));
+    var chosen = try listen(io, .{ .address = taken });
+    try std.testing.expectEqual(taken.getPort(), chosen.socket.address.getPort());
+    chosen.deinit(io);
+    holder.close(io);
+    var shared = (try listen_if_datagram_free(io, .{ .address = taken })).?;
+    defer shared.deinit(io);
+    const companion = try shared.socket.address.bind(io, datagram);
+    companion.close(io);
 }

@@ -2,6 +2,8 @@ const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
+const dht_node = @import("../dht/node.zig");
+const node_state = @import("../dht/node_state.zig");
 
 const Engine = engine_module.Engine;
 const source_bytes_max = 192;
@@ -244,4 +246,139 @@ test "engine autostart: test opens and disabled DHT keep listeners off the netwo
     try quiet.apply_settings(settings);
     _ = try quiet.listen_tcp(.{ .ip4 = .loopback(0) });
     try std.testing.expect(!(try quiet.dht_snapshot()).ip4_enabled);
+}
+
+const AnnounceReader = struct {
+    socket: Io.net.Socket,
+    engine: *Engine,
+    bytes: [1024]u8 = undefined,
+
+    fn answer(self: *AnnounceReader, packet: Io.net.IncomingMessage) !void {
+        const query = packet.data;
+        if (!std.mem.endsWith(u8, query, "1:y1:qe")) return;
+        const transaction = std.mem.lastIndexOf(u8, query, "1:t") orelse return;
+        var reply: [128]u8 = undefined;
+        const encoded = try std.fmt.bufPrint(
+            &reply,
+            "d1:rd2:id20:announce-reader-node5:nodes0:5:token2:tke{s}re",
+            .{query[transaction .. query.len - "qe".len]},
+        );
+        try self.socket.send(self.engine.runtime.io(), &packet.from, encoded);
+    }
+
+    fn next(self: *AnnounceReader, port: u16) !Io.net.IncomingMessage {
+        const io = self.engine.runtime.io();
+        var expected: [16]u8 = undefined;
+        const field = try std.fmt.bufPrint(&expected, "4:porti{d}e", .{port});
+        for (0..1500) |_| {
+            _ = try self.engine.session_stats();
+            const packet = self.socket.receiveTimeout(io, &self.bytes, .{ .duration = .{
+                .raw = .fromMilliseconds(20),
+                .clock = .awake,
+            } }) catch |err| switch (err) {
+                error.Timeout => continue,
+                else => return err,
+            };
+            const announced = std.mem.indexOf(u8, packet.data, "13:announce_peer") != null;
+            if (announced and std.mem.indexOf(u8, packet.data, field) != null) return packet;
+            try self.answer(packet);
+        }
+        return error.Timeout;
+    }
+};
+
+fn wait_saved_nodes(engine: *Engine) !void {
+    const io = engine.runtime.io();
+    const output = try std.testing.allocator.alloc(u8, dht_node.state_bytes_max);
+    defer std.testing.allocator.free(output);
+    for (0..1500) |_| {
+        const saved = try node_state.decode(try engine.dht.save_state(io, output));
+        if (saved.ip4) |state| if (state.nodes.len != 0) return;
+        try io.sleep(.fromMilliseconds(10), .awake);
+    }
+    return error.DhtRoutesNotConverged;
+}
+
+fn listen_beside_holder(engine: *Engine, taken: Io.net.IpAddress) !Io.net.IpAddress {
+    _ = try drain_kinds(engine, .listen_failed);
+    const listener = try engine.listen_tcp(taken);
+    try std.testing.expect(listener.address.?.eql(&taken));
+    try std.testing.expect((try engine.listen_utp_snapshot()).address == null);
+    try std.testing.expectEqual(@as(usize, 1), try drain_kinds(engine, .listen_failed));
+    const status = try engine.dht_snapshot();
+    return status.ip4.bound_address orelse error.MissingListenerAddress;
+}
+
+test "engine autostart: a chosen port taken in UDP leaves the DHT on a free port" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    const io = engine.runtime.io();
+    engine.network_autostart = true;
+    var settings = engine.session_settings();
+    settings.alert_mask = engine_module.alerts.mask_all;
+    settings.dht.enabled = false;
+    try settings.dht.set_bootstrap_text("127.0.0.1:9");
+    try engine.apply_settings(settings);
+    const direct = settings.proxy;
+    const any: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const holder = try any.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer holder.close(io);
+    const taken = holder.address;
+    try std.testing.expectError(error.MissingListenerAddress, listen_beside_holder(engine, taken));
+    settings.dht.enabled = true;
+    settings.proxy.kind = .socks5;
+    settings.proxy.address = .{ .ip4 = .loopback(9) };
+    settings.proxy.dht = true;
+    settings.proxy.require = false;
+    try engine.apply_settings(settings);
+    try std.testing.expectError(error.MissingListenerAddress, listen_beside_holder(engine, taken));
+    settings.proxy = direct;
+    try engine.apply_settings(settings);
+    const bound = try listen_beside_holder(engine, taken);
+    try std.testing.expect(bound.getPort() != 0 and bound.getPort() != taken.getPort());
+    try std.testing.expectEqual([4]u8{ 127, 0, 0, 1 }, bound.ip4.bytes);
+    const moved = try engine.listen_tcp(any);
+    try std.testing.expect(engine.dht_shares_utp_socket());
+    const shared = (try engine.dht_snapshot()).ip4.bound_address.?;
+    try std.testing.expectEqual(moved.address.?.getPort(), shared.getPort());
+}
+
+test "engine autostart: a DHT on its own port announces the TCP port and keeps its nodes" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    const io = engine.runtime.io();
+    engine.network_autostart = true;
+    const any: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const datagram: Io.net.IpAddress.BindOptions = .{ .mode = .dgram, .protocol = .udp };
+    var reader: AnnounceReader = .{ .socket = try any.bind(io, datagram), .engine = engine };
+    defer reader.socket.close(io);
+    var settings = engine.session_settings();
+    settings.alert_mask = engine_module.alerts.mask_all;
+    var router: [32]u8 = undefined;
+    try settings.dht.set_bootstrap_text(try std.fmt.bufPrint(&router, "127.0.0.1:{d}", .{
+        reader.socket.address.getPort(),
+    }));
+    try engine.apply_settings(settings);
+    const holder = try any.bind(io, datagram);
+    defer holder.close(io);
+    const taken = holder.address;
+    const bound = try listen_beside_holder(engine, taken);
+    const handle = try fixture.add_seed(0);
+    try std.testing.expectEqual(taken.getPort(), try seed_port(engine, handle));
+    const first = try reader.next(taken.getPort());
+    try std.testing.expectEqual(bound.getPort(), first.from.getPort());
+    try std.testing.expect(std.mem.indexOf(u8, first.data, "implied_port") == null);
+    try wait_saved_nodes(engine);
+    const node_id = (try engine.dht_snapshot()).ip4.node_id;
+    try settings.dht.set_bootstrap_text("127.0.0.1:9");
+    try engine.apply_settings(settings);
+    const moved = (try engine.listen_tcp(any)).address.?;
+    try std.testing.expect(engine.dht_shares_utp_socket());
+    try std.testing.expectEqual(node_id, (try engine.dht_snapshot()).ip4.node_id);
+    const second = try reader.next(moved.getPort());
+    try std.testing.expectEqual(moved.getPort(), second.from.getPort());
 }

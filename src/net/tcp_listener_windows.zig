@@ -53,7 +53,7 @@ fn random_dynamic_port(io: Io) u16 {
     return dynamic_port_first + std.mem.readInt(u16, &bytes, .little) % span;
 }
 
-fn datagram_port_free(io: Io, candidate: Io.net.IpAddress) !bool {
+pub fn datagram_port_free(io: Io, candidate: Io.net.IpAddress) !bool {
     const socket = candidate.bind(io, .{ .mode = .dgram, .protocol = .udp }) catch |err| {
         if (err == error.Canceled) return error.Canceled;
         return false;
