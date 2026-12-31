@@ -16,6 +16,7 @@ const accounting = @import("download_accounting.zig");
 const dns_policy = @import("dns_policy.zig");
 const external_address = @import("external_address.zig");
 const announce_network = @import("announce_network.zig");
+const http_gate = @import("http_gate.zig");
 const farewell = @import("farewell.zig");
 const tiers = @import("tiers.zig");
 const http_scrape = @import("http_scrape.zig");
@@ -55,6 +56,8 @@ const Record = struct {
     idle: bool = false,
     updating: bool = false,
     deferred: bool = false,
+    delayed: bool = false,
+    silence_ignored: bool = false,
     schedule: schedule_module.Schedule = .{},
     status: tracker_status.Entry = .{},
 
@@ -628,6 +631,8 @@ pub const Service = struct {
         return self.tick_locked(finish_ms);
     }
 
+    const Pass = enum { listed, delayed };
+
     fn tick_locked(self: Service, finish_ms: i64) !i64 {
         var next_ms = finish_ms;
         try self.sync_board_locked(finish_ms);
@@ -637,10 +642,16 @@ pub const Service = struct {
         var walks = [2]tiers.Walk{ .{ .fanout = fanout }, .{ .fanout = fanout } };
         self.workspace.sync_order();
         const order = self.workspace.order[0..self.workspace.order_len];
-        for (order) |slot| {
+        for (self.workspace.live_records()) |*record| {
+            record.delayed = false;
+            if (record.query == null or !requested) continue;
+            record.silence_ignored = true;
+            record.schedule.request(now_ms(self.io));
+        }
+        for ([_]Pass{ .listed, .delayed }) |pass| for (order) |slot| {
             const record = &self.workspace.records[slot];
             const query_options = record.query orelse continue;
-            if (requested) record.schedule.request(now_ms(self.io));
+            if (pass == .delayed and !record.delayed) continue;
             if (now_ms(self.io) >= finish_ms) break;
             const walk = &walks[@intFromBool(query_options.address == .ip6)];
             if (self.fanout != null and walk.step(query_options.tier) != .attempt) {
@@ -649,16 +660,24 @@ pub const Service = struct {
             }
             const idle = record.idle and !record.schedule.retired;
             if (idle or record.schedule.next_ms <= now_ms(self.io)) {
+                if (pass == .listed and self.delay_silent(record)) continue;
                 record.idle = false;
+                record.silence_ignored = false;
                 self.refresh_locked(record, finish_ms) catch |err| {
                     if (err == error.Canceled) return err;
                 };
             }
             if (record.working) walk.succeeded(query_options.tier);
             next_ms = @min(next_ms, record.schedule.next_ms);
-        }
+        };
         try self.scrape_due(finish_ms);
         return @min(next_ms, self.scrape_wake_ms());
+    }
+
+    fn delay_silent(self: Service, record: *Record) bool {
+        if (record.silence_ignored) return false;
+        record.delayed = self.network.silent(self.io, record.query.?.url);
+        return record.delayed;
     }
 
     fn sync_board_locked(self: Service, finish_ms: i64) !void {
@@ -902,10 +921,16 @@ pub const Service = struct {
         }
         const session = &record.session.?;
         session.timing = self.udp_timing;
+        const sent: http_gate.Sent = .{
+            .start_ms = now_ms(self.io),
+            .timeout_ms = self.timeout_ms,
+            .proxied = session.relay != null,
+        };
         const response = session.announce(self.io, self.options(query_options, event, finish_ms), .{
             .packet = &self.workspace.packet,
             .peers = &self.workspace.peers,
         }) catch |err| {
+            self.network.settle(self.io, query_options.url, sent, err);
             if (event == .started and session.announce_attempted) record.started_attempted = true;
             if (session.relay != null or !record.started_attempted) {
                 session.deinit(self.io);
@@ -913,6 +938,7 @@ pub const Service = struct {
             }
             return err;
         };
+        self.network.settle(self.io, query_options.url, sent, null);
         if (event == .started and session.announce_attempted) record.started_attempted = true;
         return response;
     }
@@ -1368,7 +1394,7 @@ test "download tracker: waiting for an HTTP place is not a failure and is tried 
     try std.testing.expectEqual(@as(u32, 0), record.status.failures);
     const retry_ms_max = now_ms(io) + schedule_module.manual_delay_ms_min;
     try std.testing.expect(record.schedule.next_ms <= retry_ms_max);
-    gate.leave(io, held, .silent);
+    gate.leave(io, held, .unanswered);
     while (!record.started) {
         try std.testing.expect(now_ms(io) < finish_ms);
         _ = try service.tick(finish_ms);

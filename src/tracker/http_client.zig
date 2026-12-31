@@ -16,6 +16,7 @@ const schedule_module = @import("schedule.zig");
 const proxy = @import("../net/proxy/root.zig");
 const obfuscation = @import("obfuscation.zig");
 const http_gate = @import("http_gate.zig");
+const reputation = @import("reputation.zig");
 const ssrf = @import("ssrf.zig");
 
 pub const decoded_bytes_max = 16384;
@@ -172,14 +173,19 @@ fn transfer_admitted(
         .proxy = options.proxy,
     };
     const gate = options.limits.gate orelse return transfer(io, transport, workspace, request);
-    const place = try gate.enter(io, http_gate.tracker_of(options.url), transport.timeout);
+    const place = try gate.enter(io, reputation.of_http(options.url), transport.timeout);
     var outcome: http_gate.Outcome = .unclear;
     defer gate.leave(io, place, outcome);
     if (options.event != .stopped) transport.timeout.deadline.raw = .fromNanoseconds(
         transport.timeout.deadline.raw.nanoseconds + place.waited_ms * std.time.ns_per_ms,
     );
+    const sent: http_gate.Sent = .{
+        .start_ms = place.start_ms,
+        .timeout_ms = options.timeout_ms,
+        .proxied = if (options.proxy) |config| config.route(.tracker_http) != .direct else false,
+    };
     const body = transfer(io, transport, workspace, request) catch |err| {
-        if (err == error.Timeout) outcome = .silent;
+        outcome = sent.outcome(io, err);
         return err;
     };
     outcome = .answered;

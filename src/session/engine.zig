@@ -3161,6 +3161,7 @@ pub const Engine = struct {
         if (utp_only and !transports.enable_incoming_utp) return error.TransportDisabled;
         try @import("../net/utp/address.zig").validate_listen(address);
         const io = self.runtime.io();
+        self.http_gate.forget_silence(io);
         const replacing = self.incoming_tcp.snapshot(io).address != null;
         if (replacing or self.has_seeds()) self.suspend_for_relisten();
         defer if (self.relistening) self.finish_relisten();
@@ -3542,6 +3543,7 @@ pub const Engine = struct {
 
     fn stop_listener(self: *Engine) void {
         const io = self.runtime.io();
+        self.http_gate.forget_silence(io);
         defer self.resume_suspended_dht();
         if (self.incoming_tcp.snapshot(io).address == null) {
             self.stop_utp_ingress();
@@ -5736,6 +5738,7 @@ pub const Engine = struct {
         try self.validate_exposure_change(&next);
         if (!network_settings.same_proxy(&self.network.proxy, &next.proxy)) {
             for (self.slots) |*slot| if (slot.state != .empty) return error.EngineBusy;
+            self.http_gate.forget_silence(self.runtime.io());
         }
         try self.apply_reversible_settings(&next);
         self.stop_denied_port_mapping(&next);

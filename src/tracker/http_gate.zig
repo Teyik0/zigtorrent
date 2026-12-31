@@ -2,26 +2,30 @@ const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const farewell = @import("farewell.zig");
-const http_url = @import("http_url.zig");
+const reputation = @import("reputation.zig");
 
 pub const limit_default: u32 = 50;
-pub const answer_ms_default: i64 = 10 * std.time.ms_per_min;
-const answers_max = 256;
+const silent_wait_ms_min = 1000;
 
-pub const Tracker = u64;
+pub const Tracker = reputation.Tracker;
 
-pub fn tracker_of(url: http_url.Http) Tracker {
-    var hasher: std.hash.Wyhash = .init(@intFromBool(url.secure));
-    for (url.host) |byte| hasher.update(&.{std.ascii.toLower(byte)});
-    hasher.update(std.mem.asBytes(&url.port));
-    return hasher.final();
-}
+pub const Outcome = enum { answered, unanswered, unanswered_by_proxy, unclear };
 
-pub const Outcome = enum { answered, silent, unclear };
+pub const Sent = struct {
+    start_ms: i64,
+    timeout_ms: u32,
+    proxied: bool,
 
-pub const Place = struct { tracker: Tracker, answering: bool, waited_ms: i64 };
+    pub fn outcome(self: Sent, io: Io, failure: anyerror) Outcome {
+        if (failure != error.Timeout) return .unclear;
+        if (now_ms(io) - self.start_ms < @min(silent_wait_ms_min, self.timeout_ms / 2)) {
+            return .unclear;
+        }
+        return if (self.proxied) .unanswered_by_proxy else .unanswered;
+    }
+};
 
-const Answer = struct { tracker: Tracker = 0, end_ms: i64 = 0 };
+pub const Place = struct { tracker: Tracker, answering: bool, start_ms: i64, waited_ms: i64 };
 
 pub const Gate = struct {
     mutex: Io.Mutex = .init,
@@ -30,8 +34,7 @@ pub const Gate = struct {
     active: u32 = 0,
     unproven_active: u32 = 0,
     limit: u32 = limit_default,
-    answer_ms: i64 = answer_ms_default,
-    answers: [answers_max]Answer = @splat(.{}),
+    trackers: reputation.Table = .{},
     farewells: ?*farewell.Board = null,
 
     pub fn configure(self: *Gate, io: Io, limit: u32) void {
@@ -48,16 +51,21 @@ pub const Gate = struct {
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
         errdefer self.wake(io);
+        const silent_before = self.trackers.silent(tracker, now_ms(io));
         var expired = false;
         while (true) {
             const current_ms = now_ms(io);
-            const answering = self.answers_at(tracker, current_ms);
+            if (!silent_before and self.trackers.silent(tracker, current_ms)) {
+                return error.TrackerDeferred;
+            }
+            const answering = self.trackers.answering(tracker, current_ms);
             if (self.has_room(answering)) {
                 self.active += 1;
                 if (!answering) self.unproven_active += 1;
                 return .{
                     .tracker = tracker,
                     .answering = answering,
+                    .start_ms = current_ms,
                     .waited_ms = current_ms - start_ms,
                 };
             }
@@ -80,12 +88,32 @@ pub const Gate = struct {
             std.debug.assert(self.unproven_active > 0);
             self.unproven_active -= 1;
         }
-        switch (outcome) {
-            .answered => self.remember(io, place.tracker),
-            .silent => self.forget(place.tracker),
-            .unclear => {},
-        }
+        self.record(io, .{
+            .tracker = place.tracker,
+            .start_ms = place.start_ms,
+            .outcome = outcome,
+        });
         self.wake(io);
+    }
+
+    pub const Settled = struct { tracker: Tracker, start_ms: i64, outcome: Outcome };
+
+    pub fn settle(self: *Gate, io: Io, sent: Settled) void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        self.record(io, sent);
+    }
+
+    pub fn silent(self: *Gate, io: Io, tracker: Tracker) bool {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        return self.trackers.silent(tracker, now_ms(io));
+    }
+
+    pub fn forget_silence(self: *Gate, io: Io) void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        self.trackers.forget_silence(now_ms(io));
     }
 
     fn has_room(self: *const Gate, answering: bool) bool {
@@ -98,31 +126,24 @@ pub const Gate = struct {
         if (self.has_room(false)) self.unproven_released.signal(io);
     }
 
-    fn answers_at(self: *const Gate, tracker: Tracker, current_ms: i64) bool {
-        for (self.answers) |answer| {
-            if (answer.tracker == tracker) return current_ms < answer.end_ms;
-        }
-        return false;
-    }
-
-    fn remember(self: *Gate, io: Io, tracker: Tracker) void {
+    fn record(self: *Gate, io: Io, sent: Settled) void {
         const current_ms = now_ms(io);
-        const answering = self.answers_at(tracker, current_ms);
-        var chosen = &self.answers[0];
-        for (&self.answers) |*answer| {
-            if (answer.tracker == tracker) {
-                chosen = answer;
-                break;
-            }
-            if (answer.end_ms < chosen.end_ms) chosen = answer;
-        }
-        chosen.* = .{ .tracker = tracker, .end_ms = current_ms +| self.answer_ms };
-        if (!answering) self.unproven_released.broadcast(io);
-    }
-
-    fn forget(self: *Gate, tracker: Tracker) void {
-        for (&self.answers) |*answer| {
-            if (answer.tracker == tracker) answer.end_ms = 0;
+        switch (sent.outcome) {
+            .answered => {
+                const known = self.trackers.answering(sent.tracker, current_ms);
+                self.trackers.answered(sent.tracker, current_ms);
+                if (!known) self.unproven_released.broadcast(io);
+            },
+            .unanswered, .unanswered_by_proxy => if (self.trackers.missed(.{
+                .tracker = sent.tracker,
+                .start_ms = sent.start_ms,
+                .current_ms = current_ms,
+                .marks = sent.outcome == .unanswered,
+            })) {
+                self.answering_released.broadcast(io);
+                self.unproven_released.broadcast(io);
+            },
+            .unclear => {},
         }
     }
 };
@@ -217,33 +238,74 @@ test "HTTP gate: an answered place wakes its tracker behind the unproven half li
     try std.testing.expectEqual(@as(u32, 0), gate.unproven_active);
 }
 
-test "HTTP gate: silent removes the right unclear keeps it and answer_ms expires it" {
+fn answers_after(gate: *Gate, io: Io, tracker: Tracker, outcome: Outcome) !bool {
+    try io.sleep(.fromMilliseconds(5), .awake);
+    gate.leave(io, try gate.enter(io, tracker, gate_timeout(10)), outcome);
+    const place = try gate.enter(io, tracker, gate_timeout(10));
+    gate.leave(io, place, .unclear);
+    return place.answering;
+}
+
+test "HTTP gate: two misses in a row remove the right, unclear keeps it and time expires it" {
+    const io = testing_io;
+    for ([_]Outcome{ .unanswered, .unanswered_by_proxy }) |missed| {
+        var gate: Gate = .{};
+        gate.configure(io, 4);
+        try std.testing.expect(try answers_after(&gate, io, 7, .answered));
+        try std.testing.expect(try answers_after(&gate, io, 7, .unclear));
+        try std.testing.expect(try answers_after(&gate, io, 7, missed));
+        try std.testing.expect(!gate.silent(io, 7));
+        try std.testing.expect(!try answers_after(&gate, io, 7, missed));
+        try std.testing.expectEqual(missed == .unanswered, gate.silent(io, 7));
+        gate.trackers.answer_ms = 500;
+        try std.testing.expect(try answers_after(&gate, io, 8, .answered));
+        try io.sleep(.fromMilliseconds(600), .awake);
+        try std.testing.expect(!try answers_after(&gate, io, 8, .unclear));
+        try std.testing.expectEqual(@as(u32, 0), gate.active);
+        try std.testing.expectEqual(@as(u32, 0), gate.unproven_active);
+    }
+}
+
+test "HTTP gate: a waiter leaves when its tracker turns silent and one that knew it stays" {
     const io = testing_io;
     var gate: Gate = .{};
-    gate.configure(io, 4);
-    const first = try gate.enter(io, 7, gate_timeout(10));
-    gate.leave(io, first, .answered);
-    const kept = try gate.enter(io, 7, gate_timeout(10));
-    try std.testing.expect(kept.answering);
-    gate.leave(io, kept, .unclear);
-    const still_kept = try gate.enter(io, 7, gate_timeout(10));
-    try std.testing.expect(still_kept.answering);
-    gate.leave(io, still_kept, .silent);
-    const removed = try gate.enter(io, 7, gate_timeout(10));
-    try std.testing.expect(!removed.answering);
-    gate.leave(io, removed, .unclear);
-    gate.answer_ms = 500;
-    const short_lived = try gate.enter(io, 8, gate_timeout(10));
-    gate.leave(io, short_lived, .answered);
-    const before = try gate.enter(io, 8, gate_timeout(10));
-    try std.testing.expect(before.answering);
-    gate.leave(io, before, .unclear);
-    try io.sleep(.fromMilliseconds(600), .awake);
-    const expired = try gate.enter(io, 8, gate_timeout(10));
-    try std.testing.expect(!expired.answering);
-    gate.leave(io, expired, .unclear);
+    gate.configure(io, 1);
+    const held = try gate.enter(io, 1, gate_timeout(10));
+    var ready: [2]Io.Event = @splat(.unset);
+    var leaving = try io.concurrent(gate_waiter, .{ &gate, io, @as(Tracker, 2), &ready[0] });
+    defer _ = leaving.cancel(io) catch {};
+    try ready[0].wait(io);
+    try io.sleep(.fromMilliseconds(50), .awake);
+    gate.settle(io, .{ .tracker = 2, .start_ms = now_ms(io), .outcome = .unanswered });
+    try std.testing.expectError(error.TrackerDeferred, leaving.await(io));
+    var staying = try io.concurrent(gate_waiter, .{ &gate, io, @as(Tracker, 2), &ready[1] });
+    defer _ = staying.cancel(io) catch {};
+    try ready[1].wait(io);
+    try io.sleep(.fromMilliseconds(50), .awake);
+    gate.leave(io, held, .unclear);
+    gate.leave(io, try staying.await(io), .answered);
+    try std.testing.expect(!gate.silent(io, 2));
     try std.testing.expectEqual(@as(u32, 0), gate.active);
-    try std.testing.expectEqual(@as(u32, 0), gate.unproven_active);
+}
+
+test "HTTP gate: only a timeout that waited for the tracker is a miss" {
+    const io = testing_io;
+    const current_ms = now_ms(io);
+    const waited: Sent = .{ .start_ms = current_ms - 1500, .timeout_ms = 3000, .proxied = false };
+    try std.testing.expectEqual(Outcome.unanswered, waited.outcome(io, error.Timeout));
+    for ([_]anyerror{
+        error.Canceled,
+        error.NetworkUnreachable,
+        error.HostUnreachable,
+        error.ConnectionRefused,
+        error.TrackerDeferred,
+    }) |failure| try std.testing.expectEqual(Outcome.unclear, waited.outcome(io, failure));
+    var short = waited;
+    short.start_ms = current_ms - 100;
+    try std.testing.expectEqual(Outcome.unclear, short.outcome(io, error.Timeout));
+    var proxied = waited;
+    proxied.proxied = true;
+    try std.testing.expectEqual(Outcome.unanswered_by_proxy, proxied.outcome(io, error.Timeout));
 }
 
 test "HTTP gate: configure wakes a waiter and limit one still admits an unproven tracker" {
@@ -309,4 +371,8 @@ test "HTTP gate: a canceled waiter returns Canceled and does not block the next 
     gate.leave(io, second, .unclear);
     try std.testing.expectEqual(@as(u32, 0), gate.active);
     try std.testing.expectEqual(@as(u32, 0), gate.unproven_active);
+}
+
+test {
+    _ = reputation;
 }

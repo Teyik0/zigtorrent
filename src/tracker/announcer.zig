@@ -18,6 +18,7 @@ const discovery = @import("../session/discovery.zig");
 const monitor_module = @import("monitor.zig");
 const schedule_module = @import("schedule.zig");
 const announce_network = @import("announce_network.zig");
+const http_gate = @import("http_gate.zig");
 const farewell = @import("farewell.zig");
 const tracker_status = @import("tracker_status.zig");
 const alerts = @import("../session/alerts.zig");
@@ -38,7 +39,7 @@ const Record = struct {
     started_attempted: bool = false,
     retired: bool = false,
     postponed: bool = false,
-    unplaced: bool = false,
+    delayed: bool = false,
     retry_after_ms: i64 = 0,
     failed_rounds: u8 = 0,
     scrape_next_ms: i64 = 0,
@@ -109,6 +110,7 @@ pub const Workspace = struct {
     catalog: tiers.Catalog = .{},
     records: [tiers.trackers_max]Record = undefined,
     records_used: u8 align(head_alignment) = 0,
+    silence_ignored: bool align(head_alignment) = false,
     resolver: discovery.Workspace = undefined,
     scrape_stats: [1]udp.Scrape = undefined,
     scrape_files: [scrape_files_max]http_scrape.File = undefined,
@@ -165,6 +167,7 @@ pub const Task = struct {
         }
         if (self.workspace.catalog.len == 0 and self.monitor.board == null) return null;
         self.workspace.root_cache = .{};
+        self.workspace.silence_ignored = false;
         var entropy: [32]u8 = undefined;
         self.io.random(&entropy);
         self.workspace.catalog.shuffle(entropy);
@@ -221,6 +224,7 @@ pub const Task = struct {
     fn take_reannounce(self: Task, schedule: *schedule_module.Schedule) void {
         if (!self.monitor.take_reannounce()) return;
         self.clear_retry_backoff();
+        self.workspace.silence_ignored = true;
         schedule.request(now_ms(self.io));
     }
 
@@ -285,8 +289,9 @@ pub const Task = struct {
         try self.order_by_policy();
         for (self.workspace.live_records()) |*value| {
             value.postponed = false;
-            value.unplaced = false;
+            value.delayed = false;
         }
+        defer self.workspace.silence_ignored = false;
         var walk: tiers.Walk = .{ .fanout = self.fanout };
         const first = try self.announce_listed(resolver, &walk, .listed);
         const last = try self.announce_listed(resolver, &walk, .postponed);
@@ -311,15 +316,16 @@ pub const Task = struct {
                 .stop => break,
             }
             const value = try self.record(entry.url);
-            if (pass == .postponed and !value.postponed and !value.unplaced) continue;
+            if (pass == .postponed and !value.postponed and !value.delayed) continue;
             if (value.retired or now_ms(self.io) < value.retry_after_ms) continue;
+            if (pass == .listed and self.delay_silent(value)) continue;
             if (!try self.farewell_sent(value, pass)) continue;
             const event: udp.Event = if (value.started) .none else .started;
             self.alerting().announcing(self.io, self.slot_of(value), @backingInt(event));
             const announced = self.announce(resolver, entry.url) catch |err| {
                 if (err == error.Canceled) return err;
                 if (err == error.TrackerDeferred) {
-                    self.defer_unplaced(value, pass);
+                    self.defer_waiting(value, pass);
                     continue;
                 }
                 if (err != error.TrackerFailure) value.status.record_failure(err, &.{});
@@ -339,8 +345,14 @@ pub const Task = struct {
         return interval;
     }
 
-    fn defer_unplaced(self: Task, value: *Record, pass: Pass) void {
-        value.unplaced = pass == .listed;
+    fn delay_silent(self: Task, value: *Record) bool {
+        if (self.workspace.silence_ignored) return false;
+        value.delayed = self.network.silent(self.io, value.url);
+        return value.delayed;
+    }
+
+    fn defer_waiting(self: Task, value: *Record, pass: Pass) void {
+        value.delayed = pass == .listed;
         if (pass == .listed) return;
         value.retry_after_ms = now_ms(self.io) +| schedule_module.manual_delay_ms_min;
     }
@@ -582,12 +594,18 @@ pub const Task = struct {
 
     fn announce_udp(self: Task, value: *Record, parsed: tracker_url.Udp, finish_ms: i64) !u32 {
         const attempted_before = value.started_attempted;
+        const sent: http_gate.Sent = .{
+            .start_ms = now_ms(self.io),
+            .timeout_ms = self.timeout_ms,
+            .proxied = value.session.?.relay != null,
+        };
         const response = value.session.?.announce(self.io, self.options(
             value.session.?.address,
             parsed,
             if (value.started) .none else .started,
             finish_ms,
         ), self.buffers()) catch |err| {
+            self.network.settle(self.io, value.url, sent, err);
             value.started_attempted = attempted_before or value.session.?.announce_attempted;
             if (value.session.?.relay != null or !value.started_attempted) {
                 value.session.?.deinit(self.io);
@@ -595,6 +613,7 @@ pub const Task = struct {
             }
             return err;
         };
+        self.network.settle(self.io, value.url, sent, null);
         value.started_attempted = attempted_before or value.session.?.announce_attempted;
         if (response == .failure) {
             if (!value.started) value.started_attempted = attempted_before;
