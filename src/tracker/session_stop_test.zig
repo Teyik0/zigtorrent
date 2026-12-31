@@ -3,6 +3,8 @@ const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const in_place = @import("../io/in_place.zig");
 const announcer = @import("announcer.zig");
+const client = @import("udp_client.zig");
+const codec = @import("udp.zig");
 const lifecycle = @import("download_lifecycle.zig");
 const monitor_module = @import("monitor.zig");
 const progress_module = @import("../session/progress.zig");
@@ -197,4 +199,108 @@ test "tracker session stop: a download stopped during an announce sends its fina
     service.stop();
     try server.await(io);
     try tracker.expect_direct_stop(7);
+}
+
+const RequestKind = enum { announce, scrape };
+
+const ReceivedRequest = struct {
+    from: Io.net.IpAddress,
+    connection: u64,
+    action: u32,
+    transaction: u32,
+
+    fn next(io: Io, socket: *const Io.net.Socket) !ReceivedRequest {
+        var bytes: [256]u8 = undefined;
+        const message = try socket.receiveTimeout(io, &bytes, packet_timeout);
+        if (message.data.len < 16) return error.TestUnexpectedResult;
+        return .{
+            .from = message.from,
+            .connection = std.mem.readInt(u64, message.data[0..8], .big),
+            .action = std.mem.readInt(u32, message.data[8..12], .big),
+            .transaction = std.mem.readInt(u32, message.data[12..16], .big),
+        };
+    }
+
+    fn answer(
+        self: *const ReceivedRequest,
+        io: Io,
+        socket: *const Io.net.Socket,
+        value: u32,
+    ) !void {
+        var reply: [20]u8 = @splat(0);
+        std.mem.writeInt(u32, reply[0..4], self.action, .big);
+        std.mem.writeInt(u32, reply[4..8], self.transaction, .big);
+        std.mem.writeInt(u32, reply[8..12], value, .big);
+        try socket.sendTimeout(io, &self.from, &reply, packet_timeout);
+    }
+};
+
+fn request_first_value(
+    io: Io,
+    session: *client.Session,
+    kind: RequestKind,
+    event: codec.Event,
+) !u32 {
+    var packet: [64]u8 = undefined;
+    switch (kind) {
+        .announce => {
+            var peers: [1]codec.Peer = undefined;
+            const response = try session.announce(io, .{
+                .address = session.address,
+                .info_hash = @splat(1),
+                .peer_id = @splat(2),
+                .left_bytes = 0,
+                .event = event,
+                .port = 6881,
+            }, .{ .packet = &packet, .peers = &peers });
+            if (response != .success) return error.TestUnexpectedResult;
+            return response.success.interval_seconds;
+        },
+        .scrape => {
+            var stats: [1]codec.Scrape = undefined;
+            const response = try session.scrape(io, .{
+                .address = session.address,
+                .info_hashes = &.{@as([20]u8, @splat(1))},
+            }, .{ .packet = &packet, .stats = &stats });
+            if (response != .success) return error.TestUnexpectedResult;
+            return response.success[0].seeders;
+        },
+    }
+}
+
+fn expect_late_answer_ignored(kind: RequestKind) !void {
+    const io = testing_io;
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const socket = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer socket.close(io);
+    var session: client.Session = try .init(io, socket.address);
+    defer session.deinit(io);
+    var interrupted = try io.concurrent(request_first_value, .{
+        io, &session, kind, codec.Event.none,
+    });
+    defer _ = interrupted.cancel(io) catch 0;
+    const connect = try ReceivedRequest.next(io, &socket);
+    try std.testing.expectEqual(@as(u32, 0), connect.action);
+    try connect.answer(io, &socket, 77);
+    const late = try ReceivedRequest.next(io, &socket);
+    try std.testing.expectError(error.Canceled, interrupted.cancel(io));
+    try late.answer(io, &socket, 111);
+    var last = try io.concurrent(request_first_value, .{
+        io, &session, kind, codec.Event.stopped,
+    });
+    defer _ = last.cancel(io) catch 0;
+    const received = try ReceivedRequest.next(io, &socket);
+    try std.testing.expectEqual(late.action, received.action);
+    try std.testing.expectEqual(late.connection, received.connection);
+    try std.testing.expect(late.transaction != received.transaction);
+    try received.answer(io, &socket, 222);
+    try std.testing.expectEqual(@as(u32, 222), try last.await(io));
+}
+
+test "tracker session stop: the late answer of an interrupted announce is ignored" {
+    try expect_late_answer_ignored(.announce);
+}
+
+test "tracker session stop: the late answer of an interrupted scrape is ignored" {
+    try expect_late_answer_ignored(.scrape);
 }
