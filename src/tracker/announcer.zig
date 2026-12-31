@@ -19,6 +19,8 @@ const monitor_module = @import("monitor.zig");
 const schedule_module = @import("schedule.zig");
 const announce_network = @import("announce_network.zig");
 const http_gate = @import("http_gate.zig");
+const race = @import("race.zig");
+const reputation = @import("reputation.zig");
 const farewell = @import("farewell.zig");
 const tracker_status = @import("tracker_status.zig");
 const alerts = @import("../session/alerts.zig");
@@ -40,6 +42,8 @@ const Record = struct {
     retired: bool = false,
     postponed: bool = false,
     delayed: bool = false,
+    answered: bool = false,
+    rank: u8 = 0,
     retry_after_ms: i64 = 0,
     failed_rounds: u8 = 0,
     scrape_next_ms: i64 = 0,
@@ -156,6 +160,7 @@ pub const Task = struct {
     network: announce_network.Network = .{},
     alert_sink: ?*const alerts.Sink = null,
     ip_filter: ?*@import("../net/ip_filter_controller.zig").Controller = null,
+    private: bool = false,
     jobs: ?*job_pool.Pool = null,
 
     pub fn start(self: Task) !?Handle {
@@ -290,59 +295,168 @@ pub const Task = struct {
         for (self.workspace.live_records()) |*value| {
             value.postponed = false;
             value.delayed = false;
+            value.answered = false;
         }
         defer self.workspace.silence_ignored = false;
-        var walk: tiers.Walk = .{ .fanout = self.fanout };
-        const first = try self.announce_listed(resolver, &walk, .listed);
-        const last = try self.announce_listed(resolver, &walk, .postponed);
-        return @min(first orelse last orelse return null, last orelse first.?);
+        var contest: Contest = .{ .walk = .{ .fanout = self.fanout } };
+        defer self.abandon(&contest);
+        for ([_]Pass{ .listed, .postponed }) |pass| {
+            contest.pass = pass;
+            try self.announce_listed(resolver, &contest);
+        }
+        while (contest.crowd.flying() != 0) {
+            try contest.crowd.wait(self.io, .none);
+            try self.land_finished(&contest);
+        }
+        return contest.interval;
     }
 
     const Pass = enum { listed, postponed };
 
-    fn announce_listed(
-        self: Task,
-        resolver: *discovery.Source,
-        walk: *tiers.Walk,
-        pass: Pass,
-    ) !?u32 {
-        var interval: ?u32 = null;
+    const Contest = struct {
+        walk: tiers.Walk,
+        pass: Pass = .listed,
+        interval: ?u32 = null,
+        crowd: race.Crowd = .{},
+    };
+
+    fn announce_listed(self: Task, resolver: *discovery.Source, contest: *Contest) !void {
         const catalog = &self.workspace.catalog;
+        const pass = contest.pass;
         for (0..catalog.len) |index| {
             const entry = catalog.entries[index];
-            switch (walk.step(entry.tier)) {
-                .attempt => {},
-                .skip => continue,
-                .stop => break,
-            }
+            if (contest.walk.step(entry.tier) == .stop) break;
             const value = try self.record(entry.url);
             if (pass == .postponed and !value.postponed and !value.delayed) continue;
             if (value.retired or now_ms(self.io) < value.retry_after_ms) continue;
             if (pass == .listed and self.delay_silent(value)) continue;
+            if (!try self.await_turn(contest, entry)) continue;
             if (!try self.farewell_sent(value, pass)) continue;
+            value.rank = @intCast(index);
             const event: udp.Event = if (value.started) .none else .started;
             self.alerting().announcing(self.io, self.slot_of(value), @backingInt(event));
-            const announced = self.announce(resolver, entry.url) catch |err| {
-                if (err == error.Canceled) return err;
-                if (err == error.TrackerDeferred) {
-                    self.defer_waiting(value, pass);
-                    continue;
-                }
-                if (err != error.TrackerFailure) value.status.record_failure(err, &.{});
-                self.alerting().failed(self.io, &value.status, self.slot_of(value), err);
-                self.defer_record(value, self.retry_hint(entry.url));
-                try self.monitor.failed(err);
-                continue;
-            };
-            value.failed_rounds = 0;
-            value.retry_after_ms = 0;
-            self.alerting().announced(self.io, &value.status, self.slot_of(value));
-            try self.monitor.success();
-            if (!self.postponed_any()) try catalog.promote(index);
-            walk.succeeded(entry.tier);
-            interval = @min(interval orelse announced, announced);
+            if (self.launch(contest, value)) continue;
+            const result = self.announce(resolver, entry.url);
+            try self.land(contest, value, result, self.retry_hint(entry.url));
         }
-        return interval;
+    }
+
+    fn await_turn(self: Task, contest: *Contest, entry: tiers.Entry) !bool {
+        const crowd = &contest.crowd;
+        const tracker = reputation.of_text(entry.url);
+        while (true) {
+            try self.land_finished(contest);
+            if (contest.walk.step(entry.tier) != .attempt) return false;
+            const flying = crowd.flying();
+            if (flying == 0) return true;
+            const open = flying < race.crowd_max and !crowd.holds(tracker);
+            if (open and now_ms(self.io) >= crowd.start_ms) return true;
+            try crowd.wait(self.io, if (open)
+                .{ .deadline = timestamp_ms(crowd.start_ms) }
+            else
+                .none);
+        }
+    }
+
+    fn launch(self: Task, contest: *Contest, value: *Record) bool {
+        if (self.private or self.workspace.catalog.len == 1) return false;
+        const gate = self.network.limits.gate orelse return false;
+        const table = gate.race orelse return false;
+        const tracker = reputation.of_text(value.url) orelse return false;
+        if (gate.proven(self.io, tracker)) return false;
+        const attempt = table.claim(self.io) orelse return false;
+        attempt.tracker = tracker;
+        attempt.slot = self.slot_of(value);
+        const workspace = table.workspace(attempt);
+        workspace.root_cache = .{};
+        workspace.records[0] = value.*;
+        workspace.records_used = 1;
+        var copy = self;
+        copy.workspace = workspace;
+        contest.crowd.start(self.io, attempt, fly, .{ copy, attempt }) catch {
+            table.release(self.io, attempt);
+            return false;
+        };
+        value.session = null;
+        const together = self.fanout.announce_to_all_tiers and self.fanout.announce_to_all_trackers;
+        const head_start_ms: i64 = if (together) 0 else table.head_start_ms;
+        contest.crowd.start_ms = now_ms(self.io) + head_start_ms;
+        return true;
+    }
+
+    fn fly(self: Task, attempt: *race.Attempt) void {
+        var resolver = self.tracker_resolver();
+        attempt.interval = self.announce(&resolver, self.workspace.records[0].url);
+        attempt.finish(self.io);
+    }
+
+    fn land_finished(self: Task, contest: *Contest) !void {
+        while (contest.crowd.take_finished(self.io)) |attempt| {
+            const result = attempt.interval;
+            const hint = self.retake(attempt);
+            const value = &self.workspace.records[attempt.slot];
+            try self.land(contest, value, result, hint);
+        }
+    }
+
+    fn abandon(self: Task, contest: *Contest) void {
+        while (contest.crowd.take_canceled(self.io)) |attempt| _ = self.retake(attempt);
+    }
+
+    fn retake(self: Task, attempt: *race.Attempt) schedule_module.RetryHint {
+        const table = self.network.limits.gate.?.race.?;
+        const workspace = table.workspace(attempt);
+        const value = &self.workspace.records[attempt.slot];
+        value.* = workspace.records[0];
+        const hint: schedule_module.RetryHint = if (is_http(value.url))
+            workspace.resolver.http.retry_hint
+        else
+            .unspecified;
+        table.release(self.io, attempt);
+        return hint;
+    }
+
+    fn land(
+        self: Task,
+        contest: *Contest,
+        value: *Record,
+        result: anyerror!u32,
+        hint: schedule_module.RetryHint,
+    ) !void {
+        const announced = result catch |err| {
+            if (err == error.Canceled) return err;
+            contest.crowd.start_ms = 0;
+            if (err == error.TrackerDeferred) return self.defer_waiting(value, contest.pass);
+            if (err != error.TrackerFailure) value.status.record_failure(err, &.{});
+            self.alerting().failed(self.io, &value.status, self.slot_of(value), err);
+            self.defer_record(value, hint);
+            return self.monitor.failed(err);
+        };
+        value.failed_rounds = 0;
+        value.retry_after_ms = 0;
+        value.answered = true;
+        self.alerting().announced(self.io, &value.status, self.slot_of(value));
+        try self.monitor.success();
+        const tier = try self.promote(value);
+        contest.walk.succeeded(@max(tier, contest.walk.succeeded_tier orelse tier));
+        contest.interval = @min(contest.interval orelse announced, announced);
+    }
+
+    fn promote(self: Task, value: *const Record) !u8 {
+        const catalog = &self.workspace.catalog;
+        const entries = catalog.entries[0..catalog.len];
+        const index = for (entries, 0..) |entry, index| {
+            if (std.mem.eql(u8, entry.url, value.url)) break index;
+        } else return error.InvalidTrackerIndex;
+        const tier = entries[index].tier;
+        if (self.postponed_any()) return tier;
+        for (entries) |entry| {
+            if (entry.tier != tier) continue;
+            const other = self.find_record(entry.url) orelse continue;
+            if (other.answered and other.rank < value.rank) return tier;
+        }
+        try catalog.promote(index);
+        return tier;
     }
 
     fn delay_silent(self: Task, value: *Record) bool {
@@ -1704,7 +1818,6 @@ test "tracker places: 300 torrents reach a live tracker listed before three sile
 
 test "silent tracker: a torrent with one silent tracker asks it at once" {
     const io = testing_io;
-    const reputation = @import("reputation.zig");
     var live = try places_test.LiveTracker.init(io);
     defer live.deinit(io);
     var live_task = try io.concurrent(places_test.LiveTracker.serve, .{ &live, io });
@@ -1805,7 +1918,6 @@ test "silent tracker: a reannounce asked by the user ignores the mark once" {
 test "silent tracker: one lost answer of a good tracker changes no order" {
     const io = testing_io;
     const script = @import("download_lifecycle_test.zig");
-    const reputation = @import("reputation.zig");
     const body = "d8:intervali1800e5:peers0:e";
     var first = try script.ScriptHttpTracker.init(io, &.{body});
     var first_open = true;
@@ -1864,7 +1976,6 @@ test "silent tracker: one lost answer of a good tracker changes no order" {
 
 test "silent tracker: one lost request long after the last answer changes no order" {
     const io = testing_io;
-    const reputation = @import("reputation.zig");
     var trackers: [2]places_test.LiveTracker = undefined;
     var serving: [2]Io.Future(anyerror!void) = undefined;
     var url_bytes: [2][128]u8 = undefined;
@@ -1905,7 +2016,6 @@ test "silent tracker: one lost request long after the last answer changes no ord
 
 test "silent tracker: a UDP tracker that does not answer is marked and one that answers is not" {
     const io = testing_io;
-    const reputation = @import("reputation.zig");
     const silent_socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(
         io,
         .{ .mode = .dgram, .protocol = .udp },
