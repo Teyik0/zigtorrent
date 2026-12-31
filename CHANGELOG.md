@@ -33,6 +33,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   symbolic link or needs a repair while it has a second hard link stops with that error. v1
   kept trying forever in `checking_files`, and v2 and hybrid reported `LocalTransferFailure`.
   Resume it once the file is corrected
+- `listen_tcp` with port 0 on Linux and macOS picks a port that is free in both TCP and UDP, as
+  it did on Windows. A port taken in UDP left the engine without its shared uTP port, and
+  without the DHT when it starts on its own. A port chosen by the application is never replaced
 
 ## [0.1.6] - 2026-12-31
 
