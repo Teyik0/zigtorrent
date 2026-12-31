@@ -2,12 +2,13 @@
 set +e +o pipefail
 rounds=$1; parallel=$2; burners=$3
 root=$PWD
+unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
 declare -A binary
 for variant in old new; do
   cd "$root/$variant"
   zig build test-integration-build --summary failures || { echo "RESULT $variant build failed"; exit 1; }
   for candidate in $(ls -t .zig-cache/o/*/test .zig-cache/o/*/test.exe 2>/dev/null); do
-    if LC_ALL=C grep -aq "denied-start" "$candidate"; then binary[$variant]=$candidate; break; fi
+    if LC_ALL=C grep -aq "IPv6 listener and tracker preserve" "$candidate"; then binary[$variant]=$candidate; break; fi
   done
   [ -n "${binary[$variant]}" ] || { echo "RESULT $variant no binary"; exit 1; }
   echo "$variant $(git rev-parse HEAD) ${binary[$variant]}"
