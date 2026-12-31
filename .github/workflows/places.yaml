@@ -1,0 +1,49 @@
+name: Places measurement
+on:
+  push:
+    branches: ["ci/places-measure"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 7070caea353e0d6ffc4647949da6d1a5925ef12e
+          path: base
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/tracker-places
+          path: fix
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Build
+        run: |
+          for name in base fix; do
+            (cd $name && git log -1 --format=%H && zig build sdk -Doptimize=ReleaseSafe && cd sdk && bun install --frozen-lockfile)
+          done
+      - name: Measure
+        run: |
+          set +e +o pipefail
+          run() {
+            SDK="$PWD/$1/sdk/src/index.ts" ADDON="$PWD/$1/zig-out/lib/zigtorrent.node" LABEL="$1" ORDER="$2" SILENT="$3" COUNT="$4" ALL="$5" \
+              timeout 420 bun run temporary/gate.ts > last.log 2>&1
+            code=$?
+            grep -E '^RESULT_GATE ' last.log
+            [ "$code" = 0 ] || { echo "FAILED $* exit $code"; tail -20 last.log; }
+          }
+          for order in live_first live_last; do for name in base fix; do run $name $order 3 300 1; done; done
+          for order in live_first live_last; do for name in base fix; do run $name $order 3 300 0; done; done
+          run base live_last 0 300 1
+          run fix live_last 0 300 1

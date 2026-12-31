@@ -87,8 +87,8 @@ const engine = await ok("create", sdk.create_engine({
     capacity: { active_transfers_max: total + 20, transfers_max: 4096 },
 }));
 await ok("settings", engine.apply_settings({
-    announce_to_all_tiers: true,
-    announce_to_all_trackers: true,
+    announce_to_all_tiers: env.ALL !== "0",
+    announce_to_all_trackers: env.ALL !== "0",
     enable_dht: false,
     enable_lsd: false,
     enable_natpmp: false,
@@ -139,7 +139,7 @@ const entry_example = (await ok("trackers", engine.trackers(handles[0]!)))[0];
 console.log(`EXAMPLE ${JSON.stringify(entry_example, (_, value) => typeof value === "bigint" ? Number(value) : value)}`);
 const early = seen(0, COUNT, began);
 console.log(`RESULT_GATE ${JSON.stringify({
-    label: env.LABEL, count: COUNT, silent: SILENT, order: ORDER,
+    label: env.LABEL, all: env.ALL !== "0", count: COUNT, silent: SILENT, order: ORDER,
     added_ms: Math.round(added_ms),
     within_60s: early.filter((time) => time < LATE_MS).length,
     started: summary(early, COUNT),
