@@ -315,7 +315,6 @@ fn lost_started_response() !void {
     tracker.peer_port = (try context.ready(&child, &line)).getPort();
     try tracker.connect();
     try std.testing.expectEqual(@as(u64, 0), try tracker.receive(2, .dropped));
-    try tracker.connect();
     try std.testing.expectEqual(@as(u64, 0), try tracker.announce(3));
     const result = try process.finish(io, &child, 2000, &test_context.stdout, &test_context.stderr);
     try context.expect_result(result, "Timeout");
