@@ -50,7 +50,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   damaged is checked again. It answered `TransferNotPaused`, so the torrent had to be removed
   and added again
 - A v2 download starts a thread and its memory for a peer when it has one to talk to, instead
-  of for every peer it may have. Peak memory with 4 peers went from about 12 to 9 MiB
+  of for every peer it may have. With 4 peers and `peers_max` at 32, 13 threads run instead of
+  40 and the peak goes from 12.5 to 10.6 MiB on macOS. At the default of 8 it saves 0.3 MiB
 
 ### Fixed
 
