@@ -72,6 +72,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   at each restart
 - A download keeps the name of a file renamed with `rename_file` after a pause or a restart.
   It created the file again under the old name, unless other names were given when it was added
+- A uTP peer that has received everything, closes and then resets the connection at once no
+  longer counts as an error when this side reads both together. A seed limited to one
+  connection, such as the command line, could end with `ConnectionReset` after serving its
+  client, and data received just before was lost
 
 ## [0.1.6] - 2026-12-31
 

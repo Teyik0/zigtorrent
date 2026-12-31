@@ -2364,6 +2364,83 @@ fn test_utp_seed(hybrid: bool, ipv6: bool) !void {
     try fixture.stop(address);
 }
 
+const ClientCut = enum { after_goodbye, before_end };
+
+fn cut_client(peer: *UtpSeedPeer, cut: ClientCut) !void {
+    const io = testing_io;
+    const channel = peer.channel();
+    try channel.send(.interested);
+    try std.testing.expect((try channel.receive()) == .unchoke);
+    for ([_][]const u8{ "abc", "de" }, 0..) |block, index| {
+        try channel.send(.{ .request = .{
+            .piece_index = @intCast(index),
+            .begin_bytes = 0,
+            .length_bytes = @intCast(block.len),
+        } });
+        try std.testing.expectEqualStrings(block, (try channel.receive()).piece.block);
+        if (cut == .before_end) break;
+    }
+    const finish_us = try finish_us_for(io, duration_ms(1000));
+    if (cut == .after_goodbye) {
+        const connection = &peer.stream.connection;
+        const now_us: u64 = @intCast(Io.Clock.awake.now(io).toMicroseconds());
+        try connection.finish(now_us);
+        while (try connection.poll(now_us)) |bytes| {
+            try peer.stream.socket.send(io, &peer.stream.address, bytes);
+            try connection.sent(now_us);
+        }
+    }
+    try peer.stream.abort_until(finish_us);
+}
+
+fn test_client_cut(cut: ClientCut) !void {
+    const io = testing_io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var fixture: Fixture = .{};
+    const torrent = try fixture.init();
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const transport = try std.testing.allocator.create(utp.Workspace);
+    defer std.testing.allocator.destroy(transport);
+    var path: [files_module.path_bytes_max]u8 = undefined;
+    const root = try fixture_path(temporary.dir, &path);
+    const storage = try storage_module.open(io, torrent, .{ .path = root }, &workspace.storage);
+    try storage.write(io, "abcde", 0);
+    storage.close(io);
+    for (0..client_cut_rounds) |_| {
+        var monitor: monitor_module.Monitor = .{};
+        var seeding = try io.concurrent(serve_with_workspace, .{ io, torrent, Options{
+            .transport = .utp,
+            .address = .{ .ip4 = .loopback(0) },
+            .source_path = root,
+            .timeout_ms = 10000,
+            .connections_limit = 1,
+            .monitor = &monitor,
+        }, workspace });
+        defer _ = seeding.cancel(io) catch {};
+        var peer: UtpSeedPeer = .{};
+        try peer.connect(try await_seed(&monitor), transport, torrent);
+        defer peer.stream.deinit();
+        try peer.hello(torrent, false);
+        try cut_client(&peer, cut);
+        const outcome = seeding.await(io);
+        if (cut == .after_goodbye) try outcome else {
+            try std.testing.expectError(error.ConnectionReset, outcome);
+        }
+    }
+}
+
+const client_cut_rounds = 16;
+
+test "v2 seed: a uTP client that says goodbye and cuts at once leaves a clean seed" {
+    try test_client_cut(.after_goodbye);
+}
+
+test "v2 seed: a uTP client cut before its goodbye fails a seed limited to one connection" {
+    try test_client_cut(.before_end);
+}
+
 test "v2 seed: uTP peers verify large proofs and isolate idle replacement before cancellation" {
     try test_utp_seed(false, false);
 }

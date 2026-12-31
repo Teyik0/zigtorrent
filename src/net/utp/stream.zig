@@ -1625,6 +1625,47 @@ test "uTP stream: persistent accepted stream renews bounded default reads and fi
     try std.testing.expectEqual(@as(u16, 1), fixture.multiplexer.snapshot(io).tombstones);
 }
 
+test "uTP stream: a late reader ends cleanly when the peer FIN and RESET wait together" {
+    for ([_]bool{ true, false }) |finished| {
+        var fixture = try PersistentTest.init_policy(500, true);
+        defer fixture.deinit();
+        const io = fixture.runtime.io();
+        const finish_us = try now_us(io) + 500000;
+        const kinds: []const packet.Kind = if (finished) &.{ .data, .fin, .reset } else &.{
+            .data, .reset,
+        };
+        for (kinds, 8..) |kind, sequence| {
+            var bytes: [packet.header_bytes + 4]u8 = undefined;
+            const encoded = try packet.encode(.{
+                .kind = kind,
+                .connection_id = 0,
+                .seq_nr = @intCast(sequence),
+                .ack_nr = fixture.stream.connection.send_next -% 1,
+                .timestamp_us = 0,
+                .timestamp_difference_us = 0,
+                .window_size = 65536,
+                .payload = if (kind == .data) "tail" else "",
+            }, &bytes);
+            const address = &fixture.stream.socket.address;
+            try fixture.peer.sendTimeout(io, address, encoded, deadline(finish_us));
+        }
+        while (fixture.multiplexer.snapshot(io).queued != kinds.len) {
+            _ = try fixture.stream.operation_time(finish_us);
+            try io.sleep(.fromMilliseconds(1), .awake);
+        }
+        var output: [4]u8 = undefined;
+        if (!finished) {
+            const outcome = fixture.stream.read_all(&output);
+            try std.testing.expectError(error.ConnectionReset, outcome);
+            continue;
+        }
+        try fixture.stream.read_all(&output);
+        try std.testing.expectEqualStrings("tail", &output);
+        try std.testing.expectError(error.EndOfStream, fixture.stream.read_all(&output));
+        try fixture.stream.finish();
+    }
+}
+
 test "uTP stream: persistent defaults and explicit timeouts never create unbounded operations" {
     const io = testing_io;
     const workspace = try std.testing.allocator.create(Workspace);
