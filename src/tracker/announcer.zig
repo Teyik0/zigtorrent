@@ -1567,3 +1567,104 @@ test "tracker announcer: IP filtered seed tracker is skipped until the filter al
 test "tracker announcer: the record count sits at the head of the workspace" {
     try std.testing.expectEqual(@as(usize, 0), @offsetOf(Workspace, "records_used"));
 }
+
+const places_test = @import("http_gate_test.zig");
+const places_timeout_ms = 1000;
+
+const PlacesTorrent = struct {
+    task: Task,
+    monitor: monitor_module.Monitor,
+    workspace: Workspace,
+    uploaded: std.atomic.Value(u64),
+    resolver: discovery.Source,
+    failure: ?anyerror,
+
+    fn init(
+        self: *PlacesTorrent,
+        index: usize,
+        urls: []const []const u8,
+        gate: *http_client.Gate,
+    ) void {
+        in_place.assign_defaults(Workspace, &self.workspace);
+        self.failure = null;
+        self.uploaded = .init(index);
+        self.monitor = .{};
+        for (urls, 0..) |url, tier| {
+            self.workspace.catalog.entries[tier] = .{ .tier = @intCast(tier), .url = url };
+        }
+        self.workspace.catalog.len = @intCast(urls.len);
+        self.resolver = .{ .workspace = &self.workspace.resolver };
+        self.task = test_task(&self.workspace, &self.monitor);
+        self.task.uploaded_bytes = &self.uploaded;
+        self.task.timeout_ms = places_timeout_ms;
+        self.task.fanout = .{
+            .announce_to_all_trackers = true,
+            .announce_to_all_tiers = true,
+        };
+        self.task.network.limits.gate = gate;
+        std.mem.writeInt(u64, self.task.info_hash[0..8], index, .big);
+    }
+
+    fn run(self: *PlacesTorrent) void {
+        _ = self.task.round(&self.resolver) catch |err| {
+            self.failure = err;
+        };
+    }
+};
+
+fn expect_live_reached(
+    torrents: []const PlacesTorrent,
+    live: *const places_test.LiveTracker,
+    live_url: []const u8,
+    start_ms: i64,
+) !void {
+    var delays_ms: [places_test.torrents_count]i64 = undefined;
+    var failures: u32 = 0;
+    for (torrents, live.arrivals, &delays_ms) |*torrent, arrival, *delay_ms| {
+        try std.testing.expectEqual(@as(?anyerror, null), torrent.failure);
+        const record = torrent.task.find_record(live_url).?;
+        failures += record.status.failures;
+        const arrival_ms = arrival.load(.acquire);
+        delay_ms.* = if (arrival_ms == 0) std.math.maxInt(i64) else arrival_ms - start_ms;
+    }
+    std.mem.sort(i64, &delays_ms, {}, std.sort.asc(i64));
+    const median_ms = delays_ms[delays_ms.len / 2];
+    errdefer std.debug.print("{d} failures, median {d} ms, last {d} ms\n", .{
+        failures, median_ms, delays_ms[delays_ms.len - 1],
+    });
+    try std.testing.expectEqual(@as(u32, 0), failures);
+    try std.testing.expect(median_ms < places_timeout_ms);
+    try std.testing.expect(delays_ms[delays_ms.len - 1] != std.math.maxInt(i64));
+}
+
+test "tracker places: 300 torrents reach a live tracker listed before three silent ones" {
+    const io = testing_io;
+    var live = try places_test.LiveTracker.init(io);
+    defer live.deinit(io);
+    var live_task = try io.concurrent(places_test.LiveTracker.serve, .{ &live, io });
+    defer _ = live_task.cancel(io) catch {};
+    var silent: [3]Io.net.Server = undefined;
+    var opened: usize = 0;
+    defer for (silent[0..opened]) |*server| server.deinit(io);
+    var url_bytes: [4][128]u8 = undefined;
+    var urls: [4][]const u8 = undefined;
+    urls[0] = try live.url(&url_bytes[0]);
+    for (&silent, url_bytes[1..], urls[1..]) |*server, *bytes, *url| {
+        const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+        server.* = try loopback.listen(io, .{ .kernel_backlog = 512 });
+        opened += 1;
+        url.* = try std.fmt.bufPrint(bytes, "http://{f}/announce", .{server.socket.address});
+    }
+    const allocator = std.heap.page_allocator;
+    const torrents = try allocator.alloc(PlacesTorrent, places_test.torrents_count);
+    defer allocator.free(torrents);
+    var gate: http_client.Gate = .{};
+    for (torrents, 0..) |*torrent, index| torrent.init(index, &urls, &gate);
+    const start_ms = now_ms(io);
+    var group: Io.Group = .init;
+    defer group.cancel(io);
+    for (torrents) |*torrent| try group.concurrent(io, PlacesTorrent.run, .{torrent});
+    try group.await(io);
+    try expect_live_reached(torrents, &live, urls[0], start_ms);
+    try std.testing.expectEqual(@as(u32, 0), gate.active);
+}
