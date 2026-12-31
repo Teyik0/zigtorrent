@@ -166,7 +166,7 @@ test "SHA1: unaligned inputs padding boundaries empty updates and peek retain ex
     var bytes: [4112]u8 = undefined;
     for (&bytes, 0..) |*byte, index| byte.* = @truncate(index * 17 + index / 31);
     for (0..16) |offset| {
-        for ([_]usize{ 0, 1, 55, 56, 63, 64, 65, 127, 128, 129, 4096 }) |length| {
+        for ([_]usize{ 0, 1, 55, 56, 63, 64, 65, 119, 120, 127, 128, 129, 4096 }) |length| {
             const input = bytes[offset..][0..length];
             try check_digest(input);
             var value = Sha1.init(.{});
