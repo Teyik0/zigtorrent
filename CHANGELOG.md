@@ -7,9 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- SHA-1 and SHA-256 use the SHA instructions of x86-64 processors that have them, found when
-  the program runs, so the published builds use them too. A v1 or v2 download spends about
-  half the processor time it did there
+- SHA-1 and SHA-256 use the SHA instructions of x86-64 processors, and of ARM processors on
+  Linux, found when the program runs, so the published builds use them too. With one fast local
+  peer on x86-64, a 384 MiB v1 download takes about 40 % less time, and a v2 one about 70 %
+  less. On ARM Linux, about 25 % and 50 % less
 - v2 downloads write several parts of a file at the same time, and hash two blocks at once on
   ARM processors with SHA-2 instructions. With 30 fast local peers, a 128 MiB download takes
   about 20 % less time on x86-64 and 37 % less on ARM. With 4 peers, 9 % and 16 % less
