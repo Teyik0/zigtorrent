@@ -1,0 +1,42 @@
+name: utp batches
+on:
+  push:
+    branches: ["verify/utp-batches"]
+defaults:
+  run:
+    shell: bash
+jobs:
+  utp:
+    name: utp ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q cmake ninja-build libssl-dev libboost-dev pkg-config time linux-tools-common linux-tools-$(uname -r) > /dev/null
+          git clone -q --depth 1 --recurse-submodules --shallow-submodules -b v2.1.2 https://github.com/arvidn/libtorrent ../lt
+          { cmake -S ../lt -B ../lt/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DCMAKE_INSTALL_PREFIX=/usr/local && cmake --build ../lt/build && sudo cmake --install ../lt/build; } > lt.txt 2>&1 || { tail -40 lt.txt; exit 1; }
+          sudo ldconfig; export PKG_CONFIG_PATH=$(dirname $(find /usr/local -name libtorrent-rasterbar.pc))
+          sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; sudo chmod -R a+rX /sys/kernel/tracing; sysctl net.core.rmem_max
+          lscpu | grep -E "Model name|^CPU\(s\)" | sed 's/^/RESULT /'
+          git worktree add -q ../base f88872ba3c82488418c5e1ad23bf3ce08a980cc0; git worktree add -q ../batch 0a200ef8ab1ed73197ad00cca1f371ac39a5c0a5; git worktree add -q ../gather dac27d014dcbe807a431c0b4238dcff8444453e4
+          mkdir -p ../w /dev/shm/out
+          python3 bench/peers/run.py --work ../w build --zigtorrent base=../base --zigtorrent batch=../batch --zigtorrent gather=../gather > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
+          run() { python3 bench/peers/run.py --work ../w run --load-max 100 --output /dev/shm/out "$@"; }
+          W=$(cd ../w && pwd)
+          for b in base batch gather; do
+            mv $W/bin/zigtorrent-$b $W/$b.real
+            printf '#!/bin/bash\nexec perf stat -e syscalls:sys_enter_recvmsg,syscalls:sys_enter_recvmmsg,syscalls:sys_enter_poll,syscalls:sys_enter_ppoll,syscalls:sys_enter_futex,syscalls:sys_enter_clock_nanosleep,context-switches -- %s "$@"\n' "$W/$b.real" > $W/bin/zigtorrent-$b; chmod +x $W/bin/zigtorrent-$b
+          done
+          run --case utp:v1:1:1024:50 --rounds 1 base batch gather base+shared batch+shared gather+shared 2>&1 | grep -vE "^\+" | cut -c1-600 | sed 's/^/RESULT count /'
+          for b in base batch gather; do mv $W/$b.real $W/bin/zigtorrent-$b; done
+          run --case utp:v1:1:1024:50 --case utp:v1:4:1024:50 --case utp:v1:4:1024:10 --case utp:v1:1:1024:0 --rounds 7 base batch gather base+shared batch+shared gather+shared btorrent libtorrent 2>/dev/null | sed 's/^/RESULT /'

@@ -150,7 +150,9 @@ def client_command(work, name, case, torrent, output, ports):
                 "127.0.0.1:0", 0, 0, 0, 0, *addresses]
     if name == "libtorrent":
         return [work / "bin/libtorrent_client", torrent, output, *ports]
-    return [work / f"bin/zigtorrent-{name}", case.transport, torrent, output / "data", *ports]
+    binary, _, mode = name.partition("+")
+    transport = f"{case.transport}-{mode}" if mode else case.transport
+    return [work / f"bin/zigtorrent-{binary}", transport, torrent, output / "data", *ports]
 
 
 def peak_mib(log):
@@ -180,6 +182,9 @@ def measure(command, transport, output, expected):
     except subprocess.TimeoutExpired:
         return None
     lines = [line for line in result.stdout.splitlines() if '"seconds"' in line]
+    for line in result.stderr.splitlines():
+        if "SHARED" in line or "syscalls:" in line or "context-sw" in line:
+            print(" ".join(map(str, command[:2])), line[:700], file=sys.stderr, flush=True)
     files = [path for path in output.rglob("*") if path.is_file()]
     if result.returncode != 0 or not lines or len(files) != 1:
         return None

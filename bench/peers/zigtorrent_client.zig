@@ -27,6 +27,8 @@ pub fn main(init: std.process.Init) !void {
     settings.encryption.out_policy = .disabled;
     try engine.apply_settings(settings);
     const io = engine.runtime.io();
+    const shared = std.mem.eql(u8, args[1], "utp-shared");
+    if (shared) _ = try engine.listen_tcp(.{ .ip4 = .loopback(0) });
     const started = Io.Clock.awake.now(io);
     const handle = try engine.start(.{
         .magnet = uri,
@@ -34,7 +36,7 @@ pub fn main(init: std.process.Init) !void {
         .output_path = args[3],
         .timeout_ms = 170000,
         .keep_discovering = true,
-        .transport = if (std.mem.eql(u8, args[1], "utp")) .utp else .tcp,
+        .transport = if (std.mem.startsWith(u8, args[1], "utp")) .utp else .tcp,
         .swarm = .{ .peers_max = 64 },
     });
     for (args[4..]) |text| {
@@ -46,6 +48,10 @@ pub fn main(init: std.process.Init) !void {
     var output: [64]u8 = undefined;
     const seconds = @as(f64, @floatFromInt(elapsed_ns)) / std.time.ns_per_s;
     const line = try std.fmt.bufPrint(&output, "{{\"seconds\":{d}}}\n", .{seconds});
+    if (shared) {
+        const port = try engine.listen_utp_snapshot();
+        std.debug.print("SHARED {any}\n", .{port});
+    }
     try Io.File.stdout().writeStreamingAll(init.io, line);
     std.process.exit(0);
 }
