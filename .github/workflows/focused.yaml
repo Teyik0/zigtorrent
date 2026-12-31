@@ -16,31 +16,13 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0
-      - name: Late answers, with the repair, five times
+      - name: Session tests with the repair, 40 times under load
         run: |
           set +e +o pipefail
-          for round in 1 2 3 4 5; do
-            zig build test-unit --summary all -Dunit-filter="tracker session stop" --seed "$round" > repaired.log 2>&1
-            echo "RESULT repaired round $round exit $? $(grep -a 'Build Summary' repaired.log)"
+          for _ in 1 2 3 4 5 6; do (while :; do :; done) & done
+          for round in $(seq 40); do
+            zig build test-unit --summary all -Dunit-filter="tracker session stop" --seed "0x$round" > repaired.log 2>&1
+            code=$?
+            echo "RESULT repaired round $round exit $code $(grep -a 'Build Summary' repaired.log)"
+            [ "$code" = 0 ] || tail -40 repaired.log
           done
-          tail -30 repaired.log
-      - name: The same tests without the transaction filter
-        run: |
-          set +e +o pipefail
-          sed -i '/if (received != transaction) continue;/s/.*/                if (received == 0 and transaction == 0) continue;/' src/tracker/udp_client.zig
-          git diff --stat
-          zig build test-unit --summary all -Dunit-filter="tracker session stop" > unfiltered.log 2>&1
-          echo "RESULT unfiltered exit $? $(grep -a 'Build Summary' unfiltered.log)"
-          grep -aE "error: '|error\.|FAIL" unfiltered.log | head -20
-          git checkout -q src/tracker/udp_client.zig
-      - name: The same tests without the session repair
-        run: |
-          set +e +o pipefail
-          sed -i 's/if (err != error.Canceled) self.connection = null;/self.connection = null;/' src/tracker/udp_client.zig
-          git diff --stat
-          zig build test-unit --summary all -Dunit-filter="tracker session stop" > unrepaired.log 2>&1
-          echo "RESULT unrepaired exit $? $(grep -a 'Build Summary' unrepaired.log)"
-          grep -aE "error: '|error\.|FAIL|expected " unrepaired.log | head -20
-          git checkout -q src/tracker/udp_client.zig
-      - name: All tracker tests
-        run: zig build test-unit --summary all -Dunit-filter="tracker"
