@@ -11,13 +11,24 @@ const Identity = struct {
 };
 
 pub const Now = struct {
-    awake_ms: i64,
+    asked_ms: i64,
+    answered_ms: i64,
     real_ns: i96,
 
     pub fn read(io: Io) Now {
+        const awake_ms = Io.Clock.awake.now(io).toMilliseconds();
         return .{
-            .awake_ms = Io.Clock.awake.now(io).toMilliseconds(),
+            .asked_ms = awake_ms,
+            .answered_ms = awake_ms,
             .real_ns = Io.Clock.real.now(io).nanoseconds,
+        };
+    }
+
+    pub fn answered(self: Now, io: Io) Now {
+        return .{
+            .asked_ms = self.asked_ms,
+            .answered_ms = Io.Clock.awake.now(io).toMilliseconds(),
+            .real_ns = self.real_ns,
         };
     }
 };
@@ -41,12 +52,12 @@ pub const Look = struct {
             const settled = before == .unseen and older_than_margin(found, now);
             self.* = .{
                 .identity = found,
-                .first_ms = now.awake_ms,
+                .first_ms = now.answered_ms,
                 .phase = if (settled) .settled else .settling,
             };
             return .{ .settled = settled, .invalidates = before != .settling };
         }
-        if (now.awake_ms -| self.first_ms > settle_ms) self.phase = .settled;
+        if (now.asked_ms -| self.first_ms > settle_ms) self.phase = .settled;
         return .{ .settled = self.phase == .settled };
     }
 
@@ -56,7 +67,11 @@ pub const Look = struct {
     }
 };
 
-const test_start: Now = .{ .awake_ms = 5000, .real_ns = 900 * std.time.ns_per_s };
+const test_start: Now = .{
+    .asked_ms = 5000,
+    .answered_ms = 5000,
+    .real_ns = 900 * std.time.ns_per_s,
+};
 
 fn test_stat(changed_ns: i96) Io.File.Stat {
     var stat: Io.File.Stat = undefined;
@@ -69,7 +84,8 @@ fn test_stat(changed_ns: i96) Io.File.Stat {
 
 fn later(milliseconds: i64) Now {
     return .{
-        .awake_ms = test_start.awake_ms + milliseconds,
+        .asked_ms = test_start.asked_ms + milliseconds,
+        .answered_ms = test_start.answered_ms + milliseconds,
         .real_ns = test_start.real_ns + milliseconds * std.time.ns_per_ms,
     };
 }
@@ -93,6 +109,17 @@ test "file look: a date ahead of this computer settles after two looks more than
         Look.Outcome{ .settled = true },
         look.observe(ahead, later(settle_ms + 1)),
     );
+}
+
+test "file look: slow answers that end together are not two looks 2 s apart" {
+    var look: Look = .{};
+    const recent = test_stat(test_start.real_ns);
+    var slow = later(0);
+    slow.answered_ms = later(10 * settle_ms).answered_ms;
+    _ = look.observe(recent, slow);
+    slow.asked_ms = later(5 * settle_ms).asked_ms;
+    try std.testing.expect(!look.observe(recent, slow).settled);
+    try std.testing.expect(look.observe(recent, later(12 * settle_ms)).settled);
 }
 
 test "file look: any change of number, size or date starts over and invalidates a settled file" {

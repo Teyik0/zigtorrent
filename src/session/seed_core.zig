@@ -1476,26 +1476,24 @@ pub fn Seeder(comptime Format: type) type {
             pub fn settled(self: WatchedFiles, range: SourceRange) ?u32 {
                 const protection = self.io.swapCancelProtection(.blocked);
                 defer _ = self.io.swapCancelProtection(protection);
-                self.verified.mutex.lockUncancelable(self.io);
-                defer self.verified.mutex.unlock(self.io);
-                const now = file_look.Now.read(self.io);
+                var revision = self.verified.revision.load(.acquire);
+                const asked: file_look.Now = .read(self.io);
                 const quiet = switch (self.storage) {
-                    .single => |file| self.observe(
-                        &self.verified.single,
-                        file.stat(self.io) catch return null,
-                        .{ .start_bytes = 0, .length_bytes = std.math.maxInt(u64) },
-                        now,
-                    ),
-                    .multi => |workspace| self.entries_settled(workspace, range, now),
+                    .single => |file| self.observe(&revision, &self.verified.single, .{
+                        .stat = file.stat(self.io) catch return null,
+                        .asked = asked,
+                        .file = .{ .start_bytes = 0, .length_bytes = std.math.maxInt(u64) },
+                    }),
+                    .multi => |workspace| self.entries_settled(&revision, workspace, range),
                 };
-                return if (quiet) self.verified.revision.load(.acquire) else null;
+                return if (quiet) revision else null;
             }
 
             fn entries_settled(
                 self: WatchedFiles,
+                revision: *u32,
                 workspace: *files_module.Workspace,
                 range: SourceRange,
-                now: file_look.Now,
             ) bool {
                 const entries = workspace.active_entries();
                 const end_bytes = range.start_bytes +| range.length_bytes;
@@ -1504,29 +1502,38 @@ pub fn Seeder(comptime Format: type) type {
                 for (entries[first..], first..) |*entry, index| {
                     if (entry.offset_bytes >= end_bytes) break;
                     if (entry.virtual or entry.length_bytes == 0) continue;
+                    const asked: file_look.Now = .read(self.io);
                     const stat = files_module.entry_stat(self.io, workspace, index) catch {
                         quiet = false;
                         continue;
                     };
-                    const file: SourceRange = .{
-                        .start_bytes = entry.offset_bytes,
-                        .length_bytes = entry.length_bytes,
-                    };
-                    if (!self.observe(&entry.look, stat, file, now)) quiet = false;
+                    const entry_quiet = self.observe(revision, &entry.look, .{
+                        .stat = stat,
+                        .asked = asked,
+                        .file = .{
+                            .start_bytes = entry.offset_bytes,
+                            .length_bytes = entry.length_bytes,
+                        },
+                    });
+                    if (!entry_quiet) quiet = false;
                 }
                 return quiet;
             }
 
             fn observe(
                 self: WatchedFiles,
+                revision: *u32,
                 look: *file_look.Look,
-                stat: Io.File.Stat,
-                file: SourceRange,
-                now: file_look.Now,
+                seen: struct { stat: Io.File.Stat, asked: file_look.Now, file: SourceRange },
             ) bool {
-                const outcome = look.observe(stat, now);
-                if (outcome.invalidates)
-                    self.verified.forget(Format.pieces_within(self.torrent, file));
+                self.verified.mutex.lockUncancelable(self.io);
+                defer self.verified.mutex.unlock(self.io);
+                const outcome = look.observe(seen.stat, seen.asked.answered(self.io));
+                if (outcome.invalidates) {
+                    const current = self.verified.revision.load(.acquire) == revision.*;
+                    self.verified.forget(Format.pieces_within(self.torrent, seen.file));
+                    if (current) revision.* = self.verified.revision.load(.acquire);
+                }
                 return outcome.settled;
             }
         };

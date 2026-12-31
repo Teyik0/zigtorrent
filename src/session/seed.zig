@@ -3022,6 +3022,63 @@ test "seed: a date moved without a change costs one more check of each piece" {
     try std.testing.expectEqualStrings("abc", try seed_files.read(1, 0));
 }
 
+const CrossedLooks = struct {
+    var watched: Core.WatchedFiles = undefined;
+    var stats_before_change: u32 = 0;
+
+    fn stat(userdata: ?*anyopaque, file: Io.File) Io.File.StatError!Io.File.Stat {
+        if (stats_before_change == 0) change_first_file() catch return error.Unexpected;
+        stats_before_change -%= 1;
+        return testing_io.vtable.fileStat(userdata, file);
+    }
+
+    fn change_first_file() !void {
+        try testing_io.sleep(.fromMilliseconds(timestamp_step_ms), .awake);
+        try watched.storage.write(testing_io, "Xb", 0);
+        const first_file: seed_core.SourceRange = .{ .start_bytes = 0, .length_bytes = 2 };
+        try std.testing.expectEqual(null, watched.settled(first_file));
+    }
+};
+
+test "seed: a file changed while the piece's next file is looked at leaves the piece unmarked" {
+    const io = testing_io;
+    const allocator = std.testing.allocator;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var fixture: PartialSeedFixture = .{};
+    const torrent = try fixture.cross_file_torrent();
+    const files = try allocator.create(files_module.Workspace);
+    defer allocator.destroy(files);
+    var path_bytes: [files_module.path_bytes_max]u8 = undefined;
+    const parent_len = try temporary.dir.realPath(io, &path_bytes);
+    const path = try std.fmt.bufPrint(path_bytes[parent_len..], "/out", .{});
+    const storage = try files_module.open(io, torrent, .{
+        .path = path_bytes[0 .. parent_len + path.len],
+    }, files);
+    defer storage.close(io);
+    try storage.write(io, "abcdef", 0);
+    const verified = try allocator.create(seed_mode.Verified);
+    defer allocator.destroy(verified);
+    try verified.reset(torrent.piece_count());
+    CrossedLooks.watched = .{
+        .io = io,
+        .storage = storage,
+        .torrent = torrent,
+        .verified = verified,
+    };
+    const piece: seed_core.SourceRange = .{ .start_bytes = 0, .length_bytes = 3 };
+    try std.testing.expectEqual(null, CrossedLooks.watched.settled(piece));
+    for (files.active_entries()) |*entry| entry.look.first_ms -= file_look.settle_ms + 1;
+    var vtable = io.vtable.*;
+    vtable.fileStat = CrossedLooks.stat;
+    CrossedLooks.stats_before_change = 1;
+    var crossed = CrossedLooks.watched;
+    crossed.io = .{ .userdata = io.userdata, .vtable = &vtable };
+    const revision = crossed.settled(piece) orelse return error.TestUnexpectedResult;
+    verified.mark(io, 0, revision);
+    try std.testing.expect(!verified.has(0));
+}
+
 test "seed: a piece held in a peer stage does not vouch for a file changed since" {
     const io = testing_io;
     const allocator = std.testing.allocator;
