@@ -1,0 +1,40 @@
+name: Windows test port
+on:
+  push:
+    branches: ["ci/windows-test-port"]
+permissions:
+  contents: read
+jobs:
+  loop:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - run: |
+          set +e +o pipefail
+          netsh int ipv4 show excludedportrange protocol=tcp
+          netsh int ipv4 show excludedportrange protocol=udp
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          run() {
+            rm -rf .zig-cache
+            zig build test-unit --summary all -Dunit-filter="engine autostart: a" 2>&1 | grep -aE "Build Summary|^error: '"
+            for candidate in $(ls -t .zig-cache/o/*/test.exe); do
+              LC_ALL=C grep -aq "a DHT on its own port announces the TCP port" "$candidate" && binary=$candidate && break
+            done
+            passed=0; denied=0
+            for round in $(seq 60); do
+              if "$binary" --seed="$round" > round.log 2>&1; then passed=$((passed + 1)); else denied=$((denied + $(grep -ac "listen_beside_holder" round.log))); fi
+            done
+            echo "RESULT $1 passed $passed of 60, failures at the chosen port $denied"; tail -3 round.log
+          }
+          run after
+          git show origin/merge/next-sdk:src/session/engine_session_test.zig > src/session/engine_session_test.zig
+          run before
