@@ -1,0 +1,63 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_e29be932403537 43-49,57-65
+bench/utp/fuzz.py
+  s_09181b50159fe6::t_dc0cf8d779ee9c 41,56-57,60-61
+build.zig
+  s_09181b50159fe6::t_f915d0a443fab0 813,2286,2333-2337,2347
+docs/bep-matrix.md
+  s_09181b50159fe6::t_fac626308514c5 154
+docs/sdk-session-guide.md
+  s_09181b50159fe6::t_8a49e8872fd91e 273-275
+src/net/peer_failure.zig
+  s_09181b50159fe6::t_0be002e41be7c6 38-62
+src/root.zig
+  s_09181b50159fe6::t_ee258ef2887a17 421
+src/session/download.zig
+  s_09181b50159fe6::t_d5c0f0a7b9a42a 358-359
+src/session/engine.zig
+  s_09181b50159fe6::t_7527bf06a872f4 1104-1105,1229-1230,4547-4550,4575-4578,4633-4636,6256-6260,6271-6291,7181-7185,7242-7243,8434-8443,14429
+src/session/engine_foreign_file_test.zig
+  s_09181b50159fe6::t_2acc4f2bacfce8 167-170,174,192-203,216,220-224,236-282
+src/session/engine_padding_test.zig
+  s_09181b50159fe6::t_1977c619084756 1-321
+src/session/engine_storage_test.zig
+  s_09181b50159fe6::t_d0c1f8f54e18dc 1035-1138
+src/session/file_policy.zig
+  s_09181b50159fe6::t_c4575992bbd361 7-8,155-161,296-300,313,434-438,450-454,822-838,1377-1384
+src/session/magnet.zig
+  s_09181b50159fe6::t_4d958bc75e55be 213-216,521-526,569-580,591,743-744
+src/session/peer_wait.zig
+  s_09181b50159fe6::t_147d2c5c7b5c18 73-84
+src/session/resume_session.zig
+  s_09181b50159fe6::t_ed3c9e896c0733 442-446,452,459-464,528-567
+src/session/swarm_policy.zig
+  s_09181b50159fe6::t_59d7d0bc2ffc53 10,85
+src/session/v2_policy.zig
+  s_09181b50159fe6::t_7b00e4c90933bf 10,131,277
+src/session/v2_seed.zig
+  s_09181b50159fe6::t_e1934537d9b6b1 1032,2115,2234,2242,2354
+src/storage/files.zig
+  s_09181b50159fe6::t_ac6e8568e9c3a5 892-893,2223,3511
+src/storage/padding_test.zig
+  s_09181b50159fe6::t_2bada897882bf8 1-284
+src/storage/reselection.zig
+  s_09181b50159fe6::t_cae36c55824490 44,264
+src/torrent/selection.zig
+  s_09181b50159fe6::t_0daa2eb064a1d1 118-143,574-595
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cf0ace4a8299814b5efca6b35980774fb5f64601",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
