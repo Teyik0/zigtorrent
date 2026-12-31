@@ -1,0 +1,19 @@
+.github/workflows/focused.yaml
+  s_ae7ffe9beea274::t_0bef8d2b8b890e 1,4-6,8-10,18-20,22-44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0d2562b10ed618a48deeaa1a3e267f37704d0668",
+  "prompts": {},
+  "sessions": {
+    "s_ae7ffe9beea274": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d336d7ab4ffex5CYfx24xcbK4h",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
