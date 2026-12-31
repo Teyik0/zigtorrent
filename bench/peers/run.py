@@ -16,7 +16,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 BLOCK_BYTES = 16384
-DATA_MIB = 384
+DATA_MIB = int(os.environ.get("DATA_MIB", "384"))
 BLOOD_VERSION = "0.0.19"
 BLOOD_INSTALLER = "https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh"
 BTORRENT_URL = "https://github.com/nexxeln/btorrent"
@@ -93,7 +93,7 @@ def build_btorrent(work):
 
 
 def data_folder(work, piece_kib):
-    folder = work / f"data-{piece_kib}"
+    folder = work / f"data-{DATA_MIB}-{piece_kib}"
     if (folder / "ready").exists():
         return folder
     shutil.rmtree(folder, ignore_errors=True)
