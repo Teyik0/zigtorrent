@@ -13,6 +13,7 @@ const ORDER = env.ORDER ?? "live_last";
 const LATE_COUNT = 10;
 const LATE_MS = 60_000;
 const FINISH_MS = 240_000;
+const CLOSE_AT_MS = Number(env.CLOSE_AT_MS ?? "0");
 const sdk = await import(pathToFileURL(env.SDK ?? "").href);
 
 async function ok(label: string, promise: Promise<any>): Promise<any> {
@@ -32,6 +33,7 @@ class Tracker {
     readonly sockets = new Set<Socket>();
     readonly started = new Map<string, number>();
     requests = 0;
+    readonly stopped = new Map<string, number>();
     open_max = 0;
     readonly server = createServer((request, response) => {
         this.requests += 1;
@@ -40,7 +42,9 @@ class Tracker {
         if (/[?&]event=started/.test(raw) && !this.started.has(hash)) {
             this.started.set(hash, performance.now());
         }
-        if (this.silent) return;
+        const stopped = /[?&]event=stopped/.test(raw);
+        if (stopped) this.stopped.set(hash, (this.stopped.get(hash) ?? 0) + 1);
+        if (this.silent && !stopped) return;
         const body = "d8:intervali1800e5:peers0:e";
         response.writeHead(200, { connection: "close", "content-length": body.length });
         response.end(body);
@@ -121,6 +125,24 @@ async function add(from: number, to: number): Promise<number> {
 }
 const began = await add(0, COUNT);
 const added_ms = performance.now() - began;
+if (CLOSE_AT_MS > 0) {
+    await sleep(CLOSE_AT_MS);
+    const all = [live, ...silent];
+    const open = all.map((tracker) => tracker.sockets.size);
+    const asked = all.map((tracker) => tracker.started.size);
+    const start = performance.now();
+    await engine.close();
+    const close_ms = Math.round(performance.now() - start);
+    await sleep(500);
+    console.log(`RESULT_CLOSE ${JSON.stringify({
+        label: env.LABEL, all: env.ALL !== "0", count: COUNT, open, asked, close_ms,
+        stopped: all.map((tracker) => tracker.stopped.size),
+        stopped_twice: all.map((tracker) => [...tracker.stopped.values()].filter((n) => n > 1).length),
+        never_started: all.map((tracker) =>
+            [...tracker.stopped.keys()].filter((hash) => !tracker.started.has(hash)).length),
+    })}`);
+    process.exit(0);
+}
 await sleep(LATE_MS - added_ms);
 const late_began = await add(COUNT, total);
 const limit = began + FINISH_MS;
