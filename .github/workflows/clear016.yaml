@@ -1,0 +1,38 @@
+name: package 0.1.6 threads
+on:
+  push:
+    branches: ["verify/utp-crash"]
+permissions: { contents: read, actions: read }
+defaults:
+  run:
+    shell: bash
+jobs:
+  package:
+    name: package ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: |
+          gh run download 52852515612 --repo "$GITHUB_REPOSITORY" -n zigtorrent-sdk-0.1.6 -D ../p
+          echo "RESULT $(sha256sum ../p/*.tgz)"; echo "e268cf294aaff926eb7ae8b1e368bb7daa597b2b2c7e36cae100abc7c477bcad  $(ls ../p/*.tgz)" | sha256sum -c
+          tar xzf ../p/*.tgz -C ../p; P=$(cd ../p/package && pwd); A=$P/native/linux-$([ "$(uname -m)" = x86_64 ] && echo x64 || echo arm64)/zigtorrent.node
+          mkdir ../b14; curl -fsSL https://bun.sh/install | BUN_INSTALL=$(cd ../b14 && pwd) bash -s bun-v1.4.5 > /dev/null 2>&1; B14=$(cd ../b14 && pwd)/bin/bun; B15=$(command -v bun); N=$(command -v node)
+          for x in "$B15" "$B14" "$N" "$A"; do echo "RESULT tls $(basename $x) $($x --version 2>/dev/null | head -1 || true): $(readelf -lW $x | grep -a -A0 ' TLS ')"; done
+          gcc -shared -fPIC -o min.so .github/min_stack.c -lpthread; ulimit -c 0
+          for x in "$B15" "$B14" "$N"; do echo "RESULT $($x --version): $(LD_PRELOAD=$PWD/min.so $x -e 0 2>&1 | head -1)"; done
+          bad=0
+          loop() { fail=0; for i in $(seq 1 60); do SDK=$2 ADDON=$A timeout -s KILL 60 $1 .github/open_close.mjs 1 > o.txt 2>&1 || { fail=$((fail + 1)); tail -5 o.txt; }; done
+            echo "RESULT $($1 --version) 60 processes: $fail failed; last: $(tail -1 o.txt)"; SDK=$2 ADDON=$A timeout -s KILL 300 $1 .github/open_close.mjs 60 > o.txt 2>&1; c=$?; echo "RESULT $($1 --version) 60 cycles in one process: exit=$c $(tail -1 o.txt)"; [ $fail = 0 ] && [ $c = 0 ] || bad=1; }
+          loop $B15 $P/src/index.ts; loop $B14 $P/src/index.ts; loop $N $P/dist/index.js
+          for i in 1 2 3; do LEECH_TICKS=300 VERSIONS=v1,v2,hybrid CASES=one LABEL=r$i SDK=$P/src/index.ts ADDON=$A bun .github/link_case.ts 2>&1 | grep -a "^LINK" | cut -c1-240 | sed 's/^/RESULT transfer /' || true; done
+          exit $bad
