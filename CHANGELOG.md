@@ -40,6 +40,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   symbolic link or needs a repair while it has a second hard link stops with that error. v1
   kept trying forever in `checking_files`, and v2 and hybrid reported `LocalTransferFailure`.
   Resume it once the file is corrected
+- `listen_tcp` with port 0 on Linux and macOS picks a port that is free in both TCP and UDP, as
+  it did on Windows. A port taken in UDP left the engine without its shared uTP port, and
+  without the DHT when it starts on its own. A port chosen by the application is never replaced
+- When the port chosen by the application is taken in UDP, the DHT that starts on its own opens a
+  free UDP port on the same address instead of staying off. `listen_failed` is still posted and
+  peers are still told the TCP port. It returns to the shared port at the next free `listen_tcp`
+- A DHT stopped before any of its known nodes had answered, for example by two `listen_tcp` in a
+  row, keeps the nodes it knew instead of saving an empty table
 - A v1 torrent with two padding files of the same path starts with `dynamic_selection`. It
   stayed in `verifying` for ever
 - A download whose files cannot be opened, such as a path taken by a folder or two files
