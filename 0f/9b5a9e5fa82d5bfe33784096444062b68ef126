@@ -1,0 +1,18 @@
+.github/workflows/utpbatches.yaml
+  h_a2cbd1b0e3ae6e 25,31,40,42-48
+bench/peers/libtorrent_seeder.cc
+  h_a2cbd1b0e3ae6e 9-10,44-45,47-52
+bench/peers/run.py
+  h_a2cbd1b0e3ae6e 237
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0f9b5a9e5fa82d5bfe33784096444062b68ef126",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
