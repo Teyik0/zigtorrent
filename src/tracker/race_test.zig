@@ -21,6 +21,7 @@ const reply_plain = std.fmt.comptimePrint(
 );
 const accept_ms_max = 60_000;
 const wait_ms_max = 8000;
+const counted_ms = 700;
 
 fn timeout_ms(ms: i64) Io.Timeout {
     return .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(ms) } };
@@ -95,7 +96,8 @@ const CountTracker = struct {
         };
         const head = bytes[0..length];
         self.enter();
-        defer self.leave();
+        var counted = true;
+        defer if (counted) self.leave();
         defer stream.close(io);
         const stopped = script.contains(head, "event=stopped");
         if (stopped) {
@@ -105,6 +107,9 @@ const CountTracker = struct {
             self.started_ms.store(now_ms(io), .release);
         }
         if (self.silent and !stopped) {
+            io.sleep(.fromMilliseconds(counted_ms), .awake) catch return;
+            self.leave();
+            counted = false;
             hold(io, stream);
             return;
         }
