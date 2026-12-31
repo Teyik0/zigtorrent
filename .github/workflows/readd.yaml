@@ -15,15 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: a
-            deads: "none udp_start"
-            downloads: ""
           - shard: b
-            deads: "udp_later tcp_start"
-            downloads: "udp_later"
+            deads: "udp_later"
           - shard: c
             deads: "tcp_later"
-            downloads: "tcp_later"
     defaults:
       run:
         shell: bash
@@ -81,7 +76,6 @@ jobs:
             esac
             log="$OUT/last.log"
             count=300
-            if [ "$label" = base ] && [[ "$dead" =~ ^(udp_later|tcp_start|tcp_later)$ ]]; then count=60; fi
             timeout 400 env \
               SDK="$tree/sdk/src/index.ts" \
               ADDON="$tree/zig-out/lib/zigtorrent.node" \
@@ -98,24 +92,16 @@ jobs:
               tail -30 "$log"
               echo "$label $mode $dead $order $known exit=$code" >> "$OUT/failures.log"
             fi
-            grep '^RESULT ' "$log" >> "$OUT/results.log" || true
+            grep -E '^(RESULT|EARLY) ' "$log" >> "$OUT/results.log" || true
           }
           for dead in ${{ matrix.deads }}; do
             for order in dead_first live_first; do
-              for repeat in 1 2; do
-                for label in base pr41 fix; do
-                  [ "$label" = base ] && [ "$repeat" = 2 ] && continue
-                  run_one "$label" seed "$dead" "$order" none
-                done
+              for repeat in 1 2 3; do
+                MUTE=after_pause run_one base seed "$dead" "$order" none
+                run_one fix seed "$dead" "$order" none
               done
-            done
-          done
-          for dead in ${{ matrix.downloads }}; do
-            for known in none reconnect tracker; do
-              for label in base pr41 fix; do
-                run_one "$label" download "$dead" dead_first "$known"
-                [ "$known" = none ] && run_one "$label" download "$dead" live_first "$known"
-              done
+              MUTE=after_pause run_one base download "$dead" "$order" none
+              run_one fix download "$dead" "$order" none
             done
           done
           echo "RESULTS shard ${{ matrix.shard }}"

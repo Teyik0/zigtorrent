@@ -730,7 +730,7 @@ async function main() {
                         torrent: input.bytes,
                         output_path: output,
                         transport: "tcp",
-                        timeout_ms: 30_000,
+                        timeout_ms: 0xff_ff_ff_ff,
                     })
                 );
                 await ok(
@@ -807,7 +807,7 @@ async function main() {
                 },
                 (size) => size >= all_hashes.length
             );
-            second.mute();
+            if (env.MUTE !== "after_pause") second.mute();
         } else if (DEAD === "tcp_start") {
             await wait_for(
                 "initial_dead_attempts",
@@ -833,6 +833,7 @@ async function main() {
         const t_pause = performance.now();
         await Promise.all(pause_handles.map((handle) => ok(`pause:${handle}`, main_engine.pause(handle))));
         const pause_ms = round1(performance.now() - t_pause);
+        if (env.MUTE === "after_pause") (second as HttpTracker | UdpTracker).mute();
         const connected_before_resume = (
             await Promise.all(
                 downloads.map((item) => ok(`seeder_idle:${item.seeder_handle}`, seeder_engine.torrent_status(item.seeder_handle)))
@@ -995,6 +996,8 @@ async function main() {
                 : undefined;
 
         let close_ms = 0;
+        process.stdout.write(`EARLY ${JSON.stringify({ label: LABEL, mode: MODE, dead: DEAD, order: ORDER, count: COUNT, pause_ms, live_started_ms: top.live_started_ms, live_events: top.live_events, order_violations: top.order_violations, downloads: result_downloads })}\n`);
+        if (env.MUTE === "after_pause") process.exit(0);
         {
             if (seeder_engine !== null) {
                 await ok("close_seeder", seeder_engine.close());
