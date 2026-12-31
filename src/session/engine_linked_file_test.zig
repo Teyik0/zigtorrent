@@ -264,3 +264,47 @@ test "engine refused file: a download names the selected file it cannot use" {
         try fixture.engine.remove(folder);
     }
 }
+
+const Outcome = enum { seeding, incomplete, refused };
+
+fn check_seed_states(fixture: *Fixture, check_full: bool, expected: Outcome) !void {
+    var options = try fixture.options();
+    options.check_full = check_full;
+    const handle = try fixture.engine.start_seed(options);
+    for (0..polls_max) |_| {
+        const status = try fixture.engine.torrent_status(handle);
+        if (status.error_name.len != 0) {
+            try std.testing.expectEqualStrings("FileNotFound", status.error_name);
+            try std.testing.expectEqual(expected, .refused);
+            break;
+        }
+        if (status.state == .seeding) {
+            try std.testing.expectEqual(@as(u32, 1_000_000), status.progress_ppm);
+            try std.testing.expectEqual(status.piece_count, status.pieces_verified);
+            try std.testing.expectEqual(expected, .seeding);
+            break;
+        }
+        if (status.state == .downloading) {
+            try std.testing.expectEqual(@as(u32, 1), status.pieces_verified);
+            try std.testing.expect(!status.finished);
+            try std.testing.expectEqual(expected, .incomplete);
+            break;
+        }
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    } else return error.Timeout;
+    try fixture.engine.remove(handle);
+}
+
+test "engine seed: seeding means every piece, and an absent file is never accepted" {
+    for (std.enums.values(Format)) |format| {
+        errdefer std.debug.print("seed states: {s}\n", .{@tagName(format)});
+        var fixture: Fixture = undefined;
+        try fixture.init(format);
+        defer fixture.deinit();
+        try check_seed_states(&fixture, false, .refused);
+        try check_seed_states(&fixture, true, .incomplete);
+        try fixture.write("source/b", unwanted_data[0..fixture.file_bytes]);
+        try check_seed_states(&fixture, false, .seeding);
+        try check_seed_states(&fixture, true, .seeding);
+    }
+}
