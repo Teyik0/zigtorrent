@@ -15,14 +15,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with: { ref: 4e069e9059767b70713214eb1e5d08c1b8244eb5, path: room }
+      - uses: actions/checkout@v4
+        with: { ref: 1c2ca4335e3becd611c0392b378298653fb86e12, path: base }
       - uses: mlugg/setup-zig@v2
         with: { version: 0.17.0 }
       - run: |
           . temporary/loop.sh
-          paused="a pause ends the wait of a peer"
-          build room "$paused" "$paused" "" paused
-          build room "$paused" "$paused" "keep_parked" none
-          loop paused "$paused" 200 4 0
-          text="swarm inbound room"
-          build room "inbound" "$text" "" room
-          loop room "$text" 300 6 0
+          text="a uTP seed relayed by uTP ingress becomes a download peer"
+          build base "$text" "$text" "say_failure" base
+          build room "$text" "$text" "say_failure" room
+          for part in 1 2 3; do
+            loop base "$text" 600 8 2
+            loop room "$text" 600 8 2
+          done

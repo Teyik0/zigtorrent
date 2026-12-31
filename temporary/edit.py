@@ -54,5 +54,17 @@ elif name == "no_drain":
             const wake_us = try self.operation_time(finish_us);
             if (@import("builtin").os.tag == .windows) return;
             if (try self.receive_batch(wake_us) == 0) return;""")
+elif name == "say_failure":
+    change("src/session/engine.zig", """        self.run_job(io) catch |err| {
+            self.host().abandon(io);""", """        self.run_job(io) catch |err| {
+            std.debug.print("WHY {s} mode {s}\\n", .{ @errorName(err), @tagName(self.mode) });
+            if (@errorReturnTrace()) |trace| std.debug.dumpErrorReturnTrace(trace);
+            self.host().abandon(io);""")
+    change("src/session/engine.zig", """            const failure = self.expired_failure(err);
+            self.failure = failure;
+""", """            const failure = self.expired_failure(err);
+            std.debug.print("ENDED {s} mode {s}\\n", .{ @errorName(failure), @tagName(self.mode) });
+            self.failure = failure;
+""")
 else:
     raise SystemExit(name)
