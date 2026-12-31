@@ -14,14 +14,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { ref: 644700457de9db27444277bdd4c6333d80de0748, path: room }
+        with: { ref: 03d65e709d6a9d0204c8f8c17bef7c4305ae3024, path: room }
       - uses: mlugg/setup-zig@v2
         with: { version: 0.17.0 }
       - run: |
           . temporary/loop.sh
           text="swarm inbound room"
-          build room "swarm inbound" "$text" "" room
-          for edit in no_end_mark no_start_mark no_limit never_left; do
+          build room "inbound" "$text" "" room
+          for edit in no_end_mark no_start_mark no_limit never_left any_place; do
             build room "$text" "$text" "$edit" none
           done
           loop room "$text" 300 6 0
+          paused="a pause ends the wait of a peer"
+          build room "$paused" "$paused" "" paused
+          build room "$paused" "$paused" "keep_parked" none
+          loop paused "$paused" 200 4 0

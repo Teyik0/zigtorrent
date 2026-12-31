@@ -34,6 +34,10 @@ elif name == "no_start_mark":
     start_worker(select, shared, worker, entry.address""", """    start_worker(select, shared, worker, entry.address""")
 elif name == "no_limit":
     change(swarm, "    if (now_ms(shared.io) < parked.expires_ms) {", "    if (parked.expires_ms != 0) {")
+elif name == "keep_parked":
+    change(swarm, "    if (shared.parked) |parked| shared.refuse_inbound(parked.accepted);\n", "")
+elif name == "any_place":
+    change(swarm, "return (self.leaving.findFirstSet() orelse limit) < limit;", "return self.leaving.count() != 0;")
 elif name == "never_left":
     change(swarm, """        self.connecting_since_ms[worker] = null;
         self.leaving.unset(worker);
