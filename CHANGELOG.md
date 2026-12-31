@@ -66,6 +66,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A peer that connects to a v2 download no longer waits while the engine asks a tracker that does
+  not answer. When every other peer slot was busy or not started yet, it waited for the whole
+  time limit of the tracker. It now waits at most about 0.3 s, unless `peers_max` leaves no slot
 - A download that knows a peer, from the magnet or `connect_peer`, starts with it at once and asks
   its trackers beside. A magnet without metadata, and every v2 or hybrid download, waited for the
   first series of announces: 9 s with three trackers that do not answer, 18 s for a hybrid. The
