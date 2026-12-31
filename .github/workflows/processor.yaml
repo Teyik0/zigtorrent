@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
         job: [processor]
     steps:
       - uses: actions/checkout@v4
@@ -29,7 +29,7 @@ jobs:
           { cmake -S ../lt -B ../lt/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DCMAKE_INSTALL_PREFIX=/usr/local && cmake --build ../lt/build && sudo cmake --install ../lt/build; } > lt.txt 2>&1 || { tail -40 lt.txt; exit 1; }
           sudo ldconfig; export PKG_CONFIG_PATH=$(dirname $(find /usr/local -name libtorrent-rasterbar.pc))
           sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
-          mkdir -p ../w /dev/shm/out; git worktree add -q ../before 1380422a2ffe41b243191807871d68d4376f60ef
+          mkdir -p ../w /dev/shm/out; git worktree add -q ../before f882d398ca1f8f9c720406d921b6120ee9a51e87
           python3 bench/peers/run.py --work ../w build --zigtorrent before=../before --zigtorrent current=. > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
           lscpu | grep -E "Model name|^CPU\(s\)" | sed 's/^/RESULT /'
       - name: processor
