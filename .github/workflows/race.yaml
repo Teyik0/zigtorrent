@@ -7,46 +7,70 @@ permissions:
 jobs:
   measure:
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with:
-          ref: 316a5cdb7302e6fd55e9a36e71282243697759e9
-          path: before
-          fetch-depth: 0
+        with: { ref: 316a5cdb7302e6fd55e9a36e71282243697759e9, path: before }
       - uses: actions/checkout@v4
-        with:
-          ref: 225ac6eb8ab1ca3bcb846b0d8c195f0c56bad3f0
-          path: race
-          fetch-depth: 0
+        with: { ref: 1450639526dea7562de4cc9e851c03c489837049, path: race }
+      - uses: actions/checkout@v4
+        with: { ref: 4c9769457125ba4563390dedf29172e4caa98673, path: trial }
+      - uses: actions/checkout@v4
+        with: { ref: dab6785b1d95e959f41427b65b8501b2cb1d7c9c, path: trace_race }
+      - uses: actions/checkout@v4
+        with: { ref: badb3184f8ed13d3e6ba9c00008b75d63a5a6981, path: trace_trial }
       - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.0
+        with: { version: 0.17.0 }
       - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
+        with: { bun-version: 1.4.5 }
       - name: Build
         run: |
-          for name in before race; do
-            (cd $name && git log -1 --format=%H && zig build sdk -Doptimize=ReleaseSafe && cd sdk && bun install --frozen-lockfile)
+          for name in before race trial trace_race trace_trial; do
+            (cd $name && git log -1 --format=%H && zig build sdk -Doptimize=ReleaseSafe && cd sdk && bun install --frozen-lockfile) || exit 1
           done
-      - name: Downloads, then a close with 32 requests in flight
+      - name: Tests of the trial
+        run: |
+          cd trial; unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          zig build test-unit --summary all -Dunit-filter="tracker" -Dunit-filter="HTTP gate" 2>&1 | grep -aE "Build Summary|failed:$" || true
+          rm -rf .zig-cache
+      - name: Measure
         run: |
           set +e +o pipefail
           run() {
-            SDK="$PWD/$1/sdk/src/index.ts" ADDON="$PWD/$1/zig-out/lib/zigtorrent.node" LABEL="$1" ORDER=live_last KIND="$2" COUNT="$3" SILENT="$4" ALL="$5" CLOSE_AT_MS="$6" HTTP_MAX="$7" LATE_COUNT=0 LATE_MS=5000 \
+            label="$1"; shift
+            env SDK="$PWD/$label/sdk/src/index.ts" ADDON="$PWD/$label/zig-out/lib/zigtorrent.node" LABEL="$label" LATE_COUNT=0 LATE_MS=20000 "$@" \
               timeout 300 bun run temporary/gate.ts > last.log 2>&1
             code=$?
-            grep -E '^RESULT_' last.log
-            [ "$code" = 0 ] || { echo "FAILED $* exit $code"; tail -20 last.log; }
+            grep -aE '^RESULT_' last.log
+            [ "$code" = 0 ] || { echo "FAILED $label $* exit $code"; grep -avE '^(RACE|GATE|FULL)' last.log | tail -20; }
           }
-          for all in 1 0; do for name in before race; do for round in 1 2 3; do run $name download 1 10 $all 0 0; done; done; done
-          for all in 1 0; do for name in before race; do run $name download 40 3 $all 0 0; done; done
-          for kind in seed download; do for all in 1 0; do for name in before race; do for at in 700 1500 2500; do
-            run $name $kind 40 3 $all $at 100
+          echo "== 300 torrents, default settings, three silent"
+          for round in 1 2 3; do for name in before race trial; do run $name COUNT=300 SILENT=3 ORDER=live_last ALL=0; done; done
+          echo "== 300 torrents, announcing to all"
+          for round in 1 2; do for name in race trial; do run $name COUNT=300 SILENT=3 ORDER=live_last ALL=1; done; done
+          echo "== one slow tracker that works"
+          for answer in 1000 2000; do for private in 0 1; do for round in 1 2; do for name in before race trial; do
+            run $name COUNT=300 SILENT=0 ALL=0 PRIVATE=$private ANSWER_MS=$answer
           done; done; done; done
-          for all in 1 0; do for name in before race; do for round in 1 2; do run $name seed 300 3 $all 0 0; done; done; done
+          echo "== a slow tracker that works, then backups that work not"
+          for round in 1 2; do for name in before race trial; do run $name COUNT=300 SILENT=2 ORDER=live_first ALL=0 ANSWER_MS=1500; done; done
+          echo "== private, three silent"
+          for name in before race trial; do run $name COUNT=300 SILENT=3 ORDER=live_last ALL=0 PRIVATE=1; done
+          echo "== UDP"
+          for round in 1 2; do for name in before race trial; do run $name COUNT=300 SILENT=3 ORDER=live_last ALL=0 PROTOCOL=udp; done; done
+          echo "== memory against the number of torrents"
+          for count in 30 100 300 900; do for name in before race; do run $name COUNT=$count SILENT=3 ORDER=live_last ALL=1; done; done
+          echo "== places over time"
+          for name in trace_race trace_trial; do for all in 0 1; do
+            run $name COUNT=300 SILENT=3 ORDER=live_last ALL=$all
+            echo "TRACE $name all=$all: ms, attempts used of 32, refused for a full table, HTTP places used, for unproven trackers, waiting"
+            awk '/^RACE |^GATE |^FULL /{ if (!first) first=$2; b=int(($2-first)/250); if (b>60) next; if (b>top) top=b
+                 if ($1=="RACE" && $3>r[b]) r[b]=$3
+                 if ($1=="FULL") f[b]++
+                 if ($1=="GATE") { if ($3>a[b]) a[b]=$3; if ($4>u[b]) u[b]=$4; if ($5>w[b]) w[b]=$5 } }
+                 END { for (b=0;b<=top;b++) if (r[b]!=""||a[b]!=""||f[b]!="") print "TRACE", b*250, r[b]+0, f[b]+0, a[b]+0, u[b]+0, w[b]+0 }' last.log
+          done; done

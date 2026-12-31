@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createSocket } from "node:dgram";
 import { createServer } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,6 +14,9 @@ const ORDER = env.ORDER ?? "live_last";
 const KIND = env.KIND ?? "seed";
 const LATE_COUNT = Number(env.LATE_COUNT ?? "10");
 const LATE_MS = Number(env.LATE_MS ?? "60000");
+const PRIVATE = env.PRIVATE === "1";
+const ANSWER_MS = Number(env.ANSWER_MS ?? "0");
+const PROTOCOL = env.PROTOCOL ?? "http";
 const HTTP_MAX = Number(env.HTTP_MAX ?? "0");
 const FINISH_MS = 240_000;
 const CLOSE_AT_MS = Number(env.CLOSE_AT_MS ?? "0");
@@ -29,6 +33,43 @@ function hex(text: string): string {
     return parts.map((part) => part.length === 3
         ? part.slice(1).toLowerCase()
         : part.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+}
+
+class UdpTracker {
+    readonly sockets = new Set<Socket>();
+    readonly started = new Map<string, number>();
+    readonly stopped = new Map<string, number>();
+    requests = 0;
+    open_max = 0;
+    readonly server = createSocket({ type: "udp4", recvBufferSize: 4 << 20 });
+    constructor(readonly silent: boolean) {
+        this.server.on("message", (packet, from) => {
+            this.requests += 1;
+            if (this.silent) return;
+            const action = packet.readUInt32BE(8);
+            if (action === 0) {
+                const answer = Buffer.alloc(16);
+                packet.copy(answer, 4, 12, 16);
+                answer.writeUInt32BE(1, 12);
+                setTimeout(() => this.server.send(answer, from.port, from.address), ANSWER_MS);
+                return;
+            }
+            const hash = packet.subarray(16, 36).toString("hex");
+            const event = packet.readUInt32BE(80);
+            if (event === 2 && !this.started.has(hash)) this.started.set(hash, performance.now());
+            if (event === 3) this.stopped.set(hash, (this.stopped.get(hash) ?? 0) + 1);
+            const answer = Buffer.alloc(20);
+            answer.writeUInt32BE(1, 0);
+            packet.copy(answer, 4, 12, 16);
+            answer.writeUInt32BE(1800, 8);
+            setTimeout(() => this.server.send(answer, from.port, from.address), ANSWER_MS);
+        });
+    }
+    async listen(): Promise<string> {
+        await new Promise<void>((done) => this.server.bind(0, "127.0.0.1", done));
+        return `udp://127.0.0.1:${this.server.address().port}/announce`;
+    }
+    close(): void { this.server.close(); }
 }
 
 class Tracker {
@@ -48,8 +89,10 @@ class Tracker {
         if (stopped) this.stopped.set(hash, (this.stopped.get(hash) ?? 0) + 1);
         if (this.silent && !stopped) return;
         const body = "d8:intervali1800e5:peers0:e";
-        response.writeHead(200, { connection: "close", "content-length": body.length });
-        response.end(body);
+        setTimeout(() => {
+            response.writeHead(200, { connection: "close", "content-length": body.length });
+            response.end(body);
+        }, stopped ? 0 : ANSWER_MS);
     });
     constructor(readonly silent: boolean) {
         this.server.on("connection", (socket: Socket) => {
@@ -83,20 +126,13 @@ const memory: Record<string, unknown> = {};
 function remember(moment: string): void {
     const status = readFileSync("/proc/self/status", "utf8");
     const read = (name: string) => Number(new RegExp(`${name}:\\s+(\\d+)`).exec(status)?.[1] ?? 0);
-    const tables: Record<string, number> = {};
-    let size = 0;
-    for (const line of readFileSync("/proc/self/smaps", "utf8").split("\n")) {
-        const kib = Number(/(\d+) kB/.exec(line)?.[1] ?? 0);
-        if (line.startsWith("Size:")) size = kib;
-        if (!line.startsWith("Rss:") || kib === 0) continue;
-        if (size >= 20_000 && size <= 80_000) tables[`${size}_kib`] = (tables[`${size}_kib`] ?? 0) + kib;
-    }
-    memory[moment] = { rss_kib: read("VmRSS"), virtual_kib: read("VmSize"), tables };
+    memory[moment] = { rss_kib: read("VmRSS"), virtual_kib: read("VmSize"), threads: read("Threads") };
 }
 
 const directory = mkdtempSync(join(tmpdir(), "gate-"));
-const live = new Tracker(false);
-const silent = Array.from({ length: SILENT }, () => new Tracker(true));
+const Kind = PROTOCOL === "udp" ? UdpTracker : Tracker;
+const live = new Kind(false);
+const silent = Array.from({ length: SILENT }, () => new Kind(true));
 const live_url = await live.listen();
 const silent_urls: string[] = [];
 for (const tracker of silent) silent_urls.push(await tracker.listen());
@@ -128,7 +164,7 @@ for (let index = 0; index < total; index += 1) {
     bytes.writeUInt32BE(index, 0);
     writeFileSync(path, bytes);
     const torrent = await ok("create_torrent", engine.create_torrent({
-        path, piece_length_bytes: 16_384, trackers, version: "v1",
+        path, piece_length_bytes: 16_384, private_torrent: PRIVATE, trackers, version: "v1",
     }));
     prepared.push({ hash: inspector.inspect(torrent).data.info_hash, path, torrent });
 }
@@ -158,7 +194,7 @@ if (CLOSE_AT_MS > 0) {
     const close_ms = Math.round(performance.now() - start);
     await sleep(500);
     console.log(`RESULT_CLOSE ${JSON.stringify({
-        label: env.LABEL, kind: KIND, all: env.ALL !== "0", count: COUNT, open, asked, close_ms,
+        label: env.LABEL, kind: KIND, protocol: PROTOCOL, private: PRIVATE, answer_ms: ANSWER_MS, count: COUNT, all: env.ALL !== "0", open, asked, close_ms,
         stopped: all.map((tracker) => tracker.stopped.size),
         stopped_twice: all.map((tracker) => [...tracker.stopped.values()].filter((n) => n > 1).length),
         never_started: all.map((tracker) =>
@@ -166,9 +202,9 @@ if (CLOSE_AT_MS > 0) {
     })}`);
     process.exit(0);
 }
-for (const second of [1, 2, 3]) {
-    await sleep(1000);
-    remember(`busy_${second}`);
+for (let step = 1; step <= 14; step += 1) {
+    await sleep(250);
+    remember(`busy_${step * 250}`);
 }
 await sleep(LATE_MS - (performance.now() - began));
 remember("quiet");
@@ -189,7 +225,7 @@ const entry_example = (await ok("trackers", engine.trackers(handles[0]!)))[0];
 console.log(`EXAMPLE ${JSON.stringify(entry_example, (_, value) => typeof value === "bigint" ? Number(value) : value)}`);
 const early = seen(0, COUNT, began);
 console.log(`RESULT_GATE ${JSON.stringify({
-    label: env.LABEL, kind: KIND, all: env.ALL !== "0", count: COUNT, silent: SILENT, order: ORDER,
+    label: env.LABEL, kind: KIND, protocol: PROTOCOL, private: PRIVATE, answer_ms: ANSWER_MS, count: COUNT, all: env.ALL !== "0", silent: SILENT, order: ORDER,
     added_ms: Math.round(added_ms),
     within_60s: early.filter((time) => time < LATE_MS).length,
     started: summary(early, COUNT),
@@ -198,7 +234,7 @@ console.log(`RESULT_GATE ${JSON.stringify({
     silent_requests: silent.map((tracker) => tracker.requests),
     silent_open_max: silent.map((tracker) => tracker.open_max),
 })}`);
-console.log(`RESULT_MEMORY ${JSON.stringify({ label: env.LABEL, kind: KIND, all: env.ALL !== "0", silent: SILENT, order: ORDER, memory })}`);
+console.log(`RESULT_MEMORY ${JSON.stringify({ label: env.LABEL, kind: KIND, protocol: PROTOCOL, private: PRIVATE, answer_ms: ANSWER_MS, count: COUNT, all: env.ALL !== "0", silent: SILENT, order: ORDER, memory })}`);
 await engine.close();
 live.close();
 for (const tracker of silent) tracker.close();
