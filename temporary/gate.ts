@@ -10,8 +10,10 @@ const env = process.env;
 const COUNT = Number(env.COUNT ?? "300");
 const SILENT = Number(env.SILENT ?? "3");
 const ORDER = env.ORDER ?? "live_last";
-const LATE_COUNT = 10;
-const LATE_MS = 60_000;
+const KIND = env.KIND ?? "seed";
+const LATE_COUNT = Number(env.LATE_COUNT ?? "10");
+const LATE_MS = Number(env.LATE_MS ?? "60000");
+const HTTP_MAX = Number(env.HTTP_MAX ?? "0");
 const FINISH_MS = 240_000;
 const CLOSE_AT_MS = Number(env.CLOSE_AT_MS ?? "0");
 const sdk = await import(pathToFileURL(env.SDK ?? "").href);
@@ -110,6 +112,7 @@ await ok("settings", engine.apply_settings({
     announce_to_all_tiers: env.ALL !== "0",
     announce_to_all_trackers: env.ALL !== "0",
     enable_dht: false,
+    ...(HTTP_MAX > 0 ? { max_concurrent_http_announces: HTTP_MAX } : {}),
     enable_lsd: false,
     enable_natpmp: false,
     enable_upnp: false,
@@ -132,10 +135,12 @@ for (let index = 0; index < total; index += 1) {
 const handles: number[] = [];
 async function add(from: number, to: number): Promise<number> {
     const began = performance.now();
-    for (const { path, torrent } of prepared.slice(from, to)) {
-        handles.push(await ok("start_seed", engine.start_seed({
-            seed_mode: true, source_path: path, torrent,
-        })));
+    for (const { hash, path, torrent } of prepared.slice(from, to)) {
+        handles.push(KIND === "seed"
+            ? await ok("start_seed", engine.start_seed({ seed_mode: true, source_path: path, torrent }))
+            : await ok("start", engine.start({
+                keep_discovering: true, magnet: `magnet:?xt=urn:btih:${hash}`, output_path: `${path}-out`, timeout_ms: 600_000, torrent,
+            })));
     }
     return began;
 }
@@ -153,7 +158,7 @@ if (CLOSE_AT_MS > 0) {
     const close_ms = Math.round(performance.now() - start);
     await sleep(500);
     console.log(`RESULT_CLOSE ${JSON.stringify({
-        label: env.LABEL, all: env.ALL !== "0", count: COUNT, open, asked, close_ms,
+        label: env.LABEL, kind: KIND, all: env.ALL !== "0", count: COUNT, open, asked, close_ms,
         stopped: all.map((tracker) => tracker.stopped.size),
         stopped_twice: all.map((tracker) => [...tracker.stopped.values()].filter((n) => n > 1).length),
         never_started: all.map((tracker) =>
@@ -184,7 +189,7 @@ const entry_example = (await ok("trackers", engine.trackers(handles[0]!)))[0];
 console.log(`EXAMPLE ${JSON.stringify(entry_example, (_, value) => typeof value === "bigint" ? Number(value) : value)}`);
 const early = seen(0, COUNT, began);
 console.log(`RESULT_GATE ${JSON.stringify({
-    label: env.LABEL, all: env.ALL !== "0", count: COUNT, silent: SILENT, order: ORDER,
+    label: env.LABEL, kind: KIND, all: env.ALL !== "0", count: COUNT, silent: SILENT, order: ORDER,
     added_ms: Math.round(added_ms),
     within_60s: early.filter((time) => time < LATE_MS).length,
     started: summary(early, COUNT),
@@ -193,7 +198,7 @@ console.log(`RESULT_GATE ${JSON.stringify({
     silent_requests: silent.map((tracker) => tracker.requests),
     silent_open_max: silent.map((tracker) => tracker.open_max),
 })}`);
-console.log(`RESULT_MEMORY ${JSON.stringify({ label: env.LABEL, all: env.ALL !== "0", silent: SILENT, order: ORDER, memory })}`);
+console.log(`RESULT_MEMORY ${JSON.stringify({ label: env.LABEL, kind: KIND, all: env.ALL !== "0", silent: SILENT, order: ORDER, memory })}`);
 await engine.close();
 live.close();
 for (const tracker of silent) tracker.close();

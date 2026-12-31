@@ -34,30 +34,19 @@ jobs:
           for name in before race; do
             (cd $name && git log -1 --format=%H && zig build sdk -Doptimize=ReleaseSafe && cd sdk && bun install --frozen-lockfile)
           done
-      - name: Ten dead trackers, then a live one
-        run: |
-          set +e +o pipefail
-          dead() {
-            SDK="$PWD/$1/sdk/src/index.ts" ADDON="$PWD/$1/zig-out/lib/zigtorrent.node" \
-              timeout 180 bun run temporary/dead_ours.ts --protocol "$2" --layout "$3" --mode "$4" \
-                --silent 10 --live-position last --label "$1" > last.log 2>&1
-            grep '^RESULT ' last.log || { echo "FAILED $*"; tail -20 last.log; }
-          }
-          for name in before race; do for protocol in http udp; do for layout in tiers one_tier; do for mode in default all; do
-            for round in 1 2 3; do dead $name $protocol $layout $mode; done
-          done; done; done; done
-      - name: 300 torrents
-        if: always()
+      - name: Downloads, then a close with 32 requests in flight
         run: |
           set +e +o pipefail
           run() {
-            SDK="$PWD/$1/sdk/src/index.ts" ADDON="$PWD/$1/zig-out/lib/zigtorrent.node" LABEL="$1" ORDER="$2" SILENT="$3" COUNT=300 ALL="$4" CLOSE_AT_MS="$5" \
-              timeout 420 bun run temporary/gate.ts > last.log 2>&1
+            SDK="$PWD/$1/sdk/src/index.ts" ADDON="$PWD/$1/zig-out/lib/zigtorrent.node" LABEL="$1" ORDER=live_last KIND="$2" COUNT="$3" SILENT="$4" ALL="$5" CLOSE_AT_MS="$6" HTTP_MAX="$7" LATE_COUNT=0 LATE_MS=5000 \
+              timeout 300 bun run temporary/gate.ts > last.log 2>&1
             code=$?
             grep -E '^RESULT_' last.log
             [ "$code" = 0 ] || { echo "FAILED $* exit $code"; tail -20 last.log; }
           }
-          for all in 1 0; do for name in before race; do run $name live_last 3 $all 0; done; done
-          run race live_first 3 1 0
-          for name in before race; do run $name live_last 0 1 0; done
-          for all in 1 0; do for name in before race; do for at in 700 1500; do run $name live_last 3 $all $at; done; done; done
+          for all in 1 0; do for name in before race; do for round in 1 2 3; do run $name download 1 10 $all 0 0; done; done; done
+          for all in 1 0; do for name in before race; do run $name download 40 3 $all 0 0; done; done
+          for kind in seed download; do for all in 1 0; do for name in before race; do for at in 700 1500 2500; do
+            run $name $kind 40 3 $all $at 100
+          done; done; done; done
+          for all in 1 0; do for name in before race; do for round in 1 2; do run $name seed 300 3 $all 0 0; done; done; done
