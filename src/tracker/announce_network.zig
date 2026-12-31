@@ -60,6 +60,11 @@ pub const Network = struct {
         return proxy.exposure(self.proxy).udp_trackers;
     }
 
+    pub fn udp_trackers_relayed(self: Network) bool {
+        const active = self.proxy orelse return false;
+        return active.route(.tracker_udp) == .udp_relay;
+    }
+
     pub fn admit(
         self: Network,
         host: []const u8,

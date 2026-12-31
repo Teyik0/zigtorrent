@@ -26,7 +26,7 @@ const text_bytes_max = 2 * http_url.url_bytes_max + http_response.tracker_id_byt
     destination.destination_text_bytes_max + 2 * credential_bytes_max;
 
 pub const Udp = struct {
-    session: client.Session,
+    session: ?client.Session = null,
     options: client.Options,
     hostname: []const u8 = &.{},
     config: ?proxy.Config = null,
@@ -129,7 +129,7 @@ const Entry = struct {
     fn release(self: *Entry, io: Io) void {
         switch (self.message.request) {
             .http => {},
-            .udp => |*value| value.session.deinit(io),
+            .udp => |*value| if (value.session) |*session| session.deinit(io),
         }
     }
 
@@ -157,8 +157,9 @@ const Entry = struct {
             .udp => |*value| response: {
                 value.options.event = event;
                 value.options.deadline = timestamp_ms(finish_ms);
-                if (value.session.relay_lost(io)) try reopen(io, value, finish_ms);
-                break :response try value.session.announce(io, value.options, .{
+                const connected = if (value.session) |*session| !session.relay_lost(io) else false;
+                if (!connected) try reopen(io, value, finish_ms);
+                break :response try value.session.?.announce(io, value.options, .{
                     .packet = &workspace.packet,
                     .peers = &workspace.http.peers,
                 });
@@ -169,13 +170,15 @@ const Entry = struct {
 };
 
 fn reopen(io: Io, value: *Udp, finish_ms: i64) !void {
+    const config = value.config orelse return error.SourceRouteDenied;
+    if (config.route(.tracker_udp) != .udp_relay) return error.SourceRouteDenied;
     const session = try client.Session.open_host(io, .{
-        .address = value.session.address,
+        .address = value.options.address,
         .hostname = value.hostname,
-        .config = value.config,
+        .config = config,
         .finish = timestamp_ms(finish_ms),
     });
-    value.session.deinit(io);
+    if (value.session) |*stale| stale.deinit(io);
     value.session = session;
 }
 
@@ -236,8 +239,8 @@ pub const Board = struct {
         self.dropped += 1;
         switch (message.request) {
             .http => {},
-            .udp => |value| {
-                var session = value.session;
+            .udp => |value| if (value.session) |held| {
+                var session = held;
                 session.deinit(io);
             },
         }

@@ -26,7 +26,7 @@ const Arrivals = struct {
         if (!self.seen[index].swap(true, .acq_rel)) _ = self.count.fetchAdd(1, .acq_rel);
     }
 
-    fn total(self: *const Arrivals) u32 {
+    pub fn total(self: *const Arrivals) u32 {
         return self.count.load(.acquire);
     }
 };
@@ -186,27 +186,29 @@ pub const TrackerPair = struct {
     }
 };
 
-const SlowUdpTracker = struct {
+pub const SlowUdpTracker = struct {
     socket: Io.net.Socket,
+    received: std.atomic.Value(u32) = .init(0),
     delay_ms: i64,
     arrivals: Arrivals = .{},
     group: Io.Group = .init,
 
-    fn init(io: Io, delay_ms: i64) !SlowUdpTracker {
+    pub fn init(io: Io, delay_ms: i64) !SlowUdpTracker {
         const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
         const socket = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp });
         return .{ .socket = socket, .delay_ms = delay_ms };
     }
 
-    fn deinit(self: *SlowUdpTracker, io: Io) void {
+    pub fn deinit(self: *SlowUdpTracker, io: Io) void {
         self.group.cancel(io);
         self.socket.close(io);
     }
 
-    fn serve(self: *SlowUdpTracker, io: Io) !void {
+    pub fn serve(self: *SlowUdpTracker, io: Io) !void {
         while (true) {
             var bytes: [256]u8 = undefined;
             const received = try self.socket.receiveTimeout(io, &bytes, .none);
+            _ = self.received.fetchAdd(1, .acq_rel);
             if (received.data.len < 16) continue;
             var answer: [20]u8 = @splat(0);
             answer[0..4].* = received.data[8..12].*;
@@ -271,14 +273,14 @@ fn in_ms(io: Io, duration_ms: i64) Io.Clock.Timestamp {
     };
 }
 
-fn open_board() !*farewell.Board {
+pub fn open_board() !*farewell.Board {
     const board = try std.testing.allocator.create(farewell.Board);
     errdefer std.testing.allocator.destroy(board);
     board.* = try .init(std.heap.page_allocator);
     return board;
 }
 
-fn free_board(board: *farewell.Board) void {
+pub fn free_board(board: *farewell.Board) void {
     board.deinit(std.heap.page_allocator);
     std.testing.allocator.destroy(board);
 }
