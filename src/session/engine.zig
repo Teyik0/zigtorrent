@@ -1904,9 +1904,12 @@ const Slot = struct {
         self.join_host(io);
         self.future = null;
         self.release_route(io);
-        self.state = if (self.failure != null) .failed else .complete;
-        if (self.state == .complete and self.mode == .seed and self.seed_partial.load(.acquire))
-            self.state = .paused;
+        self.state = if (self.failure != null) .failed else self.ended_state();
+    }
+
+    fn ended_state(self: *const Slot) State {
+        const partial = self.mode == .seed and self.seed_partial.load(.acquire);
+        return if (partial) .paused else .complete;
     }
 
     fn publish_incoming(self: *Slot) void {
@@ -1964,7 +1967,7 @@ const Slot = struct {
         if (self.failure) |err| {
             self.state = if (err == error.Canceled) .paused else .failed;
         } else {
-            self.state = .complete;
+            self.state = self.ended_state();
         }
     }
 };
@@ -5087,7 +5090,8 @@ pub const Engine = struct {
         _ = self.pause(slot.handle) catch |err| {
             slot.alert_sink.post_error(self.runtime.io(), .torrent_error, err, .none);
         };
-        slot.waiting_active = !then_pause and !slot.auto_managed and slot.state == .paused;
+        slot.waiting_active = !then_pause and !slot.auto_managed and slot.state == .paused and
+            !slot.seed_partial.load(.acquire);
     }
 
     fn check_holds(self: *const Engine, slot: *const Slot) bool {
@@ -7652,7 +7656,7 @@ pub const Engine = struct {
         for (catalog.entries[0..catalog.len]) |entry| {
             if (count == output.len) break;
             if (tracker_listed(output[0..count], entry.url)) continue;
-            output[count] = unannounced_tracker(entry);
+            output[count] = unannounced_tracker(entry, slot.tls_roots);
             output[count].status.url = output[count].url_text();
             count += 1;
         }
@@ -8812,7 +8816,8 @@ fn tracker_listed(entries: []const TrackerEntry, url: []const u8) bool {
     return false;
 }
 
-fn unannounced_tracker(entry: tracker_tiers.Entry) TrackerEntry {
+fn unannounced_tracker(entry: tracker_tiers.Entry, tls_root_der: []const u8) TrackerEntry {
+    const refusal = discovery.tracker_refusal(entry.url, tls_root_der);
     var result: TrackerEntry = .{
         .status = .{
             .url = &.{},
@@ -8827,7 +8832,7 @@ fn unannounced_tracker(entry: tracker_tiers.Entry) TrackerEntry {
             .completed_sent = false,
             .working = false,
             .updating = false,
-            .entry = .{},
+            .entry = .{ .error_code = if (refusal) |err| @intFromError(err) else 0 },
         },
         .url = undefined,
         .url_len = 0,
@@ -8961,6 +8966,12 @@ fn validate_direct_auto(options: StartV2) !void {
     }
 }
 
+fn names_tracker(magnet: magnet_module.Magnet) bool {
+    for (magnet.parameters) |parameter|
+        if (std.mem.eql(u8, magnet.text(parameter.key), "tr")) return true;
+    return false;
+}
+
 fn v2_sources(
     magnet: magnet_module.Magnet,
     options: Start,
@@ -8980,7 +8991,8 @@ fn v2_sources(
     } else _ = discovery.Source.init_v2_sources(magnet, &workspace.sources, .{
         .dht = dht_source,
         .tls_root_der = options.tls_root_der,
-        .allow_empty = @import("../webseed/exact_source.zig").present(magnet),
+        .allow_empty = names_tracker(magnet) or
+            @import("../webseed/exact_source.zig").present(magnet),
     }) catch |err| return if (err == error.PeerDiscoveryUnsupported) error.NoPeers else err;
     return .{
         .info_hash = magnet.info_hash_v2 orelse return error.UnsupportedFormat,

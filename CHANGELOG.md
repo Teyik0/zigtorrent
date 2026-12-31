@@ -46,11 +46,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   take the priority of the real file before them, whatever priority is set. Padding files
   that an earlier version wrote stay on disk as they are
 - `resume` starts a torrent that ended as `failed` again, once the disk is back, the file in the
-  way is gone or the limit of open files is no longer reached. It answered `TransferNotPaused`,
-  so the torrent had to be removed and added again
+  way is gone or the limit of open files is no longer reached. A seed whose files were missing or
+  damaged is checked again. It answered `TransferNotPaused`, so the torrent had to be removed
+  and added again
 
 ### Fixed
 
+- A seed paused while its full check ends on missing or damaged pieces stays paused. Now and then
+  it ended as `complete` with a completion date, and `resume` answered `TransferNotPaused`
 - A download that cannot use a selected file because it is not a regular file, is another
   symbolic link or needs a repair while it has a second hard link stops with that error. v1
   kept trying forever in `checking_files`, and v2 and hybrid reported `LocalTransferFailure`.
@@ -72,6 +75,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   at each restart
 - A download keeps the name of a file renamed with `rename_file` after a pause or a restart.
   It created the file again under the old name, unless other names were given when it was added
+- A tracker address that the engine refuses, such as one with `key`, `ip` or `port` in its
+  query, no longer refuses the whole torrent at `start`. Only that tracker is left out, the
+  others keep their tiers, and `trackers` lists the address with the reason in `last_error`.
+  A torrent with no other tracker starts too: it uses DHT and peers added by hand, and a private
+  one starts without peers. `start_seed` already did this
+- An empty, unreadable or too long tracker text in a torrent or a magnet leaves out that entry
+  instead of refusing the torrent. Such an entry is not listed
 - A uTP peer that has received everything, closes and then resets the connection at once no
   longer counts as an error when this side reads both together. A seed limited to one
   connection, such as the command line, could end with `ConnectionReset` after serving its
