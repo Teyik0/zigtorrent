@@ -6,47 +6,51 @@ permissions:
   contents: read
 jobs:
   loop:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [swarm, utp]
     runs-on: windows-latest
-    timeout-minutes: 80
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: b355f216eeec8167f53fa7456aba3296c2f5a15b, path: base }
+      - uses: actions/checkout@v4
+        with: { ref: 34210a0a8e00574047da081eef05183e46d9da5f, path: room }
+      - uses: actions/checkout@v4
+        with: { ref: 691d82de2293195e12282bcc23dc006f55dd16b5, path: close }
+      - uses: actions/checkout@v4
+        with: { ref: 6b8bcf37ca08273df31db1ce0ebef156e91ad1cf, path: released }
       - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.0
-      - run: |
-          set +e +o pipefail
-          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
-          loop() {
-            name="$1"; text="$2"; rounds="$3"; lanes="$4"
-            rm -rf .zig-cache/o
-            zig build test-unit --summary all -Dunit-filter="$name" 2>&1 | grep -aE "Build Summary|^error: '"
-            binary=""
-            for candidate in $(ls -t .zig-cache/o/*/test.exe); do
-              LC_ALL=C grep -aq "$text" "$candidate" && binary=$candidate && break
-            done
-            [ -n "$binary" ] || { echo "RESULT $name no binary"; return; }
-            for load in 1 $lanes; do
-              passed=0; failed=0
-              for round in $(seq $((rounds / load))); do
-                pids=""
-                for lane in $(seq $load); do
-                  "$binary" --seed="$((round * 100 + lane))" > lane$lane.log 2>&1 &
-                  pids="$pids $!"
-                done
-                lane=0
-                for pid in $pids; do
-                  lane=$((lane + 1))
-                  if wait $pid; then passed=$((passed + 1)); else
-                    failed=$((failed + 1)); echo "=== red $name load $load round $round"
-                    [ $failed -le 3 ] && grep -aE "FAIL|error\.|expected|\\.zig:[0-9]+:[0-9]+: .*(session|utp|test_)" lane$lane.log | grep -av "NTSTATUS" | tail -25
-                  fi
-                done
-              done
-              echo "RESULT $name: $load at a time: passed $passed, failed $failed"
-            done
-          }
-          loop "a full swarm replaces a half-open" "a full swarm replaces a half-open" 120 6
-          loop "queued peer FIN is confirmed" "queued peer FIN is confirmed" 120 6
+        with: { version: 0.17.0 }
+      - if: matrix.part == 'swarm'
+        run: |
+          . temporary/loop.sh
+          text="a full swarm replaces a half-open"
+          build base "$text" "$text" "late_end" base_late
+          build room "$text" "$text" "late_end" room_late
+          build room "swarm inbound" "$text" "" room
+          build room "swarm inbound room" "swarm inbound room" "no_end_mark" none
+          build room "swarm inbound room" "swarm inbound room" "no_start_mark" none
+          loop base_late "$text" 20 4 0
+          loop room_late "$text" 40 4 0
+          loop room "$text" 480 6 0
+      - if: matrix.part == 'utp'
+        run: |
+          . temporary/loop.sh
+          text="queued peer FIN is confirmed"
+          build base "$text" "$text" "print_fin" base
+          build released "$text" "$text" "print_fin" released
+          build close "$text" "$text" "" close
+          build base "$text" "$text" "no_drain print_fin" base_forced
+          build close "$text" "$text" "no_drain print_fin" close_forced
+          loop base_forced "$text" 5 1 0
+          loop close_forced "$text" 20 1 0
+          for name in base released close; do
+            loop $name "$text" 100 1 0
+            loop $name "$text" 400 8 4
+          done

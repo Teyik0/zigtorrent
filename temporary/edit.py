@@ -1,0 +1,47 @@
+import sys
+name = sys.argv[1]
+def change(path, old, new):
+    text = open(path, encoding="utf-8", newline="").read()
+    assert text.count(old) == 1, (path, text.count(old), old)
+    open(path, "w", encoding="utf-8", newline="").write(text.replace(old, new))
+swarm = "src/session/swarm.zig"
+stream = "src/net/utp/stream.zig"
+if name == "late_end":
+    change(swarm, """    fn run(shared: *Shared, index: u8, address: Io.net.IpAddress) Result {
+        defer shared.drop_budget(index);
+        defer shared.release(index);
+        download(shared""", """    fn run(shared: *Shared, index: u8, address: Io.net.IpAddress) Result {
+        defer shared.io.sleep(.fromMilliseconds(40), .awake) catch {};
+        defer shared.drop_budget(index);
+        defer shared.release(index);
+        download(shared""")
+    change("src/session/incoming_swarm_test.zig", """    try fixture.download(.{
+        .peers = &.{server.socket.address},
+        .peers_max = 1,
+        .peer_timeout_ms = 1500,
+    });""", """    fixture.download(.{
+        .peers = &.{server.socket.address},
+        .peers_max = 1,
+        .peer_timeout_ms = 1500,
+    }) catch |err| {
+        std.debug.print("SEED refused {} served {d}\\n", .{ seed.refused, seed.served_blocks });
+        return err;
+    };""")
+elif name == "no_end_mark":
+    change(swarm, "        self.leaving.set(worker);\n", "")
+elif name == "no_start_mark":
+    change(swarm, """    shared.mark_connecting(worker);
+    start_worker(select, shared, worker, entry.address""", """    start_worker(select, shared, worker, entry.address""")
+elif name == "print_fin":
+    change(stream, "            self.fins += 1;\n", """            self.fins += 1;
+            std.debug.print("FIN {d} ack {d} peer {d}\\n", .{ self.fins, message.ack_nr, self.remote_fin });
+""")
+elif name == "no_drain":
+    change(stream, """        while (batches < receive_batch_max) : (batches += 1) {
+            const wake_us = try self.operation_time(finish_us);
+            if (try self.receive_batch(wake_us) == 0) return;""", """        while (batches < receive_batch_max) : (batches += 1) {
+            const wake_us = try self.operation_time(finish_us);
+            if (@import("builtin").os.tag == .windows) return;
+            if (try self.receive_batch(wake_us) == 0) return;""")
+else:
+    raise SystemExit(name)
