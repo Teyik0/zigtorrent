@@ -329,14 +329,21 @@ pub const Stream = struct {
 
     pub fn finish_or_abort(self: *Stream, operation_finish_us: u64) !void {
         const end_us = self.bounded_finish(operation_finish_us);
-        const current_us = try now_us(self.io);
-        if (end_us <= current_us) return error.Timeout;
-        const graceful_us = end_us - @min(@as(u64, 5000), end_us - current_us);
+        const remaining_us = end_us -| try now_us(self.io);
+        const graceful_us = end_us - @min(@as(u64, 5000), remaining_us);
         self.close_until(graceful_us, .discard) catch |err| {
+            self.announce_finish() catch {};
             const reset_us = (now_us(self.io) catch return err) + abandon_reset_us_max;
             self.abort_until(@max(end_us, reset_us)) catch {};
             return err;
         };
+    }
+
+    fn announce_finish(self: *Stream) !void {
+        const end_us = self.bounded_finish(try now_us(self.io) + abandon_reset_us_max);
+        try self.flush_output_until(end_us);
+        try self.connection.finish(try self.operation_time(end_us));
+        try self.flush_output_until(end_us);
     }
 
     pub fn abort_until(self: *Stream, operation_finish_us: u64) !void {
@@ -1245,6 +1252,31 @@ test "uTP stream: incomplete FIN abort uses remote identity within cleanup budge
         finished_us - started_us,
     });
     try std.testing.expect(reset_seen);
+}
+
+test "uTP stream: a close whose time is already spent sends its FIN before the RESET" {
+    const io = testing_io;
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const peer = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer peer.close(io);
+    var stream = try test_closed_stream(io, workspace, peer.address);
+    defer stream.deinit();
+    stream.connection.state = .connected;
+    stream.connection.remote_fin = false;
+    stream.connection.fin_acknowledged = false;
+    stream.connection.finish_requested = false;
+    stream.connection.fin_queued = false;
+    const spent_us = try now_us(io) - 1;
+    try std.testing.expectError(error.Timeout, stream.finish_or_abort(spent_us));
+    var output: [64]u8 = undefined;
+    for ([_]packet.Kind{ .fin, .reset }) |kind| {
+        const received = try peer.receiveTimeout(io, &output, deadline(try now_us(io) + 100000));
+        const decoded = try packet.decode(received.data);
+        try std.testing.expectEqual(kind, decoded.kind);
+        try std.testing.expectEqual(stream.connection.receive_ack, decoded.ack_nr);
+    }
 }
 
 test "uTP stream: a final close acknowledges late data without storing it" {

@@ -2380,17 +2380,14 @@ fn cut_client(peer: *UtpSeedPeer, cut: ClientCut) !void {
         try std.testing.expectEqualStrings(block, (try channel.receive()).piece.block);
         if (cut == .before_end) break;
     }
-    const finish_us = try finish_us_for(io, duration_ms(1000));
-    if (cut == .after_goodbye) {
-        const connection = &peer.stream.connection;
-        const now_us: u64 = @intCast(Io.Clock.awake.now(io).toMicroseconds());
-        try connection.finish(now_us);
-        while (try connection.poll(now_us)) |bytes| {
-            try peer.stream.socket.send(io, &peer.stream.address, bytes);
-            try connection.sent(now_us);
-        }
+    const spent_us: u64 = @intCast(Io.Clock.awake.now(io).toMicroseconds() - 1);
+    switch (cut) {
+        .after_goodbye => try std.testing.expectError(
+            error.Timeout,
+            peer.stream.finish_or_abort(spent_us),
+        ),
+        .before_end => try peer.stream.abort_until(try finish_us_for(io, duration_ms(1000))),
     }
-    try peer.stream.abort_until(finish_us);
 }
 
 fn test_client_cut(cut: ClientCut) !void {
@@ -2433,7 +2430,7 @@ fn test_client_cut(cut: ClientCut) !void {
 
 const client_cut_rounds = 16;
 
-test "v2 seed: a uTP client that says goodbye and cuts at once leaves a clean seed" {
+test "v2 seed: a uTP client that closes with no time left leaves a clean seed" {
     try test_client_cut(.after_goodbye);
 }
 
