@@ -40,6 +40,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   when its download ends, because nothing waits for their answers. A failure of these messages
   is not shown in the snapshot either, and seeding starts without the answer to `completed`.
   An application that counted announces to see that the tracker was told must not do so
+- v1 padding files (`attr` with `p`) are never created, opened or written, also with
+  `dynamic_selection` or a file selection. They read as zeros, keep their file index and
+  take the priority of the real file before them, whatever priority is set. Padding files
+  that an earlier version wrote stay on disk as they are
+- `resume` starts a torrent that ended as `failed` again, once the disk is back, the file in the
+  way is gone or the limit of open files is no longer reached. It answered `TransferNotPaused`,
+  so the torrent had to be removed and added again
 
 ### Fixed
 
@@ -47,6 +54,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   symbolic link or needs a repair while it has a second hard link stops with that error. v1
   kept trying forever in `checking_files`, and v2 and hybrid reported `LocalTransferFailure`.
   Resume it once the file is corrected
+- A v1 torrent with two padding files of the same path starts with `dynamic_selection`. It
+  stayed in `verifying` for ever
+- A download whose files cannot be opened, such as a path taken by a folder or two files
+  of one path, ends as `failed` with its error. It stayed `running` without an error and
+  waited for peers
+- A v1 download with padding files and `dynamic_selection` no longer checks every piece again
+  at each restart
+- A download keeps the name of a file renamed with `rename_file` after a pause or a restart.
+  It created the file again under the old name, unless other names were given when it was added
 
 ## [0.1.6] - 2026-12-31
 

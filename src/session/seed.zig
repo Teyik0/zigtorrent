@@ -621,7 +621,6 @@ const V1Format = struct {
             .path = options.source_path,
             .file_paths = options.file_paths,
             .read_only = true,
-            .virtual_padding = true,
         }), workspace);
     }
 
