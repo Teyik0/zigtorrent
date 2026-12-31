@@ -26,6 +26,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A fast uTP peer on the shared port can queue up to a quarter of the free receive pool, at least
   64 packets, instead of 256. On a 50 ms path to one peer, no packet is lost to a full queue and
   384 MiB take 10.7 s instead of 14.9 s on Linux. The pool keeps its fixed size
+- v1 padding files (`attr` with `p`) are never created, opened or written, also with
+  `dynamic_selection` or a file selection. They read as zeros, keep their file index and
+  take the priority of the real file before them, whatever priority is set. Padding files
+  that an earlier version wrote stay on disk as they are
+- `resume` starts a torrent that ended as `failed` again, once the disk is back, the file in the
+  way is gone or the limit of open files is no longer reached. It answered `TransferNotPaused`,
+  so the torrent had to be removed and added again
 
 ### Fixed
 
@@ -41,6 +48,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   peers are still told the TCP port. It returns to the shared port at the next free `listen_tcp`
 - A DHT stopped before any of its known nodes had answered, for example by two `listen_tcp` in a
   row, keeps the nodes it knew instead of saving an empty table
+- A v1 torrent with two padding files of the same path starts with `dynamic_selection`. It
+  stayed in `verifying` for ever
+- A download whose files cannot be opened, such as a path taken by a folder or two files
+  of one path, ends as `failed` with its error. It stayed `running` without an error and
+  waited for peers
+- A v1 download with padding files and `dynamic_selection` no longer checks every piece again
+  at each restart
+- A download keeps the name of a file renamed with `rename_file` after a pause or a restart.
+  It created the file again under the old name, unless other names were given when it was added
 
 ## [0.1.6] - 2026-12-31
 

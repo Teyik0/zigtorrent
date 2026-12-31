@@ -35,6 +35,31 @@ pub const Storage = ErrorSetOf(files.Storage.sync) || ErrorSetOf(piece_stage.Sta
     StageIntegrityMismatch,
 };
 
+pub const StorageLayout = error{
+    ConflictingPaths,
+    DynamicSelectionUnsupported,
+    FileTooBig,
+    HardLinkUnsupported,
+    InvalidAttributes,
+    InvalidCapacity,
+    InvalidFileKind,
+    InvalidPath,
+    InvalidSymlink,
+    IsDir,
+    NotDir,
+    PathAlreadyExists,
+    PathTooLong,
+    RenameUnsupported,
+    SymLinkLoop,
+    SymlinkEscapesRoot,
+    SymlinkMappingUnsupported,
+    SymlinkMismatch,
+    SymlinkPlaceholderModified,
+    SymlinkTargetUnsafe,
+    TooManyFiles,
+    VirtualFile,
+};
+
 pub fn ErrorSetOf(comptime function: anytype) type {
     const info = @typeInfo(@TypeOf(function)).@"fn";
     if (info.is_generic) @compileError("error sets are reflected from non-generic functions");

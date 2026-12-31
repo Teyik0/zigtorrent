@@ -7,6 +7,7 @@ const table = @import("../torrent/file_policy.zig");
 const scheduler_module = @import("../torrent/scheduler.zig");
 const controller_module = @import("file_policy.zig");
 const files = @import("../storage/files.zig");
+const local_failure = @import("swarm.zig").local_failure;
 const reselection = @import("../storage/reselection.zig");
 const stage = @import("../storage/piece_stage.zig");
 const live_module = @import("stream.zig");
@@ -81,7 +82,7 @@ pub const Context = struct {
             .piece = self.piece,
             .stage = self.stage_workspace,
         }, .{ .deadline_ms = self.deadline_ms, .report = &report }) catch |err| blk: {
-            failure = err;
+            failure = local_failure(err);
             break :blk report;
         };
         try self.controller.record_storage_report(self.io, update.generation, .{
