@@ -94,7 +94,6 @@ pub const Searches = struct {
         self.ipv6 = options.ipv6;
         self.read_only = options.read_only;
         self.branching = options.branching;
-        self.counters = .{};
     }
 
     pub fn has_free_slot(self: *const Searches) bool {
