@@ -1,0 +1,14 @@
+src/tracker/announcer.zig
+  h_a2cbd1b0e3ae6e 1586,1594-1620,1622-1626,1629-1631,1633-1651,1658-1670,1676,1680,1682-1683
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d57c534977787f83a616991efde9d332e1660c95",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
