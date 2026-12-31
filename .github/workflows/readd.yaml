@@ -94,14 +94,36 @@ jobs:
             fi
             grep -E '^(RESULT|EARLY) ' "$log" >> "$OUT/results.log" || true
           }
+          run_gate() {
+            case "$1" in
+              base) tree="$BASE" ;;
+              fix) tree="$FIX" ;;
+            esac
+            SDK="$tree/sdk/src/index.ts" ADDON="$tree/zig-out/lib/zigtorrent.node" \
+              LABEL="$1" ORDER="$2" SILENT="$3" COUNT="$4" \
+              timeout 420 bun run temporary/gate.ts > "$OUT/last.log" 2>&1
+            code=$?
+            grep -E '^RESULT_GATE ' "$OUT/last.log" >> "$OUT/results.log"
+            if [ "$code" -ne 0 ]; then
+              tail -20 "$OUT/last.log"
+              echo "gate $1 $2 $3 $4 exit=$code" >> "$OUT/failures.log"
+            fi
+          }
           for dead in ${{ matrix.deads }}; do
             for order in dead_first live_first; do
-              for repeat in 1 2 3; do
-                run_one fix seed "$dead" "$order" none
-              done
+              run_one fix seed "$dead" "$order" none
               run_one fix download "$dead" "$order" none
             done
           done
+          if [ "${{ matrix.shard }}" = b ]; then
+            run_gate base live_first 3 300
+            run_gate base live_last 3 300
+            run_gate base live_last 0 300
+          else
+            run_gate fix live_first 3 300
+            run_gate fix live_last 3 300
+            run_gate base live_last 3 50
+          fi
           echo "RESULTS shard ${{ matrix.shard }}"
           cat "$OUT/results.log"
           echo "FAILURES shard ${{ matrix.shard }}"
