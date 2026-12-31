@@ -1,0 +1,21 @@
+.github/workflows/readd.yaml
+  s_09181b50159fe6::t_9b68d850223ad8 19,95,99-101,103-104
+temporary/readd.ts
+  s_09181b50159fe6::t_e815bdf513456f 733,810,836,999-1000
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2e0e976172bb3695f29e52ac6f8223bc40e600fd",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
