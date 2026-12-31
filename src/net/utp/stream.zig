@@ -53,6 +53,7 @@ pub const Stream = struct {
     connection: connection_module.Connection,
     workspace: *Workspace,
     ignored_packets: u32 = 0,
+    receive_pace: batch_receive.Pace = .{},
     multiplexed: ?mux.Handle = null,
     closed: bool = false,
     write_cut: bool = false,
@@ -563,6 +564,7 @@ pub const Stream = struct {
             &messages,
             &self.workspace.received,
             deadline(wake_us),
+            &self.receive_pace,
         );
         if (failure) |err| switch (err) {
             error.Timeout => return 0,

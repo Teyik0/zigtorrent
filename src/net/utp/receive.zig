@@ -7,6 +7,10 @@ const linux = std.os.linux;
 
 pub const batch_max = 8;
 pub const port_batch_max = if (builtin.os.tag == .linux) batch_max else 1;
+const gather_us = 500;
+const dense_gap_us = 250;
+
+pub const Pace = struct { dense: bool = false };
 pub const Result = struct { ?Io.net.Socket.ReceiveTimeoutError, usize };
 
 pub fn many(
@@ -15,13 +19,34 @@ pub fn many(
     messages: []Io.net.IncomingMessage,
     buffer: []u8,
     timeout: Io.Timeout,
+    pace: *Pace,
 ) Result {
     std.debug.assert(messages.len != 0 and messages.len <= batch_max);
     if (builtin.os.tag != .linux or !socket_mtu.native_io(io))
         return socket.receiveManyTimeout(io, messages, buffer, .{}, timeout);
     const count = queued(socket.handle, messages, buffer);
     if (count != 0) return .{ null, count };
-    return socket.receiveManyTimeout(io, messages[0..1], buffer, .{}, timeout);
+    const idle_since = Io.Clock.awake.now(io);
+    if (pace.dense and allows_gather(timeout, idle_since)) {
+        io.sleep(.fromMicroseconds(gather_us), .awake) catch |err| return .{ err, 0 };
+        const gathered = queued(socket.handle, messages, buffer);
+        pace.dense = gathered > 1;
+        if (gathered != 0) return .{ null, gathered };
+    }
+    const waiting_since = Io.Clock.awake.now(io);
+    const result = socket.receiveManyTimeout(io, messages[0..1], buffer, .{}, timeout);
+    const gap_ns = waiting_since.untilNow(io, .awake).nanoseconds;
+    pace.dense = result[1] != 0 and gap_ns < dense_gap_us * std.time.ns_per_us;
+    return result;
+}
+
+fn allows_gather(timeout: Io.Timeout, now: Io.Timestamp) bool {
+    return switch (timeout) {
+        .none => true,
+        .duration => false,
+        .deadline => |value| value.raw.nanoseconds - now.nanoseconds >
+            gather_us * std.time.ns_per_us,
+    };
 }
 
 fn queued(
@@ -89,9 +114,10 @@ test "uTP receive: queued datagrams keep their order, source, length and truncat
     );
     var buffer: [batch_max * 10]u8 = undefined;
     var total: usize = 0;
+    var pace: Pace = .{};
     while (total < sent_count) {
         var messages: [batch_max]Io.net.IncomingMessage = @splat(.init);
-        const failure, const count = many(io, &receiver, &messages, &buffer, timeout);
+        const failure, const count = many(io, &receiver, &messages, &buffer, timeout, &pace);
         if (failure) |err| return err;
         for (messages[0..count]) |message| {
             try std.testing.expect(message.from.eql(&senders[total % 2].address));
@@ -105,6 +131,6 @@ test "uTP receive: queued datagrams keep their order, source, length and truncat
     }
     const expired: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(1) } };
     var messages: [batch_max]Io.net.IncomingMessage = @splat(.init);
-    const failure, _ = many(io, &receiver, &messages, &buffer, expired);
+    const failure, _ = many(io, &receiver, &messages, &buffer, expired, &pace);
     try std.testing.expectEqual(error.Timeout, failure.?);
 }

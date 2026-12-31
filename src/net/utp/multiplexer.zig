@@ -1446,6 +1446,7 @@ pub const Multiplexer = struct {
         else
             relayed_bytes_max;
         const incoming = buffer[0 .. batch_receive.port_batch_max * datagram_bytes];
+        var pace: batch_receive.Pace = .{};
         while (!self.stop_requested.load(.acquire)) {
             try io.checkCancel();
             try self.tick(io);
@@ -1465,6 +1466,7 @@ pub const Multiplexer = struct {
                 &messages,
                 incoming,
                 self.receive_timeout(io, current_us),
+                &pace,
             );
             if (failure) |err| {
                 if (err == error.Timeout) {
