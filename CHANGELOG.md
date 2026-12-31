@@ -88,6 +88,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   or when `announce_to_all_tiers` and `announce_to_all_trackers` are both on. At most 32 of these
   requests run in the whole engine; beyond that, trackers are asked one at a time as before. A
   private torrent always asks one tracker at a time, in tier order
+- With many torrents on the same trackers, an HTTP tracker that has not answered yet gets a twelfth
+  of `max_concurrent_http_announces`, 4 by default, instead of half. A torrent that finds no place
+  there within 1 second asks its next tracker. Private torrents and torrents with one tracker wait
+  as before
 - A v1 torrent with two padding files of the same path starts with `dynamic_selection`. It
   stayed in `verifying` for ever
 - A download whose files cannot be opened, such as a path taken by a folder or two files

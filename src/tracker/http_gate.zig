@@ -7,6 +7,7 @@ const race = @import("race.zig");
 
 pub const limit_default: u32 = 50;
 const silent_wait_ms_min = 1000;
+const tracker_share_divisor = 12;
 
 pub const Tracker = reputation.Tracker;
 
@@ -48,6 +49,23 @@ pub const Gate = struct {
     }
 
     pub fn enter(self: *Gate, io: Io, tracker: Tracker, timeout: Io.Timeout) !Place {
+        return self.enter_within(io, tracker, timeout, std.math.maxInt(u32));
+    }
+
+    pub fn enter_shared(self: *Gate, io: Io, tracker: Tracker, wait_ms: i64) !Place {
+        const timeout: Io.Timeout = .{
+            .duration = .{ .raw = .fromMilliseconds(wait_ms), .clock = .awake },
+        };
+        return self.enter_within(io, tracker, timeout, self.tracker_share());
+    }
+
+    fn enter_within(
+        self: *Gate,
+        io: Io,
+        tracker: Tracker,
+        timeout: Io.Timeout,
+        share: u32,
+    ) !Place {
         const start_ms = now_ms(io);
         const finish = timeout.toDeadline(io);
         try self.mutex.lock(io);
@@ -61,9 +79,14 @@ pub const Gate = struct {
                 return error.TrackerDeferred;
             }
             const answering = self.trackers.answering(tracker, current_ms);
-            if (self.has_room(answering)) {
+            const allowed = answering or
+                self.trackers.unproven_active(tracker) < share;
+            if (allowed and self.has_room(answering)) {
                 self.active += 1;
-                if (!answering) self.unproven_active += 1;
+                if (!answering) {
+                    self.unproven_active += 1;
+                    self.trackers.asked(tracker, current_ms);
+                }
                 return .{
                     .tracker = tracker,
                     .answering = answering,
@@ -72,7 +95,7 @@ pub const Gate = struct {
                 };
             }
             if (expired) return error.TrackerDeferred;
-            self.wake(io);
+            if (allowed) self.wake(io);
             const released = if (answering) &self.answering_released else &self.unproven_released;
             released.waitTimeout(io, &self.mutex, finish) catch |err| {
                 if (err == error.Canceled) return err;
@@ -89,6 +112,7 @@ pub const Gate = struct {
         if (!place.answering) {
             std.debug.assert(self.unproven_active > 0);
             self.unproven_active -= 1;
+            self.trackers.left(place.tracker);
         }
         self.record(io, .{
             .tracker = place.tracker,
@@ -131,7 +155,11 @@ pub const Gate = struct {
 
     fn wake(self: *Gate, io: Io) void {
         if (self.has_room(true)) self.answering_released.signal(io);
-        if (self.has_room(false)) self.unproven_released.signal(io);
+        if (self.has_room(false)) self.unproven_released.broadcast(io);
+    }
+
+    fn tracker_share(self: *const Gate) u32 {
+        return @max(self.limit / tracker_share_divisor, 2);
     }
 
     fn record(self: *Gate, io: Io, sent: Settled) void {
@@ -252,6 +280,52 @@ fn answers_after(gate: *Gate, io: Io, tracker: Tracker, outcome: Outcome) !bool 
     const place = try gate.enter(io, tracker, gate_timeout(10));
     gate.leave(io, place, .unclear);
     return place.answering;
+}
+
+test "HTTP gate: a tracker that has not answered leaves places for another one" {
+    const io = testing_io;
+    var gate: Gate = .{};
+    gate.configure(io, 8);
+    try std.testing.expectEqual(@as(u32, 2), gate.tracker_share());
+    const first = try gate.enter_shared(io, 1, 10);
+    const second = try gate.enter_shared(io, 1, 10);
+    try std.testing.expectError(error.TrackerDeferred, gate.enter_shared(io, 1, 10));
+    const other = try gate.enter_shared(io, 2, 10);
+    const alone = try gate.enter(io, 1, gate_timeout(10));
+    try std.testing.expectEqual(@as(u32, 4), gate.unproven_active);
+    for ([_]Place{ first, second, other, alone }) |place| gate.leave(io, place, .unclear);
+    const again = try gate.enter_shared(io, 1, 10);
+    gate.leave(io, again, .answered);
+    var places: [8]Place = undefined;
+    for (&places) |*place| place.* = try gate.enter_shared(io, 1, 10);
+    for (places) |place| gate.leave(io, place, .unclear);
+    try std.testing.expectEqual(@as(u32, 0), gate.active);
+    try std.testing.expectEqual(@as(u32, 0), gate.unproven_active);
+    try std.testing.expectEqual(@as(u32, 0), gate.trackers.unproven_active(1));
+}
+
+fn shared_waiter(gate: *Gate, io: Io, ready: *Io.Event) !Place {
+    ready.set(io);
+    return gate.enter_shared(io, 1, 5000);
+}
+
+test "HTTP gate: a place given back within the share goes to a waiter of that tracker" {
+    const io = testing_io;
+    var gate: Gate = .{};
+    gate.configure(io, 8);
+    const first = try gate.enter_shared(io, 1, 10);
+    const second = try gate.enter_shared(io, 1, 10);
+    var ready: Io.Event = .unset;
+    var waiter = try io.concurrent(shared_waiter, .{ &gate, io, &ready });
+    defer _ = waiter.cancel(io) catch {};
+    try ready.wait(io);
+    try io.sleep(.fromMilliseconds(50), .awake);
+    const start_ms = now_ms(io);
+    gate.leave(io, first, .unclear);
+    gate.leave(io, try waiter.await(io), .unclear);
+    try std.testing.expect(now_ms(io) - start_ms < 2000);
+    gate.leave(io, second, .unclear);
+    try std.testing.expectEqual(@as(u32, 0), gate.active);
 }
 
 test "HTTP gate: two misses in a row remove the right, unclear keeps it and time expires it" {

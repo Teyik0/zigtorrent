@@ -34,6 +34,7 @@ const Entry = struct {
     silent_end_ms: i64 = never_ms,
     used_ms: i64 = never_ms,
     missed: u8 = 0,
+    unproven_active: u32 = 0,
 };
 
 pub const Miss = struct {
@@ -86,6 +87,23 @@ pub const Table = struct {
         for (&self.entries) |*entry| {
             entry.silent_end_ms = never_ms;
             entry.missed = 0;
+        }
+    }
+
+    pub fn unproven_active(self: *const Table, tracker: Tracker) u32 {
+        const entry = self.find(tracker) orelse return 0;
+        return entry.unproven_active;
+    }
+
+    pub fn asked(self: *Table, tracker: Tracker, current_ms: i64) void {
+        const entry = self.claim(tracker);
+        entry.used_ms = current_ms;
+        entry.unproven_active += 1;
+    }
+
+    pub fn left(self: *Table, tracker: Tracker) void {
+        for (&self.entries) |*entry| {
+            if (entry.tracker == tracker) entry.unproven_active -|= 1;
         }
     }
 
