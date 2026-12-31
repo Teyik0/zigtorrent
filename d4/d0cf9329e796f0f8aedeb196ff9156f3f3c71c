@@ -1,0 +1,14 @@
+.github/workflows/sha.yaml
+  h_a2cbd1b0e3ae6e 48-49,63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d4d0cf9329e796f0f8aedeb196ff9156f3f3c71c",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
