@@ -97,10 +97,8 @@ jobs:
           for dead in ${{ matrix.deads }}; do
             for order in dead_first live_first; do
               for repeat in 1 2 3; do
-                MUTE=after_pause run_one base seed "$dead" "$order" none
                 run_one fix seed "$dead" "$order" none
               done
-              MUTE=after_pause run_one base download "$dead" "$order" none
               run_one fix download "$dead" "$order" none
             done
           done
