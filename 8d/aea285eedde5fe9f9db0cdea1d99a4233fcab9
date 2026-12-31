@@ -1,0 +1,23 @@
+.github/workflows/probe.yaml
+  s_09181b50159fe6::t_0981d99572a9f0 10,19,23-30,32-33,38,42-44
+temporary/accept_cancel.zig
+  s_09181b50159fe6::t_3e143e10efe802 1-65
+temporary/patch_std.py
+  s_09181b50159fe6::t_aec5fdf502eb6b 1-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8daea285eedde5fe9f9db0cdea1d99a4233fcab9",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
