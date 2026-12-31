@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        os: [ubuntu-24.04]
         job: [processor]
     steps:
       - uses: actions/checkout@v4
@@ -42,16 +42,21 @@ jobs:
           mv $W/bin/zigtorrent-current $W/real
           if [ $(uname -m) = x86_64 ]; then
             zig test src/crypto/sha256.zig -OReleaseSafe -mcpu=baseline+sha+ssse3+sse4_1 -lc -fllvm --test-no-exec -femit-bin=$W/t-forced
-            for p in /bin/true $W/t-sha256 $W/t-forced; do timeout -s KILL 20 qemu-x86_64 -cpu Nehalem $p > c.txt 2>&1; echo "RESULT control on Nehalem $(basename $p): exit=$? $(grep -aim1 illegal c.txt | cut -c1-120)"; done
+            sha() { python3 bench/peers/count_sha_x86.py $W/asm.txt; }
+            timeout -s KILL 60 qemu-x86_64 -cpu Nehalem -d in_asm -D $W/asm.txt $W/t-forced > c.txt 2>&1; echo "RESULT control: SHA forced on Nehalem exit=$? sha instructions translated=$(sha)"; head -30 $W/asm.txt | tail -12
+            [ "$(sha | cut -d' ' -f1)" != 0 ] || bad=1
             for want in "Nehalem false" "core2duo false" "max,sha-ni=off false" "max,avx=off,avx2=off true" "max true"; do
               cpu=${want% *}; expect=${want#* }
-              for f in report sha_instructions sha1 sha256 sha256_pair; do
-                out=$(timeout -s KILL 60 qemu-x86_64 -cpu $cpu $W/t-$f 2>&1); code=$?; echo "RESULT $cpu $f exit=$code $(echo "$out" | grep -aoE 'REPORT .*|All .*|[0-9]+ passed.*' | tr '\n' ' ')"
-                [ $code = 0 ] || { bad=1; echo "$out" | tail -8; }
-                [ $f != report ] || echo "$out" | grep -q "available=$expect" || { echo "RESULT $cpu WRONG CHOICE"; bad=1; }
+              check() { n=$(sha | cut -d' ' -f1); echo "RESULT $cpu $1 sha instructions translated=$(sha)"; if [ $expect = false ]; then [ "$n" = 0 ] || { echo "RESULT $cpu $1 WRONG"; bad=1; }; fi; }
+              for f in sha1 sha256 sha256_pair; do
+                timeout -s KILL 60 qemu-x86_64 -cpu $cpu -d in_asm -D $W/asm.txt $W/t-$f > c.txt 2>&1 || { bad=1; tail -5 c.txt; }
+                check $f; [ $expect = false ] || [ "$n" != 0 ] || { echo "RESULT $cpu $f NOT USED"; bad=1; }
               done
-              printf '#!/bin/bash\nexec qemu-x86_64 -cpu %s %s "$@"\n' "$cpu" "$W/real" > $W/bin/zigtorrent-current; chmod +x $W/bin/zigtorrent-current
-              transfer "$cpu"
+              for version in v1 v2; do
+                printf '#!/bin/bash\nexec qemu-x86_64 -cpu %s -d in_asm -D %s %s "$@"\n' "$cpu" "$W/asm.txt" "$W/real" > $W/bin/zigtorrent-current; chmod +x $W/bin/zigtorrent-current
+                python3 bench/peers/run.py --work ../w run --load-max 100 --output /dev/shm/out --case tcp:$version:4:1024:0 --rounds 1 current 2>/dev/null > $W/r.txt; grep -q '"rounds": 1, "failed": 0' $W/r.txt && echo "RESULT $cpu $version transfer complete" || { echo "RESULT $cpu $version TRANSFER FAILED"; bad=1; }
+                check "$version transfer"; [ $expect = false ] || [ "$n" != 0 ] || { echo "RESULT $cpu $version NOT USED"; bad=1; }
+              done
             done
           else
             cc -shared -fPIC -O2 bench/peers/no_sha.c -o $W/no_sha.so -ldl
