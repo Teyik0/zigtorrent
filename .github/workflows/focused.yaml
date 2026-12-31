@@ -1,0 +1,17 @@
+name: Focused
+on:
+  push:
+    branches: ["ci/farewell-focused"]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - name: Tracker, engine, DHT and listener tests
+        run: zig build test-unit --summary all -Dunit-filter="tracker" -Dunit-filter="engine" -Dunit-filter="DHT" -Dunit-filter="dht" -Dunit-filter="listen" -Dunit-filter="seed handoff"
