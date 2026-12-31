@@ -1,0 +1,19 @@
+.github/workflows/race.yaml
+  s_9feae4937b1bce::t_7cc63d4b334819 1,4-6,8-10,15-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a8400cef256d8854a08e956c2a115ce97aa810a3",
+  "prompts": {},
+  "sessions": {
+    "s_9feae4937b1bce": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "eae97f02-ded6-4949-9f57-f145af946c43",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
