@@ -1,0 +1,19 @@
+src/session/engine_linked_file_test.zig
+  s_09181b50159fe6::t_b01107940779f1 14,440-452,464-471
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c6a4307f0244b1e4a8f6fca4a392fe7fca42a328",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
