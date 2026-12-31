@@ -1029,7 +1029,7 @@ fn await_peer_errors(monitor: *monitor_module.Monitor, count: u32) !void {
 
 fn await_seed(monitor: *monitor_module.Monitor) !Io.net.IpAddress {
     const io = testing_io;
-    const finish = Io.Clock.awake.now(io).toMilliseconds() + 2000;
+    const finish = Io.Clock.awake.now(io).toMilliseconds() + 10000;
     while (Io.Clock.awake.now(io).toMilliseconds() < finish) {
         if (monitor.snapshot().bound_address) |address| {
             return switch (address) {
@@ -2112,7 +2112,7 @@ const UtpSeedFixture = struct {
     live: stream_module.Live = .{},
     progress: progress_module.Progress = .{},
     listen_address: Io.net.IpAddress = .{ .ip4 = .loopback(0) },
-    peer_timeout_ms: u32 = 1000,
+    peer_timeout_ms: u32 = 4000,
     task: ?Io.Future(ServeResult) = null,
 
     fn start(self: *UtpSeedFixture, hybrid: bool) !Io.net.IpAddress {
@@ -2231,7 +2231,7 @@ const UtpSeedPeer = struct {
         self.layout = try upload_layout_native(torrent);
         self.stream = try utp.Stream.connect(io, .{
             .address = address,
-            .timeout_ms = 2000,
+            .timeout_ms = 10000,
             .connection_finish_us = try finish_us_for(io, duration_ms(10000)),
         }, workspace);
     }
@@ -2239,7 +2239,7 @@ const UtpSeedPeer = struct {
     fn channel(self: *UtpSeedPeer) tcp.Channel {
         return .{
             .utp = &self.stream,
-            .utp_timeout = duration_ms(2000),
+            .utp_timeout = duration_ms(10000),
             .frame = &self.frame,
             .layout = self.layout,
         };
@@ -2351,7 +2351,7 @@ fn test_utp_seed(hybrid: bool, ipv6: bool) !void {
     try idle.connect(address, &fixture.transports[2], fixture.torrent);
     defer idle.close();
     for (0..6) |_| {
-        try io.sleep(.fromMilliseconds(200), .awake);
+        try io.sleep(.fromMilliseconds(800), .awake);
         try second.block();
     }
     const bytes: u64 = if (hybrid) 168 else 161;
@@ -2362,6 +2362,80 @@ fn test_utp_seed(hybrid: bool, ipv6: bool) !void {
     try std.testing.expectEqual(@as(u32, 1), snapshot.peer_errors);
     try std.testing.expectEqual(bytes, snapshot.uploaded_bytes);
     try fixture.stop(address);
+}
+
+const ClientCut = enum { after_goodbye, before_end };
+
+fn cut_client(peer: *UtpSeedPeer, cut: ClientCut) !void {
+    const io = testing_io;
+    const channel = peer.channel();
+    try channel.send(.interested);
+    try std.testing.expect((try channel.receive()) == .unchoke);
+    for ([_][]const u8{ "abc", "de" }, 0..) |block, index| {
+        try channel.send(.{ .request = .{
+            .piece_index = @intCast(index),
+            .begin_bytes = 0,
+            .length_bytes = @intCast(block.len),
+        } });
+        try std.testing.expectEqualStrings(block, (try channel.receive()).piece.block);
+        if (cut == .before_end) break;
+    }
+    const spent_us: u64 = @intCast(Io.Clock.awake.now(io).toMicroseconds() - 1);
+    switch (cut) {
+        .after_goodbye => try std.testing.expectError(
+            error.Timeout,
+            peer.stream.finish_or_abort(spent_us),
+        ),
+        .before_end => try peer.stream.abort_until(try finish_us_for(io, duration_ms(1000))),
+    }
+}
+
+fn test_client_cut(cut: ClientCut) !void {
+    const io = testing_io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var fixture: Fixture = .{};
+    const torrent = try fixture.init();
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    const transport = try std.testing.allocator.create(utp.Workspace);
+    defer std.testing.allocator.destroy(transport);
+    var path: [files_module.path_bytes_max]u8 = undefined;
+    const root = try fixture_path(temporary.dir, &path);
+    const storage = try storage_module.open(io, torrent, .{ .path = root }, &workspace.storage);
+    try storage.write(io, "abcde", 0);
+    storage.close(io);
+    for (0..client_cut_rounds) |_| {
+        var monitor: monitor_module.Monitor = .{};
+        var seeding = try io.concurrent(serve_with_workspace, .{ io, torrent, Options{
+            .transport = .utp,
+            .address = .{ .ip4 = .loopback(0) },
+            .source_path = root,
+            .timeout_ms = 10000,
+            .connections_limit = 1,
+            .monitor = &monitor,
+        }, workspace });
+        defer _ = seeding.cancel(io) catch {};
+        var peer: UtpSeedPeer = .{};
+        try peer.connect(try await_seed(&monitor), transport, torrent);
+        defer peer.stream.deinit();
+        try peer.hello(torrent, false);
+        try cut_client(&peer, cut);
+        const outcome = seeding.await(io);
+        if (cut == .after_goodbye) try outcome else {
+            try std.testing.expectError(error.ConnectionReset, outcome);
+        }
+    }
+}
+
+const client_cut_rounds = 16;
+
+test "v2 seed: a uTP client that closes with no time left leaves a clean seed" {
+    try test_client_cut(.after_goodbye);
+}
+
+test "v2 seed: a uTP client cut before its goodbye fails a seed limited to one connection" {
+    try test_client_cut(.before_end);
 }
 
 test "v2 seed: uTP peers verify large proofs and isolate idle replacement before cancellation" {

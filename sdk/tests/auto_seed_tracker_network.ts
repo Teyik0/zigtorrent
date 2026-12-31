@@ -8,6 +8,7 @@ import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { Client, cleanup_clients, data, Origin, piece_bytes, until } from "./auto_seed_fixture.ts";
 import { AutoTracker, type Entry } from "./auto_seed_tracker_fixture.ts";
 import { plaintext } from "./plaintext_engine.ts";
+import { tracker_stopped } from "./tracker_stopped.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
@@ -97,12 +98,12 @@ async function transferred(
     assert.deepEqual(events(tracker.phases[0]?.entries ?? []), [2]);
     origin.release();
     await bounded(tracker.completion.promise);
-    const committed = unwrap(await engine.snapshot(handle));
-    assert.equal(committed.phase, "complete");
-    assert.equal(committed.mode, "download");
-    assert.equal(committed.listening, false);
+    const committed = await observe(engine, handle, tracker, (snapshot) => snapshot.listening);
+    assert.equal(committed.phase, "seeding");
+    assert.equal(committed.mode, "seed");
     totals(committed);
     assert.equal(tracker.phases.length, 1);
+    assert.deepEqual(events(tracker.phases[0]?.entries ?? []), [2, 1]);
     tracker.release_completion.resolve();
     const seeding = await observe(
         engine,
@@ -221,6 +222,7 @@ async function scenario(
             unwrap(await engine.close());
             state.add("closed");
         }
+        await tracker_stopped(() => tracker?.phases[1]?.entries);
         stopped(tracker, before);
     } catch (cause) {
         const phases = JSON.stringify(tracker?.phases, (_key, value: unknown) =>

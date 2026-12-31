@@ -478,6 +478,8 @@ function payload(type: AlertType, record: Uint8Array, tail: Uint8Array): Record<
             return { piece_index: word(20) };
         case "file_completed":
             return { file_index: word(20) };
+        case "file_error":
+            return record[1] === 1 ? { file_index: word(20) } : {};
         case "tracker_reply":
         case "tracker_error":
         case "tracker_warning":

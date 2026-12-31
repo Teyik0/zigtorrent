@@ -817,7 +817,7 @@ pub fn build(b: *std.Build) void {
     });
     b.step("test-utp", "Test and fuzz the bounded portable uTP transport")
         .dependOn(&b.addRunArtifact(utp_tests).step);
-    add_utp_fuzz_steps(b, target, optimize);
+    add_isolated_fuzz_steps(b, target, optimize);
 
     const utp_mux_tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -1212,6 +1212,7 @@ pub fn build(b: *std.Build) void {
             "inbound_during_transfer_network.ts",
             "complete_priorities_network.ts",
             "foreign_file_network.ts",
+            "linked_file_network.ts",
             "retarget_storm_network.ts",
             "workspace_reuse_network.ts",
         }) |script| {
@@ -2289,7 +2290,7 @@ fn add_seed_receive_tests(
         .dependOn(&b.addRunArtifact(tests).step);
 }
 
-fn add_utp_fuzz_steps(
+fn add_isolated_fuzz_steps(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
@@ -2336,6 +2337,11 @@ fn add_utp_fuzz_steps(
             .filter = "uTP multiplexer: bounded route mutation preserves isolation capacities " ++
                 "and stale tags fuzz",
         },
+        .{
+            .name = "fuzz-storage-padding",
+            .path = "src/root.zig",
+            .filter = "storage padding: piece to file mapping under changing selections fuzz",
+        },
     }) |suite| {
         const tests = b.addTest(.{
             .root_module = b.createModule(.{
@@ -2345,7 +2351,7 @@ fn add_utp_fuzz_steps(
             }),
             .filters = &.{suite.filter},
         });
-        b.step(suite.name, "Fuzz one isolated uTP target with an explicit iteration limit")
+        b.step(suite.name, "Fuzz one isolated target with an explicit iteration limit")
             .dependOn(&b.addRunArtifact(tests).step);
     }
 }

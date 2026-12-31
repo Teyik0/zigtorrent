@@ -15,6 +15,7 @@ const scrape_module = @import("http_scrape.zig");
 const schedule_module = @import("schedule.zig");
 const proxy = @import("../net/proxy/root.zig");
 const obfuscation = @import("obfuscation.zig");
+const farewell = @import("farewell.zig");
 const ssrf = @import("ssrf.zig");
 
 pub const decoded_bytes_max = 16384;
@@ -29,6 +30,7 @@ pub const Gate = struct {
     released: Io.Condition = .init,
     active: u32 = 0,
     limit: u32 = concurrent_announces_default,
+    farewells: ?*farewell.Board = null,
 
     pub fn configure(self: *Gate, io: Io, limit: u32) void {
         self.mutex.lockUncancelable(io);

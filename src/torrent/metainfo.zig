@@ -87,7 +87,7 @@ pub fn parse(
         tree.get(tree.root_index, "announce") != null)
     {
         announce = try string_field(tree, tree.root_index, "announce");
-        try validate_text(tree, announce);
+        if (std.meta.isError(validate_text(tree, announce))) announce = .{};
     }
     const info_index = tree.get(tree.root_index, "info") orelse return error.MissingField;
     return parse_info_tree(tree, .{
@@ -435,8 +435,8 @@ test "torrent: rejects invalid schema" {
         .{ "le", error.InvalidFieldType },
         .{ "de", error.MissingField },
         .{ "d8:announcei1ee", error.InvalidFieldType },
-        .{ "d8:announce0:e", error.InvalidText },
-        .{ "d8:announce1:\xffe", error.InvalidText },
+        .{ "d8:announce0:e", error.MissingField },
+        .{ "d8:announce1:\xffe", error.MissingField },
         .{ "d8:announce1:x4:infoi1ee", error.InvalidFieldType },
         .{ "d8:announce1:x4:infodee", error.InvalidFileMode },
         .{ "d8:announce1:x4:infod5:filesle6:lengthi0eee", error.InvalidFileMode },

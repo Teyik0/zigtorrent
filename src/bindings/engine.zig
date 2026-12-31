@@ -152,6 +152,9 @@ const Request = struct {
     staged_torrent: bool = false,
 };
 
+const operation_pause: u32 = 3;
+const operation_remove: u32 = 5;
+
 const CallWait = enum { blocking, immediate };
 
 const State = struct {
@@ -189,7 +192,10 @@ const State = struct {
     fn begin_waiting(self: *State, source: ?[*]const u8, length: usize, wait: CallWait) u32 {
         if (self.owner.cmpxchgStrong(0, lease_reserved, .acquire, .monotonic) != null) return 0;
         switch (wait) {
-            .blocking => self.engine.lock_calls(),
+            .blocking => {
+                self.wait_farewell_room(source, length);
+                self.engine.lock_calls();
+            },
             .immediate => if (!self.engine.try_lock_calls()) {
                 self.owner.store(0, .release);
                 return 0;
@@ -208,6 +214,14 @@ const State = struct {
         self.status = 0;
         self.owner.store(self.generation, .release);
         return self.generation;
+    }
+
+    fn wait_farewell_room(self: *State, source: ?[*]const u8, length: usize) void {
+        const bytes = source orelse return;
+        if (length < request_header_bytes) return;
+        const operation = std.mem.readInt(u32, bytes[4..8], .little);
+        if (operation != operation_pause and operation != operation_remove) return;
+        self.engine.farewells.wait_room(std.Io.Threaded.global_single_threaded.io());
     }
 
     fn execute(self: *State, source: ?[*]const u8, length: usize) !void {

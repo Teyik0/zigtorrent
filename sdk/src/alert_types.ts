@@ -142,7 +142,7 @@ export type AlertPayloads = {
     alerts_dropped: { dropped_count: bigint; dropped_types: readonly AlertType[] };
     torrent_checked: Empty;
     dht_reply: TrackerCounts;
-    file_error: Empty;
+    file_error: { file_index?: number };
     read_piece: { piece_index: number; length_bytes: bigint };
     storage_moved: Empty;
     storage_moved_failed: Empty;
