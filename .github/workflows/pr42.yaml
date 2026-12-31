@@ -1,0 +1,27 @@
+name: PR 42 numbers
+on:
+  push:
+    branches: ["verify/pr42-numbers"]
+defaults:
+  run:
+    shell: bash
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          mkdir -p w; ulimit -n 4096; lscpu | grep -E "Model name|^CPU\(s\)"
+          [ -x /usr/bin/time ] || { sudo apt-get update -q > /dev/null; sudo apt-get install -y -q time > /dev/null; }
+          cc -O2 -Wall temporary/seeder.c -o w/seeder -lpthread
+          build() { git worktree add -q "w/src-$1" "$2"; for l in 40 8; do sed "s/= LIMIT;/= $l;/" temporary/client.zig > w/client-$l.zig; zig build-exe -OReleaseSafe -lc --dep zigtorrent -Mroot=w/client-$l.zig "-Mzigtorrent=w/src-$1/src/root.zig" "-femit-bin=w/client-$1-$l"; done; }
+          build base 1c2ca4335e3becd611c0392b378298653fb86e12; build pr 926638328988751f5539ccd8a6ee872f9e08aa1e
+          python3 temporary/bench.py w 41 base-40 pr-40 base-8 pr-8 | sed "s/^/RESULT /"
