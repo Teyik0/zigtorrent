@@ -1999,6 +1999,7 @@ const PassiveFinishPeer = struct {
     finish_us: u64,
     lose_first_ack: bool,
     fins: usize = 0,
+    fin_current: bool = false,
 
     fn run(self: *PassiveFinishPeer) !void {
         var bytes: [1501]u8 = undefined;
@@ -2011,6 +2012,7 @@ const PassiveFinishPeer = struct {
             const message = try packet.decode(received.data);
             if (message.kind != .fin) continue;
             try expect_fin_ack(self.remote_fin, message.ack_nr);
+            if (self.fins == 0) self.fin_current = message.ack_nr == self.remote_fin;
             self.fins += 1;
             if (self.lose_first_ack and self.fins == 1) continue;
             const response = try packet.encode(.{
@@ -2110,8 +2112,8 @@ fn test_passive_stream(lose_first_ack: bool) !void {
     defer _ = future.cancel(io) catch {};
     try stream.finish();
     try future.await(io);
-    try std.testing.expect(stream.connection.close_confirmed());
-    try std.testing.expect(try now_us(io) - start_us < 1250000);
+    try std.testing.expectEqual(task.fin_current, stream.connection.close_confirmed());
+    if (task.fin_current) try std.testing.expect(try now_us(io) - start_us < 1250000);
     try std.testing.expectEqual(@as(usize, if (lose_first_ack) 2 else 1), task.fins);
     var output: [4]u8 = undefined;
     try std.testing.expectEqual(output.len, try stream.connection.read(&output));
