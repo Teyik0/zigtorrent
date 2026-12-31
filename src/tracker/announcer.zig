@@ -393,8 +393,8 @@ pub const Task = struct {
     fn land_finished(self: Task, contest: *Contest) !void {
         while (contest.crowd.take_finished(self.io)) |attempt| {
             const result = attempt.interval;
-            const hint = self.retake(attempt);
             const value = &self.workspace.records[attempt.slot];
+            const hint = self.retake(attempt);
             try self.land(contest, value, result, hint);
         }
     }
