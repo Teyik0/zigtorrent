@@ -78,7 +78,7 @@ pub fn unchanged_since(
     span: SourceSpan,
 ) bool {
     return switch (storage) {
-        .single => |file| stat_before(file.stat(io) catch return false, epoch),
+        .single => |file| stat_before(file.stat(io) catch |err| return unknown(io, err), epoch),
         .multi => |workspace| entries_unchanged_since(io, workspace, epoch, span),
     };
 }
@@ -95,10 +95,15 @@ fn entries_unchanged_since(
     while (index < entries.len and entries[index].offset_bytes < end_bytes) : (index += 1) {
         const entry = entries[index];
         if (entry.virtual or entry.length_bytes == 0) continue;
-        const stat = files.entry_stat(io, workspace, index) catch return false;
+        const stat = files.entry_stat(io, workspace, index) catch |err| return unknown(io, err);
         if (!stat_before(stat, epoch)) return false;
     }
     return true;
+}
+
+fn unknown(io: Io, failure: anyerror) bool {
+    if (failure == error.Canceled) io.recancel();
+    return false;
 }
 
 fn stat_before(stat: Io.File.Stat, epoch: Io.Timestamp) bool {
@@ -357,6 +362,25 @@ test "verified piece: sources written at or after the trust epoch are not unchan
     var touched = stat;
     touched.ctime = .fromNanoseconds(newest_ns + 1);
     try std.testing.expect(!stat_before(touched, .fromNanoseconds(newest_ns + 1)));
+}
+
+fn check_while_stopped(io: Io, storage: files.Storage) Io.Cancelable!bool {
+    io.sleep(.fromSeconds(60), .awake) catch io.recancel();
+    const span: SourceSpan = .{ .start_bytes = 0, .length_bytes = 4 };
+    const unchanged = unchanged_since(io, storage, .fromNanoseconds(std.math.maxInt(i64)), span);
+    try io.checkCancel();
+    return unchanged;
+}
+
+test "verified piece: a stop order that interrupts the source check still stops the task" {
+    const io = testing_io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const file = try temporary.dir.createFile(io, "source", .{ .read = true });
+    defer file.close(io);
+    try file.writePositionalAll(io, "abcd", 0);
+    var checking = try io.concurrent(check_while_stopped, .{ io, .{ .single = file } });
+    try std.testing.expectError(error.Canceled, checking.cancel(io));
 }
 
 test "verified piece: invalid metadata ranges and overlapping buffers fail before storage access" {
