@@ -1,0 +1,21 @@
+src/session/engine.zig
+  s_30bfe1abdccc68::t_c973bf8ec520bb 1907-1912,1970,5093-5094
+CHANGELOG.md
+  s_30bfe1abdccc68::t_4a8678da7a0d8d 54-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "01deb5fde5df02c5e1bb2e8f820bd2ad6f301be8",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
