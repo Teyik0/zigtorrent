@@ -44,7 +44,7 @@ jobs:
           text = open(p).read()
           old = "        if (self.network.obfuscated_urls.len != 0) return false;\n        if (self.peer_inbox == null"
           assert text.count(old) == 1
-          open(p, "w").write(text.replace(old, "        if (self.listener_ip4 == null) return false;\n" + old))
+          open(p, "w").write(text.replace(old, "        if (service.listen_port == 0) return false;\n" + old))
           P
           rm -rf .zig-cache
           zig build test-unit --summary all -Dunit-filter="asks the next tracker while" 2>&1 | grep -aE "Build Summary|failed:$"
