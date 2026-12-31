@@ -15033,6 +15033,97 @@ test "engine inbound peers: dynamic downloads without auto seeding route inbound
             try inbound_transfer(.{ .format = format, .listen_late = late, .dynamic = true });
 }
 
+const handshake_format = @import("../peer/handshake.zig");
+
+const RawPeer = struct {
+    stream: Io.net.Stream,
+
+    fn dial(io: Io, target: Io.net.IpAddress, info_hash: [20]u8, sent_len: usize) !RawPeer {
+        const stream = try @import("../net/tcp_deadline.zig").connect(io, target, io_timeout);
+        errdefer stream.close(io);
+        var bytes: [handshake_format.handshake_bytes_len]u8 = undefined;
+        var buffer: [handshake_format.handshake_bytes_len]u8 = undefined;
+        var writer = stream.writer(io, &buffer);
+        const encoded = try handshake_format.encode_handshake(.{
+            .info_hash = info_hash,
+            .peer_id = @splat(7),
+        }, &bytes);
+        try writer.interface.writeAll(encoded[0..sent_len]);
+        try writer.interface.flush();
+        return .{ .stream = stream };
+    }
+
+    const io_timeout: Io.Timeout = .{
+        .duration = .{ .clock = .awake, .raw = .fromMilliseconds(10000) },
+    };
+};
+
+fn wait_inbound(slot: *Slot, comptime ready: anytype) !swarm_module.TestInbound {
+    const io = testing_io;
+    for (0..5000) |_| {
+        if (slot.options.inbound) |inbound| {
+            if (try swarm_module.TestInbound.of(io, inbound)) |found|
+                if (try ready(io, inbound, found)) return found;
+        }
+        try io.sleep(.fromMilliseconds(2), .awake);
+    }
+    return error.Timeout;
+}
+
+fn inbound_connected(_: Io, _: Inbound, found: swarm_module.TestInbound) !bool {
+    return found.connected();
+}
+
+fn inbound_taken(io: Io, inbound: Inbound, found: swarm_module.TestInbound) !bool {
+    if (found.admitted() != 1 or found.refused() != 0) return error.TestUnexpectedResult;
+    return try inbound.queue.pending_len(io, inbound.ticket) == 0;
+}
+
+test "engine inbound peers: a pause ends the wait of a peer for a place" {
+    const io = testing_io;
+    var fixture: V2Test = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    const listening = (try engine.listen_tcp(.{ .ip4 = .loopback(0) })).address.?;
+    const source = try automatic_seed_source(&fixture);
+    var hash: [20]u8 = undefined;
+    std.crypto.hash.Sha1.hash(source[7 .. source.len - 1], &hash, .{});
+    var uri: [96]u8 = undefined;
+    var path: [path_bytes_max]u8 = undefined;
+    const handle = try engine.start(.{
+        .magnet = try std.fmt.bufPrint(&uri, "magnet:?xt=urn:btih:{s}", .{
+            std.fmt.bytesToHex(&hash, .lower),
+        }),
+        .torrent = source,
+        .output_path = try fixture.path("inbound", &path),
+        .timeout_ms = 120000,
+        .peer_timeout_ms = 60000,
+        .keep_discovering = true,
+        .swarm = .{ .peers_max = 1 },
+    });
+    const slot = try engine.find(handle);
+    const first = try RawPeer.dial(io, listening, hash, handshake_format.handshake_bytes_len);
+    defer first.stream.close(io);
+    const inbound = try wait_inbound(slot, inbound_connected);
+    inbound.hold_place();
+    const dispatched = (try engine.listen_tcp_snapshot()).dispatched;
+    const second = try RawPeer.dial(io, listening, hash, handshake_format.prefix_bytes_len);
+    defer second.stream.close(io);
+    for (0..5000) |_| {
+        if ((try engine.listen_tcp_snapshot()).dispatched > dispatched) break;
+        try io.sleep(.fromMilliseconds(2), .awake);
+    } else return error.Timeout;
+    _ = try wait_inbound(slot, inbound_taken);
+    const started_ms = Io.Clock.awake.now(io).toMilliseconds();
+    const paused = try engine.pause(handle);
+    try std.testing.expect(paused.state != .running);
+    try @import("incoming_tcp.zig").expect_closed(io, second.stream);
+    try std.testing.expect(Io.Clock.awake.now(io).toMilliseconds() - started_ms < 20000);
+    try std.testing.expect(slot.options.inbound == null);
+    try engine.remove(handle);
+}
+
 fn v2_seed_for_download(fixture: *V2Test) !Snapshot {
     const io = testing_io;
     try fixture.temporary.dir.createDir(io, "seed", .default_dir);

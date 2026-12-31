@@ -69,6 +69,7 @@ pub const incoming_listener = @import("session/incoming_listener.zig");
 pub const tcp_peer = @import("net/tcp_peer.zig");
 pub const lsd_interfaces = @import("lsd/interfaces.zig");
 pub const sha1 = @import("crypto/sha1.zig");
+pub const sha256_pair = @import("crypto/sha256_pair.zig");
 pub const dtls = @import("net/dtls/root.zig");
 pub const ice_gather = @import("net/ice/gather.zig");
 pub const ice_socket_gather = @import("net/ice/socket_gather.zig");
@@ -414,6 +415,9 @@ test {
     _ = transfer_rates;
     _ = upload_rates;
     _ = sha1;
+    _ = sha256_pair;
+    _ = @import("crypto/sha256.zig");
+    _ = @import("crypto/sha_instructions.zig");
     _ = ffi_async;
     _ = file_priority_table;
     _ = storage_reselection;

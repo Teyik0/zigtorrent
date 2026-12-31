@@ -1,11 +1,13 @@
 const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
+const Sha1 = @import("../crypto/sha1.zig").Sha1;
 const Io = std.Io;
 const files = @import("files.zig");
 const metainfo = @import("../torrent/metainfo_v2.zig");
 const layout = @import("../torrent/v2_layout.zig");
 const merkle = @import("../torrent/merkle.zig");
 const native = @import("v2_piece.zig");
+const Sha256 = @import("../crypto/sha256.zig").Sha256;
 
 pub const block_bytes_max = 16384;
 pub const leaves_max = 64;
@@ -198,7 +200,7 @@ fn scan(
     errdefer options.tree.invalidate();
     const width: usize = @intCast(torrent.piece_length_bytes / block_bytes_max);
     var block: [block_bytes_max]u8 = undefined;
-    var sha1 = std.crypto.hash.Sha1.init(.{});
+    var sha1 = Sha1.init(.{});
     var offset: u32 = 0;
     while (offset < piece.length_bytes) {
         try check_deadline(io, options.deadline_ms);
@@ -210,7 +212,7 @@ fn scan(
         if (options.capture) |capture| capture_block(capture, bytes, offset);
         if (torrent.hybrid != null) sha1.update(bytes);
         const digest = &options.tree.nodes[width + offset / block_bytes_max];
-        std.crypto.hash.sha2.Sha256.hash(bytes, digest, .{});
+        Sha256.hash(bytes, digest, .{});
         offset += @intCast(length);
     }
     var parent = width - 1;
@@ -252,7 +254,7 @@ fn verify_sha1(
     io: Io,
     torrent: metainfo.Torrent,
     piece: layout.Piece,
-    digest: *std.crypto.hash.Sha1,
+    digest: *Sha1,
     scratch: []u8,
     deadline_ms: i64,
 ) !void {

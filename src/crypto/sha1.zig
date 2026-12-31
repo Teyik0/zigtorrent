@@ -1,9 +1,10 @@
 const std = @import("std");
 const builtin = @import("builtin");
+const sha_instructions = @import("sha_instructions.zig");
+const sha_x86 = @import("sha_x86.zig");
 const Standard = std.crypto.hash.Sha1;
 
-pub const hardware_enabled = builtin.cpu.arch == .aarch64 and
-    builtin.zig_backend == .stage2_llvm and builtin.cpu.has(.aarch64, .sha2);
+pub const hardware_enabled = sha_instructions.available;
 
 pub const Sha1 = struct {
     pub const block_length = Standard.block_length;
@@ -23,7 +24,7 @@ pub const Sha1 = struct {
     }
 
     pub fn update(self: *Sha1, bytes: []const u8) void {
-        if (!hardware_enabled or @inComptime()) return self.state.update(bytes);
+        if (!sha_instructions.supported or !hardware_enabled()) return self.state.update(bytes);
         var offset: usize = 0;
         if (self.state.buf_len != 0) {
             const count = @min(bytes.len, block_length - @as(usize, self.state.buf_len));
@@ -61,6 +62,14 @@ pub const Sha1 = struct {
 };
 
 fn rounds_hardware(state: *[5]u32, bytes: []const u8) void {
+    switch (builtin.cpu.arch) {
+        .x86_64 => sha_x86.sha1_rounds(state, bytes),
+        .aarch64 => rounds_aarch64(state, bytes),
+        else => comptime unreachable,
+    }
+}
+
+fn rounds_aarch64(state: *[5]u32, bytes: []const u8) void {
     std.debug.assert(bytes.len != 0 and bytes.len % Standard.block_length == 0);
     const constants = [4]u32{ 0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xca62c1d6 };
     var source = bytes.ptr;
@@ -93,6 +102,7 @@ const rounds_clobbers: std.builtin.assembly.Clobbers = .{
 };
 
 const rounds_enter =
+    \\.arch_extension sha2
     \\ldr q0, [%[state]]
     \\ldr s1, [%[state], #16]
     \\ld4r {v16.4s, v17.4s, v18.4s, v19.4s}, [%[constants]]
@@ -156,7 +166,7 @@ test "SHA1: unaligned inputs padding boundaries empty updates and peek retain ex
     var bytes: [4112]u8 = undefined;
     for (&bytes, 0..) |*byte, index| byte.* = @truncate(index * 17 + index / 31);
     for (0..16) |offset| {
-        for ([_]usize{ 0, 1, 55, 56, 63, 64, 65, 127, 128, 129, 4096 }) |length| {
+        for ([_]usize{ 0, 1, 55, 56, 63, 64, 65, 119, 120, 127, 128, 129, 4096 }) |length| {
             const input = bytes[offset..][0..length];
             try check_digest(input);
             var value = Sha1.init(.{});
