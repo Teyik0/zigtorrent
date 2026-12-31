@@ -53,7 +53,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - A seed paused while its full check ends on missing or damaged pieces stays paused. Now and then
-  it ended as `complete`, and `resume` answered `TransferNotPaused`
+  it ended as `complete` with a completion date, and `resume` answered `TransferNotPaused`
 - A download that cannot use a selected file because it is not a regular file, is another
   symbolic link or needs a repair while it has a second hard link stops with that error. v1
   kept trying forever in `checking_files`, and v2 and hybrid reported `LocalTransferFailure`.

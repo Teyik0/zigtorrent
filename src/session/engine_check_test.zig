@@ -302,6 +302,9 @@ test "engine check: a seed stopped just after its check found damage is paused" 
         try wait_ended(engine, handle);
         const stopped = try engine.pause(handle);
         try std.testing.expectEqual(engine_module.State.paused, stopped.state);
+        const incomplete = try engine.torrent_status(handle);
+        try std.testing.expectEqual(@as(i64, 0), incomplete.completed_time_s);
+        try std.testing.expectError(error.TransferNotFinished, engine.completion(handle));
         var path: [engine_module.path_bytes_max]u8 = undefined;
         _ = try fixture.write_content(.{ .index = index, .format = format }, &path);
         _ = try engine.request_resume(handle);
