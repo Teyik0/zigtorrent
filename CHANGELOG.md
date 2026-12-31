@@ -83,6 +83,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   them in the normal order at once. A tracker must miss two requests in a row. A failure of the
   proxy or of DNS, or a missing route, does not count. `reannounce` ignores this memory, and
   `listen_tcp` or another proxy clears it
+- A torrent with several trackers asks up to 3 of them at the same time instead of waiting for
+  each in turn. The next one is asked after 1 second without an answer, or at once when one fails
+  or when `announce_to_all_tiers` and `announce_to_all_trackers` are both on. At most 32 of these
+  requests run in the whole engine; beyond that, trackers are asked one at a time as before. A
+  private torrent always asks one tracker at a time, in tier order
 - A v1 torrent with two padding files of the same path starts with `dynamic_selection`. It
   stayed in `verifying` for ever
 - A download whose files cannot be opened, such as a path taken by a folder or two files

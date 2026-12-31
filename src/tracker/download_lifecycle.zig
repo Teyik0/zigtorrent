@@ -17,6 +17,8 @@ const dns_policy = @import("dns_policy.zig");
 const external_address = @import("external_address.zig");
 const announce_network = @import("announce_network.zig");
 const http_gate = @import("http_gate.zig");
+const race = @import("race.zig");
+const download_race = @import("download_race.zig");
 const farewell = @import("farewell.zig");
 const tiers = @import("tiers.zig");
 const http_scrape = @import("http_scrape.zig");
@@ -46,7 +48,16 @@ pub const Query = struct {
     tracker_index: u8 = 0,
 };
 
-const Record = struct {
+pub const Begun = struct { event: udp.Event, attempted_before: bool };
+
+pub const Landing = struct {
+    query: Query,
+    begun: Begun,
+    result: anyerror!udp.AnnounceResponse,
+    hint: schedule_module.RetryHint,
+};
+
+pub const Record = struct {
     query: ?Query = null,
     session: ?client.Session = null,
     proxy_failed: bool = false,
@@ -59,10 +70,12 @@ const Record = struct {
     deferred: bool = false,
     delayed: bool = false,
     silence_ignored: bool = false,
+    flying: bool = false,
     schedule: schedule_module.Schedule = .{},
     status: tracker_status.Entry = .{},
 
     fn scrape_candidate(self: *const Record) bool {
+        if (self.flying) return false;
         if (!self.started or self.schedule.retired or self.status.scrape_unsupported) return false;
         return self.session != null or (self.query != null and self.query.?.http_url != null);
     }
@@ -72,6 +85,8 @@ pub const Workspace = struct {
     root_cache: trust_bundle.Cache = .{},
     mutex: Io.Mutex = .init,
     service_active: std.atomic.Value(bool) = .init(false),
+    crowd: race.Crowd = .{},
+    first: [records_max]download_race.Outcome = @splat(.none),
     records: [records_max]Record = undefined,
     records_used: u8 = 0,
     order: [records_max]u8 = undefined,
@@ -90,7 +105,7 @@ pub const Workspace = struct {
         return self.records[0..self.records_used];
     }
 
-    fn admit(self: *Workspace, query: Query) !*Record {
+    pub fn admit(self: *Workspace, query: Query) !*Record {
         for (self.live_records()) |*record| {
             const previous = record.query orelse continue;
             if (same_query(previous, query)) return record;
@@ -109,6 +124,7 @@ pub const Workspace = struct {
         }
         self.records_used = 0;
         self.order_len = 0;
+        self.first = @splat(.none);
     }
 
     fn sync_order(self: *Workspace) void {
@@ -144,13 +160,13 @@ pub const Workspace = struct {
         while (self.order[position] != slot) position += 1;
         while (position > 0) : (position -= 1) {
             const previous = self.records[self.order[position - 1]].query.?;
-            if (previous.tier != tier) break;
+            if (previous.tier != tier or self.records[self.order[position - 1]].working) break;
             self.order[position] = self.order[position - 1];
         }
         self.order[position] = slot;
     }
 
-    fn slot_of(self: *const Workspace, record: *const Record) u8 {
+    pub fn slot_of(self: *const Workspace, record: *const Record) u8 {
         const offset = @intFromPtr(record) - @intFromPtr(&self.records[0]);
         return @intCast(offset / @sizeOf(Record));
     }
@@ -186,6 +202,7 @@ pub const Service = struct {
     udp_timing: client.Timing = .{},
     backoff_pct: u32 = schedule_module.backoff_pct_default,
     ip_filter: ?*ip_filter_module.Controller = null,
+    private: bool = false,
 
     pub fn query(self: Service, query_options: Query) !udp.AnnounceResponse {
         try self.workspace.mutex.lock(self.io);
@@ -225,6 +242,18 @@ pub const Service = struct {
     }
 
     fn query_locked(self: Service, query_options: Query) !udp.AnnounceResponse {
+        const effective = try self.effective_query(query_options);
+        const record = try self.workspace.admit(effective);
+        while (record.flying) {
+            try self.workspace.crowd.wait(self.io, .none);
+            try download_race.land_finished(self);
+        }
+        if (record.schedule.retired) return error.TrackerRetired;
+        record.query = effective;
+        return self.announce(record, effective, self.query_deadline());
+    }
+
+    pub fn effective_query(self: Service, query_options: Query) !Query {
         try self.validate();
         if (query_options.address.getPort() == 0 or query_options.port == 0) {
             return error.InvalidPort;
@@ -243,17 +272,14 @@ pub const Service = struct {
             .progress => query_options.left_bytes,
             else => self.announce_left(query_options.left_bytes),
         };
-        const record = try self.workspace.admit(effective);
-        if (record.schedule.retired) return error.TrackerRetired;
-        record.query = effective;
-        return self.announce(record, effective, self.query_deadline());
+        return effective;
     }
 
     pub fn start(self: Service) !?Io.Future(void) {
         try self.workspace.mutex.lock(self.io);
         defer self.workspace.mutex.unlock(self.io);
         try self.validate();
-        var active = false;
+        var active = self.workspace.crowd.flying() != 0;
         for (self.workspace.live_records()) |*record| active = active or record.query != null;
         if (self.monitor.board) |board| active = active or board.has_pending();
         if (!active) return null;
@@ -272,7 +298,7 @@ pub const Service = struct {
         if (self.workspace.service_active.load(.acquire)) return;
         if (!self.monitor.take_reannounce()) return;
         for (self.workspace.live_records()) |*record| {
-            if (record.query == null or record.schedule.retired) continue;
+            if (record.query == null or record.schedule.retired or record.flying) continue;
             record.schedule.request(now_ms(self.io));
             const finish_ms = @min(deadline_ms, self.work_deadline());
             if (record.schedule.next_ms >= finish_ms) return error.Timeout;
@@ -280,7 +306,7 @@ pub const Service = struct {
             if (delay_ms > 0) {
                 try self.sleep_unlocked(delay_ms);
                 if (self.workspace.service_active.load(.acquire)) return;
-                if (record.query == null or record.schedule.retired) continue;
+                if (record.query == null or record.schedule.retired or record.flying) continue;
             }
             self.refresh_locked(record, finish_ms) catch |err| {
                 if (err == error.Canceled) return err;
@@ -346,6 +372,7 @@ pub const Service = struct {
         var earliest: ?i64 = null;
         for (self.workspace.live_records()) |*record| {
             if (record.query == null or record.schedule.retired or record.idle) continue;
+            if (record.flying) continue;
             earliest = @min(earliest orelse record.schedule.next_ms, record.schedule.next_ms);
         }
         return earliest;
@@ -488,6 +515,8 @@ pub const Service = struct {
         self.workspace.mutex.lockUncancelable(self.io);
         defer self.workspace.mutex.unlock(self.io);
         defer self.workspace.clear_records(self.io);
+        download_race.abandon(self);
+        self.monitor.take_landing();
         self.hand_over();
         const finish_ms = now_ms(self.io) + self.stop_timeout_ms;
         if (accounting.completed(self.accounting, self.progress.snapshot())) {
@@ -640,6 +669,8 @@ pub const Service = struct {
 
     fn tick_locked(self: Service, finish_ms: i64) !i64 {
         var next_ms = finish_ms;
+        self.monitor.take_landing();
+        try download_race.land_finished(self);
         try self.sync_board_locked(finish_ms);
         if (self.monitor.take_scrape()) |request| _ = try self.scrape_locked(request.tracker_index);
         const requested = self.monitor.take_reannounce();
@@ -657,6 +688,7 @@ pub const Service = struct {
             const record = &self.workspace.records[slot];
             const query_options = record.query orelse continue;
             if (pass == .delayed and !record.delayed) continue;
+            if (record.flying) continue;
             if (now_ms(self.io) >= finish_ms) break;
             const walk = &walks[@intFromBool(query_options.address == .ip6)];
             if (self.fanout != null and walk.step(query_options.tier) != .attempt) {
@@ -666,8 +698,15 @@ pub const Service = struct {
             const idle = record.idle and !record.schedule.retired;
             if (idle or record.schedule.next_ms <= now_ms(self.io)) {
                 if (pass == .listed and self.delay_silent(record)) continue;
+                const open_ms = download_race.open_ms(self, query_options.url) orelse break;
+                if (now_ms(self.io) < open_ms) {
+                    next_ms = @min(next_ms, open_ms);
+                    break;
+                }
                 record.idle = false;
                 record.silence_ignored = false;
+                const asked = self.refresh_query(query_options);
+                if (download_race.launch(self, record, asked, finish_ms)) continue;
                 self.refresh_locked(record, finish_ms) catch |err| {
                     if (err == error.Canceled) return err;
                 };
@@ -690,7 +729,10 @@ pub const Service = struct {
         if (!board.has_pending()) return;
         const taken = board.take(self.io, &self.workspace.added);
         const template = self.template_query();
-        if (taken.replace) self.workspace.clear_records(self.io);
+        if (taken.replace) {
+            download_race.abandon(self);
+            self.workspace.clear_records(self.io);
+        }
         for (taken.added) |added| self.admit_added_locked(added, template, finish_ms) catch |err| {
             if (err == error.Canceled) return err;
             self.alerting().failed(self.io, &tracker_status.Entry{}, self.next_index(), err);
@@ -754,7 +796,7 @@ pub const Service = struct {
         return if (active == 0) now_ms(self.io) +| self.timeout_ms else active;
     }
 
-    fn query_deadline(self: Service) i64 {
+    pub fn query_deadline(self: Service) i64 {
         return self.work_deadline();
     }
 
@@ -765,13 +807,21 @@ pub const Service = struct {
     }
 
     fn refresh_locked(self: Service, record: *Record, finish_ms: i64) !void {
-        var query_options = record.query orelse return;
+        const query_options = self.refresh_query(record.query orelse return);
+        try self.deliver(record, try self.announce(record, query_options, finish_ms));
+    }
+
+    fn refresh_query(self: Service, listed: Query) Query {
+        var query_options = listed;
         query_options.left_bytes = self.announce_left(query_options.left_bytes);
         query_options.num_want = if (self.peer_inbox != null and query_options.left_bytes != 0)
             self.num_want
         else
             0;
-        const response = try self.announce(record, query_options, finish_ms);
+        return query_options;
+    }
+
+    pub fn deliver(self: Service, record: *Record, response: udp.AnnounceResponse) !void {
         if (response == .failure) return;
         const inbox = self.peer_inbox orelse return;
         for (response.success.peers) |peer| {
@@ -790,38 +840,55 @@ pub const Service = struct {
         query_options: Query,
         finish_ms: i64,
     ) !udp.AnnounceResponse {
-        self.monitor.phase.store(.announcing, .release);
+        const begun = self.begin(record, query_options);
         defer self.monitor.phase.store(.waiting, .release);
-        const event = self.announce_event(record, query_options.left_bytes);
-        const waited_ms = if (event == .started) try self.wait_farewell(record) else 0;
+        const result = self.ask_tracker(record, query_options, begun.event, finish_ms);
+        try self.land(record, .{
+            .query = query_options,
+            .begun = begun,
+            .result = result,
+            .hint = self.retry_hint(query_options),
+        });
+        return result;
+    }
+
+    pub fn begin(self: Service, record: *Record, query_options: Query) Begun {
+        self.monitor.phase.store(.announcing, .release);
         record.updating = true;
         self.publish_locked();
-        defer self.publish_locked();
-        defer record.updating = false;
-        const attempted_before = record.started_attempted;
+        return .{
+            .event = self.announce_event(record, query_options.left_bytes),
+            .attempted_before = record.started_attempted,
+        };
+    }
+
+    pub fn ask_tracker(
+        self: Service,
+        record: *Record,
+        query_options: Query,
+        event: udp.Event,
+        finish_ms: i64,
+    ) !udp.AnnounceResponse {
+        const waited_ms = if (event == .started) try self.wait_farewell(record) else 0;
         const tracker_index = if (record.query) |value| value.tracker_index else 0;
         self.alerting().announcing(self.io, tracker_index, @backingInt(event));
-        const response = self.exchange(
-            record,
-            query_options,
-            event,
-            finish_ms + waited_ms,
-        ) catch |err| {
+        return self.exchange(record, query_options, event, finish_ms + waited_ms);
+    }
+
+    pub fn land(self: Service, record: *Record, landing: Landing) !void {
+        defer self.publish_locked();
+        record.updating = false;
+        const response = landing.result catch |err| {
             if (err == error.TrackerDeferred) {
                 record.schedule.next_ms = now_ms(self.io) + schedule_module.manual_delay_ms_min;
             } else if (err != error.Canceled) try self.failed(record, err);
-            return err;
+            return;
         };
-        if (response == .failure) {
-            if (!record.started) record.started_attempted = attempted_before;
-            record.status.record_failure(error.TrackerFailure, response.failure);
-            try self.failed_with_hint(
-                record,
-                error.TrackerFailure,
-                self.retry_hint(query_options),
-            );
-        } else try self.announced(record, query_options, event, response.success);
-        return response;
+        if (response == .success)
+            return self.announced(record, landing.query, landing.begun.event, response.success);
+        if (!record.started) record.started_attempted = landing.begun.attempted_before;
+        record.status.record_failure(error.TrackerFailure, response.failure);
+        try self.failed_with_hint(record, error.TrackerFailure, landing.hint);
     }
 
     fn wait_farewell(self: Service, record: *Record) !i64 {
@@ -830,7 +897,6 @@ pub const Service = struct {
         return self.network.wait_farewell(self.io, .of(self.info_hash, url)) catch |err| {
             if (err != error.Timeout) return err;
             record.deferred = true;
-            record.schedule.next_ms = now_ms(self.io) + schedule_module.manual_delay_ms_min;
             return error.TrackerDeferred;
         };
     }
@@ -1082,7 +1148,7 @@ fn timestamp_ms(value_ms: i64) Io.Clock.Timestamp {
     return .{ .clock = .awake, .raw = .fromNanoseconds(@as(i96, value_ms) * std.time.ns_per_ms) };
 }
 
-fn now_ms(io: Io) i64 {
+pub fn now_ms(io: Io) i64 {
     return Io.Clock.awake.now(io).toMilliseconds();
 }
 

@@ -163,6 +163,7 @@ fn service(
         .backoff_pct = config.tracker_tuning.backoff_pct,
         .listen_port = context.listening_port orelse 0,
         .ip_filter = if (config.apply_ip_filter_to_trackers) options.peer_filter else null,
+        .private = torrent.private_torrent,
     };
 }
 

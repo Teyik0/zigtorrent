@@ -1,0 +1,483 @@
+const std = @import("std");
+const Io = std.Io;
+const testing_io = @import("../io/testing.zig").io();
+const in_place = @import("../io/in_place.zig");
+const lifecycle = @import("download_lifecycle.zig");
+const discovery = @import("../session/discovery.zig");
+const peer_inbox = @import("../session/peer_inbox.zig");
+const monitor_module = @import("monitor.zig");
+const progress_module = @import("../session/progress.zig");
+const http_gate = @import("http_gate.zig");
+const http_url = @import("http_url.zig");
+const tiers = @import("tiers.zig");
+const race = @import("race.zig");
+const helpers = @import("race_test.zig");
+
+const head_start_ms: i64 = 100;
+const time_limit_ms: u32 = 1000;
+const wait_ms_max: i64 = 8000;
+const listening_port: u16 = 6881;
+const peer_body_prefix = "d8:intervali1800e5:peers6:";
+
+fn now_ms(io: Io) i64 {
+    return Io.Clock.awake.now(io).toMilliseconds();
+}
+
+const Harness = struct {
+    workspace: lifecycle.Workspace,
+    monitor: monitor_module.Monitor,
+    progress: progress_module.Progress,
+    inbox_records: peer_inbox.Records,
+    inbox: peer_inbox.Inbox,
+    source_workspace: discovery.Workspace,
+    table: race.Table,
+    gate: http_gate.Gate,
+    service: lifecycle.Service,
+
+    fn create(io: Io) !*Harness {
+        const harness = try std.testing.allocator.create(Harness);
+        errdefer std.testing.allocator.destroy(harness);
+        in_place.assign_defaults(lifecycle.Workspace, &harness.workspace);
+        harness.monitor = .{};
+        harness.progress = .{};
+        harness.inbox = .{ .records = &harness.inbox_records };
+        harness.table = try race.Table.init(std.heap.page_allocator);
+        harness.table.head_start_ms = head_start_ms;
+        harness.gate = .{ .race = &harness.table };
+        harness.service = .{
+            .io = io,
+            .workspace = &harness.workspace,
+            .peer_inbox = &harness.inbox,
+            .monitor = &harness.monitor,
+            .progress = &harness.progress,
+            .info_hash = @splat(1),
+            .peer_id = @splat(2),
+            .key = 3,
+            .deadline_ms = now_ms(io) + wait_ms_max,
+            .timeout_ms = time_limit_ms,
+            .fanout = .{},
+            .listen_port = listening_port,
+            .network = .{ .limits = .{ .gate = &harness.gate } },
+        };
+        return harness;
+    }
+
+    fn destroy(self: *Harness) void {
+        self.service.stop();
+        self.table.deinit(std.heap.page_allocator);
+        std.testing.allocator.destroy(self);
+    }
+};
+
+fn create_context(io: Io) discovery.Context {
+    return .{
+        .listening_port = listening_port,
+        .info_hash = @splat(1),
+        .peer_id = @splat(2),
+        .key = 3,
+        .deadline_ms = now_ms(io) + wait_ms_max,
+        .operation_timeout_ms = time_limit_ms,
+    };
+}
+
+fn attach_source(source: *discovery.Source, harness: *Harness) void {
+    source.tracking = &harness.service;
+    source.peer_inbox = &harness.inbox;
+    source.fanout = .{};
+    source.network.limits.gate = &harness.gate;
+}
+
+fn catalog_of(urls: []const []const u8) !tiers.Catalog {
+    var catalog: tiers.Catalog = .{};
+    for (urls, 0..) |url, index| try catalog.append(url, @intCast(index));
+    return catalog;
+}
+
+fn peer_body(buffer: []u8, peer: Io.net.IpAddress) ![]const u8 {
+    const ip4 = switch (peer) {
+        .ip4 => |value| value,
+        .ip6 => return error.TestUnexpectedResult,
+    };
+    @memcpy(buffer[0..peer_body_prefix.len], peer_body_prefix);
+    @memcpy(buffer[peer_body_prefix.len..][0..4], &ip4.bytes);
+    std.mem.writeInt(u16, buffer[peer_body_prefix.len + 4 ..][0..2], ip4.port, .big);
+    buffer[peer_body_prefix.len + 6] = 'e';
+    return buffer[0 .. peer_body_prefix.len + 7];
+}
+
+fn inbox_has(io: Io, inbox: *peer_inbox.Inbox, address: Io.net.IpAddress) !bool {
+    var revision: u64 = 0;
+    var addresses: [peer_inbox.peers_max]Io.net.IpAddress = undefined;
+    const copied = try inbox.copy_since(io, &revision, &addresses);
+    for (copied) |item| if (item.eql(&address)) return true;
+    return false;
+}
+
+fn wait_inbox(io: Io, inbox: *peer_inbox.Inbox, address: Io.net.IpAddress) !void {
+    const start_ms = now_ms(io);
+    while (now_ms(io) - start_ms < wait_ms_max) {
+        if (try inbox_has(io, inbox, address)) return;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.TestUnexpectedResult;
+}
+
+fn wait_open(io: Io, load: *const helpers.Load, count: u32) !void {
+    const start_ms = now_ms(io);
+    while (now_ms(io) - start_ms < wait_ms_max) {
+        if (load.open.load(.acquire) == count) return;
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    return error.TestUnexpectedResult;
+}
+
+fn admit_started(
+    harness: *Harness,
+    address: Io.net.IpAddress,
+    url: []const u8,
+    tier: u8,
+) !*lifecycle.Record {
+    const record = try harness.workspace.admit(.{
+        .address = address,
+        .http_url = try http_url.parse(url),
+        .port = listening_port,
+        .left_bytes = 1,
+        .url = url,
+        .tier = tier,
+        .tracker_index = tier,
+    });
+    record.started = true;
+    record.started_attempted = true;
+    record.working = true;
+    return record;
+}
+
+const BatchRunner = struct {
+    source: *discovery.Source,
+    context: discovery.Context,
+    failure: ?anyerror = null,
+    batch: ?discovery.Batch = null,
+
+    fn run(self: *BatchRunner) void {
+        self.batch = self.source.next_batch(testing_io, self.context) catch |err| {
+            self.failure = err;
+            return;
+        };
+    }
+};
+
+test "tracker race: a download first announces reach a live tracker after ten silent ones" {
+    const io = testing_io;
+    const peer: Io.net.IpAddress = .{ .ip4 = .loopback(6100) };
+    var body_buffer: [64]u8 = undefined;
+    const body = try peer_body(&body_buffer, peer);
+    var load: helpers.Load = .{};
+    var farm = try helpers.Farm.init(11);
+    defer farm.destroy(io);
+    for (0..10) |_| try farm.add(io, &load, true, 0);
+    try farm.add_options(io, &load, false, 0, .{ .body = body });
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    const catalog = try catalog_of(farm.urls);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    attach_source(&source, harness);
+    const start_ms = now_ms(io);
+    const batch = (try source.next_batch(io, create_context(io))) orelse
+        return error.TestUnexpectedResult;
+    try std.testing.expect(now_ms(io) - start_ms < 5000);
+    try std.testing.expectEqual(@as(usize, 1), batch.end - batch.start);
+    try std.testing.expect(source.peers()[batch.start].eql(&peer));
+    for (farm.trackers[0..10]) |*tracker| {
+        try std.testing.expectEqual(@as(u32, 1), tracker.started.load(.acquire));
+    }
+    try std.testing.expectEqual(@as(u32, 1), farm.trackers[10].started.load(.acquire));
+    harness.service.stop();
+    try std.testing.expectEqual(@as(u32, 0), harness.table.active);
+}
+
+test "tracker race: a download counts a late first answer after a fast tracker" {
+    const io = testing_io;
+    const peer_a: Io.net.IpAddress = .{ .ip4 = .loopback(6201) };
+    const peer_b: Io.net.IpAddress = .{ .ip4 = .loopback(6202) };
+    var body_a_buffer: [64]u8 = undefined;
+    var body_b_buffer: [64]u8 = undefined;
+    const body_a = try peer_body(&body_a_buffer, peer_a);
+    const body_b = try peer_body(&body_b_buffer, peer_b);
+    var farm = try helpers.Farm.init(2);
+    defer farm.destroy(io);
+    try farm.add_options(io, null, false, 400, .{ .body = body_a });
+    try farm.add_options(io, null, false, 0, .{ .body = body_b });
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    const catalog = try catalog_of(farm.urls);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    attach_source(&source, harness);
+    const batch = (try source.next_batch(io, create_context(io))) orelse
+        return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 1), batch.end - batch.start);
+    try std.testing.expect(source.peers()[batch.start].eql(&peer_b));
+    var loop = (try harness.service.start()) orelse return error.TestUnexpectedResult;
+    defer loop.cancel(io);
+    try wait_inbox(io, &harness.inbox, peer_a);
+    loop.cancel(io);
+    const records = harness.workspace.live_records();
+    try std.testing.expectEqual(@as(usize, 2), records.len);
+    for (records) |record| try std.testing.expect(record.started);
+    for (farm.trackers) |*tracker| {
+        try std.testing.expectEqual(@as(u32, 1), tracker.started.load(.acquire));
+        try std.testing.expectEqual(@as(u32, 0), tracker.stopped.load(.acquire));
+    }
+    harness.service.stop();
+    try std.testing.expectEqual(@as(u32, 0), harness.table.active);
+}
+
+test "tracker race: a download first announces never have more than three in flight" {
+    const io = testing_io;
+    var load: helpers.Load = .{};
+    var farm = try helpers.Farm.init(8);
+    defer farm.destroy(io);
+    for (0..8) |_| try farm.add(io, &load, true, 0);
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    const catalog = try catalog_of(farm.urls);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    attach_source(&source, harness);
+    const result = try source.next_batch(io, create_context(io));
+    try std.testing.expectEqual(@as(?discovery.Batch, null), result);
+    try wait_open(io, &load, 0);
+    try std.testing.expectEqual(@as(u32, race.crowd_max), load.open_max.load(.acquire));
+    for (farm.trackers) |*tracker| {
+        try std.testing.expectEqual(@as(u32, 1), tracker.started.load(.acquire));
+    }
+    harness.service.stop();
+    try std.testing.expectEqual(@as(u32, 0), harness.table.active);
+}
+
+test "tracker race: a download tick re-announces after the head start" {
+    const io = testing_io;
+    var farm = try helpers.Farm.init(2);
+    defer farm.destroy(io);
+    try farm.add(io, null, false, 0);
+    try farm.add(io, null, false, 0);
+    farm.trackers[0].silent.store(true, .release);
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    _ = try admit_started(harness, farm.trackers[0].server.socket.address, farm.urls[0], 0);
+    _ = try admit_started(harness, farm.trackers[1].server.socket.address, farm.urls[1], 1);
+    try std.testing.expect(harness.monitor.queue_reannounce(io));
+    const finish_ms = now_ms(io) + wait_ms_max;
+    while (farm.trackers[1].arrival_ms.load(.acquire) == 0) {
+        try std.testing.expect(now_ms(io) < finish_ms);
+        const call_start = now_ms(io);
+        try harness.service.refresh_waiting(now_ms(io) + @as(i64, time_limit_ms));
+        try std.testing.expect(now_ms(io) - call_start < 500);
+        try io.sleep(.fromMilliseconds(2), .awake);
+    }
+    const first_ms = farm.trackers[0].arrival_ms.load(.acquire);
+    const second_ms = farm.trackers[1].arrival_ms.load(.acquire);
+    try std.testing.expect(first_ms != 0);
+    const delta = second_ms - first_ms;
+    try std.testing.expect(delta >= head_start_ms / 2);
+    try std.testing.expect(delta < @as(i64, time_limit_ms) / 2);
+    harness.service.stop();
+    try std.testing.expectEqual(@as(u32, 0), harness.table.active);
+}
+
+test "tracker race: a private download asks one tracker at a time in tier order" {
+    const io = testing_io;
+    var load: helpers.Load = .{};
+    var farm = try helpers.Farm.init(4);
+    defer farm.destroy(io);
+    for (0..4) |_| try farm.add(io, &load, true, 0);
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    const catalog = try catalog_of(farm.urls);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    attach_source(&source, harness);
+    source.private_torrent = true;
+    harness.service.private = true;
+    const result = try source.next_batch(io, create_context(io));
+    try std.testing.expectEqual(@as(?discovery.Batch, null), result);
+    try wait_open(io, &load, 0);
+    try std.testing.expectEqual(@as(u32, 1), load.open_max.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 0), harness.table.active_max);
+    for (farm.trackers, 0..) |*tracker, index| {
+        try std.testing.expectEqual(@as(u32, 1), tracker.started.load(.acquire));
+        const order = tracker.arrival_order.load(.acquire);
+        try std.testing.expectEqual(@as(u32, @intCast(index)), order);
+    }
+    harness.service.stop();
+    try std.testing.expectEqual(@as(u32, 0), harness.table.active);
+}
+
+test "tracker race: a stop hands three download first announces to the farewell board" {
+    const io = testing_io;
+    var load: helpers.Load = .{};
+    var farm = try helpers.Farm.init(4);
+    defer farm.destroy(io);
+    for (0..4) |_| try farm.add(io, &load, true, 0);
+    const board = try helpers.open_board();
+    errdefer {
+        _ = board.close(io);
+        helpers.free_board(board);
+    }
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    harness.gate.farewells = board;
+    const catalog = try catalog_of(farm.urls);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    attach_source(&source, harness);
+    var runner: BatchRunner = .{ .source = &source, .context = create_context(io) };
+    var future = try io.concurrent(BatchRunner.run, .{&runner});
+    defer future.cancel(io);
+    try helpers.wait_open_started(io, &load, farm.trackers, race.crowd_max);
+    future.cancel(io);
+    try std.testing.expectEqual(@as(?anyerror, error.Canceled), runner.failure);
+    harness.service.stop();
+    try std.testing.expectEqual(@as(u32, 0), harness.table.active);
+    try std.testing.expectEqual(@as(u32, 0), board.close(io));
+    try helpers.wait_stopped(io, farm.trackers, race.crowd_max);
+    for (farm.trackers, 0..) |*tracker, index| {
+        const expected: u32 = if (index < race.crowd_max) 1 else 0;
+        try std.testing.expectEqual(expected, tracker.started.load(.acquire));
+        try std.testing.expectEqual(expected, tracker.stopped.load(.acquire));
+    }
+    helpers.free_board(board);
+}
+
+test "tracker race: a stop of two download re-announces stops each tracker once" {
+    const io = testing_io;
+    var load: helpers.Load = .{};
+    var farm = try helpers.Farm.init(2);
+    defer farm.destroy(io);
+    for (0..2) |_| try farm.add(io, &load, true, 0);
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    _ = try admit_started(harness, farm.trackers[0].server.socket.address, farm.urls[0], 0);
+    _ = try admit_started(harness, farm.trackers[1].server.socket.address, farm.urls[1], 1);
+    try std.testing.expect(harness.monitor.queue_reannounce(io));
+    const finish_ms = now_ms(io) + wait_ms_max;
+    while (load.open.load(.acquire) != 2) {
+        try std.testing.expect(now_ms(io) < finish_ms);
+        try harness.service.refresh_waiting(now_ms(io) + @as(i64, time_limit_ms));
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    harness.service.stop();
+    try std.testing.expectEqual(@as(u32, 0), harness.table.active);
+    try helpers.wait_stopped(io, farm.trackers, 2);
+    for (farm.trackers) |*tracker| {
+        try std.testing.expectEqual(@as(u32, 0), tracker.started.load(.acquire));
+        try std.testing.expectEqual(@as(u32, 1), tracker.stopped.load(.acquire));
+    }
+}
+
+test "tracker race: a download retries the second address after the first refuses" {
+    const io = testing_io;
+    const peer: Io.net.IpAddress = .{ .ip4 = .loopback(6801) };
+    var body_buffer: [64]u8 = undefined;
+    const body = try peer_body(&body_buffer, peer);
+    var farm = try helpers.Farm.init(2);
+    defer farm.destroy(io);
+    const ipv6: Io.net.IpAddress = .{ .ip6 = .loopback(0) };
+    try farm.add_options(io, null, false, 0, .{ .body = body, .address = ipv6 });
+    try farm.add(io, null, true, 0);
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    var url_bytes: [128]u8 = undefined;
+    const localhost_url = try std.fmt.bufPrint(
+        &url_bytes,
+        "http://localhost:{d}/announce",
+        .{farm.trackers[0].server.socket.address.getPort()},
+    );
+    var urls: [2][]const u8 = .{ localhost_url, farm.urls[1] };
+    const catalog = try catalog_of(urls[0..]);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    attach_source(&source, harness);
+    const batch = (try source.next_batch(io, create_context(io))) orelse
+        return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 1), batch.end - batch.start);
+    try std.testing.expect(source.peers()[batch.start].eql(&peer));
+    try std.testing.expectEqual(@as(u32, 1), farm.trackers[0].started.load(.acquire));
+    harness.service.stop();
+    try std.testing.expectEqual(@as(u32, 0), harness.table.active);
+}
+
+test "tracker race: a download with a full table asks the live tracker one at a time" {
+    const io = testing_io;
+    const peer: Io.net.IpAddress = .{ .ip4 = .loopback(6901) };
+    var body_buffer: [64]u8 = undefined;
+    const body = try peer_body(&body_buffer, peer);
+    var load: helpers.Load = .{};
+    var farm = try helpers.Farm.init(3);
+    defer farm.destroy(io);
+    try farm.add(io, &load, true, 0);
+    try farm.add(io, &load, true, 0);
+    try farm.add_options(io, &load, false, 0, .{ .body = body });
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    var held: [race.attempts_max]*race.Attempt = undefined;
+    var claimed: usize = 0;
+    var held_live = true;
+    errdefer {
+        if (held_live) for (held[0..claimed]) |attempt| harness.table.release(io, attempt);
+    }
+    for (&held) |*attempt| {
+        attempt.* = harness.table.claim_download(io) orelse
+            return error.TestUnexpectedResult;
+        claimed += 1;
+    }
+    try std.testing.expectEqual(@as(?*race.Attempt, null), harness.table.claim_download(io));
+    const catalog = try catalog_of(farm.urls);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    attach_source(&source, harness);
+    const batch = (try source.next_batch(io, create_context(io))) orelse
+        return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(usize, 1), batch.end - batch.start);
+    try std.testing.expect(source.peers()[batch.start].eql(&peer));
+    try wait_open(io, &load, 0);
+    try std.testing.expectEqual(@as(u32, 1), load.open_max.load(.acquire));
+    for (farm.trackers) |*tracker| {
+        try std.testing.expectEqual(@as(u32, 1), tracker.started.load(.acquire));
+    }
+    for (held) |attempt| harness.table.release(io, attempt);
+    held_live = false;
+    harness.service.stop();
+    try std.testing.expectEqual(@as(u32, 0), harness.table.active);
+}
+
+test "tracker race: a download replay with three silent trackers and one live is fast" {
+    const io = testing_io;
+    const peer: Io.net.IpAddress = .{ .ip4 = .loopback(7001) };
+    var body_buffer: [64]u8 = undefined;
+    const body = try peer_body(&body_buffer, peer);
+    var farm = try helpers.Farm.init(4);
+    defer farm.destroy(io);
+    for (0..3) |_| try farm.add(io, null, true, 0);
+    try farm.add_options(io, null, false, 0, .{ .body = body });
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    const catalog = try catalog_of(farm.urls);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    attach_source(&source, harness);
+    const mask: discovery.TrackerMask = 15;
+    const start_ms = now_ms(io);
+    try source.replay_trackers(io, create_context(io), mask);
+    try std.testing.expect(now_ms(io) - start_ms < 2000);
+    const finish_ms = now_ms(io) + wait_ms_max;
+    while (true) {
+        if (try inbox_has(io, &harness.inbox, peer)) break;
+        try std.testing.expect(now_ms(io) < finish_ms);
+        try harness.service.refresh_waiting(now_ms(io) + @as(i64, time_limit_ms));
+        try io.sleep(.fromMilliseconds(1), .awake);
+    }
+    harness.service.stop();
+    try std.testing.expectEqual(@as(u32, 0), harness.table.active);
+}

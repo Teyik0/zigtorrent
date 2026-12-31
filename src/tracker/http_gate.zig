@@ -3,6 +3,7 @@ const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const farewell = @import("farewell.zig");
 const reputation = @import("reputation.zig");
+const race = @import("race.zig");
 
 pub const limit_default: u32 = 50;
 const silent_wait_ms_min = 1000;
@@ -36,6 +37,7 @@ pub const Gate = struct {
     limit: u32 = limit_default,
     trackers: reputation.Table = .{},
     farewells: ?*farewell.Board = null,
+    race: ?*race.Table = null,
 
     pub fn configure(self: *Gate, io: Io, limit: u32) void {
         self.mutex.lockUncancelable(io);
@@ -108,6 +110,12 @@ pub const Gate = struct {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         return self.trackers.silent(tracker, now_ms(io));
+    }
+
+    pub fn proven(self: *Gate, io: Io, tracker: Tracker) bool {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        return self.trackers.answering(tracker, now_ms(io));
     }
 
     pub fn forget_silence(self: *Gate, io: Io) void {
@@ -377,4 +385,5 @@ test "HTTP gate: a canceled waiter returns Canceled and does not block the next 
 
 test {
     _ = reputation;
+    _ = race;
 }
