@@ -1,0 +1,26 @@
+src/tracker/race_test.zig
+  s_b616f031e17969::t_1f9bdcd0fb8ab2 474-477,479-485
+  s_b616f031e17969::t_dee48f350f5a1c 286,289,595,597
+  s_b616f031e17969::t_1d38fde94fc2e5 1-241,248-285,287-288,290-473,478,486-594,596,598-631
+  s_b616f031e17969::t_d8a0f3235618ad 242-247
+src/tracker/race.zig
+  s_b616f031e17969::t_f417ee614b0676 207-210
+src/tracker/announcer.zig
+  s_b616f031e17969::t_955c01f50f095a 2070-2077
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "86197094abb317dd582a6cbfe0f127f4da05e17b",
+  "prompts": {},
+  "sessions": {
+    "s_b616f031e17969": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d32c125a8ffeypoqB5hu3ACjWC",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
