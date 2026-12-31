@@ -1,0 +1,72 @@
+name: Tracker race
+on:
+  push:
+    branches: ["ci/tracker-race"]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - run: zig build
+      - name: With the feature
+        run: |
+          set -o pipefail
+          timeout 1500 zig build test-unit --summary all -Dunit-filter="tracker" -Dunit-filter="HTTP gate" -Dunit-filter="HTTP client" -Dunit-filter="discovery" -Dunit-filter="announce network" -Dunit-filter="farewell" -Dunit-filter="magnet" 2>&1 | tail -150
+      - name: Again, 20 times
+        if: always()
+        run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          timeout 900 zig build test-unit --summary all -Dunit-filter="tracker race" 2>&1 | grep -aE 'Build Summary|tests passed'
+          for candidate in $(ls -t .zig-cache/o/*/test); do
+            LC_ALL=C grep -aq "a download tick re-announces after the head start" "$candidate" && binary=$candidate && break
+          done
+          passed=0
+          for round in $(seq 20); do
+            if timeout 200 "$binary" --seed="$round" > round.log 2>&1; then passed=$((passed + 1)); else echo "=== red $round"; tail -30 round.log; fi
+          done
+          tail -2 round.log
+          echo "RESULT loop passed $passed of 20"
+      - name: Without parts of the feature
+        if: always()
+        run: |
+          set +e +o pipefail
+          swap() {
+            python3 - "$1" "$2" "$3" <<'P'
+          import sys
+          path, old, new = sys.argv[1:]
+          text = open(path).read()
+          assert text.count(old) == 1, text.count(old)
+          open(path, "w").write(text.replace(old, new))
+          P
+          }
+          red() {
+            echo "=== RED $1"
+            timeout 400 zig build test-unit --summary all -Dunit-filter="tracker race" 2>&1 | grep -aE "^error: '|FAIL|tests passed|error:" | cut -c1-200 | head -20
+            git checkout -q src
+          }
+          D=src/tracker/download_race.zig
+          swap src/tracker/race.zig "pub const crowd_max = 3;" "pub const crowd_max = 1;"
+          red "one at a time"
+          swap src/tracker/race.zig "if (attempt.tracker == tracker) return true;" "if (attempt.tracker == tracker) continue;"
+          red "one server asked twice at once"
+          swap src/tracker/announcer.zig "if (self.private or self.workspace.catalog.len == 1) return false;" "if (self.workspace.catalog.len == 1) return false;"
+          red "private seeds race"
+          swap $D "    if (service.private) return null;" ""
+          swap src/session/discovery.zig "if (self.private_torrent or self.trackers_len < 2) return false;" "if (self.trackers_len < 2) return false;"
+          red "private downloads race"
+          swap $D "if (retake(service, attempt, flight)) |record| record.updating = false;" "flight.service.records_used = 0;"
+          red "canceled announces forgotten"
+          swap $D "first.addresses_left() != 0 and" "first.addresses_left() > 99 and"
+          red "one address only"
+          swap $D "crowd.start_ms = lifecycle.now_ms(service.io) + head_start_ms;" "crowd.start_ms = @min(0, head_start_ms);"
+          red "no head start for downloads"
