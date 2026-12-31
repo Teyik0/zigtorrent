@@ -29,9 +29,9 @@ pub const Network = struct {
         return gate.farewells;
     }
 
-    pub fn wait_farewell(self: Network, io: Io, info_hash: [20]u8) Io.Cancelable!i64 {
+    pub fn wait_farewell(self: Network, io: Io, key: farewell.Key, limit: Io.Timeout) !i64 {
         const board = self.farewells() orelse return 0;
-        return board.wait_sent(io, info_hash);
+        return board.wait_sent(io, key, limit);
     }
 
     pub fn validate(self: Network) !void {

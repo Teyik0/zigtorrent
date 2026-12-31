@@ -37,6 +37,7 @@ const Record = struct {
     started: bool = false,
     started_attempted: bool = false,
     retired: bool = false,
+    postponed: bool = false,
     retry_after_ms: i64 = 0,
     failed_rounds: u8 = 0,
     scrape_next_ms: i64 = 0,
@@ -281,7 +282,21 @@ pub const Task = struct {
 
     fn round(self: Task, resolver: *discovery.Source) !?u32 {
         try self.order_by_policy();
+        for (self.workspace.live_records()) |*value| value.postponed = false;
         var walk: tiers.Walk = .{ .fanout = self.fanout };
+        const first = try self.announce_listed(resolver, &walk, .listed);
+        const last = try self.announce_listed(resolver, &walk, .postponed);
+        return @min(first orelse last orelse return null, last orelse first.?);
+    }
+
+    const Pass = enum { listed, postponed };
+
+    fn announce_listed(
+        self: Task,
+        resolver: *discovery.Source,
+        walk: *tiers.Walk,
+        pass: Pass,
+    ) !?u32 {
         var interval: ?u32 = null;
         const catalog = &self.workspace.catalog;
         for (0..catalog.len) |index| {
@@ -292,7 +307,9 @@ pub const Task = struct {
                 .stop => break,
             }
             const value = try self.record(entry.url);
+            if (pass == .postponed and !value.postponed) continue;
             if (value.retired or now_ms(self.io) < value.retry_after_ms) continue;
+            if (!try self.farewell_sent(value, pass)) continue;
             const event: udp.Event = if (value.started) .none else .started;
             self.alerting().announcing(self.io, self.slot_of(value), @backingInt(event));
             const announced = self.announce(resolver, entry.url) catch |err| {
@@ -312,6 +329,24 @@ pub const Task = struct {
             interval = @min(interval orelse announced, announced);
         }
         return interval;
+    }
+
+    fn farewell_sent(self: Task, value: *Record, pass: Pass) !bool {
+        if (value.started) return true;
+        const limit: Io.Timeout = switch (pass) {
+            .listed => .{ .duration = .{
+                .clock = .awake,
+                .raw = .fromMilliseconds(farewell.wait_ms_max),
+            } },
+            .postponed => .none,
+        };
+        const key: farewell.Key = .of(self.info_hash, value.url);
+        _ = self.network.wait_farewell(self.io, key, limit) catch |err| {
+            if (err != error.Timeout) return err;
+            value.postponed = true;
+            return false;
+        };
+        return true;
     }
 
     fn alerting(self: Task) tracker_status.Alerting {
@@ -485,10 +520,6 @@ pub const Task = struct {
     }
 
     fn announce(self: Task, resolver: *discovery.Source, url: []const u8) !u32 {
-        const known = self.find_record(url);
-        if (known == null or !known.?.started) {
-            _ = try self.network.wait_farewell(self.io, self.info_hash);
-        }
         self.workspace.resolver.http.retry_hint = .unspecified;
         const secure = std.ascii.startsWithIgnoreCase(url, "https://");
         if (secure and self.tls_root_der.len == 0) return error.UnsupportedTrackerScheme;
@@ -857,6 +888,7 @@ pub const Task = struct {
         };
         return .{
             .request = request,
+            .tracker = farewell.Key.of(self.info_hash, value.url).tracker,
             .budget_ms = stop_budget_ms,
             .likely = value.started and value.failed_rounds == 0,
         };

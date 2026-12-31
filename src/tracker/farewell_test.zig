@@ -98,7 +98,8 @@ pub const SlowHttpTracker = struct {
     }
 
     fn message(self: *const SlowHttpTracker, url: []const u8, index: u32) !farewell.Message {
-        return .{ .budget_ms = 1000, .request = .{ .http = .{
+        const tracker = farewell.Key.of(hash_of(index), url).tracker;
+        return .{ .tracker = tracker, .budget_ms = 1000, .request = .{ .http = .{
             .address = self.server.socket.address,
             .url = try http_url.parse(url),
             .info_hash = hash_of(index),
@@ -163,7 +164,7 @@ const SlowUdpTracker = struct {
 
     fn message(self: *const SlowUdpTracker, io: Io, index: u32) !farewell.Message {
         const address = self.socket.address;
-        return .{ .budget_ms = 1000, .request = .{ .udp = .{
+        return .{ .tracker = 1, .budget_ms = 1000, .request = .{ .udp = .{
             .session = try client.Session.open(io, address, null, in_ms(io, 1000)),
             .options = .{
                 .address = address,
@@ -299,11 +300,44 @@ test "tracker farewell: a torrent added again waits for its own message only" {
     var url_bytes: [128]u8 = undefined;
     const url = try remote.url_text(&url_bytes);
     try std.testing.expect(board.send(io, try remote.message(url, 7)));
-    try std.testing.expect(try board.wait_sent(io, hash_of(8)) < 200);
+    try std.testing.expect(try board.wait_sent(io, .of(hash_of(8), url), .none) < 200);
+    const elsewhere = "http://127.0.0.1:9/announce";
+    try std.testing.expect(try board.wait_sent(io, .of(hash_of(7), elsewhere), .none) < 200);
+    const brief: Io.Timeout = .{ .deadline = in_ms(io, 50) };
+    const own: farewell.Key = .of(hash_of(7), url);
+    try std.testing.expectError(error.Timeout, board.wait_sent(io, own, brief));
     try std.testing.expectEqual(@as(u32, 0), remote.arrivals.total());
-    _ = try board.wait_sent(io, hash_of(7));
+    _ = try board.wait_sent(io, own, .none);
     try std.testing.expectEqual(@as(u32, 1), remote.arrivals.total());
     try std.testing.expectEqual(@as(u32, 0), board.close(io));
+}
+
+test "tracker farewell: a silent tracker does not hold the messages of the others" {
+    const io = testing_io;
+    var silent = try SlowHttpTracker.init(io, null);
+    defer silent.deinit(io);
+    var silent_task = try io.concurrent(SlowHttpTracker.serve, .{ &silent, io });
+    defer _ = silent_task.cancel(io) catch {};
+    var remote = try SlowHttpTracker.init(io, 0);
+    defer remote.deinit(io);
+    var task = try io.concurrent(SlowHttpTracker.serve, .{ &remote, io });
+    defer _ = task.cancel(io) catch {};
+    const board = try open_board();
+    defer free_board(board);
+    var silent_bytes: [128]u8 = undefined;
+    const silent_url = try silent.url_text(&silent_bytes);
+    var url_bytes: [128]u8 = undefined;
+    const url = try remote.url_text(&url_bytes);
+    for (0..100) |index| {
+        try std.testing.expect(board.send(io, try silent.message(silent_url, @intCast(index))));
+        try std.testing.expect(board.send(io, try remote.message(url, @intCast(index))));
+    }
+    const limit: Io.Timeout = .{ .deadline = in_ms(io, 2500) };
+    for (0..100) |index| {
+        _ = try board.wait_sent(io, .of(hash_of(@intCast(index)), url), limit);
+    }
+    try std.testing.expectEqual(@as(u32, 100), remote.arrivals.total());
+    _ = board.close(io);
 }
 
 test "tracker farewell: the message owns its texts and goes out through the proxy only" {
@@ -335,7 +369,11 @@ test "tracker farewell: the message owns its texts and goes out through the prox
         .proxy = .{ .address = relay.address(), .policy = .{ .kind = .http_connect } },
     };
     try options.limits.set_agent("Tofu/1");
-    const message: farewell.Message = .{ .request = .{ .http = options }, .budget_ms = 1000 };
+    const message: farewell.Message = .{
+        .request = .{ .http = options },
+        .tracker = 1,
+        .budget_ms = 1000,
+    };
     try std.testing.expect(board.send(io, message));
     @memset(&url_bytes, 'x');
     @memset(&tracker_id, 'x');

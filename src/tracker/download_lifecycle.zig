@@ -530,6 +530,7 @@ pub const Service = struct {
         } };
         return .{
             .request = request,
+            .tracker = farewell.Key.of(self.info_hash, query_options.url).tracker,
             .budget_ms = self.stop_timeout_ms,
             .likely = record.started and record.working,
         };
@@ -761,17 +762,14 @@ pub const Service = struct {
     ) !udp.AnnounceResponse {
         self.monitor.phase.store(.announcing, .release);
         defer self.monitor.phase.store(.waiting, .release);
+        const event = self.announce_event(record, query_options.left_bytes);
+        const waited_ms = if (event == .started) try self.wait_farewell(record) else 0;
         record.updating = true;
         self.publish_locked();
         defer self.publish_locked();
         defer record.updating = false;
         const attempted_before = record.started_attempted;
-        const event = self.announce_event(record, query_options.left_bytes);
         const tracker_index = if (record.query) |value| value.tracker_index else 0;
-        const waited_ms = if (event != .started)
-            0
-        else
-            try self.network.wait_farewell(self.io, self.info_hash);
         self.alerting().announcing(self.io, tracker_index, @backingInt(event));
         const response = self.exchange(
             record,
@@ -792,6 +790,18 @@ pub const Service = struct {
             );
         } else try self.announced(record, query_options, event, response.success);
         return response;
+    }
+
+    fn wait_farewell(self: Service, record: *Record) !i64 {
+        const url = if (record.query) |value| value.url else return 0;
+        return self.network.wait_farewell(self.io, .of(self.info_hash, url), .{ .duration = .{
+            .clock = .awake,
+            .raw = .fromMilliseconds(farewell.wait_ms_max),
+        } }) catch |err| {
+            if (err != error.Timeout) return err;
+            record.schedule.next_ms = now_ms(self.io) + schedule_module.manual_delay_ms_min;
+            return error.TrackerDeferred;
+        };
     }
 
     fn announced(

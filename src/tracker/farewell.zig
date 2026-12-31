@@ -18,6 +18,7 @@ pub const workers_open_max = 16;
 pub const room_min = tiers.trackers_max;
 pub const quiet_ms_default: u32 = 1000;
 pub const close_ms_max: u32 = 3000;
+pub const wait_ms_max: u32 = 1500;
 const credential_bytes_max = 255;
 const text_bytes_max = 2 * http_url.url_bytes_max + http_response.tracker_id_bytes_max +
     destination.destination_text_bytes_max + 2 * credential_bytes_max;
@@ -31,8 +32,18 @@ pub const Udp = struct {
 
 pub const Request = union(enum) { http: http_client.Options, udp: Udp };
 
+pub const Key = struct {
+    info_hash: [20]u8,
+    tracker: u64,
+
+    pub fn of(info_hash: [20]u8, url: []const u8) Key {
+        return .{ .info_hash = info_hash, .tracker = std.hash.Wyhash.hash(0, url) };
+    }
+};
+
 pub const Message = struct {
     request: Request,
+    tracker: u64,
     budget_ms: u32,
     completed_first: bool = false,
     likely: bool = true,
@@ -347,10 +358,17 @@ pub const Board = struct {
     fn finish(self: *Board, io: Io, entry: *Entry, answered: bool) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        if (answered) self.answered_ms = now_ms(io);
+        if (answered) self.answered_ms = now_ms(io) else self.postpone(entry.message.tracker);
         if (!answered and self.expired) self.dropped += 1;
         self.vacate(entry);
         self.changed.broadcast(io);
+    }
+
+    fn postpone(self: *Board, tracker: u64) void {
+        for (self.entries[0..self.used]) |*entry| {
+            if (entry.state == .free or entry.message.tracker != tracker) continue;
+            entry.message.likely = false;
+        }
     }
 
     fn vacate(self: *Board, entry: *Entry) void {
@@ -372,19 +390,20 @@ pub const Board = struct {
         return self.active == 0 or self.entries.len - self.active >= room_min;
     }
 
-    pub fn wait_sent(self: *Board, io: Io, info_hash: [20]u8) Io.Cancelable!i64 {
+    pub fn wait_sent(self: *Board, io: Io, key: Key, limit: Io.Timeout) !i64 {
         const start_ms = now_ms(io);
+        const deadline = limit.toDeadline(io);
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
-        while (self.pending(info_hash)) try self.changed.wait(io, &self.mutex);
+        while (self.pending(key)) try self.changed.waitTimeout(io, &self.mutex, deadline);
         return now_ms(io) - start_ms;
     }
 
-    fn pending(self: *const Board, info_hash: [20]u8) bool {
+    fn pending(self: *const Board, key: Key) bool {
         if (self.active == 0) return false;
         for (self.entries[0..self.used]) |*entry| {
-            if (entry.state == .free) continue;
-            if (std.mem.eql(u8, &entry.message.info_hash(), &info_hash)) return true;
+            if (entry.state == .free or entry.message.tracker != key.tracker) continue;
+            if (std.mem.eql(u8, &entry.message.info_hash(), &key.info_hash)) return true;
         }
         return false;
     }
