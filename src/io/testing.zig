@@ -225,6 +225,41 @@ pub const SendRefusal = struct {
     }
 };
 
+const Starter = struct {
+    const tasks = 4;
+    const rounds = 100;
+
+    fn start_until_canceled(test_io: Io) anyerror!void {
+        var group: Io.Group = .init;
+        defer group.cancel(test_io);
+        const finish_ms = Io.Clock.awake.now(test_io).toMilliseconds() + 5000;
+        while (Io.Clock.awake.now(test_io).toMilliseconds() < finish_ms) {
+            for (0..2) |_| try group.concurrent(test_io, finish_at_once, .{});
+            try group.await(test_io);
+        }
+        return error.Timeout;
+    }
+
+    fn finish_at_once() void {}
+};
+
+test "testing io: a cancel that arrives while a task starts others is not lost" {
+    const test_io = io();
+    for (0..Starter.rounds) |_| {
+        var futures: [Starter.tasks]Io.Future(anyerror!void) = undefined;
+        for (&futures) |*future|
+            future.* = try test_io.concurrent(Starter.start_until_canceled, .{test_io});
+        test_io.sleep(.fromMilliseconds(1), .awake) catch {};
+        var lost: u32 = 0;
+        for (&futures) |*future| if (future.cancel(test_io)) |_| {
+            lost += 1;
+        } else |err| if (err != error.Canceled) {
+            lost += 1;
+        };
+        try std.testing.expectEqual(@as(u32, 0), lost);
+    }
+}
+
 test "testing io: a socket receive deadline expires on every platform" {
     const test_io = io();
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
