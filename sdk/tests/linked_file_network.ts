@@ -15,7 +15,7 @@ const answer_ms_max = 60_000;
 const alert_mask_all = 0x01_ff_ef_7f;
 const versions = ["v1", "v2", "hybrid"] as const;
 type Version = (typeof versions)[number];
-type Method = keyof Engine;
+type Method = Extract<keyof Engine, string>;
 type Answer<Name extends Method> = Extract<
     Awaited<ReturnType<Engine[Name]>>,
     { error: null }
@@ -191,7 +191,7 @@ async function check_damage(
     const { offset, peer, root, torrent, version } = options;
     const label = `${version} damaged byte ${offset}`;
     const damaged = Buffer.from(wanted);
-    damaged[offset] = damaged.readUInt8(offset) ^ 0xff;
+    damaged[offset] = 255 - damaged.readUInt8(offset);
     const folder = await linked_folder(root, `damaged-${offset}`, damaged);
     const before = await identity(`${folder}-library`);
     await host.call("pop_alerts");
