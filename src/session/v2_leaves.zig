@@ -2,6 +2,7 @@ const std = @import("std");
 const merkle = @import("../torrent/merkle.zig");
 const wire = @import("../peer/message.zig");
 const piece_view = @import("../torrent/piece_view.zig");
+const sha256_pair = @import("../crypto/sha256_pair.zig");
 
 pub const chunk_blocks_max = 16;
 
@@ -16,6 +17,7 @@ pub fn Streams(comptime slots_max: usize, comptime cells_max: usize) type {
             blocks_len: u32 = 0,
             hashed_blocks: u32 = 0,
             hashing: u32 = 0,
+            early_blocks: u32 = 0,
         };
 
         slots: [slots_max]Slot,
@@ -86,9 +88,14 @@ pub fn Streams(comptime slots_max: usize, comptime cells_max: usize) type {
 
         pub fn hash(self: *Self, slot: usize, chunk: Chunk, view: piece_view.View) void {
             const hashes = self.row(slot)[chunk.first_block..][0..chunk.blocks_len];
-            for (hashes, chunk.first_block..) |*leaf, index| {
-                std.crypto.hash.sha2.Sha256.hash(view.block(index), leaf, .{});
+            var next: usize = 0;
+            while (next + 2 <= hashes.len) : (next += 2) {
+                const index = chunk.first_block + next;
+                sha256_pair.hash(view.block(index), view.block(index + 1), hashes[next..][0..2]);
             }
+            if (next == hashes.len) return;
+            const last = view.block(chunk.first_block + next);
+            std.crypto.hash.sha2.Sha256.hash(last, &hashes[next], .{});
         }
 
         pub fn chunk_hashed(self: *Self, slot: usize, chunk: Chunk) bool {
@@ -98,9 +105,12 @@ pub fn Streams(comptime slots_max: usize, comptime cells_max: usize) type {
             return state.hashed_blocks == state.blocks_len;
         }
 
-        pub fn completes(self: *const Self, slot: usize, chunk: Chunk) bool {
-            const state = self.slots[slot];
-            return state.hashed_blocks + chunk.blocks_len == state.blocks_len;
+        pub fn reserve_early(self: *Self, slot: usize, chunk: Chunk) bool {
+            const state = &self.slots[slot];
+            const early_blocks = state.early_blocks + chunk.blocks_len;
+            if (early_blocks == state.blocks_len) return false;
+            state.early_blocks = early_blocks;
+            return true;
         }
 
         pub fn chunk_stored(self: *Self, slot: usize, chunk: Chunk) void {
@@ -194,7 +204,7 @@ test "v2 leaves: chunks stored early leave only the others to write" {
     const whole: Chunk = .{ .first_block = 0, .blocks_len = blocks_len };
     try std.testing.expectEqual(whole, streams.next_unstored(1, 0).?);
     const second: Chunk = .{ .first_block = chunk_blocks_max, .blocks_len = chunk_blocks_max };
-    try std.testing.expect(!streams.completes(1, second));
+    try std.testing.expect(streams.reserve_early(1, second));
     streams.chunk_stored(1, second);
     const first = streams.next_unstored(1, 0).?;
     try std.testing.expectEqual(Chunk{ .first_block = 0, .blocks_len = chunk_blocks_max }, first);
@@ -204,4 +214,19 @@ test "v2 leaves: chunks stored early leave only the others to write" {
     try std.testing.expect(streams.next_unstored(1, blocks_len) == null);
     streams.open(1, blocks_len);
     try std.testing.expectEqual(whole, streams.next_unstored(1, 0).?);
+}
+
+test "v2 leaves: one chunk always waits for the whole piece before it is written" {
+    var streams: Streams(1, 2 * chunk_blocks_max) = undefined;
+    streams.configure(2 * chunk_blocks_max);
+    streams.open(0, chunk_blocks_max + 1);
+    const first: Chunk = .{ .first_block = 0, .blocks_len = chunk_blocks_max };
+    const last: Chunk = .{ .first_block = chunk_blocks_max, .blocks_len = 1 };
+    try std.testing.expect(streams.reserve_early(0, last));
+    try std.testing.expect(!streams.reserve_early(0, first));
+    streams.open(0, chunk_blocks_max + 1);
+    try std.testing.expect(streams.reserve_early(0, first));
+    try std.testing.expect(!streams.reserve_early(0, last));
+    streams.open(0, 1);
+    try std.testing.expect(!streams.reserve_early(0, .{ .first_block = 0, .blocks_len = 1 }));
 }
