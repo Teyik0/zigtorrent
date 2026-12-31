@@ -769,6 +769,7 @@ const Slot = struct {
     check_full: bool align(slot_head_alignment) = false,
     check_then_pause: bool align(slot_head_alignment) = false,
     seed_partial: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
+    seed_check_due: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
     route_listener: ?*incoming_listener.Listener align(slot_head_alignment) = null,
     download_route: ?incoming_listener.Route align(slot_head_alignment) = null,
     ssl_route: ?ssl_torrents.PeerRoute align(slot_head_alignment) = null,
@@ -1439,6 +1440,7 @@ const Slot = struct {
         self.files_unchanged = same_files(self.files_checked, found);
         if (self.files_unchanged) return self.serve_seed(io);
         self.files_checked = null;
+        if (reads_all) self.seed_check_due.store(true, .release);
         try self.serve_seed(io);
         if (!self.seed_partial.load(.acquire)) self.files_checked = found;
     }
@@ -5846,6 +5848,7 @@ pub const Engine = struct {
         self.prepare_dht(slot);
         slot.first_check_due = slot.mode == .seed and !slot.seed_mode and
             slot.seed_verified == null;
+        slot.seed_check_due.store(slot.first_check_due or slot.check_full, .release);
         const active_held = slot.active != null;
         errdefer if (!active_held) self.release_active(slot);
         if (self.reserve_active(slot)) try self.launch(slot) else slot.queue_for_active();
@@ -6346,6 +6349,8 @@ pub const Engine = struct {
         slot.options.verified_pieces = null;
         if (slot.v2) slot.v2_options.verified_pieces = null;
         slot.seed_verified = null;
+        const phase = slot.progress.phase.load(.acquire);
+        slot.seed_check_due.store(seed_unchecked(slot, phase), .release);
         const opened = slot.progress.output_opened.load(.acquire);
         if (slot.v2 and slot.mode == .download) {
             slot.v2_options.resume_existing = slot.v2_options.resume_existing or opened;
@@ -7513,7 +7518,8 @@ pub const Engine = struct {
         const ready = if (slot.live.metadata_format()) |_| true else |_| false;
         const seed_partial = slot.seed_partial.load(.acquire);
         const check_queued = self.check_queue.find(slot.handle) != null;
-        const finished = !check_queued and finished_with(slot, value, seed_partial);
+        const unchecked = seed_unchecked(slot, value.progress.phase);
+        const finished = !check_queued and finished_with(slot, value, unchecked);
         const counts = slot.peers.counts(io);
         const swarm = slot.peers.swarm_snapshot(io);
         const scrape = value.network.tracker.swarm;
@@ -7526,6 +7532,7 @@ pub const Engine = struct {
                 .ready = ready,
                 .check_queued = check_queued,
                 .seed_partial = seed_partial,
+                .seed_unchecked = unchecked,
             }),
             .paused = value.state == .paused,
             .auto_managed = slot.auto_managed,
@@ -7773,7 +7780,7 @@ pub const Engine = struct {
         stats.incoming_connections +|= network.connections_accepted;
         stats.tracker_announces +|= network.tracker.announces;
         stats.tracker_failures +|= network.tracker.failures;
-        const finished = slot_finished(slot, value);
+        const finished = takes_seed_place(slot, value);
         if (value.state == .failed) {
             stats.num_error_torrents += 1;
         } else if (value.progress.phase == .verifying or
@@ -7830,7 +7837,8 @@ pub const Engine = struct {
         const value = self.read_snapshot(slot.handle) catch return;
         const seed_partial = slot.seed_partial.load(.acquire);
         const check_queued = self.check_queue.find(slot.handle) != null;
-        const finished = !check_queued and finished_with(slot, value, seed_partial);
+        const unchecked = seed_unchecked(slot, value.progress.phase);
+        const finished = !check_queued and finished_with(slot, value, unchecked);
         account_time(slot, finished, now_ms);
         const ready = if (slot.live.metadata_format()) |_| true else |_| false;
         if (ready and slot.web_seeds_deferred) self.adopt_deferred_web_seeds(slot);
@@ -7847,6 +7855,7 @@ pub const Engine = struct {
                 .ready = ready,
                 .check_queued = check_queued,
                 .seed_partial = seed_partial,
+                .seed_unchecked = unchecked,
             }),
             .finished = finished,
             .failed = value.state == .failed,
@@ -7973,7 +7982,7 @@ pub const Engine = struct {
             if (!slot.auto_managed or (slot.state != .running and slot.state != .paused)) continue;
             if (self.check_holds(slot)) continue;
             const value = self.read_snapshot(slot.handle) catch continue;
-            const finished = slot_finished(slot, value);
+            const finished = takes_seed_place(slot, value);
             slot.seed_limit_reached = finished and torrent_queue.seed_limit_reached(settings, .{
                 .uploaded_bytes = slot.totals.uploaded_bytes +| value.network.uploaded_bytes,
                 .downloaded_bytes = slot.totals.downloaded_bytes +| value.network.received_bytes,
@@ -8382,7 +8391,7 @@ fn primary_announces_v2(slot: *const Slot) bool {
     return magnet.info_hash_v2 != null;
 }
 
-fn slot_finished(slot: *const Slot, value: Snapshot) bool {
+fn takes_seed_place(slot: *const Slot, value: Snapshot) bool {
     return finished_with(slot, value, slot.seed_partial.load(.acquire));
 }
 
@@ -8399,8 +8408,14 @@ fn wanted_bytes(progress: progress_module.Snapshot, policy: ?file_policy_module.
     };
 }
 
-fn finished_with(slot: *const Slot, value: Snapshot, seed_partial: bool) bool {
-    if (slot.mode == .seed) return !seed_partial;
+fn seed_unchecked(slot: *const Slot, phase: progress_module.Phase) bool {
+    if (slot.mode != .seed) return false;
+    if (slot.seed_check_due.load(.acquire) and phase != .seeding) return true;
+    return slot.seed_partial.load(.acquire);
+}
+
+fn finished_with(slot: *const Slot, value: Snapshot, unchecked: bool) bool {
+    if (slot.mode == .seed) return !unchecked;
     const phase = value.progress.phase;
     return value.state == .complete or phase == .completed or phase == .seeding;
 }
@@ -8467,6 +8482,7 @@ const StateContext = struct {
     ready: bool,
     check_queued: bool,
     seed_partial: bool,
+    seed_unchecked: bool,
 };
 
 fn torrent_state(slot: *const Slot, value: Snapshot, context: StateContext) alerts.TorrentState {
@@ -8474,6 +8490,7 @@ fn torrent_state(slot: *const Slot, value: Snapshot, context: StateContext) aler
     const ready = context.ready;
     if (context.check_queued) return .checking_files;
     if (slot.mode == .seed and context.seed_partial) return .downloading;
+    if (slot.mode == .seed and context.seed_unchecked) return .checking_files;
     if (phase == .verifying and slot.state != .paused) return .checking_files;
     if (slot.mode == .seed and phase == .discovering and slot.state == .running)
         return .checking_files;

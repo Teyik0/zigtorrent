@@ -14,6 +14,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   bytes are the same, only the other file is written. If not, the torrent stops with that error
 - The `file_error` alert has an optional `file_index`. It is set when a hard-linked file stops a
   v1 torrent
+- A seed reads `checking_files` and `is_finished: false` until every piece is checked and it
+  serves. With the `fast` check it read `seeding` and finished as soon as it was added, and
+  after a full check that found missing or damaged pieces it did so during the check that
+  follows `resume`
+- A seed that waits for a place before its first check reads `checking_files` instead of `seeding`
+- `torrent_finished` can be posted more than once for a torrent. A finished seed is read again on
+  `resume` when a file changed, or when it was started from resume data without a check: it
+  reads `checking_files` and `is_finished: false`, then finishes again. Actions on completion
+  must run once per torrent
 
 ### Fixed
 
