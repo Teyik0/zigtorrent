@@ -1,0 +1,18 @@
+.github/workflows/flakes.yaml
+  h_a2cbd1b0e3ae6e 9-12,14,20-27,29-56
+temporary/edit.py
+  h_a2cbd1b0e3ae6e 1-47
+temporary/loop.sh
+  h_a2cbd1b0e3ae6e 1-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f174b99dce7785d11a09af46391c507f54aa9591",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
