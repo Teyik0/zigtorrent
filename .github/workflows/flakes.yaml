@@ -18,13 +18,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { ref: d3848afe4532a69f17c72d019bfab11ce25380a1, path: room }
+        with: { ref: de463cb4531b46592fdbe821e09d3cc98d5b3daa, path: room }
       - uses: actions/checkout@v4
-        with: { ref: 1c2ca4335e3becd611c0392b378298653fb86e12, path: base }
+        with: { ref: 319e257771155101f4c6f187bfae61b974b67392, path: base }
       - uses: mlugg/setup-zig@v2
         with: { version: 0.17.0 }
       - run: |
           . temporary/loop.sh
-          text="a uTP seed relayed by uTP ingress becomes a download peer"
-          build ${{ matrix.side }} "inbound" "$text" "say_failure" both
-          for part in 1 2 3 4; do loop both "$text" 300 6 0; done
+          text="a downloader with no candidates completes from a dialing TCP seed"
+          build ${{ matrix.side }} "swarm inbound engine" "$text" "say_failure say_drops" both
+          for part in 1 2 3; do loop both "$text" 600 6 0; done

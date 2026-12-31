@@ -66,5 +66,40 @@ elif name == "say_failure":
             std.debug.print("ENDED {s} mode {s}\\n", .{ @errorName(failure), @tagName(self.mode) });
             self.failure = failure;
 """)
+elif name == "say_drops":
+    listener = "src/session/incoming_listener.zig"
+    change(listener, """            if (err == error.Canceled) return err;
+            self.reject();
+            return;
+        };
+        errdefer prefixed.clear();""", """            std.debug.print("DROP prefix {s}\\n", .{@errorName(err)});
+            if (err == error.Canceled) return err;
+            self.reject();
+            return;
+        };
+        errdefer prefixed.clear();""")
+    change(listener, """            prefixed.clear();
+            if (err == error.Canceled) return err;
+            self.reject();""", """            prefixed.clear();
+            std.debug.print("DROP dispatch {s}\\n", .{@errorName(err)});
+            if (err == error.Canceled) return err;
+            self.reject();""")
+    change(listener, """        transferred = true;
+    }
+
+    fn reject(""", """        transferred = true;
+        std.debug.print("PASSED listener\\n", .{});
+    }
+
+    fn reject(""")
+    change(swarm, """        download_incoming(shared, index, address, accepted) catch |err| {
+            return""", """        std.debug.print("INCOMING worker {d}\\n", .{index});
+        download_incoming(shared, index, address, accepted) catch |err| {
+            std.debug.print("INCOMING {s}\\n", .{@errorName(err)});
+            if (@errorReturnTrace()) |trace| std.debug.dumpErrorReturnTrace(trace);
+            return""")
+    change("src/session/seed_core.zig", "                if (monitor) |value| try value.peer_failed(session.io);", """                std.debug.print("SEED PEER {s}\\n", .{@errorName(err)});
+                if (@errorReturnTrace()) |trace| std.debug.dumpErrorReturnTrace(trace);
+                if (monitor) |value| try value.peer_failed(session.io);""")
 else:
     raise SystemExit(name)

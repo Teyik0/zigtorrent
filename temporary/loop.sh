@@ -32,7 +32,7 @@ loop() {
       grep -aq "$text" "lane$lane.log" && listed=$((listed + 1))
       if [ $code = 0 ]; then passed=$((passed + 1)); else
         failed=$((failed + 1)); echo "=== red $name round $round"
-        [ $failed -le 6 ] && grep -aE -B70 -A25 "FAIL \\(" "lane$lane.log" | cut -c1-200
+        [ $failed -le 8 ] && grep -avE "OK$|\?\?\?" "lane$lane.log" | cut -c1-200 | tail -60
       fi
     done
   done
