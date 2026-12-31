@@ -1904,9 +1904,12 @@ const Slot = struct {
         self.join_host(io);
         self.future = null;
         self.release_route(io);
-        self.state = if (self.failure != null) .failed else .complete;
-        if (self.state == .complete and self.mode == .seed and self.seed_partial.load(.acquire))
-            self.state = .paused;
+        self.state = if (self.failure != null) .failed else self.ended_state();
+    }
+
+    fn ended_state(self: *const Slot) State {
+        const partial = self.mode == .seed and self.seed_partial.load(.acquire);
+        return if (partial) .paused else .complete;
     }
 
     fn publish_incoming(self: *Slot) void {
@@ -1964,7 +1967,7 @@ const Slot = struct {
         if (self.failure) |err| {
             self.state = if (err == error.Canceled) .paused else .failed;
         } else {
-            self.state = .complete;
+            self.state = self.ended_state();
         }
     }
 };
@@ -5087,7 +5090,8 @@ pub const Engine = struct {
         _ = self.pause(slot.handle) catch |err| {
             slot.alert_sink.post_error(self.runtime.io(), .torrent_error, err, .none);
         };
-        slot.waiting_active = !then_pause and !slot.auto_managed and slot.state == .paused;
+        slot.waiting_active = !then_pause and !slot.auto_managed and slot.state == .paused and
+            !slot.seed_partial.load(.acquire);
     }
 
     fn check_holds(self: *const Engine, slot: *const Slot) bool {

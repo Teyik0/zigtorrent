@@ -46,11 +46,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   take the priority of the real file before them, whatever priority is set. Padding files
   that an earlier version wrote stay on disk as they are
 - `resume` starts a torrent that ended as `failed` again, once the disk is back, the file in the
-  way is gone or the limit of open files is no longer reached. It answered `TransferNotPaused`,
-  so the torrent had to be removed and added again
+  way is gone or the limit of open files is no longer reached. A seed whose files were missing or
+  damaged is checked again. It answered `TransferNotPaused`, so the torrent had to be removed
+  and added again
 
 ### Fixed
 
+- A seed paused while its full check ends on missing or damaged pieces stays paused. Now and then
+  it ended as `complete` with a completion date, and `resume` answered `TransferNotPaused`
 - A download that cannot use a selected file because it is not a regular file, is another
   symbolic link or needs a repair while it has a second hard link stops with that error. v1
   kept trying forever in `checking_files`, and v2 and hybrid reported `LocalTransferFailure`.
