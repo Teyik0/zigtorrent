@@ -18,6 +18,9 @@ const stream_module = @import("stream.zig");
 const download = @import("v2_download.zig");
 const v2_swarm = @import("v2_swarm.zig");
 const v2_leaves = @import("v2_leaves.zig");
+const storage_files = @import("../storage/files.zig");
+const v2_storage = @import("../storage/v2.zig");
+const verified_files = @import("../storage/verified_files.zig");
 const v2_pex = @import("v2_pex.zig");
 const incoming_tcp = @import("incoming_tcp.zig");
 const incoming_routes = @import("incoming_routes.zig");
@@ -1215,6 +1218,195 @@ test "v2 swarm verification: the chunk completing a corrupt piece never reaches 
     const first_written = !std.mem.allEqual(u8, stored[0..chunk_bytes], 0);
     const second_written = !std.mem.allEqual(u8, stored[chunk_bytes..], 0);
     try std.testing.expect(first_written != second_written);
+}
+
+const CrossedWrites = struct {
+    const crossing_ms_max = 5000;
+
+    var base: Io = undefined;
+    var vtable: Io.VTable = undefined;
+    var workspace: *storage_files.Workspace = undefined;
+    var entered: std.atomic.Value(u32) = .init(0);
+    var inside: std.atomic.Value(u32) = .init(0);
+    var inside_max: std.atomic.Value(u32) = .init(0);
+    var held_back: std.atomic.Value(bool) = .init(false);
+    var unclaimed: std.atomic.Value(u32) = .init(0);
+
+    fn open(io: Io, target: *storage_files.Workspace) Io {
+        base = io;
+        vtable = io.vtable.*;
+        vtable.fileWritePositional = write;
+        workspace = target;
+        entered = .init(0);
+        inside = .init(0);
+        inside_max = .init(0);
+        held_back = .init(false);
+        unclaimed = .init(0);
+        return .{ .userdata = io.userdata, .vtable = &vtable };
+    }
+
+    fn write(
+        userdata: ?*anyopaque,
+        file: Io.File,
+        header: []const u8,
+        data: []const []const u8,
+        splat: usize,
+        offset: u64,
+    ) Io.File.WritePositionalError!usize {
+        _ = inside_max.fetchMax(inside.fetchAdd(1, .acq_rel) + 1, .acq_rel);
+        defer _ = inside.fetchSub(1, .acq_rel);
+        check_claimed(file);
+        if (entered.fetchAdd(1, .acq_rel) < 2) wait_crossing();
+        check_claimed(file);
+        return base.vtable.fileWritePositional(userdata, file, header, data, splat, offset);
+    }
+
+    fn wait_crossing() void {
+        for (0..crossing_ms_max) |_| {
+            if (inside_max.load(.acquire) == 2) return;
+            if (workspace.pool_lock.state.load(.acquire) == .contended)
+                return held_back.store(true, .release);
+            base.sleep(.fromMilliseconds(1), .awake) catch return;
+        }
+    }
+
+    fn check_claimed(file: Io.File) void {
+        for (workspace.active_entries()) |entry| {
+            if (workspace.pooled() and !entry.handle_open) continue;
+            if (entry.file.handle == file.handle and entry.access == .exclusive) return;
+        }
+        _ = unclaimed.fetchAdd(1, .acq_rel);
+    }
+};
+
+const TwoFiles = struct {
+    const chunk = v2_leaves.chunk_blocks_max;
+    const piece_blocks = 2 * chunk;
+    const piece_length_bytes = piece_blocks * wire.block_bytes_max;
+    const file_bytes = piece_length_bytes - 5;
+
+    content: [2][file_bytes]u8,
+    source: [512]u8,
+    nodes: [64]bencode.Node,
+    files: [2]torrent_module.File,
+    paths: [4]bencode.Span,
+    torrent: torrent_module.Torrent,
+    workspace: v2_swarm.Workspace,
+    storage_workspace: v2_storage.Workspace,
+    verified: [1]u8,
+    priorities: [2]u8,
+    candidates: candidates_module.Pool,
+    shared: v2_swarm.Shared,
+
+    fn describe(self: *TwoFiles) !void {
+        var writer: Io.Writer = .fixed(&self.source);
+        try writer.writeAll("d4:infod9:file treed");
+        for (&self.content, "ab", 0..) |*content, name, file| {
+            for (content, 0..) |*byte, index| byte.* = @truncate(index / 251 + 97 * file);
+            try writer.print("1:{c}d0:d6:lengthi{d}e11:pieces root32:", .{ name, file_bytes });
+            try writer.writeAll(&try merkle.root(content));
+            try writer.writeAll("ee");
+        }
+        try writer.print("e12:meta versioni2e4:name1:t12:piece lengthi{d}ee", .{
+            piece_length_bytes,
+        });
+        try writer.writeAll("12:piece layersdee");
+        self.torrent = try torrent_module.parse(writer.buffered(), .{
+            .nodes = &self.nodes,
+            .files = &self.files,
+            .path_components = &self.paths,
+        });
+    }
+
+    fn start(self: *TwoFiles, storage: storage_files.Storage, pool: *job_pool.Pool) !void {
+        self.verified = .{0};
+        self.priorities = @splat(block_picker.priority_default);
+        self.candidates = .{};
+        try std.testing.expect(try verified_files.settle(testing_io, storage, .{
+            .bits = &self.verified,
+            .layout = .{ .v2 = self.torrent.files },
+        }));
+        const address: Io.net.IpAddress = .{ .ip4 = .loopback(1) };
+        try self.candidates.activate(try self.candidates.admit_direct(address));
+        self.shared = try v2_swarm.Shared.init(.{
+            .io = CrossedWrites.open(testing_io, storage.multi),
+            .torrent = self.torrent,
+            .storage = storage,
+            .workspace = &self.workspace,
+            .candidates = &self.candidates,
+            .verified = &self.verified,
+            .priorities = &self.priorities,
+            .finish_ms = Io.Clock.awake.now(testing_io).toMilliseconds() + 30000,
+            .seed = 1,
+        });
+        try self.shared.connect_worker(0, 0);
+        self.shared.open_verifying(pool);
+    }
+
+    fn deliver(self: *TwoFiles) !void {
+        var blocks: [2 * piece_blocks]block_picker.Block = undefined;
+        const picked = try self.shared.pick(0, "\xc0", &blocks);
+        try std.testing.expectEqual(blocks.len, picked.len);
+        for (0..2) |half| for (picked) |block| {
+            if (block.block_index / chunk != half) continue;
+            const begin = block.block_index * wire.block_bytes_max;
+            const end = @min(begin + wire.block_bytes_max, file_bytes);
+            const received = try self.shared.accept(0, .{
+                .piece_index = block.piece_index,
+                .begin_bytes = begin,
+                .block = self.content[block.piece_index][begin..end],
+            });
+            try std.testing.expect(received != .ignored);
+        };
+        while (self.shared.verify_jobs.assist(testing_io)) {}
+    }
+};
+
+fn cross_two_writes(file_pool_size: u32) !void {
+    const allocator = std.testing.allocator;
+    const io = testing_io;
+    const pool = try allocator.create(job_pool.Pool);
+    defer allocator.destroy(pool);
+    pool.* = .{};
+    defer pool.close(io);
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var parent: [4096]u8 = undefined;
+    const length = try temporary.dir.realPath(io, &parent);
+    var path: [4096]u8 = undefined;
+    var memory = try storage_files.Memory.init(allocator, .{ .file_pool_size = 1 });
+    defer memory.deinit(allocator);
+    const crossed = try allocator.create(TwoFiles);
+    defer allocator.destroy(crossed);
+    try crossed.describe();
+    const storage = try v2_storage.open_native(io, crossed.torrent, .{
+        .path = try std.fmt.bufPrint(&path, "{s}/crossed", .{parent[0..length]}),
+        .memory = memory,
+        .file_pool_size = file_pool_size,
+    }, &crossed.storage_workspace);
+    defer storage.close(io);
+    try std.testing.expectEqual(file_pool_size != 0, storage.multi.pooled());
+    try crossed.start(storage, pool);
+    defer crossed.shared.close_verifying();
+    try crossed.deliver();
+    try std.testing.expect(try crossed.shared.complete());
+    const inside_max: u32 = if (file_pool_size == 0) 2 else 1;
+    try std.testing.expectEqual(inside_max, CrossedWrites.inside_max.load(.acquire));
+    try std.testing.expectEqual(file_pool_size != 0, CrossedWrites.held_back.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 0), CrossedWrites.unclaimed.load(.acquire));
+    for (&crossed.content, [_][]const u8{ "crossed/a", "crossed/b" }) |*content, name| {
+        const stored = try temporary.dir.readFileAlloc(io, name, allocator, .unlimited);
+        defer allocator.free(stored);
+        try std.testing.expectEqualSlices(u8, content, stored);
+    }
+}
+
+test "v2 swarm verification: two files are written at the same time under their own locks" {
+    try cross_two_writes(0);
+}
+
+test "v2 swarm verification: a pool of one file makes the second write wait its turn" {
+    try cross_two_writes(1);
 }
 
 test "v2 swarm resume: a killed early write resumes from the file without a strike" {

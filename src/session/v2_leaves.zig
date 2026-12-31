@@ -3,7 +3,6 @@ const merkle = @import("../torrent/merkle.zig");
 const wire = @import("../peer/message.zig");
 const piece_view = @import("../torrent/piece_view.zig");
 const sha256_pair = @import("../crypto/sha256_pair.zig");
-const BlockState = @import("../torrent/block_picker.zig").BlockState;
 
 pub const chunk_blocks_max = 16;
 
