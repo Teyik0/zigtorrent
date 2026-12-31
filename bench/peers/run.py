@@ -179,7 +179,8 @@ def measure(command, transport, output, expected):
     try:
         result = subprocess.run([*timer, *map(str, command)], capture_output=True, text=True,
                                 timeout=180, env=environment)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as error:
+        print("FAILED timeout", *map(str, command[:2]), (error.stderr or b"")[-600:], flush=True)
         return None
     lines = [line for line in result.stdout.splitlines() if '"seconds"' in line]
     for line in result.stderr.splitlines():
@@ -187,8 +188,13 @@ def measure(command, transport, output, expected):
             print(" ".join(map(str, command[:2])), line[:700], file=sys.stderr, flush=True)
     files = [path for path in output.rglob("*") if path.is_file()]
     if result.returncode != 0 or not lines or len(files) != 1:
+        kept = [line for line in result.stderr.splitlines() if ": " not in line or "rror" in line
+                or "failed" in line or "panic" in line or "Elapsed" in line or "signal" in line]
+        print("FAILED", *map(str, command[:2]), result.returncode, len(files),
+              " / ".join(kept)[:1500], flush=True)
         return None
     if subprocess.run(["cmp", "-s", files[0], expected]).returncode != 0:
+        print("FAILED different bytes", *map(str, command[:2]), flush=True)
         return None
     seconds = json.loads(lines[-1])["seconds"]
     return seconds, cpu_seconds(result.stderr), peak_mib(result.stderr)
