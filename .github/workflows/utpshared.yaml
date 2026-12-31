@@ -47,8 +47,7 @@ jobs:
           for c in batch+shared batch btorrent; do
             rm -f $W/perf-*.data; run --case utp:v1:4:1024:10 --rounds 3 $c 2>/dev/null | sed 's/^/RESULT profiled /'
             for d in $(ls $W/perf-*.data | head -1); do
-              perf report -i $d --no-children -g none --sort comm,tid --stdio 2>/dev/null | grep -vE "^#|^$" | head -14 | sed "s/^/RESULT threads $c /"
-              perf report -i $d --no-children -g none --sort symbol --stdio 2>/dev/null | grep -vE "^#|^$" | head -45 | cut -c1-140 | sed "s/^/RESULT self $c /"
-              perf report -i $d --children -g none --sort symbol --stdio 2>/dev/null | grep -vE "^#|^$" | head -70 | cut -c1-150 | sed "s/^/RESULT total $c /"
+              python3 bench/peers/blame.py $d | cut -c1-150 | sed "s/^/RESULT blame $c /"
+              perf report -i $d --no-children -g none --sort symbol --stdio 2>/dev/null | grep -vE "^#|^$" | head -30 | cut -c1-140 | sed "s/^/RESULT self $c /"
             done
           done
