@@ -1,0 +1,21 @@
+.github/workflows/local.yaml
+  s_7be80827c127fe::t_932ddb04c0352d 1,4,9-12,16,22,26-27,29-55
+bench/peers/run.py
+  s_7be80827c127fe::t_95a2b28fdb3a2d 19,96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "79f0ac011d2ebb0ff103c7be43d7b88db40f2ba0",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
