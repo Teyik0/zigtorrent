@@ -48,6 +48,7 @@ pub const Query = struct {
 const Record = struct {
     query: ?Query = null,
     session: ?client.Session = null,
+    proxy_failed: bool = false,
     started: bool = false,
     started_attempted: bool = false,
     completed_confirmed: bool = false,
@@ -528,12 +529,16 @@ pub const Service = struct {
             var options_http = self.http_options(query_options, url, .stopped, finish_ms);
             options_http.tracker_id = record.status.tracker_id_bytes();
             break :request .{ .http = options_http };
-        } else .{ .udp = .{
-            .session = record.session orelse return null,
-            .options = self.options(query_options, .stopped, finish_ms),
-            .hostname = query_options.host,
-            .config = self.network.proxy,
-        } };
+        } else request: {
+            const reopened = self.network.udp_trackers_relayed() and !record.proxy_failed;
+            if (record.session == null and !reopened) return null;
+            break :request .{ .udp = .{
+                .session = record.session,
+                .options = self.options(query_options, .stopped, finish_ms),
+                .hostname = query_options.host,
+                .config = self.network.proxy,
+            } };
+        };
         return .{
             .request = request,
             .tracker = farewell.Key.of(self.info_hash, query_options.url).tracker,
@@ -891,12 +896,16 @@ pub const Service = struct {
             record.session = null;
         };
         if (record.session == null) {
-            record.session = try client.Session.open_host(self.io, .{
+            record.session = client.Session.open_host(self.io, .{
                 .address = query_options.address,
                 .hostname = query_options.host,
                 .config = self.network.proxy,
                 .finish = timestamp_ms(finish_ms),
-            });
+            }) catch |err| {
+                if (err != error.Canceled) record.proxy_failed = true;
+                return err;
+            };
+            record.proxy_failed = false;
         }
         const session = &record.session.?;
         session.timing = self.udp_timing;
@@ -905,7 +914,8 @@ pub const Service = struct {
             .peers = &self.workspace.peers,
         }) catch |err| {
             if (event == .started and session.announce_attempted) record.started_attempted = true;
-            if (session.relay != null or !record.started_attempted) {
+            const relay_doubtful = session.relay != null and err != error.Canceled;
+            if (relay_doubtful or !record.started_attempted) {
                 session.deinit(self.io);
                 record.session = null;
             }
@@ -1011,6 +1021,7 @@ pub const Service = struct {
 
 test {
     _ = @import("download_lifecycle_test.zig");
+    _ = @import("proxied_stop_test.zig");
     _ = runtime_admission;
     _ = tracker_status;
 }

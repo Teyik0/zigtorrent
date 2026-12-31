@@ -4,6 +4,7 @@ const Io = std.Io;
 const engine_module = @import("engine.zig");
 const dht_node = @import("../dht/node.zig");
 const node_state = @import("../dht/node_state.zig");
+const tcp_listener = @import("../net/tcp_listener.zig");
 
 const Engine = engine_module.Engine;
 const source_bytes_max = 192;
@@ -299,6 +300,25 @@ fn wait_saved_nodes(engine: *Engine) !void {
     return error.DhtRoutesNotConverged;
 }
 
+fn hold_datagram_port(io: Io) !Io.net.Socket {
+    const any: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var refused: [512]Io.net.Socket = undefined;
+    var refused_len: usize = 0;
+    defer for (refused[0..refused_len]) |*socket| socket.close(io);
+    while (refused_len < refused.len) {
+        const holder = try any.bind(io, .{ .mode = .dgram, .protocol = .udp });
+        var server = tcp_listener.listen(io, .{ .address = holder.address }) catch |err| {
+            refused[refused_len] = holder;
+            refused_len += 1;
+            if (err == error.Canceled) return err;
+            continue;
+        };
+        server.deinit(io);
+        return holder;
+    }
+    return error.AddressInUse;
+}
+
 fn listen_beside_holder(engine: *Engine, taken: Io.net.IpAddress) !Io.net.IpAddress {
     _ = try drain_kinds(engine, .listen_failed);
     const listener = try engine.listen_tcp(taken);
@@ -323,7 +343,7 @@ test "engine autostart: a chosen port taken in UDP leaves the DHT on a free port
     try engine.apply_settings(settings);
     const direct = settings.proxy;
     const any: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
-    const holder = try any.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    const holder = try hold_datagram_port(io);
     defer holder.close(io);
     const taken = holder.address;
     try std.testing.expectError(error.MissingListenerAddress, listen_beside_holder(engine, taken));
@@ -363,7 +383,7 @@ test "engine autostart: a DHT on its own port announces the TCP port and keeps i
         reader.socket.address.getPort(),
     }));
     try engine.apply_settings(settings);
-    const holder = try any.bind(io, datagram);
+    const holder = try hold_datagram_port(io);
     defer holder.close(io);
     const taken = holder.address;
     const bound = try listen_beside_holder(engine, taken);

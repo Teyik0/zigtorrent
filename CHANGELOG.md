@@ -97,6 +97,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   client, and data received just before was lost
 - A uTP connection that has no time left when it closes now sends its goodbye before it resets.
   It sent only the reset, and the other side reported `ConnectionReset`
+- A torrent on a UDP tracker behind a SOCKS5 proxy sends its last `stopped`, with the final
+  totals, when it is stopped during an announce, after an announce without an answer, or, for
+  a seed, after the proxy closed its idle connection. Nothing was sent, so a private tracker
+  could miss the last upload. The message only goes through the proxy; when the proxy cannot
+  be reached it is dropped
 
 ## [0.1.6] - 2026-12-31
 
