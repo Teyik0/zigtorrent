@@ -1,0 +1,21 @@
+.github/workflows/probe.yaml
+  s_09181b50159fe6::t_c6039d472fbde3 1,4-6,8-10,18-47
+src/session/engine_linked_file_test.zig
+  s_09181b50159fe6::t_26f585d5be96c8 439-442,459-461,463-466,469-473,479-487
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a5cf7c58ca14886eeeb83642363a82d8bfbefe64",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
