@@ -38,6 +38,7 @@ const Record = struct {
     started_attempted: bool = false,
     retired: bool = false,
     postponed: bool = false,
+    unplaced: bool = false,
     retry_after_ms: i64 = 0,
     failed_rounds: u8 = 0,
     scrape_next_ms: i64 = 0,
@@ -282,7 +283,10 @@ pub const Task = struct {
 
     fn round(self: Task, resolver: *discovery.Source) !?u32 {
         try self.order_by_policy();
-        for (self.workspace.live_records()) |*value| value.postponed = false;
+        for (self.workspace.live_records()) |*value| {
+            value.postponed = false;
+            value.unplaced = false;
+        }
         var walk: tiers.Walk = .{ .fanout = self.fanout };
         const first = try self.announce_listed(resolver, &walk, .listed);
         const last = try self.announce_listed(resolver, &walk, .postponed);
@@ -307,13 +311,17 @@ pub const Task = struct {
                 .stop => break,
             }
             const value = try self.record(entry.url);
-            if (pass == .postponed and !value.postponed) continue;
+            if (pass == .postponed and !value.postponed and !value.unplaced) continue;
             if (value.retired or now_ms(self.io) < value.retry_after_ms) continue;
             if (!try self.farewell_sent(value, pass)) continue;
             const event: udp.Event = if (value.started) .none else .started;
             self.alerting().announcing(self.io, self.slot_of(value), @backingInt(event));
             const announced = self.announce(resolver, entry.url) catch |err| {
                 if (err == error.Canceled) return err;
+                if (err == error.TrackerDeferred) {
+                    self.defer_unplaced(value, pass);
+                    continue;
+                }
                 if (err != error.TrackerFailure) value.status.record_failure(err, &.{});
                 self.alerting().failed(self.io, &value.status, self.slot_of(value), err);
                 self.defer_record(value, self.retry_hint(entry.url));
@@ -329,6 +337,12 @@ pub const Task = struct {
             interval = @min(interval orelse announced, announced);
         }
         return interval;
+    }
+
+    fn defer_unplaced(self: Task, value: *Record, pass: Pass) void {
+        value.unplaced = pass == .listed;
+        if (pass == .listed) return;
+        value.retry_after_ms = now_ms(self.io) +| schedule_module.manual_delay_ms_min;
     }
 
     fn postponed_any(self: Task) bool {

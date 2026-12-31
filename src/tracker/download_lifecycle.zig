@@ -783,7 +783,9 @@ pub const Service = struct {
             event,
             finish_ms + waited_ms,
         ) catch |err| {
-            if (err != error.Canceled) try self.failed(record, err);
+            if (err == error.TrackerDeferred) {
+                record.schedule.next_ms = now_ms(self.io) + schedule_module.manual_delay_ms_min;
+            } else if (err != error.Canceled) try self.failed(record, err);
             return err;
         };
         if (response == .failure) {

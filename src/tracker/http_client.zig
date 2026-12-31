@@ -15,7 +15,7 @@ const scrape_module = @import("http_scrape.zig");
 const schedule_module = @import("schedule.zig");
 const proxy = @import("../net/proxy/root.zig");
 const obfuscation = @import("obfuscation.zig");
-const farewell = @import("farewell.zig");
+const http_gate = @import("http_gate.zig");
 const ssrf = @import("ssrf.zig");
 
 pub const decoded_bytes_max = 16384;
@@ -23,46 +23,7 @@ pub const user_agent_bytes_max = 128;
 pub const user_agent_default = "ZigTorrent";
 pub const response_bytes_max_default = 1024 * 1024;
 
-pub const concurrent_announces_default: u32 = 50;
-
-pub const Gate = struct {
-    mutex: Io.Mutex = .init,
-    released: Io.Condition = .init,
-    active: u32 = 0,
-    limit: u32 = concurrent_announces_default,
-    farewells: ?*farewell.Board = null,
-
-    pub fn configure(self: *Gate, io: Io, limit: u32) void {
-        self.mutex.lockUncancelable(io);
-        defer self.mutex.unlock(io);
-        self.limit = @max(limit, 1);
-        self.released.broadcast(io);
-    }
-
-    pub fn try_enter(self: *Gate, io: Io) bool {
-        self.mutex.lockUncancelable(io);
-        defer self.mutex.unlock(io);
-        if (self.active >= self.limit) return false;
-        self.active += 1;
-        return true;
-    }
-
-    pub fn enter(self: *Gate, io: Io, timeout: Io.Timeout) !void {
-        const finish = timeout.toDeadline(io);
-        try self.mutex.lock(io);
-        defer self.mutex.unlock(io);
-        while (self.active >= self.limit) try self.released.waitTimeout(io, &self.mutex, finish);
-        self.active += 1;
-    }
-
-    pub fn leave(self: *Gate, io: Io) void {
-        self.mutex.lockUncancelable(io);
-        defer self.mutex.unlock(io);
-        std.debug.assert(self.active > 0);
-        self.active -= 1;
-        self.released.signal(io);
-    }
-};
+pub const Gate = http_gate.Gate;
 
 pub fn idna_host(host: []const u8) bool {
     for (host) |byte| if (byte >= 0x80) return true;
@@ -186,17 +147,7 @@ pub fn announce(io: Io, options: Options, workspace: *Workspace) !udp.AnnounceRe
     try options.limits.admit_host(options.url.host);
     const request = try encode_request(options, &workspace.request);
     try options.limits.admit_address(options.address, options.url.target);
-    const timeout = try deadline(io, options.timeout_ms, options.deadline);
-    if (options.limits.gate) |gate| try gate.enter(io, timeout);
-    defer if (options.limits.gate) |gate| gate.leave(io);
-    const body = try transfer(io, .{
-        .address = options.address,
-        .url = options.url,
-        .timeout = timeout,
-        .tls_root_der = options.tls_root_der,
-        .tls_root_cache = options.tls_root_cache,
-        .proxy = options.proxy,
-    }, workspace, request);
+    const body = try transfer_admitted(io, options, workspace, request);
     const plain = if (options.obfuscated)
         try unmask_peers(options.info_hash, body, workspace)
     else
@@ -204,6 +155,35 @@ pub fn announce(io: Io, options: Options, workspace: *Workspace) !udp.AnnounceRe
     const parsed = try response.parse_detailed(plain, &workspace.nodes, &workspace.peers);
     workspace.retry_hint = parsed.retry;
     return parsed.response;
+}
+
+fn transfer_admitted(
+    io: Io,
+    options: Options,
+    workspace: *Workspace,
+    request: []const u8,
+) ![]const u8 {
+    var transport: Transport = .{
+        .address = options.address,
+        .url = options.url,
+        .timeout = try deadline(io, options.timeout_ms, options.deadline),
+        .tls_root_der = options.tls_root_der,
+        .tls_root_cache = options.tls_root_cache,
+        .proxy = options.proxy,
+    };
+    const gate = options.limits.gate orelse return transfer(io, transport, workspace, request);
+    const place = try gate.enter(io, http_gate.tracker_of(options.url), transport.timeout);
+    var outcome: http_gate.Outcome = .unclear;
+    defer gate.leave(io, place, outcome);
+    if (options.event != .stopped) transport.timeout.deadline.raw = .fromNanoseconds(
+        transport.timeout.deadline.raw.nanoseconds + place.waited_ms * std.time.ns_per_ms,
+    );
+    const body = transfer(io, transport, workspace, request) catch |err| {
+        if (err == error.Timeout) outcome = .silent;
+        return err;
+    };
+    outcome = .answered;
+    return body;
 }
 
 pub fn scrape(
@@ -1029,19 +1009,7 @@ test "HTTP client: BEP 8 announce unmasks peers from a loopback tracker" {
     try std.testing.expect(std.mem.indexOf(u8, remote.request(), "info_hash=") == null);
 }
 
-test "HTTP client: max_concurrent_http_announces gates entries and IDNA hosts are refused" {
-    const io = testing_io;
-    var gate: Gate = .{};
-    gate.configure(io, 1);
-    try std.testing.expect(gate.try_enter(io));
-    try std.testing.expect(!gate.try_enter(io));
-    try std.testing.expectError(error.Timeout, gate.enter(io, .{ .duration = .{
-        .raw = .fromMilliseconds(10),
-        .clock = .awake,
-    } }));
-    gate.leave(io);
-    try gate.enter(io, .none);
-    gate.leave(io);
+test "HTTP client: IDNA hosts are refused when they are not allowed" {
     try std.testing.expect(idna_host("xn--bcher-kva.example"));
     try std.testing.expect(idna_host("b\xc3\xbccher.example"));
     try std.testing.expect(!idna_host("tracker.example"));
@@ -1050,22 +1018,6 @@ test "HTTP client: max_concurrent_http_announces gates entries and IDNA hosts ar
     try strict.admit_host("tracker.example");
 }
 
-fn gate_waiter(gate: *Gate, io: Io) !void {
-    try gate.enter(io, .{ .duration = .{ .raw = .fromSeconds(5), .clock = .awake } });
-}
-
-test "HTTP client: a queued announce wakes when another announce leaves the gate" {
-    const io = testing_io;
-    var gate: Gate = .{};
-    gate.configure(io, 1);
-    try std.testing.expect(gate.try_enter(io));
-    var waiter = try io.concurrent(gate_waiter, .{ &gate, io });
-    defer waiter.cancel(io) catch {};
-    gate.leave(io);
-    try waiter.await(io);
-    try std.testing.expect(!gate.try_enter(io));
-    gate.configure(io, 2);
-    try std.testing.expect(gate.try_enter(io));
-    gate.leave(io);
-    gate.leave(io);
+test {
+    _ = http_gate;
 }
