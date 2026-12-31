@@ -1,0 +1,30 @@
+temporary/dead_libtorrent.py
+  s_284ec236c7ee97::t_6e8bd3a91946e4 1-176,182-290
+  s_284ec236c7ee97::t_506bb426a14726 177-181
+temporary/dead_ours.ts
+  s_284ec236c7ee97::t_bdfe704bd49e90 329,331
+  s_284ec236c7ee97::t_22db507d866b9e 290
+  s_284ec236c7ee97::t_6bd33a2a5a5089 156,233,235,237,256-258
+  s_284ec236c7ee97::t_43b0f41f4bea39 1-155,157-232,234,236,238-255,259-289,291-328,330,332-396
+.github/workflows/dead.yaml
+  s_284ec236c7ee97::t_c7cafc0ded3c1b 1-19,21-77
+  s_284ec236c7ee97::t_f2225ab6e8a570 20
+temporary/dead_trackers.py
+  s_284ec236c7ee97::t_b5158c816842c4 1-238
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b19fa7588afddab2aefb1f4b9023b34faf773f95",
+  "prompts": {},
+  "sessions": {
+    "s_284ec236c7ee97": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d33531ee2ffeQfYdpPwm9JsBe4",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
