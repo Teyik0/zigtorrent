@@ -397,6 +397,7 @@ test {
     _ = utp_packet;
     _ = @import("net/utp/path_mtu.zig");
     _ = @import("net/utp/packet_buffers.zig");
+    _ = @import("net/utp/receive.zig");
     _ = @import("net/utp/receive_window.zig");
     _ = @import("net/utp/reorder.zig");
     _ = utp_connection;
