@@ -39,6 +39,7 @@ pub const Gate = struct {
     trackers: reputation.Table = .{},
     farewells: ?*farewell.Board = null,
     race: ?*race.Table = null,
+    trace_waiting: u32 = 0,
 
     pub fn configure(self: *Gate, io: Io, limit: u32) void {
         self.mutex.lockUncancelable(io);
@@ -87,6 +88,7 @@ pub const Gate = struct {
                     self.unproven_active += 1;
                     self.trackers.asked(tracker, current_ms);
                 }
+                std.debug.print("GATE {d} {d} {d} {d}\n", .{ now_ms(io), self.active, self.unproven_active, self.trace_waiting });
                 return .{
                     .tracker = tracker,
                     .answering = answering,
@@ -97,6 +99,8 @@ pub const Gate = struct {
             if (expired) return error.TrackerDeferred;
             if (allowed) self.wake(io);
             const released = if (answering) &self.answering_released else &self.unproven_released;
+            self.trace_waiting += 1;
+            defer self.trace_waiting -= 1;
             released.waitTimeout(io, &self.mutex, finish) catch |err| {
                 if (err == error.Canceled) return err;
                 expired = true;
@@ -109,6 +113,7 @@ pub const Gate = struct {
         defer self.mutex.unlock(io);
         std.debug.assert(self.active > 0);
         self.active -= 1;
+        std.debug.print("GATE {d} {d} {d} {d}\n", .{ now_ms(io), self.active, self.unproven_active, self.trace_waiting });
         if (!place.answering) {
             std.debug.assert(self.unproven_active > 0);
             self.unproven_active -= 1;
