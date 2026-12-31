@@ -234,6 +234,7 @@ def report(case, name, rows, failed):
         result["seconds"] = round(statistics.median(seconds), 4)
         result["seconds_min"] = round(min(seconds), 4)
         result["cpu_seconds"] = round(statistics.median(cpu), 3)
+        result["cpu_per_gib"] = round(statistics.median(cpu) * 1024 / DATA_MIB, 2)
         result["peak_mib"] = round(statistics.median(peak), 1)
     print(json.dumps(result), flush=True)
 

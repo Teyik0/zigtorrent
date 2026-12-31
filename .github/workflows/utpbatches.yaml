@@ -22,13 +22,13 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.4.5 }
       - run: |
-          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q cmake ninja-build libssl-dev libboost-dev pkg-config time linux-tools-common linux-tools-$(uname -r) > /dev/null
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q cmake ninja-build libssl-dev libboost-dev pkg-config time strace linux-tools-common linux-tools-$(uname -r) > /dev/null
           git clone -q --depth 1 --recurse-submodules --shallow-submodules -b v2.1.2 https://github.com/arvidn/libtorrent ../lt
           { cmake -S ../lt -B ../lt/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DCMAKE_INSTALL_PREFIX=/usr/local && cmake --build ../lt/build && sudo cmake --install ../lt/build; } > lt.txt 2>&1 || { tail -40 lt.txt; exit 1; }
           sudo ldconfig; export PKG_CONFIG_PATH=$(dirname $(find /usr/local -name libtorrent-rasterbar.pc))
           sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; sudo chmod -R a+rX /sys/kernel/tracing; sysctl net.core.rmem_max
           lscpu | grep -E "Model name|^CPU\(s\)" | sed 's/^/RESULT /'
-          git worktree add -q ../base f88872ba3c82488418c5e1ad23bf3ce08a980cc0; git worktree add -q ../batch 0a200ef8ab1ed73197ad00cca1f371ac39a5c0a5; git worktree add -q ../gather dac27d014dcbe807a431c0b4238dcff8444453e4
+          git worktree add -q ../base f88872ba3c82488418c5e1ad23bf3ce08a980cc0; git worktree add -q ../batch d93245ff4ca572b3cf79f376948f183f41ca59ce; git worktree add -q ../gather 666d5f07607e4e832a4c55ca31ba506de128d7e0
           mkdir -p ../w /dev/shm/out
           python3 bench/peers/run.py --work ../w build --zigtorrent base=../base --zigtorrent batch=../batch --zigtorrent gather=../gather > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
           run() { python3 bench/peers/run.py --work ../w run --load-max 100 --output /dev/shm/out "$@"; }
@@ -37,6 +37,12 @@ jobs:
             mv $W/bin/zigtorrent-$b $W/$b.real
             printf '#!/bin/bash\nexec perf stat -e syscalls:sys_enter_recvmsg,syscalls:sys_enter_recvmmsg,syscalls:sys_enter_poll,syscalls:sys_enter_ppoll,syscalls:sys_enter_futex,syscalls:sys_enter_clock_nanosleep,context-switches -- %s "$@"\n' "$W/$b.real" > $W/bin/zigtorrent-$b; chmod +x $W/bin/zigtorrent-$b
           done
-          run --case utp:v1:1:1024:50 --rounds 1 base batch gather base+shared batch+shared gather+shared 2>&1 | grep -vE "^\+" | cut -c1-600 | sed 's/^/RESULT count /'
+          run --case utp:v1:1:1024:50 --rounds 1 base+shared batch+shared gather+shared base batch gather 2>&1 | grep -vE "^\+" | cut -c1-600 | sed 's/^/RESULT count /'
           for b in base batch gather; do mv $W/$b.real $W/bin/zigtorrent-$b; done
-          run --case utp:v1:1:1024:50 --case utp:v1:4:1024:50 --case utp:v1:4:1024:10 --case utp:v1:1:1024:0 --rounds 7 base batch gather base+shared batch+shared gather+shared btorrent libtorrent 2>/dev/null | sed 's/^/RESULT /'
+          (cd ../batch && zig test src/root.zig -lc --test-filter "uTP receive" --test-filter "uTP stream" --test-filter "uTP multiplexer" 2>&1 | grep -vE "\.\.\.OK$" | tail -15 | sed 's/^/RESULT tests /')
+          cp $W/bin/zigtorrent-batch $W/bin/zigtorrent-nocall.real
+          printf '#!/bin/bash\nexec strace -f -q -o %s -e trace=recvmmsg -e inject=recvmmsg:error=ENOSYS %s "$@"\n' "$W/inject.txt" "$W/bin/zigtorrent-nocall.real" > $W/bin/zigtorrent-nocall; chmod +x $W/bin/zigtorrent-nocall
+          DATA_MIB=48 run --case utp:v1:1:1024:10 --rounds 1 nocall+shared nocall 2>/dev/null | sed 's/^/RESULT kernel without recvmmsg /'; echo "RESULT refused calls: $(grep -c ENOSYS $W/inject.txt)"
+          O="base+shared batch+shared gather+shared base batch gather btorrent libtorrent"
+          SEED_RATE=10485760 DATA_MIB=96 run --case utp:v1:1:1024:50 --rounds 7 $O 2>/dev/null | sed 's/^/RESULT 10MiB-s /'
+          run --case utp:v1:1:1024:50 --case utp:v1:4:1024:50 --case utp:v1:4:1024:10 --case utp:v1:1:1024:0 --rounds 7 $O 2>/dev/null | sed 's/^/RESULT free /'

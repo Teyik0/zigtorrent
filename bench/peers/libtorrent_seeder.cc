@@ -6,6 +6,8 @@
 #include <libtorrent/settings_pack.hpp>
 #include <libtorrent/torrent_status.hpp>
 #include <libtorrent/bencode.hpp>
+#include <libtorrent/ip_filter.hpp>
+#include <libtorrent/peer_class.hpp>
 #include <iostream>
 #include <fstream>
 #include <thread>
@@ -39,7 +41,15 @@ int main(int argc, char** argv) {
     s.set_int(lt::settings_pack::max_allowed_in_request_queue, 2000);
     s.set_int(lt::settings_pack::send_buffer_watermark, 16 * 1024 * 1024);
     s.set_int(lt::settings_pack::mixed_mode_algorithm, lt::settings_pack::prefer_tcp);
+    const char* rate = std::getenv("SEED_RATE");
+    if (rate) s.set_int(lt::settings_pack::upload_rate_limit, std::atoi(rate));
     lt::session ses(s);
+    if (rate) {
+        lt::ip_filter classes;
+        classes.add_rule(lt::make_address("0.0.0.0"), lt::make_address("255.255.255.255"),
+                         1u << static_cast<std::uint32_t>(lt::session::global_peer_class_id));
+        ses.set_peer_class_filter(classes);
+    }
     auto p = lt::load_torrent_file(argv[2]);
     p.save_path = argv[3];
     p.flags &= ~(lt::torrent_flags::auto_managed | lt::torrent_flags::paused);
