@@ -2613,6 +2613,7 @@ const Shared = struct {
         defer self.mutex.unlock(self.io);
         self.connecting_since_ms[worker] = null;
         self.leaving.unset(worker);
+        self.evict[worker].store(false, .release);
     }
 
     fn admit_incoming(self: *Shared, worker: u8, accepted: incoming_tcp.Accepted) !void {
@@ -2667,12 +2668,20 @@ const Shared = struct {
     fn request_room(self: *Shared, limit: usize) bool {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
+        if (self.place_opening(limit)) return true;
         const victim = incoming_peers.replacement(.{
             .connecting_since_ms = self.connecting_since_ms[0..limit],
             .peers_max = @intCast(limit),
-        }) orelse return (self.leaving.findFirstSet() orelse limit) < limit;
+        }) orelse return false;
         self.evict[victim].store(true, .release);
         return true;
+    }
+
+    fn place_opening(self: *const Shared, limit: usize) bool {
+        for (0..limit) |worker| {
+            if (self.leaving.isSet(worker) or self.evict[worker].load(.acquire)) return true;
+        }
+        return false;
     }
 
     fn identified(self: *Shared, worker: u8, peer: Identity) Identified {
@@ -3693,6 +3702,8 @@ fn start_available(
     worker: u8,
     comptime operation: anytype,
 ) !bool {
+    shared.evict[worker].store(false, .release);
+    shared.mismatched[worker].store(false, .release);
     if (worker == 0) if (shared.options.webseeds) |sources| if (sources.connections_max != 0) {
         if (sources.refresh(shared.io)) shared.webseed_cursor = 0;
         while (shared.webseed_cursor < sources.catalog.count) {
@@ -3735,8 +3746,6 @@ fn start_peer(select: *Select, shared: *Shared, worker: u8, comptime operation: 
         shared.release_transport(worker);
         return false;
     };
-    shared.evict[worker].store(false, .release);
-    shared.mismatched[worker].store(false, .release);
     shared.mark_connecting(worker);
     start_worker(select, shared, worker, entry.address, operation) catch |err| {
         shared.mark_left(worker);
@@ -8888,11 +8897,11 @@ const WaitingPeers = struct {
     pairs: [2]incoming_tcp.TestPair = undefined,
     pairs_len: usize = 0,
 
-    fn init(self: *WaitingPeers, shared: *Shared) !void {
+    fn init(self: *WaitingPeers, shared: *Shared, count: usize) !void {
         const io = testing_io;
         try self.queue.activate(io, incoming_tcp.test_ticket);
         errdefer self.deinit();
-        for (&self.pairs) |*pair| {
+        for (self.pairs[0..count]) |*pair| {
             pair.* = try .init(io);
             self.pairs_len += 1;
             errdefer pair.accepted.close(io);
@@ -8916,7 +8925,7 @@ test "swarm inbound room: two waiting peers do not count on the same place" {
     defer fixture.deinit();
     const shared = &fixture.shared;
     var waiting: WaitingPeers = .{};
-    try waiting.init(shared);
+    try waiting.init(shared, 2);
     defer waiting.deinit();
     var completions: [workers_max + 8]Completion = undefined;
     var select = Select.init(io, &completions);
@@ -8947,7 +8956,7 @@ test "swarm inbound room: a waiting peer is refused after its time limit and whe
     defer fixture.deinit();
     const shared = &fixture.shared;
     var waiting: WaitingPeers = .{};
-    try waiting.init(shared);
+    try waiting.init(shared, 2);
     defer waiting.deinit();
     var completions: [workers_max + 8]Completion = undefined;
     var select = Select.init(io, &completions);
@@ -8966,6 +8975,88 @@ test "swarm inbound room: a waiting peer is refused after its time limit and whe
     try incoming_tcp.expect_closed(io, waiting.pairs[1].client);
     try std.testing.expectEqual(@as(u64, 2), shared.inbound_refused);
     try std.testing.expectEqual(@as(u64, 0), shared.inbound_admitted);
+}
+
+test "swarm inbound room: one waiting peer costs one outgoing attempt" {
+    const io = testing_io;
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&.{"abc"}, &.{});
+    defer fixture.deinit();
+    const shared = &fixture.shared;
+    var waiting: WaitingPeers = .{};
+    try waiting.init(shared, 1);
+    defer waiting.deinit();
+    shared.options.peers_max = 3;
+    var completions: [workers_max + 8]Completion = undefined;
+    var select = Select.init(io, &completions);
+    defer close_inbound(shared);
+    defer select.cancelDiscard();
+    var active: [3]bool = @splat(true);
+    shared.connecting_since_ms[0..3].* = .{ 20, 10, 30 };
+    try expect_single_victim(&select, shared, &active);
+    const identity: Identity = .{ .peer_id = @splat(1), .address = .{ .ip4 = .loopback(1) } };
+    try std.testing.expectEqual(Identified.drop, shared.identified(1, identity));
+    try expect_single_victim(&select, shared, &active);
+    shared.release(1);
+    try expect_single_victim(&select, shared, &active);
+    shared.mark_left(1);
+    active[1] = false;
+    try admit_inbound(&select, shared, &active);
+    try std.testing.expect(active[1]);
+    try std.testing.expect(shared.parked == null);
+    try std.testing.expectEqual(@as(u64, 1), shared.inbound_admitted);
+    try std.testing.expectEqual(@as(u64, 0), shared.inbound_refused);
+    for (shared.evict[0..3]) |*evict| try std.testing.expect(!evict.load(.acquire));
+}
+
+fn expect_single_victim(select: *Select, shared: *Shared, active: []bool) !void {
+    for (0..3) |_| {
+        try admit_inbound(select, shared, active);
+        try std.testing.expect(shared.parked != null);
+        for (shared.evict[0..3], 0..) |*evict, worker|
+            try std.testing.expectEqual(worker == 1, evict.load(.acquire));
+    }
+}
+
+test "swarm inbound room: a new worker does not inherit the eviction of the last one" {
+    const io = testing_io;
+    var fixture: TestSwarm = .{ .workspace = undefined };
+    try fixture.init(&.{"abc"}, &.{.{ .ip4 = .loopback(1) }});
+    defer fixture.deinit();
+    const shared = &fixture.shared;
+    var completions: [workers_max + 8]Completion = undefined;
+    var select = Select.init(io, &completions);
+    defer select.cancelDiscard();
+    const multiplexer = try std.testing.allocator.create(utp_mux.Multiplexer);
+    defer std.testing.allocator.destroy(multiplexer);
+    const catalog = try std.testing.allocator.create(webseed.catalog.Catalog);
+    defer std.testing.allocator.destroy(catalog);
+    catalog.count = 1;
+    catalog.disabled[0] = false;
+    shared.options.deadline_ms = now_ms(io);
+    for ([_]enum { candidate, dial, webseed }{ .candidate, .dial, .webseed }) |kind| {
+        switch (kind) {
+            .candidate => {},
+            .dial => {
+                shared.options.holepunch = .{ .multiplexer = multiplexer };
+                shared.dials[0] = .{ .address = .{ .ip4 = .loopback(2) }, .deadline_ms = 0 };
+            },
+            .webseed => shared.options.webseeds = .{
+                .catalog = catalog,
+                .workspace = undefined,
+                .stage = undefined,
+                .addresses = &.{.{ .ip4 = .loopback(3) }},
+                .route = undefined,
+                .metadata_authenticated = true,
+            },
+        }
+        shared.mark_mismatched(0);
+        const started = start_available(&select, shared, 0, SilentWorker.run);
+        try std.testing.expectError(error.Timeout, started);
+        try std.testing.expect(!shared.evict[0].load(.acquire));
+        try std.testing.expect(!shared.mismatched[0].load(.acquire));
+        try std.testing.expect(!shared.request_room(1));
+    }
 }
 
 const SilentWorker = struct {
