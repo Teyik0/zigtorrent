@@ -19,10 +19,18 @@ jobs:
       - name: Session tests with the repair, 40 times under load
         run: |
           set +e +o pipefail
-          for _ in 1 2 3 4 5 6; do (while :; do :; done) & done
-          for round in $(seq 40); do
-            zig build test-unit --summary all -Dunit-filter="tracker session stop" --seed "0x$round" > repaired.log 2>&1
-            code=$?
-            echo "RESULT repaired round $round exit $code $(grep -a 'Build Summary' repaired.log)"
-            [ "$code" = 0 ] || tail -40 repaired.log
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          zig build test-unit --summary all -Dunit-filter="tracker session stop" 2>&1 | grep -a 'Build Summary'
+          for candidate in $(ls -t .zig-cache/o/*/test); do
+            LC_ALL=C grep -aq "late answer of an interrupted scrape is ignored" "$candidate" && binary=$candidate && break
           done
+          echo "binary $binary"
+          for _ in 1 2 3 4 5 6; do (while :; do :; done) & done
+          passed=0
+          for round in $(seq 200); do
+            if "$binary" --seed="$round" > repaired.log 2>&1; then passed=$((passed + 1)); else echo "=== red $round"; tail -40 repaired.log; fi
+          done
+          tail -4 repaired.log
+          echo "RESULT repaired passed $passed of 200, session tests in the last run: $(grep -ac 'tracker session stop.*OK' repaired.log)"
+          kill $(jobs -p)
+          exit 0
