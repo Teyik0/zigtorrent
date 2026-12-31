@@ -1,0 +1,59 @@
+.github/workflows/probe.yaml
+  s_09181b50159fe6::t_ea24e0b4e1e332 9-13,23,27-28,31,33,35,37-38,41-42
+CHANGELOG.md
+  s_09181b50159fe6::t_3e17a2dea0ae4e 24-26,30-36,44-52
+build.zig
+  s_09181b50159fe6::t_c1af9b1a7d3c9d 813,2286,2333-2337,2347
+src/net/peer_failure.zig
+  s_09181b50159fe6::t_9700d0ce10c367 38-62
+src/root.zig
+  s_09181b50159fe6::t_4fdf9834f11980 419
+src/session/download.zig
+  s_09181b50159fe6::t_71bb17df31e4c8 358-359
+src/session/engine.zig
+  s_09181b50159fe6::t_09a50ed05cd567 1103-1104,1228-1229,4534-4537,4562-4565,4620-4623,6243-6247,6258-6278,7168-7172,7229-7230,8421-8430,14416
+src/session/engine_foreign_file_test.zig
+  s_09181b50159fe6::t_6544d296395535 167-170,174,192-203,216,220-224,236-282
+src/session/engine_linked_file_test.zig
+  s_09181b50159fe6::t_c9c8c5733196be 14,440-448,450,464-471,579-646
+src/session/engine_padding_test.zig
+  s_09181b50159fe6::t_d58528dab5e4bc 1-321
+src/session/engine_storage_test.zig
+  s_09181b50159fe6::t_e93279982333f5 1035-1138
+src/session/file_policy.zig
+  s_09181b50159fe6::t_4f7605ae21fb73 7-8,155-161,296-300,313,434-438,450-454,822-838,1377-1384
+src/session/magnet.zig
+  s_09181b50159fe6::t_7dac530068e39d 213-216,521-526,569-580,591,743-744
+src/session/peer_wait.zig
+  s_09181b50159fe6::t_239dea8cbae809 73-84
+src/session/resume_session.zig
+  s_09181b50159fe6::t_7a0078fb672588 442-446,452,459-464,528-567
+src/session/swarm_policy.zig
+  s_09181b50159fe6::t_f123bfd7344e5e 10,85
+src/session/v2_policy.zig
+  s_09181b50159fe6::t_f7b8e7655c59ba 10,131,277
+src/storage/files.zig
+  s_09181b50159fe6::t_78cae3a0c408ca 892-893,2223,3511
+src/storage/padding_test.zig
+  s_09181b50159fe6::t_7e790870cbde65 1-284
+src/storage/reselection.zig
+  s_09181b50159fe6::t_ce0c26bdd700e8 44,264
+src/torrent/selection.zig
+  s_09181b50159fe6::t_d78a587df22465 118-143,574-595
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "953f9240acf691d9ac5b238423908b40dcef565a",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
