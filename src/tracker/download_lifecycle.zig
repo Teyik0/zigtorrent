@@ -794,10 +794,7 @@ pub const Service = struct {
 
     fn wait_farewell(self: Service, record: *Record) !i64 {
         const url = if (record.query) |value| value.url else return 0;
-        return self.network.wait_farewell(self.io, .of(self.info_hash, url), .{ .duration = .{
-            .clock = .awake,
-            .raw = .fromMilliseconds(farewell.wait_ms_max),
-        } }) catch |err| {
+        return self.network.wait_farewell(self.io, .of(self.info_hash, url)) catch |err| {
             if (err != error.Timeout) return err;
             record.schedule.next_ms = now_ms(self.io) + schedule_module.manual_delay_ms_min;
             return error.TrackerDeferred;

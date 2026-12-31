@@ -333,15 +333,12 @@ pub const Task = struct {
 
     fn farewell_sent(self: Task, value: *Record, pass: Pass) !bool {
         if (value.started) return true;
-        const limit: Io.Timeout = switch (pass) {
-            .listed => .{ .duration = .{
-                .clock = .awake,
-                .raw = .fromMilliseconds(farewell.wait_ms_max),
-            } },
-            .postponed => .none,
-        };
         const key: farewell.Key = .of(self.info_hash, value.url);
-        _ = self.network.wait_farewell(self.io, key, limit) catch |err| {
+        if (pass == .postponed) {
+            if (self.network.farewells()) |board| try board.wait_sent(self.io, key);
+            return true;
+        }
+        _ = self.network.wait_farewell(self.io, key) catch |err| {
             if (err != error.Timeout) return err;
             value.postponed = true;
             return false;

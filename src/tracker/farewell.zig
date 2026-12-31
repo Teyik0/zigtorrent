@@ -19,6 +19,8 @@ pub const room_min = tiers.trackers_max;
 pub const quiet_ms_default: u32 = 1000;
 pub const close_ms_max: u32 = 3000;
 pub const wait_ms_max: u32 = 1500;
+pub const silence_ms: i64 = 5000;
+const silences_max = 16;
 const credential_bytes_max = 255;
 const text_bytes_max = 2 * http_url.url_bytes_max + http_response.tracker_id_bytes_max +
     destination.destination_text_bytes_max + 2 * credential_bytes_max;
@@ -40,6 +42,8 @@ pub const Key = struct {
         return .{ .info_hash = info_hash, .tracker = std.hash.Wyhash.hash(0, url) };
     }
 };
+
+const Silence = struct { tracker: u64 = 0, end_ms: i64 = 0 };
 
 pub const Message = struct {
     request: Request,
@@ -183,6 +187,7 @@ pub const Board = struct {
     dropped: u32 = 0,
     active: u32 = 0,
     turn: u64 = 0,
+    silences: [silences_max]Silence = @splat(.{}),
     answered_ms: i64 = 0,
     limit_ms: i64 = 0,
     quiet_ms: ?u32 = null,
@@ -352,10 +357,31 @@ pub const Board = struct {
     fn finish(self: *Board, io: Io, entry: *Entry, answered: bool) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        if (answered) self.answered_ms = now_ms(io) else self.postpone(entry.message.tracker);
+        if (answered) self.answered_ms = now_ms(io);
+        self.note_silence(entry.message.tracker, if (answered) 0 else now_ms(io) + silence_ms);
         if (!answered and self.expired) self.dropped += 1;
         self.vacate(entry);
         self.changed.broadcast(io);
+    }
+
+    fn note_silence(self: *Board, tracker: u64, end_ms: i64) void {
+        if (end_ms != 0) self.postpone(tracker);
+        var oldest = &self.silences[0];
+        for (&self.silences) |*silence| {
+            if (silence.tracker == tracker) {
+                silence.end_ms = end_ms;
+                return;
+            }
+            if (silence.end_ms < oldest.end_ms) oldest = silence;
+        }
+        if (end_ms != 0) oldest.* = .{ .tracker = tracker, .end_ms = end_ms };
+    }
+
+    fn silent(self: *const Board, io: Io, tracker: u64) bool {
+        for (self.silences) |silence| {
+            if (silence.tracker == tracker) return now_ms(io) < silence.end_ms;
+        }
+        return false;
     }
 
     fn postpone(self: *Board, tracker: u64) void {
@@ -384,13 +410,22 @@ pub const Board = struct {
         return self.active == 0 or self.entries.len - self.active >= room_min;
     }
 
-    pub fn wait_sent(self: *Board, io: Io, key: Key, limit: Io.Timeout) !i64 {
-        const start_ms = now_ms(io);
-        const deadline = limit.toDeadline(io);
+    pub fn wait_sent(self: *Board, io: Io, key: Key) Io.Cancelable!void {
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
-        while (self.pending(key)) try self.changed.waitTimeout(io, &self.mutex, deadline);
-        return now_ms(io) - start_ms;
+        while (self.pending(key)) try self.changed.wait(io, &self.mutex);
+    }
+
+    pub fn wait_answered(self: *Board, io: Io, key: Key) !i64 {
+        const start_ms = now_ms(io);
+        const deadline: Io.Timeout = .{ .deadline = timestamp_ms(start_ms + wait_ms_max) };
+        try self.mutex.lock(io);
+        defer self.mutex.unlock(io);
+        while (true) {
+            if (self.silent(io, key.tracker)) return error.Timeout;
+            if (!self.pending(key)) return now_ms(io) - start_ms;
+            try self.changed.waitTimeout(io, &self.mutex, deadline);
+        }
     }
 
     fn pending(self: *const Board, key: Key) bool {

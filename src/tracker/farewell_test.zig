@@ -300,14 +300,11 @@ test "tracker farewell: a torrent added again waits for its own message only" {
     var url_bytes: [128]u8 = undefined;
     const url = try remote.url_text(&url_bytes);
     try std.testing.expect(board.send(io, try remote.message(url, 7)));
-    try std.testing.expect(try board.wait_sent(io, .of(hash_of(8), url), .none) < 200);
+    try std.testing.expect(try board.wait_answered(io, .of(hash_of(8), url)) < 200);
     const elsewhere = "http://127.0.0.1:9/announce";
-    try std.testing.expect(try board.wait_sent(io, .of(hash_of(7), elsewhere), .none) < 200);
-    const brief: Io.Timeout = .{ .deadline = in_ms(io, 50) };
-    const own: farewell.Key = .of(hash_of(7), url);
-    try std.testing.expectError(error.Timeout, board.wait_sent(io, own, brief));
+    try std.testing.expect(try board.wait_answered(io, .of(hash_of(7), elsewhere)) < 200);
     try std.testing.expectEqual(@as(u32, 0), remote.arrivals.total());
-    _ = try board.wait_sent(io, own, .none);
+    _ = try board.wait_answered(io, .of(hash_of(7), url));
     try std.testing.expectEqual(@as(u32, 1), remote.arrivals.total());
     try std.testing.expectEqual(@as(u32, 0), board.close(io));
 }
@@ -332,10 +329,11 @@ test "tracker farewell: a silent tracker does not hold the messages of the other
         try std.testing.expect(board.send(io, try silent.message(silent_url, @intCast(index))));
         try std.testing.expect(board.send(io, try remote.message(url, @intCast(index))));
     }
-    const limit: Io.Timeout = .{ .deadline = in_ms(io, 2500) };
-    for (0..100) |index| {
-        _ = try board.wait_sent(io, .of(hash_of(@intCast(index)), url), limit);
-    }
+    const start_ms = now_ms(io);
+    const silent_key: farewell.Key = .of(hash_of(99), silent_url);
+    try std.testing.expectError(error.Timeout, board.wait_answered(io, silent_key));
+    for (0..100) |index| try board.wait_sent(io, .of(hash_of(@intCast(index)), url));
+    try std.testing.expect(now_ms(io) - start_ms < 2500);
     try std.testing.expectEqual(@as(u32, 100), remote.arrivals.total());
     _ = board.close(io);
 }
