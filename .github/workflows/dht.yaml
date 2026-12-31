@@ -1,0 +1,21 @@
+name: listen dht
+on:
+  push:
+    branches: ["verify/listen-dht"]
+jobs:
+  dht:
+    name: handoff fixed ubuntu-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - name: handoff
+        run: |
+          zig test src/root.zig --test-filter "seed handoff" --test-no-exec -femit-bin=h
+          for r in 1 2 3; do
+            for i in $(seq 1 25); do for p in 1 2 3 4 5 6 7 8; do (./h > h-$r-$i-$p.txt 2>&1 || touch h-$r-$i-$p.fail) & done; wait; done
+            echo "RESULT handoff fixed lap $r: $(ls h-$r-*.fail 2>/dev/null | wc -l)/200 failed"; done
+          for f in $(ls h-*.fail 2>/dev/null | head -6); do echo "--- $f"; grep -av 'OK$' ${f%.fail}.txt | head -12; done
+          ! ls h-*.fail > /dev/null 2>&1
