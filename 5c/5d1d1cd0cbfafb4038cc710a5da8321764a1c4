@@ -1,0 +1,14 @@
+.github/workflows/focused.yaml
+  h_a2cbd1b0e3ae6e 19,22-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5c5d1d1cd0cbfafb4038cc710a5da8321764a1c4",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
