@@ -1,0 +1,14 @@
+.github/workflows/oldcpu.yaml
+  h_a2cbd1b0e3ae6e 1,4,9-10,12,16,21-26,28-42,45-64,66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "167aee706724803f44a9b3d5855087b8ed43b51b",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
