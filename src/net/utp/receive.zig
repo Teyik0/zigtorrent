@@ -7,6 +7,7 @@ const linux = std.os.linux;
 
 pub const batch_max = 8;
 pub const port_batch_max = if (builtin.os.tag == .linux) batch_max else 1;
+const poll_resolution_ns = std.time.ns_per_ms;
 pub const Result = struct { ?Io.net.Socket.ReceiveTimeoutError, usize };
 
 pub fn many(
@@ -21,7 +22,18 @@ pub fn many(
         return socket.receiveManyTimeout(io, messages, buffer, .{}, timeout);
     const count = queued(socket.handle, messages, buffer);
     if (count != 0) return .{ null, count };
-    return socket.receiveManyTimeout(io, messages[0..1], buffer, .{}, timeout);
+    const remaining_ns = remaining(io, timeout);
+    if (remaining_ns >= poll_resolution_ns)
+        return socket.receiveManyTimeout(io, messages[0..1], buffer, .{}, timeout);
+    if (remaining_ns > 0) io.sleep(.fromNanoseconds(remaining_ns), .awake) catch |err|
+        return .{ err, 0 };
+    const late_count = queued(socket.handle, messages, buffer);
+    return .{ if (late_count == 0) error.Timeout else null, late_count };
+}
+
+fn remaining(io: Io, timeout: Io.Timeout) i96 {
+    const until = timeout.toDurationFromNow(io) orelse return poll_resolution_ns;
+    return until.raw.nanoseconds;
 }
 
 fn queued(

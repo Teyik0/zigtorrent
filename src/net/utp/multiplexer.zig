@@ -826,6 +826,8 @@ pub const Multiplexer = struct {
     send_count: u16 = 0,
     read_count: u16 = 0,
     transmitting: bool = false,
+    ready: [batch_receive.batch_max]u16 = undefined,
+    ready_len: u8 = 0,
     path_mtu_enabled: bool = false,
     accepting: bool = false,
     draining: bool = false,
@@ -927,6 +929,7 @@ pub const Multiplexer = struct {
         self.finish_us = finish_us;
         self.closed = false;
         self.expired = false;
+        self.ready_len = 0;
         self.failure = null;
         self.stop_requested.store(false, .release);
         errdefer {
@@ -1476,6 +1479,7 @@ pub const Multiplexer = struct {
                 continue;
             }
             for (messages[0..count]) |message| try self.accept_datagram(io, socket, message);
+            self.wake_ready(io);
         }
     }
 
@@ -1612,9 +1616,23 @@ pub const Multiplexer = struct {
             .dropped => {},
             .reply => |index| return self.router.tombstones[index],
             .created => self.accepted.broadcast(io),
-            .queued => |index| self.router.entries[index].readable.broadcast(io),
+            .queued => |index| self.note_ready(io, index),
         }
         return null;
+    }
+
+    fn note_ready(self: *Multiplexer, io: Io, index: u16) void {
+        const noted = self.ready[0..self.ready_len];
+        if (std.mem.findScalar(u16, noted, index) != null) return;
+        if (noted.len == self.ready.len) self.wake_ready(io);
+        self.ready[self.ready_len] = index;
+        self.ready_len += 1;
+    }
+
+    fn wake_ready(self: *Multiplexer, io: Io) void {
+        for (self.ready[0..self.ready_len]) |index|
+            self.router.entries[index].readable.broadcast(io);
+        self.ready_len = 0;
     }
 
     fn note_network_error(self: *Multiplexer, io: Io) void {
