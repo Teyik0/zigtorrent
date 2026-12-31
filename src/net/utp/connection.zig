@@ -1445,14 +1445,24 @@ test "uTP connection: a reset read with the peer FIN closes cleanly and keeps re
 }
 
 test "uTP connection: a reset before the peer FIN or with unconfirmed data stays an error" {
-    for ([_]bool{ false, true }) |finished| {
+    for ([_]enum { no_fin, fin_after_gap, unconfirmed }{
+        .no_fin,
+        .fin_after_gap,
+        .unconfirmed,
+    }) |case| {
         var pair = try TestPair.init();
         defer pair.deinit();
         _ = try pair.client.write("request", pair.now_us);
-        if (finished) try pair.client.finish(pair.now_us);
+        if (case != .no_fin) try pair.client.finish(pair.now_us);
+        if (case == .fin_after_gap) {
+            _ = (try pair.client.poll(pair.now_us)) orelse return error.TestUnexpectedResult;
+            try pair.client.sent(pair.now_us);
+        }
         while (try pair.move(&pair.client, &pair.server)) {}
-        try std.testing.expectEqual(finished, pair.server.remote_fin);
-        if (finished) _ = try pair.server.write("answer", pair.now_us);
+        const fin_waits = pair.server.incoming_slots.count != 0;
+        try std.testing.expectEqual(case == .fin_after_gap, fin_waits);
+        try std.testing.expectEqual(case == .unconfirmed, pair.server.remote_fin);
+        if (case == .unconfirmed) _ = try pair.server.write("answer", pair.now_us);
         var bytes: [packet.header_bytes]u8 = undefined;
         const acknowledged = pair.server.send_base -% 1;
         const reset = try test_control(.reset, pair.server.receive_id, acknowledged, &bytes);
