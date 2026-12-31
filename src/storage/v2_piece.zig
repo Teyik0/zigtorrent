@@ -1,11 +1,13 @@
 const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
+const Sha1 = @import("../crypto/sha1.zig").Sha1;
 const Io = std.Io;
 const files = @import("files.zig");
 const stage = @import("piece_stage.zig");
 const metainfo = @import("../torrent/metainfo_v2.zig");
 const layout = @import("../torrent/v2_layout.zig");
 const merkle = @import("../torrent/merkle.zig");
+const Sha256 = @import("../crypto/sha256.zig").Sha256;
 
 pub const block_bytes_max = 16384;
 pub const range_bytes_max = 65536;
@@ -128,7 +130,7 @@ fn scan(
 ) !void {
     const wanted = prepared.expected;
     var builder = try merkle.Builder.init(wanted.data_length_bytes);
-    var sha1 = std.crypto.hash.Sha1.init(.{});
+    var sha1 = Sha1.init(.{});
     var offset: u32 = 0;
     while (offset < wanted.data_length_bytes) {
         try check(io, deadline_ms);
@@ -142,7 +144,7 @@ fn scan(
         if (wanted.sha1 != null) sha1.update(bytes);
         if (options.captured) |target| capture_chunk(target, bytes, offset);
         if (options.leaves) |leaves| {
-            std.crypto.hash.sha2.Sha256.hash(bytes, &leaves[offset / block_bytes_max], .{});
+            Sha256.hash(bytes, &leaves[offset / block_bytes_max], .{});
         }
         offset += count;
     }
@@ -156,7 +158,7 @@ fn scan(
 fn verify_sha1(
     io: Io,
     wanted: stage.Expected,
-    digest: *std.crypto.hash.Sha1,
+    digest: *Sha1,
     scratch: []u8,
     deadline_ms: i64,
 ) !void {

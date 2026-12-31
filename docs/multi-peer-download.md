@@ -48,10 +48,11 @@ than 5 ms away queues at most 128 blocks and opens no new piece while 5 MiB of p
 
 Up to three on-demand helpers hash 16 blocks at a time while a piece is still
 arriving. In a pure v2 torrent a hashed chunk is written to the file at once and leaves
-memory, one write at a time. The last chunk completes the Merkle root, and the piece counts,
-is announced and is served only once that root matches. Until then its place in the file can
-hold unverified bytes. Resume data lists only the blocks already in the file. A hybrid piece
-stays in memory until its root and its SHA-1 match. Pieces are kept in memory up to half of the
+memory; several chunks can be written at the same time. One chunk per piece always waits for
+the Merkle root, and the piece counts, is announced and is served only once that root matches.
+Until then its place in the file can hold unverified bytes. Resume data lists only the blocks
+already in the file. A hybrid piece stays in memory until its root and its SHA-1 match. Pieces
+are kept in memory up to half of the
 piece region (32 MiB pieces with the default engine) and use an anonymous stage file
 beyond that. In pieces above 1 MiB a mixed failure strikes every contributor instead of
 asking for leaf hashes.
