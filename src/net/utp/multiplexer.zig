@@ -2031,6 +2031,66 @@ test "uTP multiplexer: real shared port routes two clients without closing the s
     try std.testing.expectEqual(pool.calls, pool.releases);
 }
 
+test "uTP multiplexer: bad datagrams inside a batch leave the next ones and other peers alone" {
+    const real = try Real.init();
+    defer real.deinit();
+    const io = real.runtime.io();
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const first = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer first.close(io);
+    const second = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer second.close(io);
+    const bound = try real.mux.address(io);
+    try test_send_syn(io, first, bound, 10);
+    const a = try real.mux.accept(io, try now_us(io) + 500000);
+    try test_send_syn(io, second, bound, 10);
+    const b = try real.mux.accept(io, try now_us(io) + 500000);
+    const oversized: [packet.packet_bytes_max + 20]u8 = @splat(0x21);
+    {
+        real.mux.mutex.lockUncancelable(io);
+        defer real.mux.mutex.unlock(io);
+        try test_send_data(io, first, bound, .{ .id = 11, .sequence = 8 });
+        try test_send_raw(io, first, bound, "bad");
+        try test_send_data(io, second, bound, .{ .id = 11, .sequence = 8 });
+        try test_send_raw(io, first, bound, &oversized);
+        try test_send_data(io, first, bound, .{ .id = 11, .sequence = 9 });
+        try test_send_data(io, first, bound, .{ .id = 900, .sequence = 9 });
+        try test_send_data(io, first, bound, .{ .id = 11, .sequence = 10 });
+        try test_send_raw(io, second, bound, "");
+        try test_send_data(io, second, bound, .{ .id = 11, .sequence = 9 });
+        try test_send_data(io, first, bound, .{ .id = 11, .sequence = 11 });
+    }
+    try test_expect_sequences(real.mux, io, a, &.{ 8, 9, 10, 11 });
+    try test_expect_sequences(real.mux, io, b, &.{ 8, 9 });
+    try std.testing.expectEqual(@as(u64, 3), real.mux.snapshot(io).malformed);
+}
+
+const TestData = struct { id: u16, sequence: u16 };
+
+fn test_send_data(io: Io, socket: Io.net.Socket, to: Io.net.IpAddress, data: TestData) !void {
+    var bytes: [64]u8 = undefined;
+    const encoded = try test_packet(&bytes, .data, data.id, data.sequence, "payload");
+    try test_send_raw(io, socket, to, encoded);
+}
+
+fn test_send_raw(io: Io, socket: Io.net.Socket, to: Io.net.IpAddress, bytes: []const u8) !void {
+    try socket.sendTimeout(io, &to, bytes, deadline(try now_us(io) + 500000));
+}
+
+fn test_expect_sequences(
+    mux: *Multiplexer,
+    io: Io,
+    handle: Handle,
+    sequences: []const u16,
+) !void {
+    var output: [64]u8 = undefined;
+    for (sequences) |sequence| {
+        const received = try mux.receive(handle, io, &output, try now_us(io) + 500000);
+        try std.testing.expectEqual(sequence, (try packet.decode(received)).seq_nr);
+    }
+    try std.testing.expect(try mux.receive_queued(handle, io, &output) == null);
+}
+
 const ReadTask = struct {
     mux: *Multiplexer,
     handle: Handle,
