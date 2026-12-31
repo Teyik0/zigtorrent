@@ -377,11 +377,12 @@ pub const Board = struct {
         if (end_ms != 0) oldest.* = .{ .tracker = tracker, .end_ms = end_ms };
     }
 
-    fn silent(self: *const Board, io: Io, tracker: u64) bool {
+    fn silence_end_ms(self: *const Board, io: Io, tracker: u64) ?i64 {
         for (self.silences) |silence| {
-            if (silence.tracker == tracker) return now_ms(io) < silence.end_ms;
+            if (silence.tracker != tracker) continue;
+            return if (now_ms(io) < silence.end_ms) silence.end_ms else null;
         }
-        return false;
+        return null;
     }
 
     fn postpone(self: *Board, tracker: u64) void {
@@ -413,7 +414,14 @@ pub const Board = struct {
     pub fn wait_sent(self: *Board, io: Io, key: Key) Io.Cancelable!void {
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
-        while (self.pending(key)) try self.changed.wait(io, &self.mutex);
+        while (true) {
+            const timeout: Io.Timeout = if (self.pending(key)) .none else .{
+                .deadline = timestamp_ms(self.silence_end_ms(io, key.tracker) orelse return),
+            };
+            self.changed.waitTimeout(io, &self.mutex, timeout) catch |err| {
+                if (err == error.Canceled) return error.Canceled;
+            };
+        }
     }
 
     pub fn wait_answered(self: *Board, io: Io, key: Key) !i64 {
@@ -422,7 +430,7 @@ pub const Board = struct {
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
         while (true) {
-            if (self.silent(io, key.tracker)) return error.Timeout;
+            if (self.silence_end_ms(io, key.tracker) != null) return error.Timeout;
             if (!self.pending(key)) return now_ms(io) - start_ms;
             try self.changed.waitTimeout(io, &self.mutex, deadline);
         }
