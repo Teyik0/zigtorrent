@@ -1,0 +1,49 @@
+name: cut loop
+on:
+  push:
+    branches: ["verify/cut-loop"]
+defaults:
+  run:
+    shell: bash
+jobs:
+  loop:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: |
+          NAME="btmh dual and BTIH hybrid metadata layers and payload use UDP"
+          W=$(dirname "$PWD"); mkdir -p $W/cutbin $W/logs $W/cut/fx; cp bench/cut/loop.py $W/cut/
+          for v in base:7ccf8bb2 pr:cf43c958 new:63a02d82bd53c96dcb934bffed4120374b82b3d3; do
+            n=${v%%:*}; git worktree add -q $W/$n ${v#*:}; cd $W/$n
+            sed -i "s/integration utp v2 cli:\"/integration utp v2 cli: $NAME\"/" build.zig; grep -c "$NAME" build.zig
+            zig build -Doptimize=ReleaseSafe --cache-dir $W/cache-$n --prefix $W/cutbin/$n
+            zig build test-utp-v2-cli-network -Doptimize=ReleaseSafe --cache-dir $W/cache-$n --summary all 2>&1 | tail -4 || true
+            found=$(find $W/cache-$n/o -name test -type f -exec grep -l "$NAME" {} +); [ $(echo "$found" | wc -l) = 1 ] || { echo "several tests: $found"; exit 1; }
+            cp $found $W/test-$n; $W/test-$n 2>&1 | tail -2 | sed "s/^/RESULT binary $n /"; cd - > /dev/null
+          done
+          cat > $W/one.sh <<'X'
+          #!/bin/bash
+          W=$1; n=$2; i=$3; cd $W/$n
+          if timeout 120 $W/test-$n > $W/logs/$n-$i.log 2>&1; then echo ok; rm $W/logs/$n-$i.log; else echo "fail $(grep -aoE 'error: [A-Za-z]+' $W/logs/$n-$i.log | sort -u | head -3 | tr '\n' ' ')"; fi
+          X
+          chmod +x $W/one.sh
+          for k in $(seq 12); do (while :; do :; done) & done
+          for round in 1 2 3; do for n in base pr new; do
+            seq $((round * 1000)) $((round * 1000 + 149)) | xargs -P 16 -I{} $W/one.sh $W $n {} | sort | uniq -c | sed "s/^/RESULT test $n round $round /"
+          done; done
+          kill $(jobs -p) || true
+          for f in $(ls $W/logs | head -12); do echo "== $f"; head -c 1500 $W/logs/$f; done
+          cd $W/cut/fx; node $W/new/sdk/tests/v2_peer.ts fixture > /dev/null; cd ..
+          for round in 1 2; do for n in base pr new; do for m in s c sc; do
+            echo "RESULT stall $n $m $(python3 loop.py 160 12 0 $m $n | tr '\n' ';')"
+          done; done; done
