@@ -302,7 +302,7 @@ fn wait_saved_nodes(engine: *Engine) !void {
 
 fn hold_datagram_port(io: Io) !Io.net.Socket {
     const any: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
-    var refused: [64]Io.net.Socket = undefined;
+    var refused: [512]Io.net.Socket = undefined;
     var refused_len: usize = 0;
     defer for (refused[0..refused_len]) |*socket| socket.close(io);
     while (refused_len < refused.len) {
