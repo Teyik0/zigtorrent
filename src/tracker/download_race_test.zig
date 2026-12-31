@@ -63,6 +63,7 @@ const Harness = struct {
     }
 
     fn destroy(self: *Harness) void {
+        self.service.stop();
         self.table.deinit(std.heap.page_allocator);
         std.testing.allocator.destroy(self);
     }
