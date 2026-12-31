@@ -1,0 +1,67 @@
+name: utp latency
+on:
+  push:
+    branches: ["verify/utp-batches"]
+defaults:
+  run:
+    shell: bash
+jobs:
+  tests:
+    name: tests ${{ matrix.os }} ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        name: [queue]
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: 2ffad5308fafdbf1eecf0ccabc050a497b1aa22b }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          git log -1 --format='RESULT commit %H'
+          zig test src/root.zig --test-filter "uTP" > t.txt 2>&1 && echo "RESULT tests passed: $(grep -a 'tests passed\|skipped' t.txt | tail -1)" || { echo "RESULT tests FAILED"; grep -avE '\.\.\.OK' t.txt | head -60 | cut -c1-300 | sed 's/^/RESULT /'; exit 1; }
+  linux:
+    name: utp ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q cmake ninja-build libssl-dev libboost-dev pkg-config time > /dev/null
+          sudo apt-get install -y -q linux-modules-extra-$(uname -r) > /dev/null 2>&1 || true
+          git clone -q --depth 1 --recurse-submodules --shallow-submodules -b v2.1.2 https://github.com/arvidn/libtorrent ../lt
+          { cmake -S ../lt -B ../lt/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DCMAKE_INSTALL_PREFIX=/usr/local && cmake --build ../lt/build && sudo cmake --install ../lt/build; } > lt.txt 2>&1 || { tail -40 lt.txt; exit 1; }
+          sudo ldconfig; export PKG_CONFIG_PATH=$(dirname $(find /usr/local -name libtorrent-rasterbar.pc))
+          lscpu | grep -E "Model name|^CPU\(s\)" | sed 's/^/RESULT /'; sysctl net.core.rmem_max
+          git worktree add -q ../base f88872ba3c82488418c5e1ad23bf3ce08a980cc0; git worktree add -q ../queue 2ffad5308fafdbf1eecf0ccabc050a497b1aa22b; git worktree add -q ../batch fe42508c863dd587c91e402b9447ae10604493e9; git worktree add -q ../gather 5df7e23412e88eabe837dba6034ef321a4925d01
+          mkdir -p ../w /dev/shm/out ../l; L=$(cd ../l && pwd)
+          for b in base queue batch gather; do
+            zig build-exe -O ReleaseFast --dep zigtorrent -Mroot=bench/utp/latency.zig -OReleaseFast -Mzigtorrent=../$b/src/root.zig -femit-bin=$L/$b
+            (cd ../$b && zig test src/root.zig -OReleaseSafe --test-filter "uTP" > ../tests-$b.txt 2>&1) && echo "RESULT tests $b passed: $(grep -a 'tests passed\|skipped' ../tests-$b.txt | tail -1)" || { echo "RESULT tests $b FAILED"; grep -avE '\.\.\.OK' ../tests-$b.txt | head -60 | cut -c1-300 | sed "s/^/RESULT tests $b /"; }
+          done
+          port=41000
+          one() { port=$((port + 1)); $L/$1 server $port $(($6 + 4)) > s.txt 2>&1 & sid=$!; sleep 0.3; timeout 60 $L/base client $port $2 $3 $4 $5 $6 > c.txt 2>&1 || true; wait $sid || true; echo "RESULT lat $net $1 slow=$2 period=$3 bytes=$4 heavy=$5 | $(tail -1 c.txt) | $(tail -1 s.txt)"; }
+          O=(base queue batch gather)
+          all() { for i in $(seq 0 $((ROUNDS - 1))); do for k in 0 1 2 3; do one ${O[$(((i + k) % 4))]} "$@"; done; done; }
+          net=lan ROUNDS=7; all 1 20 64 0 4; all 1 20 64 1 4; all 1 20 16384 0 4; all 1 20 16384 1 4; all 200 100 64 0 4; all 200 200 16384 0 4; all 200 100 64 2 4
+          ROUNDS=3; all 200 60000 64 0 8
+          if sudo modprobe sch_netem 2>/dev/null; sudo tc qdisc add dev lo root netem delay 5ms limit 100000; then
+            net=rtt10 ROUNDS=7; all 1 20 64 0 4; all 1 20 64 1 4; all 1 20 16384 1 4; all 200 100 64 2 4; sudo tc qdisc del dev lo root
+          else echo "RESULT lat no netem here"; fi
+          python3 bench/peers/run.py --work ../w build --zigtorrent queue=../queue --zigtorrent batch=../batch --zigtorrent gather=../gather > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
+          run() { python3 bench/peers/run.py --work ../w run --load-max 100 --output /dev/shm/out "$@" 2>/dev/null | sed 's/^/RESULT time /'; }
+          run --case utp:v1:4:1024:50 --case utp:v1:1:1024:0 --case utp:v1:4:1024:10 --rounds 31 batch+shared gather+shared btorrent
+          run --case utp:v1:1:1024:50 --rounds 21 batch+shared gather+shared
+          run --case utp:v1:1:1024:10 --case utp:v1:2:1024:10 --case utp:v1:8:1024:10 --rounds 3 queue+shared gather+shared gather btorrent
