@@ -1,0 +1,29 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_bf65cfe507d4f3 16-19
+docs/settings-coverage.md
+  s_09181b50159fe6::t_c1d17a2c458b00 250
+src/tracker/announcer.zig
+  s_09181b50159fe6::t_8ea3007f210447 327,334-338,1383-1445
+src/tracker/download_lifecycle.zig
+  s_09181b50159fe6::t_f4c91c8a78394b 57,131-135,803,806,832-833,1296-1336
+src/tracker/farewell.zig
+  s_09181b50159fe6::t_e2887733160231 22,42-47,196,367-368,422,426-429
+src/tracker/farewell_test.zig
+  s_09181b50159fe6::t_54ec97af91f803 40,72-75,119-123,129-188,251,381-396
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8c5c65fbbc4d47a8ff0f14ab315fca1a4a1f6529",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
