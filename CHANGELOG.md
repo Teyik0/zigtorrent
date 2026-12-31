@@ -21,8 +21,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A seed that waits for a place before its first check reads `checking_files` instead of `seeding`
 - `torrent_finished` can be posted more than once for a torrent. A finished seed is read again on
   `resume` when a file changed, or when it was started from resume data without a check: it
-  reads `checking_files` and `is_finished: false`, then finishes again. Actions on completion
-  must run once per torrent
+  reads `checking_files` and `is_finished: false`, then finishes again. Right after `resume`,
+  `is_finished` can stay true beside `checking_files` until the engine has compared the files.
+  Actions on completion must run once per torrent
 - A fast uTP peer on the shared port can queue up to a quarter of the free receive pool, at least
   64 packets, instead of 256. On a 50 ms path to one peer, no packet is lost to a full queue and
   384 MiB take 10.7 s instead of 14.9 s on Linux. The pool keeps its fixed size
