@@ -500,6 +500,10 @@ pub fn peer_address(peer: codec.Peer) Io.net.IpAddress {
     };
 }
 
+test {
+    _ = @import("session_stop_test.zig");
+}
+
 test "tracker UDP client: retry delays follow bounded exponential schedule" {
     for (0..9) |attempt| {
         const shift: u5 = @intCast(attempt);
