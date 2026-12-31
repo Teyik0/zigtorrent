@@ -1027,3 +1027,64 @@ test "HTTP client: IDNA hosts are refused when they are not allowed" {
 test {
     _ = http_gate;
 }
+
+test "silent tracker: a proxy that does not answer marks no tracker" {
+    const io = testing_io;
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer server.deinit(io);
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var url_bytes: [128]u8 = undefined;
+    const url_text = try std.fmt.bufPrint(&url_bytes, "http://{f}/announce", .{
+        server.socket.address,
+    });
+    var gate: Gate = .{};
+    const options: Options = .{
+        .address = server.socket.address,
+        .url = try url_module.parse(url_text),
+        .info_hash = @splat(1),
+        .peer_id = @splat(2),
+        .port = 6881,
+        .left_bytes = 1,
+        .key = 3,
+        .timeout_ms = 2200,
+        .proxy = .{ .address = server.socket.address, .policy = .{ .kind = .http_connect } },
+        .limits = .{ .gate = &gate },
+    };
+    const tracker = reputation.of_text(url_text).?;
+    for (0..2) |_| try std.testing.expectError(error.Timeout, announce(io, options, workspace));
+    try std.testing.expect(!gate.silent(io, tracker));
+    try std.testing.expectEqual(@as(u32, 0), gate.active);
+    var direct = options;
+    direct.proxy = null;
+    try std.testing.expectError(error.Timeout, announce(io, direct, workspace));
+    try std.testing.expect(gate.silent(io, tracker));
+    try std.testing.expectEqual(@as(u32, 0), gate.active);
+}
+
+test "silent tracker: a refused connection marks no tracker" {
+    const io = testing_io;
+    var probe = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{
+        .kernel_backlog = 1,
+    });
+    const address = probe.socket.address;
+    probe.deinit(io);
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var url_bytes: [128]u8 = undefined;
+    const url_text = try std.fmt.bufPrint(&url_bytes, "http://{f}/announce", .{address});
+    var gate: Gate = .{};
+    const options: Options = .{
+        .address = address,
+        .url = try url_module.parse(url_text),
+        .info_hash = @splat(1),
+        .peer_id = @splat(2),
+        .port = 6881,
+        .left_bytes = 1,
+        .key = 3,
+        .limits = .{ .gate = &gate },
+    };
+    try std.testing.expectError(error.ConnectionRefused, announce(io, options, workspace));
+    try std.testing.expect(!gate.silent(io, reputation.of_text(url_text).?));
+    try std.testing.expectEqual(@as(u32, 0), gate.active);
+}

@@ -15185,3 +15185,35 @@ test "engine slot: download connection limit covers download workers and seed pe
     slot.v2_options.peers_max = 255;
     try std.testing.expectEqual(@as(u32, 255), slot.download_connection_limit());
 }
+
+test "silent tracker: a new listen address and a new proxy forget the marks" {
+    const engine = try std.testing.allocator.create(Engine);
+    defer std.testing.allocator.destroy(engine);
+    engine.prepare();
+    try engine.init();
+    defer engine.deinit();
+    const io = engine.runtime.io();
+    const reputation = @import("../tracker/reputation.zig");
+    const tracker = reputation.of_text("http://127.0.0.1:9/announce").?;
+    engine.http_gate.settle(io, .{
+        .tracker = tracker,
+        .start_ms = Io.Clock.awake.now(io).toMilliseconds(),
+        .outcome = .unanswered,
+    });
+    try std.testing.expect(engine.http_gate.silent(io, tracker));
+    _ = try engine.listen_tcp(.{ .ip4 = .loopback(0) });
+    try std.testing.expect(!engine.http_gate.silent(io, tracker));
+    try io.sleep(.fromMilliseconds(5), .awake);
+    engine.http_gate.settle(io, .{
+        .tracker = tracker,
+        .start_ms = Io.Clock.awake.now(io).toMilliseconds(),
+        .outcome = .unanswered,
+    });
+    try std.testing.expect(engine.http_gate.silent(io, tracker));
+    var next = engine.session_settings();
+    next.proxy.kind = .http_connect;
+    next.proxy.address = .{ .ip4 = .loopback(8080) };
+    next.proxy.require = false;
+    try engine.apply_settings(next);
+    try std.testing.expect(!engine.http_gate.silent(io, tracker));
+}

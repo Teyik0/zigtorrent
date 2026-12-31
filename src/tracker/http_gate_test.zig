@@ -27,6 +27,7 @@ fn number_after(text: []const u8, name: []const u8) ?usize {
 
 pub const LiveTracker = struct {
     server: Io.net.Server,
+    delay_ms: i64 = 0,
     arrivals: [torrents_count]std.atomic.Value(i64) = @splat(.init(0)),
 
     pub fn init(io: Io) !LiveTracker {
@@ -62,6 +63,7 @@ pub const LiveTracker = struct {
             return error.TestUnexpectedResult;
         if (uploaded >= torrents_count) return error.TestUnexpectedResult;
         self.arrivals[uploaded].store(now_ms(io), .release);
+        if (self.delay_ms > 0) try io.sleep(.fromMilliseconds(self.delay_ms), .awake);
         try script.write_all(io, stream, reply_plain);
     }
 };
