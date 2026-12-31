@@ -1,0 +1,54 @@
+name: utp shared cost
+on:
+  push:
+    branches: ["verify/utp-batches"]
+defaults:
+  run:
+    shell: bash
+jobs:
+  linux:
+    name: utp ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q cmake ninja-build libssl-dev libboost-dev pkg-config time linux-tools-common linux-tools-$(uname -r) > /dev/null
+          git clone -q --depth 1 --recurse-submodules --shallow-submodules -b v2.1.2 https://github.com/arvidn/libtorrent ../lt
+          { cmake -S ../lt -B ../lt/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DCMAKE_INSTALL_PREFIX=/usr/local && cmake --build ../lt/build && sudo cmake --install ../lt/build; } > lt.txt 2>&1 || { tail -40 lt.txt; exit 1; }
+          sudo ldconfig; export PKG_CONFIG_PATH=$(dirname $(find /usr/local -name libtorrent-rasterbar.pc))
+          sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; sudo chmod -R a+rX /sys/kernel/tracing
+          lscpu | grep -E "Model name|^CPU\(s\)" | sed 's/^/RESULT /'
+          git worktree add -q ../queue 71394a4a; git worktree add -q ../batch 4b51d5fea6fafdffc5c6002e7393e28142d615c3
+          mkdir -p ../w /dev/shm/out; W=$(cd ../w && pwd)
+          python3 bench/peers/run.py --work ../w build --zigtorrent queue=../queue --zigtorrent batch=../batch > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
+          run() { python3 bench/peers/run.py --work ../w run --load-max 100 --output /dev/shm/out "$@"; }
+          run --case utp:v1:4:1024:10 --case utp:v2:4:1024:10 --rounds 21 queue+shared batch+shared batch btorrent 2>/dev/null | sed 's/^/RESULT time /'
+          run --case utp:v1:4:1024:50 --case utp:v1:1:1024:10 --rounds 7 queue+shared batch+shared batch btorrent 2>/dev/null | sed 's/^/RESULT time /'
+          E=syscalls:sys_enter_recvmsg,syscalls:sys_enter_recvmmsg,syscalls:sys_enter_sendmsg,syscalls:sys_enter_sendto,syscalls:sys_enter_ppoll,syscalls:sys_enter_futex,context-switches,cpu-migrations
+          for b in zigtorrent-batch zigtorrent-queue btorrent-utp; do
+            mv $W/bin/$b $W/$b.real
+            printf '#!/bin/bash\nexec perf stat -e %s -- %s "$@"\n' "$E" "$W/$b.real" > $W/bin/$b; chmod +x $W/bin/$b
+          done
+          run --case utp:v1:4:1024:10 --rounds 3 queue+shared batch+shared batch btorrent 2>&1 | grep -E "syscalls:|context-sw|migrations|SHARED" | cut -c1-500 | sed 's/^/RESULT count /' || true
+          for b in zigtorrent-batch btorrent-utp; do
+            printf '#!/bin/bash\nexec perf record -q -F 4999 -g -o %s/perf-$(date +%%s%%N).data -- %s "$@"\n' "$W" "$W/$b.real" > $W/bin/$b
+          done
+          set +eo pipefail
+          for c in batch+shared batch btorrent; do
+            rm -f $W/perf-*.data; run --case utp:v1:4:1024:10 --rounds 3 $c 2>/dev/null | sed 's/^/RESULT profiled /'
+            for d in $(ls $W/perf-*.data | head -1); do
+              perf report -i $d --no-children -g none --sort comm,tid --stdio 2>/dev/null | grep -vE "^#|^$" | head -14 | sed "s/^/RESULT threads $c /"
+              perf report -i $d --no-children -g none --sort symbol --stdio 2>/dev/null | grep -vE "^#|^$" | head -45 | cut -c1-140 | sed "s/^/RESULT self $c /"
+              perf report -i $d --children -g none --sort symbol --stdio 2>/dev/null | grep -vE "^#|^$" | head -70 | cut -c1-150 | sed "s/^/RESULT total $c /"
+            done
+          done
