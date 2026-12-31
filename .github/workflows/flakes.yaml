@@ -1,0 +1,52 @@
+name: Windows flakes
+on:
+  push:
+    branches: ["ci/windows-flakes"]
+permissions:
+  contents: read
+jobs:
+  loop:
+    runs-on: windows-latest
+    timeout-minutes: 80
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          loop() {
+            name="$1"; text="$2"; rounds="$3"; lanes="$4"
+            rm -rf .zig-cache/o
+            zig build test-unit --summary all -Dunit-filter="$name" 2>&1 | grep -aE "Build Summary|^error: '"
+            binary=""
+            for candidate in $(ls -t .zig-cache/o/*/test.exe); do
+              LC_ALL=C grep -aq "$text" "$candidate" && binary=$candidate && break
+            done
+            [ -n "$binary" ] || { echo "RESULT $name no binary"; return; }
+            for load in 1 $lanes; do
+              passed=0; failed=0
+              for round in $(seq $((rounds / load))); do
+                pids=""
+                for lane in $(seq $load); do
+                  "$binary" --seed="$((round * 100 + lane))" > lane$lane.log 2>&1 &
+                  pids="$pids $!"
+                done
+                lane=0
+                for pid in $pids; do
+                  lane=$((lane + 1))
+                  if wait $pid; then passed=$((passed + 1)); else
+                    failed=$((failed + 1)); echo "=== red $name load $load round $round"
+                    [ $failed -le 3 ] && grep -aE "FAIL|error\.|expected|\\.zig:[0-9]+:[0-9]+: .*(session|utp|test_)" lane$lane.log | grep -av "NTSTATUS" | tail -25
+                  fi
+                done
+              done
+              echo "RESULT $name: $load at a time: passed $passed, failed $failed"
+            done
+          }
+          loop "a full swarm replaces a half-open" "a full swarm replaces a half-open" 120 6
+          loop "queued peer FIN is confirmed" "queued peer FIN is confirmed" 120 6
