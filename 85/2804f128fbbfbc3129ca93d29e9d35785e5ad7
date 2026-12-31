@@ -1,0 +1,65 @@
+build.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 813,2286,2333-2337,2347
+bench/utp/fuzz.py
+  s_7be80827c127fe::t_a0303bb4c19d2b 41,56-57,60-61
+src/storage/reselection.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 44,264
+src/net/peer_failure.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 38-62
+src/torrent/selection.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 118-143,574-595
+docs/bep-matrix.md
+  s_7be80827c127fe::t_a0303bb4c19d2b 154
+src/session/engine_storage_test.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 1035-1138
+CHANGELOG.md
+  s_7be80827c127fe::t_a0303bb4c19d2b 29-35,51-59
+src/session/magnet.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 213-216,521-526,569-580,591,743-744
+src/session/engine.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 1103-1104,1228-1229,4544-4547,4572-4575,4630-4633,6253-6257,6268-6288,7178-7182,7239-7240,8431-8440,14426
+src/session/swarm_policy.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 10,85
+src/storage/files.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 892-893,2223,3511
+src/session/v2_seed.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 1032,2115,2234,2242,2354
+src/session/resume_session.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 442-446,452,459-464,528-565
+  s_7be80827c127fe::t_793ebab31081e0 566-567
+src/root.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 419
+docs/sdk-session-guide.md
+  s_7be80827c127fe::t_a0303bb4c19d2b 273-275
+src/session/v2_policy.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 10,131,277
+src/storage/padding_test.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 1-284
+src/session/engine_padding_test.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 1-321
+src/session/peer_wait.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 73-84
+src/session/download.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 358-359
+src/session/engine_foreign_file_test.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 167-170,174,192-203,216,220-224,236-281
+  s_7be80827c127fe::t_5ca9d5d97cdc73 282
+src/session/file_policy.zig
+  s_7be80827c127fe::t_a0303bb4c19d2b 7-8,155-161,296-300,313,434-438,450-454,822-838,1377-1384
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "852804f128fbbfbc3129ca93d29e9d35785e5ad7",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
