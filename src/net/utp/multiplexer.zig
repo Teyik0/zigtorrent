@@ -16,6 +16,8 @@ const Io = std.Io;
 
 pub const queue_packets_max = 64;
 pub const queue_free_share = 4;
+pub const gather_packets_max = 16;
+const gather_packet_bytes_min = 1024;
 pub const pending_timeout_us = 3000000;
 pub const send_timeout_us_max = 100000;
 pub const network_error_pause_ms = 10;
@@ -296,6 +298,7 @@ pub const Endpoint = struct {
     count: u16 = 0,
     sending: bool = false,
     reading: bool = false,
+    wake_count: u16 = 1,
     readable: Io.Condition = .init,
 };
 pub const Pending = struct {
@@ -1086,6 +1089,18 @@ pub const Multiplexer = struct {
         output: []u8,
         finish_us: u64,
     ) ![]const u8 {
+        return self.receive_gathered(handle, io, output, finish_us, 1);
+    }
+
+    pub fn receive_gathered(
+        self: *Multiplexer,
+        handle: Handle,
+        io: Io,
+        output: []u8,
+        finish_us: u64,
+        wake_count: u16,
+    ) ![]const u8 {
+        std.debug.assert(wake_count != 0 and wake_count <= gather_packets_max);
         if (overlap(std.mem.asBytes(self), output)) return error.BufferOverlap;
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
@@ -1093,6 +1108,7 @@ pub const Multiplexer = struct {
         const reader = try self.checked(handle);
         if (reader.reading) return error.UtpMuxBusy;
         reader.reading = true;
+        reader.wake_count = wake_count;
         self.read_count += 1;
         defer {
             if (self.owned(handle)) |entry| entry.reading = false;
@@ -1110,7 +1126,9 @@ pub const Multiplexer = struct {
                 &self.mutex,
                 deadline(end_us),
             ) catch |err| {
-                _ = try self.checked(handle);
+                const late = try self.checked(handle);
+                if (err == error.Timeout and late.count != 0)
+                    return self.router.dequeue(late, output);
                 return err;
             };
         }
@@ -1616,7 +1634,11 @@ pub const Multiplexer = struct {
             .dropped => {},
             .reply => |index| return self.router.tombstones[index],
             .created => self.accepted.broadcast(io),
-            .queued => |index| self.note_ready(io, index),
+            .queued => |index| {
+                const entry = &self.router.entries[index];
+                if (bytes.len < gather_packet_bytes_min or entry.count >= entry.wake_count)
+                    self.note_ready(io, index);
+            },
         }
         return null;
     }
@@ -4187,4 +4209,37 @@ test "uTP multiplexer: 32 concurrent streams share one port with byte exact echo
     try std.testing.expect(hostile.sent != 0 and snapshot.unknown != 0);
     try std.testing.expectEqual(@as(u16, 0), snapshot.active);
     try std.testing.expectEqual(@as(u32, 0), snapshot.queued);
+}
+
+test "uTP multiplexer: a gathering reader wakes on enough packets, a short one or its deadline" {
+    const io = testing_io;
+    const real = try Real.init();
+    defer real.deinit();
+    const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const peer = try local.bind(io, .{ .mode = .dgram, .protocol = .udp });
+    defer peer.close(io);
+    const address = try real.mux.address(io);
+    try test_send_syn(io, peer, address, 20);
+    const handle = try real.mux.accept(io, try now_us(io) + 500000);
+    var output: [1500]u8 = undefined;
+    const full: [1400]u8 = @splat(7);
+    const cases = [_]struct { sent: u16, short: bool, wait_us: u32 }{
+        .{ .sent = gather_packets_max, .short = false, .wait_us = 3000000 },
+        .{ .sent = 2, .short = true, .wait_us = 3000000 },
+        .{ .sent = 2, .short = false, .wait_us = 20000 },
+    };
+    for (cases) |case| {
+        const started_us = try now_us(io);
+        var bytes: [1500]u8 = undefined;
+        for (0..case.sent) |index| {
+            const last_short = case.short and index == case.sent - 1;
+            const payload = if (last_short) full[0..10] else &full;
+            const encoded = try test_packet(&bytes, .data, 21, @intCast(index), payload);
+            try test_send_raw(io, peer, address, encoded);
+        }
+        const finish_us = started_us + case.wait_us;
+        _ = try real.mux.receive_gathered(handle, io, &output, finish_us, gather_packets_max);
+        try std.testing.expect(try now_us(io) - started_us < 1000000);
+        for (1..case.sent) |_| _ = try real.mux.receive(handle, io, &output, finish_us + 500000);
+    }
 }

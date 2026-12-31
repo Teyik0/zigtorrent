@@ -510,11 +510,13 @@ pub const Stream = struct {
             self.bounded_finish(finish_us),
         );
         if (self.multiplexed) |handle| {
-            const received = handle.owner.receive(
+            const ack_held = self.connection.ack_deadline_us != null;
+            const received = handle.owner.receive_gathered(
                 handle,
                 self.io,
                 &self.workspace.received,
                 wake_us,
+                if (ack_held) mux.gather_packets_max else 1,
             ) catch |err| switch (err) {
                 error.Timeout => return,
                 else => return err,
@@ -526,7 +528,7 @@ pub const Stream = struct {
     }
 
     fn ingest_queued(self: *Stream, handle: mux.Handle) !void {
-        for (1..receive_batch_max) |_| {
+        for (1..mux.gather_packets_max) |_| {
             const received = try handle.owner.receive_queued(
                 handle,
                 self.io,
