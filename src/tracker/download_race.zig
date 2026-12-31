@@ -287,3 +287,7 @@ fn retake(
     record.* = flown.*;
     return record;
 }
+
+test {
+    _ = @import("download_race_test.zig");
+}

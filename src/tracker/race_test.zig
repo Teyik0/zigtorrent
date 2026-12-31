@@ -15,10 +15,6 @@ const script = @import("download_lifecycle_test.zig");
 const places_test = @import("http_gate_test.zig");
 
 const body_plain = "d8:intervali1800e5:peers0:e";
-const reply_plain = std.fmt.comptimePrint(
-    "HTTP/1.1 200 OK\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}",
-    .{ body_plain.len, body_plain },
-);
 const accept_ms_max = 60_000;
 const wait_ms_max = 8000;
 const counted_ms = 700;
@@ -27,11 +23,11 @@ fn timeout_ms(ms: i64) Io.Timeout {
     return .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(ms) } };
 }
 
-fn now_ms(io: Io) i64 {
+pub fn now_ms(io: Io) i64 {
     return Io.Clock.awake.now(io).toMilliseconds();
 }
 
-const Load = struct {
+pub const Load = struct {
     open: std.atomic.Value(u32) = .init(0),
     open_max: std.atomic.Value(u32) = .init(0),
     order: std.atomic.Value(u32) = .init(0),
@@ -47,11 +43,12 @@ const Load = struct {
     }
 };
 
-const CountTracker = struct {
+pub const CountTracker = struct {
     server: Io.net.Server,
     delay_ms: i64 = 0,
-    silent: bool = false,
+    silent: std.atomic.Value(bool) = .init(false),
     load: ?*Load = null,
+    body: []const u8 = body_plain,
     group: Io.Group = .init,
     open: std.atomic.Value(u32) = .init(0),
     open_max: std.atomic.Value(u32) = .init(0),
@@ -59,10 +56,14 @@ const CountTracker = struct {
     stopped: std.atomic.Value(u32) = .init(0),
     arrival_order: std.atomic.Value(u32) = .init(0),
     started_ms: std.atomic.Value(i64) = .init(0),
+    arrival_ms: std.atomic.Value(i64) = .init(0),
 
     fn init(io: Io) !CountTracker {
-        const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
-        return .{ .server = try loopback.listen(io, .{ .kernel_backlog = 512 }) };
+        return init_at(io, .{ .ip4 = .loopback(0) });
+    }
+
+    fn init_at(io: Io, address: Io.net.IpAddress) !CountTracker {
+        return .{ .server = try address.listen(io, .{ .kernel_backlog = 512 }) };
     }
 
     fn deinit(self: *CountTracker, io: Io) void {
@@ -96,6 +97,7 @@ const CountTracker = struct {
         };
         const head = bytes[0..length];
         self.enter();
+        self.arrival_ms.store(now_ms(io), .release);
         var counted = true;
         defer if (counted) self.leave();
         defer stream.close(io);
@@ -106,7 +108,7 @@ const CountTracker = struct {
             _ = self.started.fetchAdd(1, .acq_rel);
             self.started_ms.store(now_ms(io), .release);
         }
-        if (self.silent and !stopped) {
+        if (self.silent.load(.acquire) and !stopped) {
             io.sleep(.fromMilliseconds(counted_ms), .awake) catch return;
             self.leave();
             counted = false;
@@ -114,7 +116,13 @@ const CountTracker = struct {
             return;
         }
         if (self.delay_ms > 0) io.sleep(.fromMilliseconds(self.delay_ms), .awake) catch return;
-        script.write_all(io, stream, reply_plain) catch {};
+        var output: [512]u8 = undefined;
+        const reply = std.fmt.bufPrint(
+            &output,
+            "HTTP/1.1 200 OK\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}",
+            .{ self.body.len, self.body },
+        ) catch return;
+        script.write_all(io, stream, reply) catch {};
     }
 
     fn enter(self: *CountTracker) void {
@@ -142,14 +150,19 @@ fn hold(io: Io, stream: Io.net.Stream) void {
     }
 }
 
-const Farm = struct {
+pub const AddOptions = struct {
+    body: []const u8 = body_plain,
+    address: Io.net.IpAddress = .{ .ip4 = .loopback(0) },
+};
+
+pub const Farm = struct {
     trackers: []CountTracker,
     serving: []Io.Future(anyerror!void),
     url_bytes: [][128]u8,
     urls: [][]const u8,
     opened: usize = 0,
 
-    fn init(count: usize) !Farm {
+    pub fn init(count: usize) !Farm {
         const trackers = try std.testing.allocator.alloc(CountTracker, count);
         errdefer std.testing.allocator.free(trackers);
         const serving = try std.testing.allocator.alloc(Io.Future(anyerror!void), count);
@@ -166,20 +179,32 @@ const Farm = struct {
         };
     }
 
-    fn add(self: *Farm, io: Io, load: ?*Load, silent: bool, delay_ms: i64) !void {
+    pub fn add(self: *Farm, io: Io, load: ?*Load, silent: bool, delay_ms: i64) !void {
+        return self.add_options(io, load, silent, delay_ms, .{});
+    }
+
+    pub fn add_options(
+        self: *Farm,
+        io: Io,
+        load: ?*Load,
+        silent: bool,
+        delay_ms: i64,
+        options: AddOptions,
+    ) !void {
         const index = self.opened;
         const tracker = &self.trackers[index];
-        tracker.* = try CountTracker.init(io);
+        tracker.* = try CountTracker.init_at(io, options.address);
         errdefer tracker.deinit(io);
-        tracker.silent = silent;
+        tracker.silent.store(silent, .release);
         tracker.delay_ms = delay_ms;
         tracker.load = load;
+        tracker.body = options.body;
         self.urls[index] = try tracker.url(&self.url_bytes[index]);
         self.serving[index] = try io.concurrent(CountTracker.serve, .{ tracker, io });
         self.opened += 1;
     }
 
-    fn destroy(self: *Farm, io: Io) void {
+    pub fn destroy(self: *Farm, io: Io) void {
         for (self.trackers[0..self.opened], self.serving[0..self.opened]) |*tracker, *future| {
             _ = future.cancel(io) catch {};
             tracker.deinit(io);
@@ -307,7 +332,7 @@ fn stopped_total(trackers: []const CountTracker) u32 {
     return total;
 }
 
-fn wait_open_started(
+pub fn wait_open_started(
     io: Io,
     load: *const Load,
     trackers: []const CountTracker,
@@ -322,7 +347,7 @@ fn wait_open_started(
     return error.TestUnexpectedResult;
 }
 
-fn wait_stopped(io: Io, trackers: []const CountTracker, count: u32) !void {
+pub fn wait_stopped(io: Io, trackers: []const CountTracker, count: u32) !void {
     const start_ms = now_ms(io);
     while (now_ms(io) - start_ms < wait_ms_max) {
         if (stopped_total(trackers) == count) return;
@@ -331,14 +356,14 @@ fn wait_stopped(io: Io, trackers: []const CountTracker, count: u32) !void {
     return error.TestUnexpectedResult;
 }
 
-fn open_board() !*farewell.Board {
+pub fn open_board() !*farewell.Board {
     const board = try std.testing.allocator.create(farewell.Board);
     errdefer std.testing.allocator.destroy(board);
     board.* = try .init(std.heap.page_allocator);
     return board;
 }
 
-fn free_board(board: *farewell.Board) void {
+pub fn free_board(board: *farewell.Board) void {
     board.deinit(std.heap.page_allocator);
     std.testing.allocator.destroy(board);
 }
