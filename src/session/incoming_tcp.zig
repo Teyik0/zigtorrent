@@ -171,11 +171,11 @@ pub const Queue = struct {
     }
 };
 
-const TestPair = struct {
+pub const TestPair = struct {
     client: Io.net.Stream,
     accepted: Accepted,
 
-    fn init(io: Io) !TestPair {
+    pub fn init(io: Io) !TestPair {
         const address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
         var server = try address.listen(io, .{});
         defer server.deinit(io);
@@ -202,9 +202,9 @@ const TestPair = struct {
 const test_timeout: Io.Timeout = .{
     .duration = .{ .clock = .awake, .raw = .fromMilliseconds(1000) },
 };
-const test_ticket: routes.Ticket = .{ .index = 0, .generation = 1, .handle = 1 };
+pub const test_ticket: routes.Ticket = .{ .index = 0, .generation = 1, .handle = 1 };
 
-fn expect_closed(io: Io, stream: Io.net.Stream) !void {
+pub fn expect_closed(io: Io, stream: Io.net.Stream) !void {
     var bytes: [1]u8 = undefined;
     var slices = [_][]u8{&bytes};
     const result = try io.operateTimeout(.{ .net_read = .{
