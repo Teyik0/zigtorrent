@@ -118,7 +118,7 @@ pub const SlowHttpTracker = struct {
 
     pub fn url_changed(self: *const SlowHttpTracker, output: []u8) ![]const u8 {
         const address = self.server.socket.address;
-        return std.fmt.bufPrint(output, "http://{f}/other?passkey=2", .{address});
+        return std.fmt.bufPrint(output, "http://{f}/x/announce?passkey=2", .{address});
     }
 
     pub fn url_text(self: *const SlowHttpTracker, output: []u8) ![]const u8 {
