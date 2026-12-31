@@ -1,0 +1,72 @@
+name: processors without sha
+on:
+  push:
+    branches: ["verify/old-cpu"]
+defaults:
+  run:
+    shell: bash
+jobs:
+  work:
+    name: ${{ matrix.job }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        job: [processor]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - name: build
+        run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q cmake ninja-build libssl-dev libboost-dev pkg-config time strace qemu-user linux-tools-common linux-tools-$(uname -r) > /dev/null
+          git clone -q --depth 1 --recurse-submodules --shallow-submodules -b v2.1.2 https://github.com/arvidn/libtorrent ../lt
+          { cmake -S ../lt -B ../lt/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=17 -DCMAKE_INSTALL_PREFIX=/usr/local && cmake --build ../lt/build && sudo cmake --install ../lt/build; } > lt.txt 2>&1 || { tail -40 lt.txt; exit 1; }
+          sudo ldconfig; export PKG_CONFIG_PATH=$(dirname $(find /usr/local -name libtorrent-rasterbar.pc))
+          sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          mkdir -p ../w /dev/shm/out; git worktree add -q ../before 1380422a2ffe41b243191807871d68d4376f60ef
+          python3 bench/peers/run.py --work ../w build --zigtorrent before=../before --zigtorrent current=. > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
+          lscpu | grep -E "Model name|^CPU\(s\)" | sed 's/^/RESULT /'
+      - name: processor
+        if: matrix.job == 'processor'
+        run: |
+          set +e; bad=0; W=$(cd ../w && pwd); export DATA_MIB=48; qemu-$(uname -m) --version | head -1
+          printf 'const std = @import("std");\ntest "report" { std.debug.print("REPORT available={}\\n", .{s.available()}); }\nconst s = @import("sha_instructions.zig");\n' > src/crypto/report.zig
+          for f in report sha_instructions sha1 sha256 sha256_pair; do zig test src/crypto/$f.zig -OReleaseSafe -mcpu=baseline -lc -fllvm --test-no-exec -femit-bin=$W/t-$f || bad=1; done
+          transfer() { python3 bench/peers/run.py --work ../w run --load-max 100 --output /dev/shm/out --case tcp:v1:4:1024:0 --case tcp:v2:4:1024:0 --rounds 3 current 2>/dev/null > $W/r.txt; sed "s/^/RESULT $1 /" $W/r.txt; [ "$(grep -c '"rounds": 3, "failed": 0' $W/r.txt)" = 2 ] || { echo "RESULT $1 TRANSFER FAILED"; bad=1; }; }
+          mv $W/bin/zigtorrent-current $W/real
+          if [ $(uname -m) = x86_64 ]; then
+            zig test src/crypto/sha256.zig -OReleaseSafe -mcpu=baseline+sha+ssse3+sse4_1 -lc -fllvm --test-no-exec -femit-bin=$W/t-forced
+            for p in /bin/true $W/t-sha256 $W/t-forced; do timeout -s KILL 20 qemu-x86_64 -cpu Nehalem $p > c.txt 2>&1; echo "RESULT control on Nehalem $(basename $p): exit=$? $(grep -aim1 illegal c.txt | cut -c1-120)"; done
+            for want in "Nehalem false" "core2duo false" "max,sha-ni=off false" "max,avx=off,avx2=off true" "max true"; do
+              cpu=${want% *}; expect=${want#* }
+              for f in report sha_instructions sha1 sha256 sha256_pair; do
+                out=$(timeout -s KILL 60 qemu-x86_64 -cpu $cpu $W/t-$f 2>&1); code=$?; echo "RESULT $cpu $f exit=$code $(echo "$out" | grep -aoE 'REPORT .*|All .*|[0-9]+ passed.*' | tr '\n' ' ')"
+                [ $code = 0 ] || { bad=1; echo "$out" | tail -8; }
+                [ $f != report ] || echo "$out" | grep -q "available=$expect" || { echo "RESULT $cpu WRONG CHOICE"; bad=1; }
+              done
+              printf '#!/bin/bash\nexec qemu-x86_64 -cpu %s %s "$@"\n' "$cpu" "$W/real" > $W/bin/zigtorrent-current; chmod +x $W/bin/zigtorrent-current
+              transfer "$cpu"
+            done
+          else
+            cc -shared -fPIC -O2 bench/peers/no_sha.c -o $W/no_sha.so -ldl
+            for want in "with true" "without false"; do
+              mode=${want% *}; expect=${want#* }; preload=""; [ $mode = without ] && preload="-E LD_PRELOAD=$W/no_sha.so"
+              for f in report sha_instructions sha1 sha256 sha256_pair; do
+                out=$(qemu-aarch64 $preload -d in_asm -D $W/asm.txt $W/t-$f 2>&1); code=$?
+                echo "RESULT $mode $f exit=$code sha instructions translated=$(python3 bench/peers/count_sha.py $W/asm.txt) $(echo "$out" | grep -aoE 'REPORT .*|All .*|[0-9]+ passed.*' | tr '\n' ' ')"
+                [ $code = 0 ] || { bad=1; echo "$out" | tail -8; }
+                [ $f != report ] || echo "$out" | grep -q "available=$expect" || { echo "RESULT $mode WRONG CHOICE"; bad=1; }
+              done
+              printf '#!/bin/bash\nexec qemu-aarch64 %s -d in_asm -D %s %s "$@"\n' "$preload" "$W/asm.txt" "$W/real" > $W/bin/zigtorrent-current; chmod +x $W/bin/zigtorrent-current
+              transfer "$mode"
+              [ $mode = with ] || [ "$(python3 bench/peers/count_sha.py $W/asm.txt | cut -d" " -f1)" = 0 ] || bad=1
+              echo "RESULT $mode transfer: sha instructions translated=$(python3 bench/peers/count_sha.py $W/asm.txt)"
+            done
+          fi
+          exit $bad
