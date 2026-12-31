@@ -6,10 +6,6 @@ permissions:
   contents: read
 jobs:
   loop:
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [swarm, utp]
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -18,39 +14,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { ref: b355f216eeec8167f53fa7456aba3296c2f5a15b, path: base }
-      - uses: actions/checkout@v4
-        with: { ref: 34210a0a8e00574047da081eef05183e46d9da5f, path: room }
-      - uses: actions/checkout@v4
-        with: { ref: 691d82de2293195e12282bcc23dc006f55dd16b5, path: close }
-      - uses: actions/checkout@v4
-        with: { ref: 6b8bcf37ca08273df31db1ce0ebef156e91ad1cf, path: released }
+        with: { ref: 644700457de9db27444277bdd4c6333d80de0748, path: room }
       - uses: mlugg/setup-zig@v2
         with: { version: 0.17.0 }
-      - if: matrix.part == 'swarm'
-        run: |
+      - run: |
           . temporary/loop.sh
-          text="a full swarm replaces a half-open"
-          build base "$text" "$text" "late_end" base_late
-          build room "$text" "$text" "late_end" room_late
+          text="swarm inbound room"
           build room "swarm inbound" "$text" "" room
-          build room "swarm inbound room" "swarm inbound room" "no_end_mark" none
-          build room "swarm inbound room" "swarm inbound room" "no_start_mark" none
-          loop base_late "$text" 20 4 0
-          loop room_late "$text" 40 4 0
-          loop room "$text" 480 6 0
-      - if: matrix.part == 'utp'
-        run: |
-          . temporary/loop.sh
-          text="queued peer FIN is confirmed"
-          build base "$text" "$text" "print_fin" base
-          build released "$text" "$text" "print_fin" released
-          build close "$text" "$text" "" close
-          build base "$text" "$text" "no_drain print_fin" base_forced
-          build close "$text" "$text" "no_drain print_fin" close_forced
-          loop base_forced "$text" 5 1 0
-          loop close_forced "$text" 20 1 0
-          for name in base released close; do
-            loop $name "$text" 100 1 0
-            loop $name "$text" 400 8 4
+          for edit in no_end_mark no_start_mark no_limit never_left; do
+            build room "$text" "$text" "$edit" none
           done
+          loop room "$text" 300 6 0

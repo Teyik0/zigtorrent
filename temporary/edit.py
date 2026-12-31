@@ -32,6 +32,13 @@ elif name == "no_end_mark":
 elif name == "no_start_mark":
     change(swarm, """    shared.mark_connecting(worker);
     start_worker(select, shared, worker, entry.address""", """    start_worker(select, shared, worker, entry.address""")
+elif name == "no_limit":
+    change(swarm, "    if (now_ms(shared.io) < parked.expires_ms) {", "    if (parked.expires_ms != 0) {")
+elif name == "never_left":
+    change(swarm, """        self.connecting_since_ms[worker] = null;
+        self.leaving.unset(worker);
+""", """        self.connecting_since_ms[worker] = null;
+""")
 elif name == "print_fin":
     change(stream, "            self.fins += 1;\n", """            self.fins += 1;
             std.debug.print("FIN {d} ack {d} peer {d}\\n", .{ self.fins, message.ack_nr, self.remote_fin });
