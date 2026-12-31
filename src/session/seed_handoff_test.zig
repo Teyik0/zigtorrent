@@ -389,14 +389,22 @@ const Downloader = struct {
         };
     }
 
+    fn wait_uploaded(self: *Downloader, io: Io, data_len: usize) !void {
+        const finish_ms = now_ms(io) + timeout_ms;
+        while (self.monitor.snapshot().uploaded_bytes < data_len) {
+            if (now_ms(io) >= finish_ms) return error.Timeout;
+            try io.sleep(.fromMilliseconds(1), .awake);
+        }
+    }
+
     fn expect_continuity(self: *Downloader, io: Io, data_len: usize) !void {
+        try self.wait_uploaded(io, data_len);
         const counts = self.stash.counts(io);
         try std.testing.expectEqual(@as(u32, 1), counts.stored);
         try std.testing.expectEqual(@as(u32, 1), counts.adopted);
         try std.testing.expectEqual(@as(u32, 0), counts.closed);
         const snapshot = self.monitor.snapshot();
         try std.testing.expectEqual(@as(u32, 0), snapshot.connections_accepted);
-        try std.testing.expect(snapshot.uploaded_bytes >= data_len);
         try std.testing.expectEqual(@as(u64, data_len), snapshot.received_bytes);
         try std.testing.expectEqual(@as(u32, 2), self.table.generation);
     }
