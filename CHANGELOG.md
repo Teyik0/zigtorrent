@@ -10,6 +10,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `listen_tcp` with port 0 on Linux and macOS picks a port that is free in both TCP and UDP, as
   it did on Windows. A port taken in UDP left the engine without its shared uTP port, and
   without the DHT when it starts on its own. A port chosen by the application is never replaced
+- When the port chosen by the application is taken in UDP, the DHT that starts on its own opens a
+  free UDP port on the same address instead of staying off. `listen_failed` is still posted and
+  peers are still told the TCP port. It returns to the shared port at the next free `listen_tcp`
+- A DHT stopped before any of its known nodes had answered, for example by two `listen_tcp` in a
+  row, keeps the nodes it knew instead of saving an empty table
 
 ## [0.1.6] - Unreleased
 
