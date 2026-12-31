@@ -36,7 +36,6 @@ const v2_piece = @import("../storage/v2_piece.zig");
 const verified_storage = @import("../storage/v2_verified.zig");
 const merkle = @import("../torrent/merkle.zig");
 const availability = @import("seed_availability.zig");
-const v2_selection = @import("../torrent/v2_selection.zig");
 const seed_receive = @import("seed_receive.zig");
 const pex_publish = @import("v2_pex_publish.zig");
 const seed_relay = @import("seed_relay.zig");
@@ -331,12 +330,7 @@ const V2Format = struct {
             .path = options.source_path,
             .file_paths = options.file_paths,
             .read_only = true,
-            .selected_set = if (options.selection) |selected| selected.files else null,
         }), workspace);
-    }
-
-    pub fn selected_pieces(torrent: Torrent, files: []const u64, output: []u8) ![]u8 {
-        return v2_selection.whole_pieces(torrent, files, output);
     }
 
     pub fn verify_startup(
@@ -347,11 +341,8 @@ const V2Format = struct {
         options: Options,
     ) !void {
         try storage.validate_lengths(io);
-        if (verification.available) |bits| {
-            if (options.verified_pieces != null or options.seed_mode)
-                return Core.publish_trusted(torrent, bits, verification);
-            return v2_verify_file(io, storage, torrent, verification);
-        }
+        if (verification.available) |bits|
+            return Core.publish_trusted(torrent, bits, verification);
         if (options.seed_mode) return Core.assume_verified(torrent, options);
         try v2_verify_file(io, storage, torrent, verification);
     }

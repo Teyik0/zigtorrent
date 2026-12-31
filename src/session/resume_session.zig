@@ -449,9 +449,8 @@ pub fn file_stamps_for(
     var read_only = options;
     read_only.read_only = true;
     read_only.resume_existing = true;
-    const partial = options.selected_files != null or options.selected_set != null;
-    read_only.virtual_padding = !options.dynamic_selection and
-        (!partial or options.unselected_storage == .omit);
+    read_only.virtual_padding = options.selected_files == null and
+        options.selected_set == null and !options.dynamic_selection;
     const storage = try files_module.open(io, torrent, read_only, workspace);
     defer storage.close(io);
     return capture_stamps(io, storage, output);

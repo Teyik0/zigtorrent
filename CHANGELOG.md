@@ -5,13 +5,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Added
-
-- `start_seed` accepts `file_priorities`. Files with priority 0 are never opened, so one can be
-  missing or different. Only pieces that lie entirely in the other files are checked and served,
-  and the torrent announces itself as a partial seed. This also seeds a file that has a second
-  hard link while another file of the torrent is absent. Without the option nothing changes
-
 ### Changed
 
 - A download starts or resumes when a selected file has a second hard link. The file is opened

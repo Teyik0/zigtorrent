@@ -337,7 +337,6 @@ export async function create_engine_with(
                 session,
                 encode_start_extensions(inner, session.id, {
                     choking: options.choking,
-                    file_priorities: options.file_priorities,
                     resume_data: options.resume_data,
                     seed_mode: options.seed_mode,
                     tracker: options.tracker,

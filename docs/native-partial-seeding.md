@@ -172,8 +172,7 @@ new global availability bitmap/counter API or event history; tracker accounting
 uses the verified global bitmap internally. Full Tofu status/event mapping still
 needs those contracts to be completed and validated.
 
-Standalone `start_seed` expects a complete source unless `file_priorities` leaves files
-out. Browser/native WebRTC
+Standalone `start_seed` still expects a complete source. Browser/native WebRTC
 parity, full Tofu validation, fair final benchmarks and partial-seeding checks on
 other operating systems remain open. No throughput, CPU, RSS or conformance gain
 is claimed from these process tests.

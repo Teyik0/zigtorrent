@@ -116,19 +116,6 @@ fn map_v1_words(
     return words;
 }
 
-pub fn whole_pieces(torrent: metainfo.Torrent, words: []const u64, output: []u8) ![]u8 {
-    if (words.len < selection.word_count(torrent.files.len)) return error.BufferTooSmall;
-    const bits = try selection.every_piece(torrent.piece_count, output);
-    for (torrent.files, 0..) |file, file_index| {
-        if (selection.word_selects(words, file_index)) continue;
-        const end = std.math.add(u32, file.piece_start, file.piece_count) catch
-            return error.InvalidMetadata;
-        if (end > torrent.piece_count) return error.InvalidMetadata;
-        for (file.piece_start..end) |index| selection.clear_piece(bits, index);
-    }
-    return bits;
-}
-
 pub fn piece_wanted(torrent: metainfo.Torrent, index: u32, files: u64) !bool {
     return piece_wanted_with_limit(torrent, index, files, layout.piece_bytes_max);
 }

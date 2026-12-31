@@ -19,7 +19,6 @@ const stream_module = @import("stream.zig");
 pub const piece_controls = @import("piece_controls.zig");
 const piece_view = @import("piece_view.zig");
 const local_availability = @import("local_availability.zig");
-const seed_availability = @import("seed_availability.zig");
 const piece_module = @import("../torrent/piece.zig");
 const torrent_module = @import("../torrent/metainfo.zig");
 const tcp = @import("../net/tcp.zig");
@@ -387,7 +386,6 @@ pub const StartSeed = struct {
     encryption: ?mse_policy.Settings = null,
     resume_data: []const u8 = &.{},
     check_full: bool = false,
-    file_priorities: []const u8 = &.{},
 };
 
 const SeedWorkspace = struct {
@@ -648,8 +646,6 @@ test "engine slot: head fields and the live head share the first hot page" {
     try std.testing.expect(verified_start < @sizeOf(ColdSlot) + slot_page_alignment);
 }
 
-const FilesCheck = struct { identity: ?full_check.Identity = null, unchanged: bool = false };
-
 const Slot = struct {
     cold: ColdSlot align(slot_page_alignment) = .{},
     webseeds_ready: bool align(slot_head_alignment) = false,
@@ -731,8 +727,8 @@ const Slot = struct {
     check_seen_verifying: bool align(slot_head_alignment) = false,
     class_limiter: ?*class_rates.Limiter align(slot_head_alignment) = null,
     seed_verified: ?[]const u8 align(slot_head_alignment) = null,
-    seed_selection: ?seed.Selection align(slot_head_alignment) = null,
-    files_check: FilesCheck align(slot_head_alignment) = .{},
+    files_checked: ?full_check.Identity align(slot_head_alignment) = null,
+    files_unchanged: bool align(slot_head_alignment) = false,
     alert_sink: alerts.Sink align(slot_head_alignment) = .{},
     failure_alerted: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
     posted_update: ?alerts.StatusUpdate align(slot_head_alignment) = null,
@@ -1051,49 +1047,6 @@ const Slot = struct {
         if (words.len > self.memory.start_words.len) return error.TooManyFiles;
         @memcpy(self.memory.start_words[0..words.len], words);
         self.start_selection = .{ .words = self.memory.start_words[0..words.len] };
-    }
-
-    fn select_seed_files(self: *Slot, priorities: []const u8) !void {
-        self.seed_selection = null;
-        try self.copy_selection(priorities, null);
-        if (priorities.len == 0) return;
-        const count = if (self.v2) self.v2_torrent.files.len else self.seed_torrent.files.len;
-        if (priorities.len != count) return error.InvalidFileIndex;
-        const words = self.memory.start_words[0..file_policy_module.word_count(count)];
-        @memset(words, 0);
-        var selected_count: usize = 0;
-        for (priorities, 0..) |priority, index| {
-            if (priority == 0) continue;
-            words[index / 64] |= @as(u64, 1) << @intCast(index % 64);
-            selected_count += 1;
-        }
-        if (selected_count == 0) return error.InvalidFileSelection;
-        if (selected_count == count) return;
-        self.seed_selection = .{
-            .files = words,
-            .length_bytes = try self.whole_pieces_bytes(words),
-        };
-    }
-
-    fn whole_pieces_bytes(self: *Slot, words: []const u64) !u64 {
-        const scratch = &self.cold.verified_bits;
-        if (self.v2) {
-            const bits = try v2_selection.whole_pieces(self.v2_torrent, words, scratch);
-            return self.v2_torrent.length_bytes -
-                try seed_availability.v2_left(self.v2_torrent, bits);
-        }
-        const bits = try v1_selection.whole_pieces(self.seed_torrent, words, scratch);
-        return self.seed_torrent.length_bytes -
-            try seed_availability.v1_left(self.seed_torrent, bits);
-    }
-
-    fn selected_seed_files(self: *const Slot) ?[]const u64 {
-        if (self.mode != .seed) return null;
-        return if (self.seed_selection) |selected| selected.files else null;
-    }
-
-    fn seed_length_bytes(self: *const Slot, length_bytes: u64) u64 {
-        return if (self.seed_selection) |selected| selected.length_bytes else length_bytes;
     }
 
     fn copy_direct_selection(self: *Slot, torrent: v2_metainfo.Torrent, options: StartV2) !void {
@@ -1483,11 +1436,11 @@ const Slot = struct {
     fn run_seed(self: *Slot, io: Io) !void {
         const reads_all = self.check_full or (!self.seed_mode and self.seed_verified == null);
         const found = if (reads_all) try self.files_identity(io) else null;
-        self.files_check.unchanged = same_files(self.files_check.identity, found);
-        if (self.files_check.unchanged) return self.serve_seed(io);
-        self.files_check.identity = null;
+        self.files_unchanged = same_files(self.files_checked, found);
+        if (self.files_unchanged) return self.serve_seed(io);
+        self.files_checked = null;
         try self.serve_seed(io);
-        if (!self.seed_partial.load(.acquire)) self.files_check.identity = found;
+        if (!self.seed_partial.load(.acquire)) self.files_checked = found;
     }
 
     fn same_files(checked: ?full_check.Identity, found: ?full_check.Identity) bool {
@@ -1506,7 +1459,6 @@ const Slot = struct {
             .torrent = torrent,
             .root_path = self.path[0..self.path_length],
             .file_paths = self.file_mapping(),
-            .selected_files = self.selected_seed_files(),
             .unchanged_since = .fromNanoseconds(
                 now.nanoseconds - seed_mode_module.source_change_margin_ns,
             ),
@@ -1517,24 +1469,24 @@ const Slot = struct {
     }
 
     fn served_damage(self: *Slot) bool {
-        if (!self.files_check.unchanged or self.active == null) return false;
+        if (!self.files_unchanged or self.active == null) return false;
         if (self.v2) return self.work().v2_seed_workspace().server.lazy.recheck_required();
         return self.work().seed_workspace().server.lazy.recheck_required();
     }
 
     fn serve_seed(self: *Slot, io: Io) !void {
-        const scans = self.check_full and !self.files_check.unchanged;
+        const scans = self.check_full and !self.files_unchanged;
         var options = self.seed_options();
-        options.seed_mode = options.seed_mode or self.files_check.unchanged;
+        options.seed_mode = options.seed_mode or self.files_unchanged;
         self.attach_hooks(seed.Options, &options);
         if (self.v2) {
             const server = &self.work().v2_seed_workspace().server;
-            if (self.files_check.unchanged) server.lazy.recheck.store(false, .release);
+            if (self.files_unchanged) server.lazy.recheck.store(false, .release);
             if (scans and !try self.check_all_pieces_v2(io, &options, server)) return;
             return v2_seed.serve_with_workspace(io, self.v2_torrent, options, server);
         }
         const workspace = &self.work().seed_workspace().server;
-        if (self.files_check.unchanged) workspace.lazy.recheck.store(false, .release);
+        if (self.files_unchanged) workspace.lazy.recheck.store(false, .release);
         if (scans and !try self.check_all_pieces(io, &options, workspace)) return;
         try seed.serve_with_workspace(io, self.seed_torrent, options, workspace);
     }
@@ -1548,14 +1500,13 @@ const Slot = struct {
         const torrent = self.seed_torrent;
         self.seed_partial.store(false, .release);
         self.live.publish_metadata(torrent);
-        self.progress.metadata(self.seed_length_bytes(torrent.length_bytes), torrent.piece_count());
+        self.progress.metadata(torrent.length_bytes, torrent.piece_count());
         self.progress.verifying();
         self.live.begin_check();
         const result = try full_check.scan(io, .{
             .torrent = torrent,
             .root_path = self.path[0..self.path_length],
             .file_paths = self.file_mapping(),
-            .selected_files = self.selected_seed_files(),
             .verified = &self.cold.verified_bits,
             .scratch = workspace.scratch[0..full_check.block_bytes_max],
             .observer = self.full_check_observer(),
@@ -1580,7 +1531,7 @@ const Slot = struct {
         const torrent = self.v2_torrent;
         self.seed_partial.store(false, .release);
         self.live.publish_metadata_v2(torrent);
-        self.progress.metadata(self.seed_length_bytes(torrent.length_bytes), torrent.piece_count);
+        self.progress.metadata(torrent.length_bytes, torrent.piece_count);
         self.progress.verifying();
         self.live.begin_check();
         const result = try full_check.scan_v2(io, .{
@@ -1588,7 +1539,6 @@ const Slot = struct {
             .view = try v2_storage.file_view(torrent, self.storage_memory.translated),
             .root_path = self.path[0..self.path_length],
             .file_paths = self.file_mapping(),
-            .selected_files = self.selected_seed_files(),
             .verified = &self.cold.verified_bits,
             .scratch = workspace.scratch[0..full_check.block_bytes_max],
             .observer = self.full_check_observer(),
@@ -1715,7 +1665,6 @@ const Slot = struct {
             .proxy = self.network_proxy,
             .class_limiter = self.class_limiter,
             .verified_pieces = self.seed_verified,
-            .selection = self.seed_selection,
             .storage = self.storage_tuning,
             .peer_arena = self.seed_arena(),
             .peers_max = if (self.seed_arena()) |arena| arena.peers_count else 0,
@@ -2005,7 +1954,7 @@ const Slot = struct {
         if (self.future) |*future| future.cancel(io);
         self.join_host(io);
         self.future = null;
-        if (self.served_damage()) self.files_check.identity = null;
+        if (self.served_damage()) self.files_checked = null;
         self.release_route(io);
         if (self.failure) |err| {
             self.state = if (err == error.Canceled) .paused else .failed;
@@ -3831,8 +3780,7 @@ pub const Engine = struct {
             slot.announces.dht and !dht_private(slot) and self.dht_listening();
         if (!wanted) return self.detach_dht(slot);
         const port = self.dht_announce_port(slot, value);
-        const seeding = slot.selected_seed_files() == null and
-            (slot.mode == .seed or value.progress.phase == .seeding);
+        const seeding = slot.mode == .seed or value.progress.phase == .seeding;
         const target: DhtTarget = .{ .port = port, .seeding = seeding };
         if (slot.dht_handle) |handle| {
             const previous_port = slot.dht_port;
@@ -4492,7 +4440,6 @@ pub const Engine = struct {
         try slot.copy_file_paths(options.file_paths);
         slot.dynamic_selection = false;
         try slot.parse_seed(options.torrent);
-        try slot.select_seed_files(options.file_priorities);
         const private_torrent = if (slot.v2)
             slot.v2_torrent.private_torrent
         else
@@ -4578,8 +4525,6 @@ pub const Engine = struct {
                 .path = slot.path[0..slot.path_length],
                 .file_paths = slot.file_mapping(),
                 .memory = self.stamp_memory,
-                .selected_set = slot.selected_seed_files(),
-                .unselected_storage = .omit,
             },
             &self.stamp_files,
             self.resume_workspace.stamps_buffer(),
@@ -4605,8 +4550,6 @@ pub const Engine = struct {
                 .path = slot.path[0..slot.path_length],
                 .file_paths = slot.file_mapping(),
                 .memory = self.stamp_memory,
-                .selected_set = slot.selected_seed_files(),
-                .unselected_storage = .omit,
             },
             &self.stamp_files,
             self.resume_workspace.stamps_buffer(),
@@ -4892,10 +4835,6 @@ pub const Engine = struct {
     ) ?[]const u8 {
         if (slot.resume_priorities_pending)
             return slot.memory.resume_priorities[0..slot.resume_priorities_len];
-        if (slot.selected_seed_files() != null) switch (slot.start_selection.?) {
-            .priorities => |values| return values,
-            .words, .mask => {},
-        };
         if (slot.mode == .download and slot.dynamic_selection) {
             const io = self.runtime.io();
             const output = slot.memory.resume_priorities;
@@ -6664,7 +6603,7 @@ pub const Engine = struct {
         slot.v2_options.verified_pieces = null;
         slot.seed_verified = null;
         slot.seed_mode = false;
-        slot.files_check.identity = null;
+        slot.files_checked = null;
     }
 
     pub fn rename_file(self: *Engine, handle: u32, index: u32, name: []const u8) !void {
@@ -8403,7 +8342,7 @@ fn unbound_port(address: Io.net.IpAddress) Io.net.IpAddress {
 
 fn configure_seed_check(slot: *Slot, check_full: bool) !void {
     slot.check_full = check_full;
-    slot.files_check.identity = null;
+    slot.files_checked = null;
     slot.seed_partial.store(false, .release);
 }
 
@@ -11083,7 +11022,7 @@ const ResumeCheck = struct {
     fn resumed_unread(self: *ResumeCheck, handle: u32) !bool {
         _ = try self.fixture.engine.resume_transfer(handle);
         _ = try wait_seed_ready(self.fixture.engine, handle);
-        return (try self.fixture.engine.find(handle)).files_check.unchanged;
+        return (try self.fixture.engine.find(handle)).files_unchanged;
     }
 
     fn serve_damage(self: *ResumeCheck, handle: u32) !void {
@@ -11103,7 +11042,7 @@ const ResumeCheck = struct {
         const engine = self.fixture.engine;
         const handle = try self.start(change);
         errdefer engine.remove(handle) catch {};
-        try std.testing.expect(!(try engine.find(handle)).files_check.unchanged);
+        try std.testing.expect(!(try engine.find(handle)).files_unchanged);
         _ = try engine.pause(handle);
         try std.testing.expect(try self.resumed_unread(handle));
         try std.testing.expect(try engine.have_piece(handle, 0));
@@ -11116,7 +11055,7 @@ const ResumeCheck = struct {
                 try std.testing.expect(!try self.resumed_unread(handle));
             },
             .recheck => {
-                try std.testing.expect(!(try engine.find(handle)).files_check.unchanged);
+                try std.testing.expect(!(try engine.find(handle)).files_unchanged);
                 try std.testing.expect(try self.resumed_unread(handle));
             },
             .size, .missing, .damaged => {
@@ -11124,7 +11063,7 @@ const ResumeCheck = struct {
                     error.UnexpectedTransferFailure,
                     self.resumed_unread(handle),
                 );
-                try std.testing.expect(!(try engine.find(handle)).files_check.unchanged);
+                try std.testing.expect(!(try engine.find(handle)).files_unchanged);
             },
         }
         try engine.remove(handle);
@@ -11163,13 +11102,13 @@ test "engine check: another torrent over files already checked is checked itself
     };
     _ = try wait_seed_ready(engine, try engine.start_seed(options));
     const slot = try engine.find(first);
-    const checked = slot.files_check.identity;
+    const checked = slot.files_checked;
     try std.testing.expect(checked != null);
     try engine.remove(first);
     bytes[name_index] = 'c';
     bytes[source.len - 3] ^= 0xff;
     for ([_]?full_check.Identity{ null, checked }) |left_behind| {
-        if (left_behind != null) slot.files_check.identity = left_behind;
+        if (left_behind != null) slot.files_checked = left_behind;
         const wrong = try engine.start_seed(options);
         try std.testing.expectEqual(slot, try engine.find(wrong));
         const result = wait_seed_ready(engine, wrong);
@@ -14404,7 +14343,7 @@ test {
     _ = @import("engine_parity_test.zig");
     _ = @import("engine_storage_test.zig");
     _ = @import("engine_foreign_file_test.zig");
-    _ = @import("engine_seed_selection_test.zig");
+    _ = @import("engine_linked_file_test.zig");
     _ = @import("engine_pieces_test.zig");
     _ = @import("file_sharing_test.zig");
     _ = @import("engine_priorities_test.zig");

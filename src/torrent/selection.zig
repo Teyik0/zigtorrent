@@ -212,43 +212,6 @@ pub fn piece_mask_words(
     return output[0..length];
 }
 
-pub fn has_piece(bits: []const u8, index: usize) bool {
-    return bits[index / 8] & (@as(u8, 0x80) >> @intCast(index % 8)) != 0;
-}
-
-pub fn clear_piece(bits: []u8, index: usize) void {
-    bits[index / 8] &= ~(@as(u8, 0x80) >> @intCast(index % 8));
-}
-
-pub fn every_piece(piece_count: u32, output: []u8) ![]u8 {
-    const length = piece_count / 8 + @intFromBool(piece_count % 8 != 0);
-    if (output.len < length) return error.BufferTooSmall;
-    const bits = output[0..length];
-    @memset(bits, 0xff);
-    const spare: u3 = @intCast((8 - piece_count % 8) % 8);
-    if (length != 0) bits[length - 1] &= @as(u8, 0xff) << spare;
-    return bits;
-}
-
-pub fn whole_pieces(torrent: torrent_module.Torrent, words: []const u64, output: []u8) ![]u8 {
-    if (words.len < word_count(torrent.files.len)) return error.BufferTooSmall;
-    if (torrent.piece_length_bytes == 0) return error.InvalidMetadata;
-    const piece_count = torrent.piece_count();
-    const bits = try every_piece(piece_count, output);
-    var end_bytes: u64 = 0;
-    for (torrent.files, 0..) |file, file_index| {
-        const start_bytes = end_bytes;
-        end_bytes = std.math.add(u64, start_bytes, file.length_bytes) catch return error.Overflow;
-        if (file.length_bytes == 0 or file.attributes.padding) continue;
-        if (word_selects(words, file_index)) continue;
-        const last = (end_bytes - 1) / torrent.piece_length_bytes;
-        if (last >= piece_count) return error.InvalidMetadata;
-        const first: usize = @intCast(start_bytes / torrent.piece_length_bytes);
-        for (first..@as(usize, @intCast(last)) + 1) |index| clear_piece(bits, index);
-    }
-    return bits;
-}
-
 fn validate_torrent_limit(torrent: torrent_module.Torrent, limit: usize) !void {
     if (torrent.files.len == 0 or torrent.files.len > limit) return error.TooManyFiles;
     if (!torrent.multi_file and torrent.files.len != 1) return error.InvalidMetadata;
@@ -311,27 +274,6 @@ fn test_file(length_bytes: u64) torrent_module.File {
     };
 }
 
-test "selection: whole pieces leave out every piece an unselected file touches" {
-    var files = [_]torrent_module.File{
-        test_file(6), test_file(0), test_file(1), test_file(1), test_file(8),
-    };
-    const torrent = test_torrent(&files, 16);
-    var output: [1]u8 = undefined;
-    const all = try whole_pieces(torrent, &.{0b11111}, &output);
-    try std.testing.expectEqualSlices(u8, &.{0xf0}, all);
-    const last = try whole_pieces(torrent, &.{0b10000}, &output);
-    try std.testing.expectEqualSlices(u8, &.{0x30}, last);
-    const first = try whole_pieces(torrent, &.{0b00001}, &output);
-    try std.testing.expectEqualSlices(u8, &.{0x80}, first);
-    const empty_unselected = try whole_pieces(torrent, &.{0b11101}, &output);
-    try std.testing.expectEqualSlices(u8, &.{0xf0}, empty_unselected);
-    files[3].attributes.padding = true;
-    const padded = try whole_pieces(torrent, &.{0b10111}, &output);
-    try std.testing.expectEqualSlices(u8, &.{0xf0}, padded);
-    try std.testing.expectError(error.BufferTooSmall, whole_pieces(torrent, &.{0}, output[0..0]));
-    try std.testing.expectError(error.BufferTooSmall, whole_pieces(torrent, &.{}, &output));
-}
-
 test "selection: magnet indices ranges repeats escapes and absence have bounded meaning" {
     try std.testing.expectEqualDeep(Files{ .v1_indices = true }, try parse_files(""));
     try std.testing.expectEqualDeep(
@@ -378,7 +320,7 @@ fn parse_words(query: []const u8, output: []u64) !FileSet {
     }), output);
 }
 
-pub fn word_selects(words: []const u64, index: usize) bool {
+fn word_selects(words: []const u64, index: usize) bool {
     if (index / 64 >= words.len) return false;
     return words[index / 64] & (@as(u64, 1) << @intCast(index % 64)) != 0;
 }
