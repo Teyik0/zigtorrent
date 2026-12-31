@@ -6384,7 +6384,7 @@ pub const Engine = struct {
         if (slot.state != .paused) return error.TransferNotPaused;
         _ = self.lsd.unsubscribe(self.runtime.io(), handle);
         if (!self.reserve_active(slot)) {
-            slot.waiting_active = !slot.auto_managed;
+            slot.waiting_active = !slot.auto_managed or slot.seed_partial.load(.acquire);
             return self.read_snapshot(handle);
         }
         slot.waiting_active = false;
@@ -7859,6 +7859,8 @@ pub const Engine = struct {
             self.check_queue.find(slot.handle) != null)
         {
             stats.num_checking_torrents += 1;
+        } else if (incomplete_seed_stopped(slot)) {
+            stats.num_stopped_torrents += 1;
         } else if (value.state == .paused and (slot.auto_managed or slot.waiting_active)) {
             if (finished) stats.num_queued_seeding_torrents += 1 else {
                 stats.num_queued_download_torrents += 1;
@@ -8052,7 +8054,7 @@ pub const Engine = struct {
         const positions = self.index_queue_positions();
         for (self.slots, 0..) |*slot, slot_index| {
             if (!slot.auto_managed or (slot.state != .running and slot.state != .paused)) continue;
-            if (self.check_holds(slot)) continue;
+            if (self.check_holds(slot) or incomplete_seed_stopped(slot)) continue;
             const value = self.read_snapshot(slot.handle) catch continue;
             const finished = takes_seed_place(slot, value);
             slot.seed_limit_reached = finished and torrent_queue.seed_limit_reached(settings, .{
@@ -8218,7 +8220,7 @@ pub const Engine = struct {
             if (!slot.waiting_active or slot.state != .paused) continue;
             if (self.check_holds(slot)) continue;
             if (slot.auto_managed) {
-                slot.waiting_active = false;
+                if (!slot.seed_partial.load(.acquire)) slot.waiting_active = false;
                 continue;
             }
             if (full or !self.reserve_active(slot)) {
@@ -8473,6 +8475,11 @@ fn primary_announces_v2(slot: *const Slot) bool {
     return magnet.info_hash_v2 != null;
 }
 
+fn incomplete_seed_stopped(slot: *const Slot) bool {
+    if (slot.mode != .seed or slot.state != .paused or slot.waiting_active) return false;
+    return slot.seed_partial.load(.acquire);
+}
+
 fn takes_seed_place(slot: *const Slot, value: Snapshot) bool {
     return finished_with(slot, value, slot.seed_partial.load(.acquire));
 }
@@ -8571,7 +8578,10 @@ fn torrent_state(slot: *const Slot, value: Snapshot, context: StateContext) aler
     const phase = value.progress.phase;
     const ready = context.ready;
     if (context.check_queued) return .checking_files;
-    if (slot.mode == .seed and context.seed_partial) return .downloading;
+    if (slot.mode == .seed and context.seed_partial) {
+        const awaits_place = slot.state == .paused and slot.waiting_active;
+        return if (awaits_place) .checking_files else .downloading;
+    }
     if (slot.mode == .seed and context.seed_unchecked) return .checking_files;
     if (phase == .verifying and slot.state != .paused) return .checking_files;
     if (slot.mode == .seed and phase == .discovering and slot.state == .running)
