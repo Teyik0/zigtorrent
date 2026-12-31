@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { is_data_handshake } from "./data_handshake.ts";
+import { tracker_stopped } from "./tracker_stopped.ts";
 import { unwrap } from "./unwrap.ts";
 
 function wanted_peers(event: number, left_bytes: bigint): number {
@@ -371,6 +372,7 @@ async function run(
             const paused = unwrap(await engine.pause(handle));
             assert.equal(paused.state, "paused");
             assert.equal(paused.tracker.phase, "stopped");
+            await tracker_stopped(() => network.sessions[0]?.events);
             assert.deepEqual(network.sessions[0]?.events, [2, 0, 3]);
             assert.equal(paused.written_bytes, 0n);
             const known = unwrap(await engine.metadata(handle));
@@ -398,7 +400,8 @@ async function run(
         assert.equal(snapshot.tracker.phase, "stopped");
         assert.equal(snapshot.tracker.failures, 0);
         assert.equal(snapshot.tracker.error, null);
-        assert.equal(snapshot.tracker.announces, 4);
+        assert.equal(snapshot.tracker.announces, 2);
+        await tracker_stopped(() => network.sessions.at(-1)?.events);
         assert.equal(network.sessions.length, pause ? 2 : 1);
         assert.deepEqual(network.sessions.at(-1)?.events, [2, 0, 1, 3]);
         if (pause) {

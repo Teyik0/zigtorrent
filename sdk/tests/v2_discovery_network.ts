@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { tls_root_der } from "./https_tracker.ts";
 import { plaintext } from "./plaintext_engine.ts";
+import { tracker_stopped } from "./tracker_stopped.ts";
 import { unwrap } from "./unwrap.ts";
 import { Discovery } from "./v2_discovery_fixture.ts";
 import { bounded, type Peer, peer, stop } from "./v2_peer_fixture.ts";
@@ -123,6 +124,7 @@ async function pause_transfer(
     await marker(remote, "peer.paused");
     await snapshot_until(engine, handle, (snapshot) => snapshot.tracker.announces >= 2);
     assert.equal(unwrap(await engine.pause(handle)).state, "paused");
+    await tracker_stopped(() => network.sessions[0]?.events);
     assert.deepEqual(
         network.sessions[0]?.events.map((entry) => entry.event),
         [2, 0, 3]
@@ -269,6 +271,7 @@ async function verify_discovery(
         assert.equal(network.queries, 1);
         return;
     }
+    await tracker_stopped(() => network.sessions.at(-1)?.events);
     const events = network.sessions.at(-1)?.events.map((entry) => entry.event);
     assert(events);
     assert.equal(events[0], 2, JSON.stringify(events));

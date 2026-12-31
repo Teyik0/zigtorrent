@@ -210,7 +210,10 @@ pub fn configure_policy(
     torrent: torrent_module.Torrent,
     initial: file_policy.Initial,
 ) !void {
-    try policy.configure_initial(io, torrent.files.len, initial);
+    try policy.configure_files(io, .{
+        .count = torrent.files.len,
+        .list = torrent.files,
+    }, initial);
     try policy.count_target(io, torrent);
     try policy.enable_streams(io, torrent.piece_count());
 }
@@ -515,7 +518,12 @@ fn download_v1(io: Io, resolved: ResolvedV1, options: Options, workspace: *Works
     return transfer_v1(io, resolved, upgraded, workspace);
 }
 
-fn transfer_v1(io: Io, resolved: ResolvedV1, options: Options, workspace: *Workspace) !void {
+fn prepare_v1(
+    io: Io,
+    resolved: ResolvedV1,
+    options: Options,
+    workspace: *Workspace,
+) !V1Storage {
     const torrent = resolved.torrent;
     const source = resolved.source;
     const context = resolved.context;
@@ -556,13 +564,20 @@ fn transfer_v1(io: Io, resolved: ResolvedV1, options: Options, workspace: *Works
         .words = selected_words,
         .resume_existing = options.resume_existing,
     });
-    defer if (options.live == null) storage.close(io);
     if (options.live) |live| live.publish_storage(storage);
     if (options.progress) |progress| progress.output_opened.store(true, .release);
-    var attempts = try v1_attempts(io, resolved, options, workspace, .{
-        .storage = storage,
-        .selected_mask = selected_mask,
-    });
+    return .{ .storage = storage, .selected_mask = selected_mask };
+}
+
+fn transfer_v1(io: Io, resolved: ResolvedV1, options: Options, workspace: *Workspace) !void {
+    const torrent = resolved.torrent;
+    const source = resolved.source;
+    const context = resolved.context;
+    const prepared = prepare_v1(io, resolved, options, workspace) catch |err|
+        return swarm.local_failure(err);
+    const storage = prepared.storage;
+    defer if (options.live == null) storage.close(io);
+    var attempts = try v1_attempts(io, resolved, options, workspace, prepared);
     attempts.encryption = options.encryption;
     attempts.proxy = options.proxy;
     attempts.handoff = handoff_stash(options);
@@ -573,7 +588,7 @@ fn transfer_v1(io: Io, resolved: ResolvedV1, options: Options, workspace: *Works
     try transfer_sources(io, source, context, attempts, torrent, .{
         .cached = options.cached_torrent != null,
     });
-    try download.complete(io, torrent, storage);
+    download.complete(io, torrent, storage) catch |err| return swarm.local_failure(err);
     if (options.seed_after_download != null) {
         const retired = try retire_incoming(io, options);
         options.done_after_flush.?.store(true, .release);
@@ -613,8 +628,6 @@ fn open_v1_storage(
         .dynamic_selection = options.policy != null,
         .selected_files = chosen.mask,
         .selected_set = chosen.words,
-        .virtual_padding = chosen.mask == null and chosen.words == null and
-            options.policy == null,
         .output_opened = if (options.progress) |progress| &progress.output_opened else null,
     }), &legacy_workspace(workspace).storage);
 }
@@ -727,7 +740,8 @@ fn resume_seed(
     );
     const torrent = try live.metadata();
     if (!live.storage_ready.load(.acquire))
-        try reopen_v1_storage(io, magnet, torrent, options, workspace);
+        reopen_v1_storage(io, magnet, torrent, options, workspace) catch |err|
+            return swarm.local_failure(err);
     files_module.share_all(io, live.storage);
     const retired = try retire_incoming(io, options);
     var identity: [24]u8 = undefined;

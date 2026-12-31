@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { check_https_rejections, create_https_tracker, tls_root_der } from "./https_tracker.ts";
+import { tracker_stopped } from "./tracker_stopped.ts";
 import { unwrap } from "./unwrap.ts";
 
 const binary_parameter = /^(?:%[0-9A-Fa-f]{2}){20}$/u;
@@ -151,6 +152,7 @@ async function check_tracker_transfer(
         await check_download(engine, state, { output, secure, tracker });
         unwrap(await engine.remove(seed));
         seed = undefined;
+        await tracker_stopped(() => state.seed.events);
         assert.equal(state.failure, null);
         assert.deepEqual(state.seed.events, ["started", "stopped"]);
     } finally {
@@ -182,12 +184,13 @@ async function check_download(
     root?.fill(0);
     try {
         const completed = await until(engine, download);
+        await tracker_stopped(() => state.download.events);
         assert.equal(state.failure, null);
         assert.deepEqual(state.download.events, ["started", "completed", "stopped"]);
         assert.equal(completed.verified_bytes, 40001n);
         assert.equal(completed.received_bytes, 40001n);
         assert.equal(completed.tracker.failures, 0);
-        assert.equal(completed.tracker.announces, 3);
+        assert.equal(completed.tracker.announces, 1);
         const metadata = unwrap(await engine.metadata(download));
         assert.equal(metadata.info_hash, hash.toString("hex"));
         assert.equal(metadata.length_bytes, 40001n);

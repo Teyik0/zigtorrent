@@ -131,7 +131,7 @@ stays below libtorrent-scale use.
 | `tracker id`, `warning message`, `min interval` | complete | – |
 | `announce_ip`, BEP 7 `ipv4=`/`ipv6=` | complete | One address |
 | `min_announce_interval`, `num_want` | complete | – |
-| `stop_tracker_timeout` | partial | Default 1 s instead of 5 s |
+| `stop_tracker_timeout` | partial | Default 1 s instead of 5 s. `close` waits for all `stopped` messages together: 1 s without an answer, 3 s in total, or this value where it is longer |
 | `tracker_backoff` | partial | Scales the 15 s doubling retry curve by `tracker_backoff`/250, applied at torrent start |
 | `force_reannounce` | complete | Engine `reannounce` |
 | `apply_ip_filter_to_trackers` | complete | Download lifecycle and seed announcer refuse filtered tracker endpoints (`TrackerBlocked`) |

@@ -6,6 +6,7 @@ import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { tls_root_der } from "./https_tracker.ts";
 import { catalogue, exact_files, observe } from "./hybrid_checks.ts";
 import { hybrid_peer, stop_hybrid } from "./hybrid_process.ts";
+import { tracker_stopped } from "./tracker_stopped.ts";
 import { unwrap } from "./unwrap.ts";
 import { Discovery } from "./v2_discovery_fixture.ts";
 import { bounded, type Peer } from "./v2_peer_fixture.ts";
@@ -120,15 +121,16 @@ async function identities(remote: Peer, network: Discovery): Promise<void> {
     }
 }
 
-function tracker_cycle(
+async function tracker_cycle(
     network: Discovery,
     options: {
         periodic: boolean;
         session_index?: number;
         started_left?: bigint;
     }
-): void {
+): Promise<void> {
     const index = options.session_index ?? 0;
+    await tracker_stopped(() => network.sessions[index]?.events);
     assert.equal(network.sessions.length, index + 1);
     const entries = network.sessions[index]?.events;
     assert(entries && entries.length >= 3);
@@ -179,7 +181,7 @@ async function successful(engine: Engine, kind: Kind): Promise<void> {
             assert.equal(network.queries, 1);
             assert.equal(unwrap(await engine.snapshot(handle)).dht.announces, 0);
         } else {
-            tracker_cycle(network, { periodic: true });
+            await tracker_cycle(network, { periodic: true });
             mirrored(network);
         }
     } catch (cause) {
@@ -224,7 +226,7 @@ async function fallback(engine: Engine): Promise<void> {
             assert(ids.length > 0 && ids.every((value) => value === identity));
         }
         assert.equal(network.failure, null);
-        tracker_cycle(network, { periodic: false });
+        await tracker_cycle(network, { periodic: false });
         mirrored(network);
         assert.equal(await readFile(join(second.directory, "peer.layer_queries"), "utf8"), "2");
     } finally {
@@ -257,6 +259,7 @@ async function pause_tracker(engine: Engine): Promise<void> {
         await wait_data(engine, handle, remote, "peer.data_pending");
         await until(engine, handle, (snapshot) => snapshot.tracker.announces >= 2);
         unwrap(await engine.pause(handle));
+        await tracker_stopped(() => network.sessions[0]?.events);
         const first = network.sessions[0]?.events;
         assert(first && first.length >= 3);
         assert.equal(first[0]?.event, 2);
@@ -272,7 +275,11 @@ async function pause_tracker(engine: Engine): Promise<void> {
         await until(engine, handle, (snapshot) => snapshot.tracker.announces >= 2);
         remote.child.stdin?.write("data\n");
         await finish(engine, handle, remote);
-        tracker_cycle(network, { periodic: true, session_index: 1, started_left: 72_770n });
+        await tracker_cycle(network, {
+            periodic: true,
+            session_index: 1,
+            started_left: 72_770n,
+        });
         const ids: string[] = JSON.parse(
             await readFile(join(remote.directory, "peer.ids"), "utf8")
         );
