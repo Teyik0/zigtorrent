@@ -9,10 +9,11 @@ const mux = @import("multiplexer.zig");
 const peer_failure = @import("../peer_failure.zig");
 const socket_mtu = @import("socket_mtu.zig");
 const udp_send = @import("../udp_send.zig");
+const batch_receive = @import("receive.zig");
 const Io = std.Io;
 pub const close_linger_us_max: u32 = 1500000;
 pub const abandon_reset_us_max: u32 = 5000;
-pub const receive_batch_max = 8;
+pub const receive_batch_max = batch_receive.batch_max;
 pub const ack_delay_us = 2000;
 
 pub const Workspace = struct {
@@ -52,6 +53,7 @@ pub const Stream = struct {
     connection: connection_module.Connection,
     workspace: *Workspace,
     ignored_packets: u32 = 0,
+    receive_pace: batch_receive.Pace = .{},
     multiplexed: ?mux.Handle = null,
     closed: bool = false,
     write_cut: bool = false,
@@ -556,12 +558,13 @@ pub const Stream = struct {
 
     fn receive_batch(self: *Stream, wake_us: u64) !usize {
         var messages: [receive_batch_max]Io.net.IncomingMessage = @splat(.init);
-        const failure, const count = self.socket.receiveManyTimeout(
+        const failure, const count = batch_receive.many(
             self.io,
+            &self.socket,
             &messages,
             &self.workspace.received,
-            .{},
             deadline(wake_us),
+            &self.receive_pace,
         );
         if (failure) |err| switch (err) {
             error.Timeout => return 0,

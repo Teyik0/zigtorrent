@@ -11,6 +11,7 @@ const ip_filter = @import("../ip_filter.zig");
 const ip_filter_controller = @import("../ip_filter_controller.zig");
 const udp_relay = @import("../proxy/udp_relay.zig");
 const udp_send = @import("../udp_send.zig");
+const batch_receive = @import("receive.zig");
 const Io = std.Io;
 
 pub const queue_packets_max = 64;
@@ -1439,12 +1440,13 @@ pub const Multiplexer = struct {
     }
 
     fn run_loop(self: *Multiplexer, io: Io, socket: Io.net.Socket) !void {
-        var buffer: [relayed_bytes_max]u8 = undefined;
-        const relay = self.relay;
-        const incoming: []u8 = if (relay == null)
-            buffer[0 .. packet.packet_bytes_max + 1]
+        var buffer: [batch_receive.port_batch_max * relayed_bytes_max]u8 = undefined;
+        const datagram_bytes: usize = if (self.relay == null)
+            packet.packet_bytes_max + 1
         else
-            &buffer;
+            relayed_bytes_max;
+        const incoming = buffer[0 .. batch_receive.port_batch_max * datagram_bytes];
+        var pace: batch_receive.Pace = .{};
         while (!self.stop_requested.load(.acquire)) {
             try io.checkCancel();
             try self.tick(io);
@@ -1457,11 +1459,16 @@ pub const Multiplexer = struct {
                     return;
                 }
             }
-            const message = socket.receiveTimeout(
+            var messages: [batch_receive.port_batch_max]Io.net.IncomingMessage = @splat(.init);
+            const failure, const count = batch_receive.many(
                 io,
+                &socket,
+                &messages,
                 incoming,
                 self.receive_timeout(io, current_us),
-            ) catch |err| {
+                &pace,
+            );
+            if (failure) |err| {
                 if (err == error.Timeout) {
                     try self.tick(io);
                     continue;
@@ -1470,11 +1477,20 @@ pub const Multiplexer = struct {
                 self.note_network_error(io);
                 try io.sleep(.fromMilliseconds(network_error_pause_ms), .awake);
                 continue;
-            };
-            const received = try self.unwrap_relay(io, relay, message) orelse continue;
-            if (self.forward_datagram(io, received)) continue;
-            try self.dispatch(io, socket, received.source, received.bytes, received.trunc);
+            }
+            for (messages[0..count]) |message| try self.accept_datagram(io, socket, message);
         }
+    }
+
+    fn accept_datagram(
+        self: *Multiplexer,
+        io: Io,
+        socket: Io.net.Socket,
+        message: Io.net.IncomingMessage,
+    ) !void {
+        const received = try self.unwrap_relay(io, self.relay, message) orelse return;
+        if (self.forward_datagram(io, received)) return;
+        try self.dispatch(io, socket, received.source, received.bytes, received.trunc);
     }
 
     fn forward_datagram(self: *Multiplexer, io: Io, received: Received) bool {
