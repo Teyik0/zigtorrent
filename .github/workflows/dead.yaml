@@ -1,0 +1,77 @@
+name: Dead trackers measurement
+on:
+  push:
+    branches: ["ci/ten-dead"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 7070caea353e0d6ffc4647949da6d1a5925ef12e
+          path: ours
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Build SDK
+        run: |
+          cd ours
+          git log -1 --format=%H
+          zig build sdk -Doptimize=ReleaseSafe
+          cd sdk
+          bun install --frozen-lockfile
+      - name: Install libtorrent
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check libtorrent
+      - name: Measure
+        run: |
+          set +e +o pipefail
+          : > results.log
+          run() {
+            local backend=$1 protocol=$2 layout=$3 mode=$4 round=$5
+            local code
+            if [ "$backend" = ours ]; then
+              SDK="$PWD/ours/sdk/src/index.ts" ADDON="$PWD/ours/zig-out/lib/zigtorrent.node" \
+                timeout 180 bun run temporary/dead_ours.ts \
+                  --protocol "$protocol" --layout "$layout" --mode "$mode" \
+                  --silent 10 --live-position last --label ours > last.log 2>&1
+              code=$?
+            else
+              timeout 180 .venv/bin/python temporary/dead_libtorrent.py \
+                --protocol "$protocol" --layout "$layout" --mode "$mode" \
+                --silent 10 --live-position last --label libtorrent > last.log 2>&1
+              code=$?
+            fi
+            if grep -q '^RESULT ' last.log; then
+              grep '^RESULT ' last.log >> results.log
+            fi
+            if [ "$code" -ne 0 ] || ! grep -q '^RESULT ' last.log; then
+              echo "FAILED backend=$backend protocol=$protocol layout=$layout mode=$mode round=$round exit=$code"
+              tail -n 20 last.log
+            fi
+          }
+          for backend in ours libtorrent; do
+            for protocol in http udp; do
+              for layout in tiers one_tier; do
+                for mode in default all; do
+                  for round in 1 2 3; do
+                    run "$backend" "$protocol" "$layout" "$mode" "$round"
+                  done
+                done
+              done
+            done
+          done
+          echo '=== RESULTS ==='
+          cat results.log
