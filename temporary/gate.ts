@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createSocket } from "node:dgram";
 import { createServer } from "node:http";
-import type { AddressInfo, Socket } from "node:net";
+import { type AddressInfo, connect, createServer as listen_plain, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -19,6 +19,8 @@ const ANSWER_MS = Number(env.ANSWER_MS ?? "0");
 const PROTOCOL = env.PROTOCOL ?? "http";
 const HTTP_MAX = Number(env.HTTP_MAX ?? "0");
 const FINISH_MS = 240_000;
+const PROXY = env.PROXY ?? "";
+const TOFU = env.TOFU === "1";
 const CLOSE_AT_MS = Number(env.CLOSE_AT_MS ?? "0");
 const sdk = await import(pathToFileURL(env.SDK ?? "").href);
 
@@ -112,6 +114,55 @@ class Tracker {
     }
 }
 
+class Proxy {
+    open = 0;
+    open_max = 0;
+    accepted = 0;
+    readonly server = listen_plain((client: Socket) => {
+        this.accepted += 1;
+        this.open += 1;
+        this.open_max = Math.max(this.open_max, this.open);
+        let stage = 0;
+        let kept = Buffer.alloc(0);
+        client.on("error", () => undefined);
+        client.on("close", () => { this.open -= 1; });
+        const relay = (host: string, port: number, reply: Buffer) => {
+            const remote = connect(port, host, () => {
+                client.write(reply);
+                client.pipe(remote);
+                remote.pipe(client);
+            });
+            remote.on("error", () => client.destroy());
+            client.on("close", () => remote.destroy());
+            remote.on("close", () => client.destroy());
+        };
+        const read = (bytes: Buffer) => {
+            kept = Buffer.concat([kept, bytes]);
+            if (PROXY === "http") {
+                if (!kept.includes("\r\n\r\n")) return;
+                client.off("data", read);
+                const [, host, port] = /^CONNECT ([^:]+):(\d+)/.exec(kept.toString("latin1")) ?? [];
+                if (host === undefined) return void client.destroy();
+                return relay(host, Number(port), Buffer.from("HTTP/1.1 200 OK\r\n\r\n"));
+            }
+            if (stage === 0 && kept.length >= 2 && kept.length >= 2 + kept[1]!) {
+                kept = kept.subarray(2 + kept[1]!);
+                stage = 1;
+                client.write(Buffer.from([5, 0]));
+            }
+            if (stage !== 1 || kept.length < 10) return;
+            client.off("data", read);
+            if (kept[1] !== 1 || kept[3] !== 1) return void client.destroy();
+            relay([...kept.subarray(4, 8)].join("."), kept.readUInt16BE(8), Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]));
+        };
+        client.on("data", read);
+    });
+    async listen(): Promise<number> {
+        await new Promise<void>((done) => this.server.listen(0, "127.0.0.1", 1024, done));
+        return (this.server.address() as AddressInfo).port;
+    }
+}
+
 function summary(values: number[], expected: number) {
     const sorted = values.toSorted((a, b) => a - b).map((value) => Math.round(value));
     return {
@@ -144,6 +195,8 @@ const engine = await ok("create", sdk.create_engine({
     capacity: { active_transfers_max: total + 20, transfers_max: 4096 },
 }));
 remember("created");
+const proxy = new Proxy();
+const proxy_port = PROXY === "" ? 0 : await proxy.listen();
 await ok("settings", engine.apply_settings({
     announce_to_all_tiers: env.ALL !== "0",
     announce_to_all_trackers: env.ALL !== "0",
@@ -153,8 +206,11 @@ await ok("settings", engine.apply_settings({
     enable_natpmp: false,
     enable_upnp: false,
     zt_enable_pcp: false,
+    ...(PROXY === "" ? {} : {
+        proxy_hostname: "127.0.0.1", proxy_peer_connections: true, proxy_port, proxy_tracker_connections: true, proxy_type: PROXY as "http" | "socks5",
+    }),
 }));
-await ok("listen", engine.listen_tcp({ listen_address: "127.0.0.1:0" }));
+if (PROXY === "") await ok("listen", engine.listen_tcp({ listen_address: "127.0.0.1:0" }));
 
 const prepared: { hash: string; path: string; torrent: Uint8Array }[] = [];
 const inspector = await ok("inspector", sdk.create_inspector({ native_path: env.ADDON }));
@@ -176,6 +232,8 @@ async function add(from: number, to: number): Promise<number> {
             ? await ok("start_seed", engine.start_seed({ seed_mode: true, source_path: path, torrent }))
             : await ok("start", engine.start({
                 keep_discovering: true, magnet: `magnet:?xt=urn:btih:${hash}`, output_path: `${path}-out`, timeout_ms: 600_000, torrent,
+                ...(TOFU ? { defer_storage: true, dynamic_selection: true } : {}),
+                ...(TOFU && PROXY === "" ? { seed_after_download: {} } : {}),
             })));
     }
     return began;
@@ -194,7 +252,7 @@ if (CLOSE_AT_MS > 0) {
     const close_ms = Math.round(performance.now() - start);
     await sleep(500);
     console.log(`RESULT_CLOSE ${JSON.stringify({
-        label: env.LABEL, kind: KIND, protocol: PROTOCOL, private: PRIVATE, answer_ms: ANSWER_MS, count: COUNT, all: env.ALL !== "0", open, asked, close_ms,
+        label: env.LABEL, kind: KIND, protocol: PROTOCOL, private: PRIVATE, tofu: TOFU, proxy: PROXY, proxy_open_max: proxy.open_max, proxy_accepted: proxy.accepted, answer_ms: ANSWER_MS, count: COUNT, all: env.ALL !== "0", open, asked, close_ms,
         stopped: all.map((tracker) => tracker.stopped.size),
         stopped_twice: all.map((tracker) => [...tracker.stopped.values()].filter((n) => n > 1).length),
         never_started: all.map((tracker) =>
@@ -225,7 +283,7 @@ const entry_example = (await ok("trackers", engine.trackers(handles[0]!)))[0];
 console.log(`EXAMPLE ${JSON.stringify(entry_example, (_, value) => typeof value === "bigint" ? Number(value) : value)}`);
 const early = seen(0, COUNT, began);
 console.log(`RESULT_GATE ${JSON.stringify({
-    label: env.LABEL, kind: KIND, protocol: PROTOCOL, private: PRIVATE, answer_ms: ANSWER_MS, count: COUNT, all: env.ALL !== "0", silent: SILENT, order: ORDER,
+    label: env.LABEL, kind: KIND, protocol: PROTOCOL, private: PRIVATE, tofu: TOFU, proxy: PROXY, proxy_open_max: proxy.open_max, proxy_accepted: proxy.accepted, answer_ms: ANSWER_MS, count: COUNT, all: env.ALL !== "0", silent: SILENT, order: ORDER,
     added_ms: Math.round(added_ms),
     within_60s: early.filter((time) => time < LATE_MS).length,
     started: summary(early, COUNT),
@@ -234,9 +292,10 @@ console.log(`RESULT_GATE ${JSON.stringify({
     silent_requests: silent.map((tracker) => tracker.requests),
     silent_open_max: silent.map((tracker) => tracker.open_max),
 })}`);
-console.log(`RESULT_MEMORY ${JSON.stringify({ label: env.LABEL, kind: KIND, protocol: PROTOCOL, private: PRIVATE, answer_ms: ANSWER_MS, count: COUNT, all: env.ALL !== "0", silent: SILENT, order: ORDER, memory })}`);
+console.log(`RESULT_MEMORY ${JSON.stringify({ label: env.LABEL, kind: KIND, protocol: PROTOCOL, private: PRIVATE, tofu: TOFU, proxy: PROXY, proxy_open_max: proxy.open_max, proxy_accepted: proxy.accepted, answer_ms: ANSWER_MS, count: COUNT, all: env.ALL !== "0", silent: SILENT, order: ORDER, memory })}`);
 await engine.close();
 live.close();
 for (const tracker of silent) tracker.close();
+if (PROXY !== "") process.exit(0);
 rmSync(directory, { force: true, recursive: true });
 process.exit(0);
