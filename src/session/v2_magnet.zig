@@ -202,6 +202,7 @@ pub fn get(io: Io, magnet: magnet_module.Magnet, options: Options, scratch: *Wor
         options.cache.tracker_mask = source.queried_trackers;
     }
     tracking.accounting = .{ .known = options.catalogue.length_bytes };
+    tracking.private = options.catalogue.private_torrent;
     if (options.global_progress) |progress| {
         progress.metadata(options.catalogue.length_bytes, options.catalogue.piece_count);
         progress.verifying();
@@ -474,6 +475,7 @@ fn create_tracking(
         .udp_timing = options.tracker_tuning.udp_timing,
         .backoff_pct = options.tracker_tuning.backoff_pct,
         .ip_filter = if (options.apply_ip_filter_to_trackers) options.peer_filter else null,
+        .private = options.cache.resolved and options.catalogue.private_torrent,
     };
 }
 

@@ -348,6 +348,7 @@ pub const Manager = struct {
             .external_address = tracker.policy.external_address,
             .network = tracker.policy.network,
             .ip_filter = tracker.ip_filter,
+            .private = session.torrent.private_torrent,
             .jobs = tracker.policy.jobs,
         }).start() catch null;
     }

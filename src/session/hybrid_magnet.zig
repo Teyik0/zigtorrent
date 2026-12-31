@@ -127,7 +127,10 @@ pub fn get(
         try hydrate_sources(io, raw_info, source, context, options, scratch, cache);
     }
     const torrent = cache.catalogue orelse return error.MetadataNotReady;
-    if (source.tracking) |tracking| tracking.accounting = .{ .known = torrent.length_bytes };
+    if (source.tracking) |tracking| {
+        tracking.accounting = .{ .known = torrent.length_bytes };
+        tracking.private = torrent.private_torrent;
+    }
     if (options.global_progress) |progress| {
         progress.metadata(torrent.length_bytes, torrent.piece_count);
         progress.verifying();
@@ -284,7 +287,10 @@ fn replay_cached(
         progress.verifying();
         progress.set_verified_bytes(0);
     }
-    if (source.tracking) |tracking| tracking.accounting = .{ .known = catalogue.length_bytes };
+    if (source.tracking) |tracking| {
+        tracking.accounting = .{ .known = catalogue.length_bytes };
+        tracking.private = catalogue.private_torrent;
+    }
 }
 
 fn validate(options: Options) !void {
