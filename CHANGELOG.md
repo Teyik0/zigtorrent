@@ -86,6 +86,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   longer counts as an error when this side reads both together. A seed limited to one
   connection, such as the command line, could end with `ConnectionReset` after serving its
   client, and data received just before was lost
+- A uTP connection that has no time left when it closes now sends its goodbye before it resets.
+  It sent only the reset, and the other side reported `ConnectionReset`
 
 ## [0.1.6] - 2026-12-31
 
