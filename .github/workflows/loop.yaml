@@ -1,0 +1,39 @@
+name: Session loop
+on:
+  push:
+    branches: ["ci/session-loop"]
+permissions:
+  contents: read
+jobs:
+  loop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: a0b5d58ec537459b35db0fe443c5e486bdbb9fbe
+          path: old
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/tracker-session-stop
+          path: new
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - name: Keep only the seed tracker tests
+        run: |
+          for variant in old new; do
+            sed -i 's|    integration_tests.root_module.addOptions("integration_options", integration_options);|    integration_tests.filters = \&.{ "started periodic uploaded", "IPv6 listener and tracker", "lost started response" };\n&|' "$variant/build.zig"
+            grep -n -A1 'integration_tests.filters' "$variant/build.zig"
+          done
+      - name: Loop
+        run: bash temporary/loop.sh 40 12 8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs
+          path: logs
