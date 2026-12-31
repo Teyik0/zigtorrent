@@ -69,6 +69,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A torrent stopped during an announce to a UDP tracker sends its last `stopped` at once. It
   opened a new connection to the tracker first, so the message needed one more answer from the
   tracker and could miss the time limit of `close`
+- An HTTP announce that waits for one of the `max_concurrent_http_announces` places does not count
+  as a failure of its tracker, and it keeps its whole time limit once it has a place. With three
+  silent trackers in a list, 300 torrents that started together also gave failures to a tracker that
+  works, and tried it again 15 seconds later. Trackers that have not answered in the last 10
+  minutes now share half of the places, so the trackers that answer always have the other half
 - A v1 torrent with two padding files of the same path starts with `dynamic_selection`. It
   stayed in `verifying` for ever
 - A download whose files cannot be opened, such as a path taken by a folder or two files
