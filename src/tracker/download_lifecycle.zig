@@ -1336,6 +1336,47 @@ test "download tracker: a silent tracker does not delay the others and keeps its
     }
 }
 
+test "download tracker: waiting for an HTTP place is not a failure and is tried again soon" {
+    const places_test = @import("http_gate_test.zig");
+    const script = @import("download_lifecycle_test.zig");
+    const io = testing_io;
+    var live = try places_test.LiveTracker.init(io);
+    defer live.deinit(io);
+    var live_task = try io.concurrent(places_test.LiveTracker.serve, .{ &live, io });
+    defer _ = live_task.cancel(io) catch {};
+    const harness = try script.Harness.create(io);
+    defer harness.destroy();
+    var gate: http_client.Gate = .{};
+    gate.configure(io, 1);
+    const held = try gate.enter(io, 1, .none);
+    var service = harness.service(io);
+    service.timeout_ms = 200;
+    service.network.limits.gate = &gate;
+    var url_bytes: [128]u8 = undefined;
+    const url = try live.url(&url_bytes);
+    const record = try harness.workspace.admit(.{
+        .address = live.server.socket.address,
+        .http_url = try http_url_module.parse(url),
+        .port = 6881,
+        .left_bytes = 1,
+        .url = url,
+    });
+    const finish_ms = now_ms(io) + 8000;
+    _ = try service.tick(finish_ms);
+    try std.testing.expect(!record.started and !record.started_attempted);
+    try std.testing.expectEqual(@as(u8, 0), record.schedule.failed_rounds);
+    try std.testing.expectEqual(@as(u32, 0), record.status.failures);
+    const retry_ms_max = now_ms(io) + schedule_module.manual_delay_ms_min;
+    try std.testing.expect(record.schedule.next_ms <= retry_ms_max);
+    gate.leave(io, held, .silent);
+    while (!record.started) {
+        try std.testing.expect(now_ms(io) < finish_ms);
+        _ = try service.tick(finish_ms);
+        try io.sleep(.fromMilliseconds(20), .awake);
+    }
+    try std.testing.expectEqual(@as(u32, 0), record.status.failures);
+}
+
 const RetryHttpTracker = struct {
     server: *Io.net.Server,
     bodies: []const []const u8,
