@@ -16,6 +16,8 @@ const Io = std.Io;
 
 pub const queue_packets_max = 64;
 pub const queue_free_share = 4;
+const gather_us = 500;
+const dense_gap_us = 250;
 pub const pending_timeout_us = 3000000;
 pub const send_timeout_us_max = 100000;
 pub const network_error_pause_ms = 10;
@@ -1448,6 +1450,7 @@ pub const Multiplexer = struct {
         else
             relayed_bytes_max;
         const incoming = buffer[0 .. batch_receive.port_batch_max * datagram_bytes];
+        var dense = false;
         while (!self.stop_requested.load(.acquire)) {
             try io.checkCancel();
             try self.tick(io);
@@ -1460,6 +1463,7 @@ pub const Multiplexer = struct {
                     return;
                 }
             }
+            if (dense) try io.sleep(.fromMicroseconds(gather_us), .awake);
             var messages: [batch_receive.port_batch_max]Io.net.IncomingMessage = @splat(.init);
             const failure, const count = batch_receive.many(
                 io,
@@ -1480,6 +1484,8 @@ pub const Multiplexer = struct {
             }
             for (messages[0..count]) |message| try self.accept_datagram(io, socket, message);
             self.wake_ready(io);
+            dense = count < messages.len and
+                (if (dense) count > 1 else try now_us(io) - current_us < dense_gap_us);
         }
     }
 
