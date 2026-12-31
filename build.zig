@@ -1205,6 +1205,7 @@ pub fn build(b: *std.Build) void {
             "inbound_during_transfer_network.ts",
             "complete_priorities_network.ts",
             "foreign_file_network.ts",
+            "linked_file_network.ts",
             "retarget_storm_network.ts",
             "workspace_reuse_network.ts",
         }) |script| {
