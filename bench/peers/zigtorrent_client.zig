@@ -49,8 +49,8 @@ pub fn main(init: std.process.Init) !void {
     const seconds = @as(f64, @floatFromInt(elapsed_ns)) / std.time.ns_per_s;
     const line = try std.fmt.bufPrint(&output, "{{\"seconds\":{d}}}\n", .{seconds});
     if (shared) {
-        const port = try engine.listen_utp_snapshot();
-        std.debug.print("SHARED {any}\n", .{port});
+        const port = engine.utp_ingress.shared_multiplexer() orelse return error.PortNotShared;
+        std.debug.print("SHARED {any}\n", .{port.snapshot(io)});
     }
     try Io.File.stdout().writeStreamingAll(init.io, line);
     std.process.exit(0);
