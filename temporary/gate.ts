@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -77,6 +77,21 @@ function summary(values: number[], expected: number) {
     };
 }
 
+const memory: Record<string, unknown> = {};
+function remember(moment: string): void {
+    const status = readFileSync("/proc/self/status", "utf8");
+    const read = (name: string) => Number(new RegExp(`${name}:\\s+(\\d+)`).exec(status)?.[1] ?? 0);
+    const tables: Record<string, number> = {};
+    let size = 0;
+    for (const line of readFileSync("/proc/self/smaps", "utf8").split("\n")) {
+        const kib = Number(/(\d+) kB/.exec(line)?.[1] ?? 0);
+        if (line.startsWith("Size:")) size = kib;
+        if (!line.startsWith("Rss:") || kib === 0) continue;
+        if (size >= 20_000 && size <= 80_000) tables[`${size}_kib`] = (tables[`${size}_kib`] ?? 0) + kib;
+    }
+    memory[moment] = { rss_kib: read("VmRSS"), virtual_kib: read("VmSize"), tables };
+}
+
 const directory = mkdtempSync(join(tmpdir(), "gate-"));
 const live = new Tracker(false);
 const silent = Array.from({ length: SILENT }, () => new Tracker(true));
@@ -90,6 +105,7 @@ const engine = await ok("create", sdk.create_engine({
     network_autostart: false,
     capacity: { active_transfers_max: total + 20, transfers_max: 4096 },
 }));
+remember("created");
 await ok("settings", engine.apply_settings({
     announce_to_all_tiers: env.ALL !== "0",
     announce_to_all_trackers: env.ALL !== "0",
@@ -123,8 +139,10 @@ async function add(from: number, to: number): Promise<number> {
     }
     return began;
 }
+remember("prepared");
 const began = await add(0, COUNT);
 const added_ms = performance.now() - began;
+remember("added");
 if (CLOSE_AT_MS > 0) {
     await sleep(CLOSE_AT_MS);
     const all = [live, ...silent];
@@ -143,7 +161,12 @@ if (CLOSE_AT_MS > 0) {
     })}`);
     process.exit(0);
 }
-await sleep(LATE_MS - added_ms);
+for (const second of [1, 2, 3]) {
+    await sleep(1000);
+    remember(`busy_${second}`);
+}
+await sleep(LATE_MS - (performance.now() - began));
+remember("quiet");
 const late_began = await add(COUNT, total);
 const limit = began + FINISH_MS;
 while (live.started.size < total && performance.now() < limit) await sleep(100);
@@ -170,6 +193,7 @@ console.log(`RESULT_GATE ${JSON.stringify({
     silent_requests: silent.map((tracker) => tracker.requests),
     silent_open_max: silent.map((tracker) => tracker.open_max),
 })}`);
+console.log(`RESULT_MEMORY ${JSON.stringify({ label: env.LABEL, all: env.ALL !== "0", silent: SILENT, order: ORDER, memory })}`);
 await engine.close();
 live.close();
 for (const tracker of silent) tracker.close();

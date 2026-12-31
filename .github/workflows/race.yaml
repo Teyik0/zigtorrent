@@ -20,7 +20,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/checkout@v4
         with:
-          ref: RACE_SHA
+          ref: 225ac6eb8ab1ca3bcb846b0d8c195f0c56bad3f0
           path: race
           fetch-depth: 0
       - uses: mlugg/setup-zig@v2
