@@ -125,12 +125,6 @@ const Entry = struct {
     }
 
     fn deliver(self: *Entry, io: Io, workspace: *Workspace) !void {
-        const gate = switch (self.message.request) {
-            .http => |*options| options.limits.gate,
-            .udp => null,
-        };
-        if (gate) |shared| try shared.enter(io, .none);
-        defer if (gate) |shared| shared.leave(io);
         const finish_ms = now_ms(io) + self.message.budget_ms;
         if (self.message.completed_first) try self.announce(io, workspace, .completed, finish_ms);
         try self.announce(io, workspace, .stopped, finish_ms);

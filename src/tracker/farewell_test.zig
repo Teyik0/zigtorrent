@@ -224,7 +224,7 @@ test "tracker farewell: 300 HTTP and 20 UDP messages all reach trackers that ans
     defer udp.deinit(io);
     var udp_task = try io.concurrent(SlowUdpTracker.serve, .{ &udp, io });
     defer _ = udp_task.cancel(io) catch {};
-    var gate: http_client.Gate = .{};
+    var gate: http_client.Gate = .{ .active = 50 };
     const board = try open_board();
     defer free_board(board);
     var url_bytes: [128]u8 = undefined;
@@ -424,28 +424,25 @@ test "tracker farewell: a stopped download hands over its final counters and ret
 
 test "tracker farewell: close ends at its limit while answers still arrive and counts the rest" {
     const io = testing_io;
-    var remote = try SlowHttpTracker.init(io, 500);
+    var remote = try SlowHttpTracker.init(io, 800);
     defer remote.deinit(io);
     var task = try io.concurrent(SlowHttpTracker.serve, .{ &remote, io });
     defer _ = task.cancel(io) catch {};
-    var gate: http_client.Gate = .{ .limit = 10 };
     const board = try open_board();
     defer free_board(board);
     var url_bytes: [128]u8 = undefined;
     const url = try remote.url_text(&url_bytes);
     const start_ms = now_ms(io);
     board.begin_close(io, farewell.quiet_ms_default);
-    for (0..200) |index| {
-        var message = try remote.message(url, @intCast(index));
-        message.request.http.limits.gate = &gate;
-        try std.testing.expect(board.send(io, message));
+    for (0..300) |index| {
+        try std.testing.expect(board.send(io, try remote.message(url, @intCast(index))));
     }
     const dropped = board.close(io);
     const waited_ms = now_ms(io) - start_ms;
     try std.testing.expect(waited_ms >= farewell.close_ms_max - 100);
     try std.testing.expect(waited_ms < farewell.close_ms_max + 1000);
-    try std.testing.expect(dropped >= 100 and dropped < 200);
-    try std.testing.expect(remote.arrivals.total() >= 200 - dropped);
+    try std.testing.expect(dropped >= 100 and dropped < 300);
+    try std.testing.expect(remote.arrivals.total() >= 300 - dropped);
 }
 
 fn fill_dead(io: Io, board: *farewell.Board, remote: *SlowHttpTracker, url: []const u8) !void {
