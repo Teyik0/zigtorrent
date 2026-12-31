@@ -7,6 +7,10 @@ permissions:
 jobs:
   loop:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, room]
     timeout-minutes: 90
     defaults:
       run:
@@ -14,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { ref: 4e069e9059767b70713214eb1e5d08c1b8244eb5, path: room }
+        with: { ref: d3848afe4532a69f17c72d019bfab11ce25380a1, path: room }
       - uses: actions/checkout@v4
         with: { ref: 1c2ca4335e3becd611c0392b378298653fb86e12, path: base }
       - uses: mlugg/setup-zig@v2
@@ -22,9 +26,5 @@ jobs:
       - run: |
           . temporary/loop.sh
           text="a uTP seed relayed by uTP ingress becomes a download peer"
-          build base "$text" "$text" "say_failure" base
-          build room "$text" "$text" "say_failure" room
-          for part in 1 2 3; do
-            loop base "$text" 600 8 2
-            loop room "$text" 600 8 2
-          done
+          build ${{ matrix.side }} "inbound" "$text" "say_failure" both
+          for part in 1 2 3 4; do loop both "$text" 300 6 0; done
