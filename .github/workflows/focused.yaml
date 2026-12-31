@@ -1,0 +1,57 @@
+name: Places focused
+on:
+  push:
+    branches: ["ci/places-focused"]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - run: zig fmt --check build.zig src
+      - run: zig build
+      - name: With the feature
+        run: |
+          set -o pipefail
+          zig build test-unit --summary all -Dunit-filter="tracker" -Dunit-filter="HTTP gate" -Dunit-filter="HTTP client" -Dunit-filter="discovery" -Dunit-filter="announce network" 2>&1 | tail -40
+      - name: Again, 5 times
+        if: always()
+        run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          zig build test-unit --summary all -Dunit-filter="silent tracker" -Dunit-filter="tracker reputation" -Dunit-filter="HTTP gate" -Dunit-filter="tracker places" 2>&1 | grep -aE 'Build Summary|tests passed'
+          for candidate in $(ls -t .zig-cache/o/*/test); do
+            LC_ALL=C grep -aq "a torrent with one silent tracker asks it at once" "$candidate" && binary=$candidate && break
+          done
+          passed=0
+          for round in $(seq 5); do
+            if "$binary" --seed="$round" > round.log 2>&1; then passed=$((passed + 1)); else echo "=== red $round"; tail -30 round.log; fi
+          done
+          tail -2 round.log
+          echo "RESULT loop passed $passed of 5"
+      - name: Without parts of the feature
+        if: always()
+        run: |
+          set +e +o pipefail
+          red() {
+            name="$1"; file="$2"; python3 - "$file" "$3" "$4" <<'P'
+          import sys
+          path, old, new = sys.argv[1:]
+          text = open(path).read()
+          assert text.count(old) == 1, text.count(old)
+          open(path, "w").write(text.replace(old, new))
+          P
+            echo "=== RED $name"
+            zig build test-unit --summary all -Dunit-filter="silent tracker" -Dunit-filter="tracker reputation" 2>&1 | grep -aE "^error: '|FAIL|failed|tests passed|error:" | cut -c1-200 | head -20
+            git checkout -q "$file"
+          }
+          red "every failure counts" src/tracker/http_gate.zig "if (failure != error.Timeout) return .unclear;" "if (failure != error.Timeout) return .unanswered;"
+
