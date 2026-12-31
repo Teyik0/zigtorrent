@@ -1,0 +1,59 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_647cbe9325d067 10-28,44-51
+build.zig
+  s_09181b50159fe6::t_240c8906b0264e 1208
+docs/multi-file-storage.md
+  s_09181b50159fe6::t_14c51ddcf0bc36 66-77
+docs/sdk-session-guide.md
+  s_09181b50159fe6::t_f94e86fa5a3517 78-84,174
+sdk/src/alert_types.ts
+  s_09181b50159fe6::t_53f3e240b2bcd9 145
+sdk/src/alerts_codec.ts
+  s_09181b50159fe6::t_b642ffa3c2a1be 481-482
+sdk/tests/alerts_codec.test.ts
+  s_09181b50159fe6::t_b0ea33bde0a548 117-134
+sdk/tests/large_piece_peer.ts
+  s_09181b50159fe6::t_0df9c1a162d3f6 42,247
+sdk/tests/large_v2_peer.ts
+  s_09181b50159fe6::t_e0f153a9165b72 15,210
+sdk/tests/linked_file_network.ts
+  s_09181b50159fe6::t_cdb225944f586d 1-266
+sdk/types/alert_types.d.ts
+  s_09181b50159fe6::t_c0ce5d739ba19a 145-147
+src/bindings/alerts.zig
+  s_09181b50159fe6::t_58189b827ea9e5 222-226
+src/net/peer_failure.zig
+  s_09181b50159fe6::t_3a8ef767554d97 25-28,125-128
+src/net/utp/multiplexer.zig
+  s_09181b50159fe6::t_e8a0f0de92666b 17,576,1852-1853,1859,1862-1870,2342-2343
+src/session/engine.zig
+  s_09181b50159fe6::t_cf3a1f50d66e0a 773,1444,5864,6365-6366,7534-7535,7548,7796,7853-7854,7871,7998,8407,8424-8431,8498,8506,14376
+src/session/engine_linked_file_test.zig
+  s_09181b50159fe6::t_4de7c9f4496b14 1-571
+src/session/piece_stream.zig
+  s_09181b50159fe6::t_77533bdb32a78e 18,29-34,52,145-161
+src/session/swarm.zig
+  s_09181b50159fe6::t_426cd2f1a825e2 971,975-981,1534,1541-1551,1787,1843-1847,1991,2324-2328,8069-8150
+src/storage/files.zig
+  s_09181b50159fe6::t_63d8b33eb7094b 26,28,41,174-175,215-216,263-264,324-344,446-447,450,466,470-477,489,491,506,530-533,535,537-549,554-622,788,815-822,824,828,830-831,836-852,1079,1129,1138,1157,1187,1287-1289,1293,1307-1308,1504,1537-1539,1541,1545-1549,1575,1578-1585,1631,1715-1718
+src/storage/piece_stage.zig
+  s_09181b50159fe6::t_51ff671c06e2ae 7,170-178
+src/storage/verified_files.zig
+  s_09181b50159fe6::t_232d0952eb7f9f 22-41,94-99,163,188-190,199,378-556
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0ca188e76ad510f6182b6a15ab237117d4c0951d",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
