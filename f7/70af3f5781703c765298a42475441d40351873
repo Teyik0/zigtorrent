@@ -1,0 +1,23 @@
+.github/workflows/ci.yaml
+  s_7be80827c127fe::t_e397280dd809da 91-94
+CHANGELOG.md
+  s_7be80827c127fe::t_8ff69754303b28 8-12
+src/io/runtime.zig
+  s_7be80827c127fe::t_9d41f2fb0e8201 101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f770af3f5781703c765298a42475441d40351873",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
