@@ -85,6 +85,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   one starts without peers. `start_seed` already did this
 - An empty, unreadable or too long tracker text in a torrent or a magnet leaves out that entry
   instead of refusing the torrent. Such an entry is not listed
+- A uTP peer that has received everything, closes and then resets the connection at once no
+  longer counts as an error when this side reads both together. A seed limited to one
+  connection, such as the command line, could end with `ConnectionReset` after serving its
+  client, and data received just before was lost
+- A uTP connection that has no time left when it closes now sends its goodbye before it resets.
+  It sent only the reset, and the other side reported `ConnectionReset`
 
 ## [0.1.6] - 2026-12-31
 
