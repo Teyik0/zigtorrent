@@ -1,0 +1,19 @@
+src/tracker/download_race_test.zig
+  s_09181b50159fe6::t_041455bd04cd99 66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "225ac6eb8ab1ca3bcb846b0d8c195f0c56bad3f0",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}

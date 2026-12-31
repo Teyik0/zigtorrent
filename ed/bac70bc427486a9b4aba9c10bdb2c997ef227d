@@ -1,0 +1,35 @@
+src/session/direct_v2_discovery.zig
+  s_09181b50159fe6::t_6dbc318f1c96dd 166
+src/session/discovery.zig
+  s_09181b50159fe6::t_426a553d48cf9b 17,170-171,543-546,554-705,771,796-820,1001,1009-1010,1079,1175,1182-1213,1355,1409,1422
+src/session/hybrid_magnet.zig
+  s_09181b50159fe6::t_6d328d2509da18 130-133,290-293
+src/session/magnet.zig
+  s_09181b50159fe6::t_e635fd4bb74d74 385,534-537
+src/session/v2_magnet.zig
+  s_09181b50159fe6::t_1b7d0e7733ac35 205,478
+src/tracker/download_lifecycle.zig
+  s_09181b50159fe6::t_4f7c287f9d2dad 20-21,51-60,72,77,87-88,107,126,162,168,204,244-255,274,281,300,308,374,517-518,667-668,686,696-700,703-704,727-730,794,805-810,816-819,838,840-851,854-867,870-876,880,882-886,1140
+src/tracker/download_race.zig
+  s_09181b50159fe6::t_6e6c0099b040ab 1-281
+src/tracker/monitor.zig
+  s_09181b50159fe6::t_b662116074daa1 42,133-141,158
+src/tracker/race.zig
+  s_09181b50159fe6::t_d81fb08479a18a 6,12-13,16,28,41,48-49,51-52,59,64-71,75,77-79,91,96-106,108-112,176-184,194-197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "edbac70bc427486a9b4aba9c10bdb2c997ef227d",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
