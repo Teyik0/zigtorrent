@@ -1,0 +1,22 @@
+name: Proxied stop on macOS
+on:
+  push:
+    branches: ["ci/proxied-macos"]
+permissions:
+  contents: read
+jobs:
+  loop:
+    runs-on: macos-latest
+    timeout-minutes: 80
+    env:
+      RED: b0932cdf6b01a4f39d30d0ce6950a3a3077ffe66
+      GREEN: 998d7a4d892a8e216811983cdf133373195fd560
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - name: Red, green and loop
+        run: cp temporary/loop.sh "$RUNNER_TEMP/loop.sh" && bash "$RUNNER_TEMP/loop.sh"
