@@ -2,6 +2,8 @@ const std = @import("std");
 const Io = std.Io;
 const script = @import("download_lifecycle_test.zig");
 const tcp_deadline = @import("../net/tcp_deadline.zig");
+const http_gate = @import("http_gate.zig");
+const reputation = @import("reputation.zig");
 
 pub const torrents_count = 300;
 const body_plain = "d8:intervali1800e5:peers0:e";
@@ -13,6 +15,16 @@ const accept_timeout_ms = 60_000;
 
 fn now_ms(io: Io) i64 {
     return Io.Clock.awake.now(io).toMilliseconds();
+}
+
+pub fn mark_silent(gate: *http_gate.Gate, io: Io, url: []const u8) !void {
+    const tracker = reputation.of_text(url) orelse return error.InvalidTrackerUrl;
+    for (0..2) |_| gate.settle(io, .{
+        .tracker = tracker,
+        .start_ms = now_ms(io),
+        .outcome = .unanswered,
+    });
+    try std.testing.expect(gate.silent(io, tracker));
 }
 
 fn timeout_ms(ms: i64) Io.Timeout {
@@ -67,3 +79,7 @@ pub const LiveTracker = struct {
         try script.write_all(io, stream, reply_plain);
     }
 };
+
+pub fn serve_live(tracker: *LiveTracker, io: Io) anyerror!void {
+    return tracker.serve(io);
+}

@@ -2653,7 +2653,6 @@ test "download tracker: UDP failures ignore stale HTTP retry hints and use norma
 test "silent tracker: a download asks the next tier first" {
     const io = testing_io;
     const script = @import("download_lifecycle_test.zig");
-    const reputation = @import("reputation.zig");
     const body = "d8:intervali60e5:peers0:e";
     var primary = try script.ScriptHttpTracker.init(io, &.{body});
     defer primary.server.deinit(io);
@@ -2691,11 +2690,7 @@ test "silent tracker: a download asks the next tier first" {
         .tier = 1,
         .tracker_index = 1,
     });
-    gate.settle(io, .{
-        .tracker = reputation.of_text(primary_url).?,
-        .start_ms = now_ms(io),
-        .outcome = .unanswered,
-    });
+    try @import("http_gate_test.zig").mark_silent(&gate, io, primary_url);
     _ = try service.tick(now_ms(io) + 8000);
     try std.testing.expectEqual(@as(usize, 0), primary.served);
     try std.testing.expectEqual(@as(usize, 1), backup.served);
@@ -2705,7 +2700,6 @@ test "silent tracker: a download asks the next tier first" {
 test "silent tracker: a download with one silent tracker asks it at once" {
     const io = testing_io;
     const script = @import("download_lifecycle_test.zig");
-    const reputation = @import("reputation.zig");
     var primary = try script.ScriptHttpTracker.init(io, &.{"d8:intervali60e5:peers0:e"});
     defer primary.server.deinit(io);
     var primary_future = try io.concurrent(script.ScriptHttpTracker.serve, .{ &primary, io });
@@ -2725,11 +2719,7 @@ test "silent tracker: a download with one silent tracker asks it at once" {
         .left_bytes = 1,
         .url = url,
     });
-    gate.settle(io, .{
-        .tracker = reputation.of_text(url).?,
-        .start_ms = now_ms(io),
-        .outcome = .unanswered,
-    });
+    try @import("http_gate_test.zig").mark_silent(&gate, io, url);
     const start_ms = now_ms(io);
     _ = try service.tick(start_ms + 8000);
     try std.testing.expect(now_ms(io) - start_ms < 1000);

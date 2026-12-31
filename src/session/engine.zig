@@ -15194,22 +15194,14 @@ test "silent tracker: a new listen address and a new proxy forget the marks" {
     defer engine.deinit();
     const io = engine.runtime.io();
     const reputation = @import("../tracker/reputation.zig");
-    const tracker = reputation.of_text("http://127.0.0.1:9/announce").?;
-    engine.http_gate.settle(io, .{
-        .tracker = tracker,
-        .start_ms = Io.Clock.awake.now(io).toMilliseconds(),
-        .outcome = .unanswered,
-    });
-    try std.testing.expect(engine.http_gate.silent(io, tracker));
+    const gate_test = @import("../tracker/http_gate_test.zig");
+    const url = "http://127.0.0.1:9/announce";
+    const tracker = reputation.of_text(url).?;
+    try gate_test.mark_silent(&engine.http_gate, io, url);
     _ = try engine.listen_tcp(.{ .ip4 = .loopback(0) });
     try std.testing.expect(!engine.http_gate.silent(io, tracker));
     try io.sleep(.fromMilliseconds(5), .awake);
-    engine.http_gate.settle(io, .{
-        .tracker = tracker,
-        .start_ms = Io.Clock.awake.now(io).toMilliseconds(),
-        .outcome = .unanswered,
-    });
-    try std.testing.expect(engine.http_gate.silent(io, tracker));
+    try gate_test.mark_silent(&engine.http_gate, io, url);
     var next = engine.session_settings();
     next.proxy.kind = .http_connect;
     next.proxy.address = .{ .ip4 = .loopback(8080) };

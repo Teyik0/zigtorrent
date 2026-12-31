@@ -2857,7 +2857,7 @@ test "discovery tiers: BEP 12 walk stops after the first working tier unless fan
 
 test "silent tracker: a download's first announces leave it for the end" {
     const io = testing_io;
-    const reputation = @import("../tracker/reputation.zig");
+    const gate_test = @import("../tracker/http_gate_test.zig");
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     var catalog: tracker_tiers.Catalog = .{};
@@ -2868,21 +2868,14 @@ test "silent tracker: a download's first announces leave it for the end" {
     defer source.deinit(io);
     var gate: http_client.Gate = .{};
     source.network.limits.gate = &gate;
-    const current_ms = Io.Clock.awake.now(io).toMilliseconds();
-    gate.settle(io, .{
-        .tracker = reputation.of_text(source.tracker_url_at(0).?).?,
-        .start_ms = current_ms,
-        .outcome = .unanswered,
-    });
+    try gate_test.mark_silent(&gate, io, source.tracker_url_at(0).?);
     try std.testing.expectEqual(@as(?usize, 1), source.next_tracker_index(io));
     try std.testing.expectEqual(@as(?usize, 2), source.next_tracker_index(io));
     try std.testing.expectEqual(@as(?usize, 0), source.next_tracker_index(io));
     try std.testing.expectEqual(@as(?usize, null), source.next_tracker_index(io));
-    for ([_]usize{ 1, 2 }) |index| gate.settle(io, .{
-        .tracker = reputation.of_text(source.tracker_url_at(index).?).?,
-        .start_ms = current_ms,
-        .outcome = .unanswered,
-    });
+    for ([_]usize{ 1, 2 }) |index| {
+        try gate_test.mark_silent(&gate, io, source.tracker_url_at(index).?);
+    }
     source.tracker_next = 0;
     source.delayed_trackers = 0;
     try std.testing.expectEqual(@as(?usize, 0), source.next_tracker_index(io));

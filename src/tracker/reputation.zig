@@ -32,6 +32,7 @@ const Entry = struct {
     tracker: Tracker = 0,
     answered_ms: i64 = never_ms,
     silent_end_ms: i64 = never_ms,
+    used_ms: i64 = never_ms,
     missed: u8 = 0,
 };
 
@@ -50,7 +51,7 @@ pub const Table = struct {
 
     pub fn answering(self: *const Table, tracker: Tracker, current_ms: i64) bool {
         const entry = self.find(tracker) orelse return false;
-        return current_ms < self.answer_end_ms(entry);
+        return current_ms < entry.answered_ms +| self.answer_ms;
     }
 
     pub fn silent(self: *const Table, tracker: Tracker, current_ms: i64) bool {
@@ -59,16 +60,20 @@ pub const Table = struct {
     }
 
     pub fn answered(self: *Table, tracker: Tracker, current_ms: i64) void {
-        self.claim(tracker).* = .{ .tracker = tracker, .answered_ms = current_ms };
+        self.claim(tracker).* = .{
+            .tracker = tracker,
+            .answered_ms = current_ms,
+            .used_ms = current_ms,
+        };
     }
 
     pub fn missed(self: *Table, miss: Miss) bool {
         if (miss.start_ms <= self.forgotten_ms) return false;
         const entry = self.claim(miss.tracker);
+        entry.used_ms = miss.current_ms;
         if (miss.start_ms <= entry.answered_ms) return false;
         entry.missed +|= 1;
-        const known_good = miss.current_ms < self.answer_end_ms(entry);
-        if (known_good and entry.missed < misses_in_a_row) return false;
+        if (entry.missed < misses_in_a_row) return false;
         entry.answered_ms = never_ms;
         if (!miss.marks) return false;
         const silent_before = miss.current_ms < entry.silent_end_ms;
@@ -84,10 +89,6 @@ pub const Table = struct {
         }
     }
 
-    fn answer_end_ms(self: *const Table, entry: *const Entry) i64 {
-        return entry.answered_ms +| self.answer_ms;
-    }
-
     fn find(self: *const Table, tracker: Tracker) ?*const Entry {
         for (&self.entries) |*entry| if (entry.tracker == tracker) return entry;
         return null;
@@ -97,14 +98,10 @@ pub const Table = struct {
         var oldest = &self.entries[0];
         for (&self.entries) |*entry| {
             if (entry.tracker == tracker) return entry;
-            if (self.end_ms(entry) < self.end_ms(oldest)) oldest = entry;
+            if (entry.used_ms < oldest.used_ms) oldest = entry;
         }
         oldest.* = .{ .tracker = tracker };
         return oldest;
-    }
-
-    fn end_ms(self: *const Table, entry: *const Entry) i64 {
-        return @max(self.answer_end_ms(entry), entry.silent_end_ms);
     }
 };
 
@@ -112,29 +109,40 @@ fn test_miss(tracker: Tracker, start_ms: i64, current_ms: i64) Miss {
     return .{ .tracker = tracker, .start_ms = start_ms, .current_ms = current_ms, .marks = true };
 }
 
-test "tracker reputation: an unknown tracker is silent after one miss, for one minute" {
-    var table: Table = .{};
-    try std.testing.expect(!table.silent(1, 0));
-    try std.testing.expect(table.missed(test_miss(1, 10, 3010)));
-    try std.testing.expect(table.silent(1, 3010));
-    try std.testing.expect(!table.silent(2, 3010));
-    try std.testing.expect(!table.missed(test_miss(1, 20, 4000)));
-    try std.testing.expect(table.silent(1, 4000 + silence_ms_default - 1));
-    try std.testing.expect(!table.silent(1, 4000 + silence_ms_default));
+fn test_silent(table: *Table, tracker: Tracker, start_ms: i64) bool {
+    _ = table.missed(test_miss(tracker, start_ms, start_ms));
+    return table.missed(test_miss(tracker, start_ms, start_ms));
 }
 
-test "tracker reputation: a tracker that answered is silent after two misses in a row" {
+test "tracker reputation: a tracker is silent for one minute after two misses in a row" {
+    for ([_]bool{ false, true }) |answered_before| {
+        var table: Table = .{};
+        if (answered_before) table.answered(1, 1000);
+        try std.testing.expect(!table.missed(test_miss(1, 2000, 5000)));
+        try std.testing.expect(!table.silent(1, 5000));
+        table.answered(1, 6000);
+        try std.testing.expect(!table.missed(test_miss(1, 7000, 10_000)));
+        try std.testing.expect(!table.silent(1, 10_000) and table.answering(1, 10_000));
+        try std.testing.expect(table.missed(test_miss(1, 7500, 10_500)));
+        try std.testing.expect(table.silent(1, 10_500) and !table.answering(1, 10_500));
+        try std.testing.expect(!table.silent(2, 10_500));
+        try std.testing.expect(!table.missed(test_miss(1, 8000, 11_000)));
+        try std.testing.expect(table.silent(1, 11_000 + silence_ms_default - 1));
+        try std.testing.expect(!table.silent(1, 11_000 + silence_ms_default));
+        table.answered(1, 11_500);
+        try std.testing.expect(!table.silent(1, 11_500) and table.answering(1, 11_500));
+    }
+}
+
+test "tracker reputation: trackers that miss in turn are marked" {
     var table: Table = .{};
-    table.answered(1, 1000);
-    try std.testing.expect(!table.missed(test_miss(1, 2000, 5000)));
-    try std.testing.expect(table.answering(1, 5000) and !table.silent(1, 5000));
-    table.answered(1, 6000);
-    try std.testing.expect(!table.missed(test_miss(1, 7000, 10_000)));
-    try std.testing.expect(!table.silent(1, 10_000));
-    try std.testing.expect(table.missed(test_miss(1, 11_000, 14_000)));
-    try std.testing.expect(table.silent(1, 14_000) and !table.answering(1, 14_000));
-    table.answered(1, 15_000);
-    try std.testing.expect(!table.silent(1, 15_000) and table.answering(1, 15_000));
+    for ([_]Tracker{ 1, 2, 3 }) |tracker| {
+        try std.testing.expect(!table.missed(test_miss(tracker, 1000, 4000)));
+    }
+    for ([_]Tracker{ 1, 2, 3 }) |tracker| {
+        try std.testing.expect(table.missed(test_miss(tracker, 5000, 8000)));
+        try std.testing.expect(table.silent(tracker, 8000));
+    }
 }
 
 test "tracker reputation: requests sent before the last answer are not misses" {
@@ -159,7 +167,7 @@ test "tracker reputation: a miss without a mark ends the answers and sets no sil
 test "tracker reputation: forgetting clears every mark and ignores older requests" {
     var table: Table = .{};
     table.answered(2, 50);
-    try std.testing.expect(table.missed(test_miss(1, 100, 1100)));
+    try std.testing.expect(test_silent(&table, 1, 1100));
     try std.testing.expect(!table.missed(test_miss(2, 100, 1100)));
     table.forget_silence(1200);
     try std.testing.expect(!table.silent(1, 1200) and table.answering(2, 1200));
@@ -169,14 +177,19 @@ test "tracker reputation: forgetting clears every mark and ignores older request
     try std.testing.expect(!table.silent(2, 4300));
 }
 
-test "tracker reputation: a crowd of silent trackers does not push out one that answers" {
+test "tracker reputation: a full table gives up the least recently used tracker" {
     var table: Table = .{};
-    table.answered(1, 1000);
-    for (0..2 * entries_max) |index| {
-        _ = table.missed(test_miss(100 + index, 2000, 3000));
+    for (0..entries_max) |index| {
+        const used_ms: i64 = @intCast(1000 + index);
+        if (index % 2 == 0) {
+            table.answered(100 + index, used_ms);
+        } else try std.testing.expect(test_silent(&table, 100 + index, used_ms));
     }
-    try std.testing.expect(table.answering(1, 3000));
-    try std.testing.expect(table.silent(100 + 2 * entries_max - 1, 3000));
+    table.answered(100, 5000);
+    try std.testing.expect(test_silent(&table, 1, 6000));
+    try std.testing.expect(table.silent(1, 6000) and table.answering(100, 6000));
+    try std.testing.expectEqual(@as(?*const Entry, null), table.find(101));
+    for (2..entries_max) |index| try std.testing.expect(table.find(100 + index) != null);
 }
 
 test "tracker reputation: a tracker is its scheme, host and port" {

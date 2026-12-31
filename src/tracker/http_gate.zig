@@ -276,7 +276,9 @@ test "HTTP gate: a waiter leaves when its tracker turns silent and one that knew
     defer _ = leaving.cancel(io) catch {};
     try ready[0].wait(io);
     try io.sleep(.fromMilliseconds(50), .awake);
-    gate.settle(io, .{ .tracker = 2, .start_ms = now_ms(io), .outcome = .unanswered });
+    for (0..2) |_| {
+        gate.settle(io, .{ .tracker = 2, .start_ms = now_ms(io), .outcome = .unanswered });
+    }
     try std.testing.expectError(error.TrackerDeferred, leaving.await(io));
     var staying = try io.concurrent(gate_waiter, .{ &gate, io, @as(Tracker, 2), &ready[1] });
     defer _ = staying.cancel(io) catch {};

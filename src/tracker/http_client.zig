@@ -1057,7 +1057,7 @@ test "silent tracker: a proxy that does not answer marks no tracker" {
     try std.testing.expectEqual(@as(u32, 0), gate.active);
     var direct = options;
     direct.proxy = null;
-    try std.testing.expectError(error.Timeout, announce(io, direct, workspace));
+    for (0..2) |_| try std.testing.expectError(error.Timeout, announce(io, direct, workspace));
     try std.testing.expect(gate.silent(io, tracker));
     try std.testing.expectEqual(@as(u32, 0), gate.active);
 }

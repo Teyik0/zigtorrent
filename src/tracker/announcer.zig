@@ -1720,12 +1720,7 @@ test "silent tracker: a torrent with one silent tracker asks it at once" {
     workspace.catalog.len = 1;
     workspace.catalog.entries[0] = .{ .tier = 0, .url = url };
     const tracker = reputation.of_text(url).?;
-    gate.settle(io, .{
-        .tracker = tracker,
-        .start_ms = now_ms(io),
-        .outcome = .unanswered,
-    });
-    try std.testing.expect(gate.silent(io, tracker));
+    try places_test.mark_silent(&gate, io, url);
     var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
     const start_ms = now_ms(io);
     try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
@@ -1736,7 +1731,6 @@ test "silent tracker: a torrent with one silent tracker asks it at once" {
 
 test "silent tracker: the next tier is asked first and the silent one only when all are announced" {
     const io = testing_io;
-    const reputation = @import("reputation.zig");
     var live0 = try places_test.LiveTracker.init(io);
     defer live0.deinit(io);
     var live1 = try places_test.LiveTracker.init(io);
@@ -1758,11 +1752,7 @@ test "silent tracker: the next tier is asked first and the silent one only when 
     workspace.catalog.len = 2;
     workspace.catalog.entries[0] = .{ .tier = 0, .url = url0 };
     workspace.catalog.entries[1] = .{ .tier = 1, .url = url1 };
-    gate.settle(io, .{
-        .tracker = reputation.of_text(url0).?,
-        .start_ms = now_ms(io),
-        .outcome = .unanswered,
-    });
+    try places_test.mark_silent(&gate, io, url0);
     var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
     try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
     try std.testing.expect(live1.arrivals[0].load(.acquire) != 0);
@@ -1778,7 +1768,6 @@ test "silent tracker: the next tier is asked first and the silent one only when 
 
 test "silent tracker: a reannounce asked by the user ignores the mark once" {
     const io = testing_io;
-    const reputation = @import("reputation.zig");
     var live0 = try places_test.LiveTracker.init(io);
     defer live0.deinit(io);
     var live1 = try places_test.LiveTracker.init(io);
@@ -1800,11 +1789,7 @@ test "silent tracker: a reannounce asked by the user ignores the mark once" {
     workspace.catalog.len = 2;
     workspace.catalog.entries[0] = .{ .tier = 0, .url = url0 };
     workspace.catalog.entries[1] = .{ .tier = 1, .url = url1 };
-    gate.settle(io, .{
-        .tracker = reputation.of_text(url0).?,
-        .start_ms = now_ms(io),
-        .outcome = .unanswered,
-    });
+    try places_test.mark_silent(&gate, io, url0);
     monitor.phase.store(.waiting, .release);
     try monitor.request_reannounce(io);
     var schedule: schedule_module.Schedule = .{};
@@ -1877,6 +1862,47 @@ test "silent tracker: one lost answer of a good tracker changes no order" {
     try std.testing.expectEqual(@as(usize, 1), first.served);
 }
 
+test "silent tracker: one lost request long after the last answer changes no order" {
+    const io = testing_io;
+    const reputation = @import("reputation.zig");
+    var trackers: [2]places_test.LiveTracker = undefined;
+    var serving: [2]Io.Future(anyerror!void) = undefined;
+    var url_bytes: [2][128]u8 = undefined;
+    var opened: usize = 0;
+    defer for (trackers[0..opened], serving[0..opened]) |*tracker, *future| {
+        _ = future.cancel(io) catch {};
+        tracker.deinit(io);
+    };
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    for (&trackers, &serving, &url_bytes, 0..) |*tracker, *future, *bytes, tier| {
+        tracker.* = try places_test.LiveTracker.init(io);
+        errdefer tracker.deinit(io);
+        future.* = try io.concurrent(places_test.serve_live, .{ tracker, io });
+        opened += 1;
+        const url = try tracker.url(bytes);
+        workspace.catalog.entries[tier] = .{ .tier = @intCast(tier), .url = url };
+        workspace.catalog.len = tier + 1;
+    }
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    var gate: http_gate.Gate = .{};
+    task.network.limits.gate = &gate;
+    const main_tracker = reputation.of_text(workspace.catalog.entries[0].url).?;
+    const current_ms = now_ms(io);
+    gate.trackers.answered(main_tracker, current_ms - 30 * std.time.ms_per_min);
+    try std.testing.expect(!gate.trackers.answering(main_tracker, current_ms));
+    gate.settle(io, .{
+        .tracker = main_tracker,
+        .start_ms = current_ms,
+        .outcome = .unanswered,
+    });
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    try std.testing.expect(trackers[0].arrivals[0].load(.acquire) != 0);
+    try std.testing.expectEqual(@as(i64, 0), trackers[1].arrivals[0].load(.acquire));
+}
+
 test "silent tracker: a UDP tracker that does not answer is marked and one that answers is not" {
     const io = testing_io;
     const reputation = @import("reputation.zig");
@@ -1901,8 +1927,12 @@ test "silent tracker: a UDP tracker that does not answer is marked and one that 
         workspace.catalog.len = 1;
         workspace.catalog.entries[0] = .{ .tier = 0, .url = silent_url };
         var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
-        _ = try task.round(&resolver);
-        try std.testing.expect(gate.silent(io, reputation.of_text(silent_url).?));
+        const silent_tracker = reputation.of_text(silent_url).?;
+        for ([_]bool{ false, true }) |silent| {
+            workspace.records[0].retry_after_ms = 0;
+            _ = try task.round(&resolver);
+            try std.testing.expectEqual(silent, gate.silent(io, silent_tracker));
+        }
     }
     {
         var tracker = try FakeUdpTracker.init(io);
