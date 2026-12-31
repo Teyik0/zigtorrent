@@ -37,6 +37,7 @@ pub const SlowHttpTracker = struct {
     arrivals: Arrivals = .{},
     journal: [journal_max]std.atomic.Value(u8) = @splat(.init(0)),
     journal_len: std.atomic.Value(u32) = .init(0),
+    started_ms: std.atomic.Value(i64) = .init(0),
     group: Io.Group = .init,
 
     pub fn init(io: Io, delay_ms: ?i64) !SlowHttpTracker {
@@ -68,7 +69,10 @@ pub const SlowHttpTracker = struct {
         const length = script.read_head(io, stream, &bytes) catch return;
         const index = number_after(bytes[0..length], "uploaded=") orelse return;
         if (!script.contains(bytes[0..length], "event=stopped")) {
-            if (script.contains(bytes[0..length], "event=started")) self.note('+');
+            if (script.contains(bytes[0..length], "event=started")) {
+                self.note('+');
+                self.started_ms.store(now_ms(io), .release);
+            }
             script.write_all(io, stream, reply_plain) catch {};
             return;
         }
@@ -112,8 +116,73 @@ pub const SlowHttpTracker = struct {
         } } };
     }
 
+    pub fn url_changed(self: *const SlowHttpTracker, output: []u8) ![]const u8 {
+        const address = self.server.socket.address;
+        return std.fmt.bufPrint(output, "http://{f}/other?passkey=2", .{address});
+    }
+
     pub fn url_text(self: *const SlowHttpTracker, output: []u8) ![]const u8 {
         return std.fmt.bufPrint(output, "http://{f}/announce", .{self.server.socket.address});
+    }
+};
+
+pub const TrackerPair = struct {
+    silent: SlowHttpTracker,
+    live: SlowHttpTracker,
+    board: *farewell.Board,
+    gate: http_client.Gate,
+    tasks: Io.Group = .init,
+
+    pub fn create(io: Io) !*TrackerPair {
+        const pair = try std.testing.allocator.create(TrackerPair);
+        errdefer std.testing.allocator.destroy(pair);
+        const board = try open_board();
+        errdefer free_board(board);
+        board.silence_ms = 500;
+        var silent = try SlowHttpTracker.init(io, null);
+        errdefer silent.deinit(io);
+        const live = try SlowHttpTracker.init(io, 0);
+        pair.* = .{
+            .silent = silent,
+            .live = live,
+            .board = board,
+            .gate = .{ .farewells = board },
+        };
+        errdefer pair.live.deinit(io);
+        errdefer pair.tasks.cancel(io);
+        try pair.tasks.concurrent(io, serve, .{ &pair.silent, io });
+        try pair.tasks.concurrent(io, serve, .{ &pair.live, io });
+        return pair;
+    }
+
+    pub fn destroy(self: *TrackerPair, io: Io) void {
+        _ = self.board.close(io);
+        self.tasks.cancel(io);
+        self.silent.deinit(io);
+        self.live.deinit(io);
+        free_board(self.board);
+        std.testing.allocator.destroy(self);
+    }
+
+    fn serve(tracker: *SlowHttpTracker, io: Io) void {
+        tracker.serve(io) catch {};
+    }
+
+    pub fn send_stopped(self: *TrackerPair, io: Io, index: u32) !void {
+        for ([_]*SlowHttpTracker{ &self.live, &self.silent }) |tracker| {
+            var bytes: [128]u8 = undefined;
+            const url = try tracker.url_text(&bytes);
+            try std.testing.expect(self.board.send(io, try tracker.message(url, index)));
+        }
+    }
+
+    pub fn expect_live_first(self: *const TrackerPair) !void {
+        for ([_]*const SlowHttpTracker{ &self.live, &self.silent }) |tracker| {
+            var bytes: [journal_max]u8 = undefined;
+            try std.testing.expectEqualStrings("-+", tracker.noted(&bytes));
+        }
+        const live_ms = self.live.started_ms.load(.acquire);
+        try std.testing.expect(live_ms < self.silent.started_ms.load(.acquire));
     }
 };
 
@@ -179,7 +248,7 @@ const SlowUdpTracker = struct {
     }
 };
 
-fn hash_of(index: u32) [20]u8 {
+pub fn hash_of(index: u32) [20]u8 {
     var hash: [20]u8 = @splat(0x33);
     std.mem.writeInt(u32, hash[0..4], index, .big);
     return hash;
@@ -307,6 +376,22 @@ test "tracker farewell: a torrent added again waits for its own message only" {
     _ = try board.wait_answered(io, .of(hash_of(7), url));
     try std.testing.expectEqual(@as(u32, 1), remote.arrivals.total());
     try std.testing.expectEqual(@as(u32, 0), board.close(io));
+}
+
+test "tracker farewell: a key names the server of a tracker and ignores path passkey and case" {
+    const Key = farewell.Key;
+    const first: Key = .of(hash_of(1), "http://tracker.example:80/announce?passkey=1");
+    for ([_][]const u8{
+        "HTTP://Tracker.Example:80/other", "http://tracker.example:80",
+        "http://tracker.example:80?key=1", "http://tracker.example:80#part",
+    }) |url| try std.testing.expectEqual(first, Key.of(hash_of(1), url));
+    for ([_][]const u8{
+        "udp://tracker.example:80/announce",   "http://tracker.example:81/announce",
+        "http://tracker2.example:80/announce", "",
+    }) |url| try std.testing.expect(first.tracker != Key.of(hash_of(1), url).tracker);
+    const other: Key = .of(hash_of(2), "http://tracker.example:80");
+    try std.testing.expectEqual(first.tracker, other.tracker);
+    try std.testing.expect(!std.meta.eql(first, other));
 }
 
 test "tracker farewell: a silent tracker does not hold the messages of the others" {

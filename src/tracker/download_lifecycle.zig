@@ -54,6 +54,7 @@ const Record = struct {
     working: bool = false,
     idle: bool = false,
     updating: bool = false,
+    deferred: bool = false,
     schedule: schedule_module.Schedule = .{},
     status: tracker_status.Entry = .{},
 
@@ -125,6 +126,11 @@ pub const Workspace = struct {
         }
         self.order[position] = slot;
         self.order_len += 1;
+    }
+
+    fn deferred_any(self: *Workspace) bool {
+        for (self.live_records()) |*record| if (record.deferred) return true;
+        return false;
     }
 
     fn promote(self: *Workspace, slot: u8) void {
@@ -794,8 +800,10 @@ pub const Service = struct {
 
     fn wait_farewell(self: Service, record: *Record) !i64 {
         const url = if (record.query) |value| value.url else return 0;
+        record.deferred = false;
         return self.network.wait_farewell(self.io, .of(self.info_hash, url)) catch |err| {
             if (err != error.Timeout) return err;
+            record.deferred = true;
             record.schedule.next_ms = now_ms(self.io) + schedule_module.manual_delay_ms_min;
             return error.TrackerDeferred;
         };
@@ -821,7 +829,8 @@ pub const Service = struct {
             .min_interval_seconds = response.min_interval_seconds,
             .floor_seconds = self.announce_interval_s_min,
         });
-        if (self.fanout != null) self.workspace.promote(self.workspace.slot_of(record));
+        if (self.fanout != null and !self.workspace.deferred_any())
+            self.workspace.promote(self.workspace.slot_of(record));
         try self.monitor.success();
         self.alerting().announced(self.io, &record.status, query_options.tracker_index);
         try self.vote_external(query_options, response);
@@ -1282,6 +1291,47 @@ test "download tracker: failed attempts retain bounded retry schedule and diagno
     try record.schedule.succeeded(1000, 0);
     try std.testing.expectEqual(@as(u8, 0), record.schedule.failed_rounds);
     try std.testing.expectEqual(@as(i64, 2000), record.schedule.next_ms);
+}
+
+test "download tracker: a silent tracker does not delay the others and keeps its place" {
+    const farewell_test = @import("farewell_test.zig");
+    const script = @import("download_lifecycle_test.zig");
+    const io = testing_io;
+    const pair = try farewell_test.TrackerPair.create(io);
+    defer pair.destroy(io);
+    const harness = try script.Harness.create(io);
+    defer harness.destroy();
+    var service = harness.service(io);
+    service.info_hash = farewell_test.hash_of(7);
+    service.fanout = .{ .announce_to_all_trackers = true };
+    service.network.limits.gate = &pair.gate;
+    var urls: [2][128]u8 = undefined;
+    for ([_]*farewell_test.SlowHttpTracker{ &pair.silent, &pair.live }, 0..) |tracker, index| {
+        const url = try tracker.url_changed(&urls[index]);
+        _ = try harness.workspace.admit(.{
+            .address = tracker.server.socket.address,
+            .http_url = try http_url_module.parse(url),
+            .port = 6881,
+            .left_bytes = 1,
+            .url = url,
+            .tracker_index = @intCast(index),
+        });
+    }
+    try pair.send_stopped(io, 7);
+    const records = harness.workspace.live_records();
+    const finish_ms = now_ms(io) + 8000;
+    while (!records[0].started or !records[1].started) {
+        try std.testing.expect(now_ms(io) < finish_ms);
+        _ = try service.tick(finish_ms);
+        try io.sleep(.fromMilliseconds(20), .awake);
+    }
+    try pair.expect_live_first();
+    const statuses = try service.statuses_locked(&harness.statuses);
+    for (statuses, 0..) |status, index| {
+        try std.testing.expectEqual(@as(u8, @intCast(index)), status.tracker_index);
+        try std.testing.expectEqual(@as(u8, 0), status.failed_rounds);
+        try std.testing.expectEqual(@as(u32, 0), status.entry.failures);
+    }
 }
 
 const RetryHttpTracker = struct {

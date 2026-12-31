@@ -324,11 +324,16 @@ pub const Task = struct {
             value.retry_after_ms = 0;
             self.alerting().announced(self.io, &value.status, self.slot_of(value));
             try self.monitor.success();
-            try catalog.promote(index);
+            if (!self.postponed_any()) try catalog.promote(index);
             walk.succeeded(entry.tier);
             interval = @min(interval orelse announced, announced);
         }
         return interval;
+    }
+
+    fn postponed_any(self: Task) bool {
+        for (self.workspace.live_records()) |*value| if (value.postponed) return true;
+        return false;
     }
 
     fn farewell_sent(self: Task, value: *Record, pass: Pass) !bool {
@@ -1373,6 +1378,69 @@ fn fanout_round(fanout: tiers.Fanout) ![2]u32 {
     var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
     try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
     return .{ trackers[0].announces.load(.acquire), trackers[1].announces.load(.acquire) };
+}
+
+test "tracker announcer: a silent tracker is announced last and keeps its place in the list" {
+    const farewell_test = @import("farewell_test.zig");
+    const io = testing_io;
+    const pair = try farewell_test.TrackerPair.create(io);
+    defer pair.destroy(io);
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    task.info_hash = farewell_test.hash_of(7);
+    task.fanout = .{ .announce_to_all_trackers = true };
+    task.network.limits.gate = &pair.gate;
+    var urls: [2][128]u8 = undefined;
+    const silent = try pair.silent.url_changed(&urls[0]);
+    const live = try pair.live.url_changed(&urls[1]);
+    workspace.catalog.len = 2;
+    workspace.catalog.entries[0..2].* = .{
+        .{ .tier = 0, .url = silent },
+        .{ .tier = 0, .url = live },
+    };
+    try pair.send_stopped(io, 7);
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    try pair.expect_live_first();
+    try std.testing.expectEqualStrings(silent, workspace.catalog.entries[0].url);
+    try std.testing.expectEqualStrings(live, workspace.catalog.entries[1].url);
+    for ([_][]const u8{ silent, live }) |url| {
+        const value = task.find_record(url).?;
+        try std.testing.expect(value.started);
+        try std.testing.expectEqual(@as(u8, 0), value.failed_rounds);
+        try std.testing.expectEqual(@as(u32, 0), value.status.failures);
+    }
+}
+
+test "tracker announcer: the only tracker is announced after its silence at the usual interval" {
+    const farewell_test = @import("farewell_test.zig");
+    const io = testing_io;
+    const pair = try farewell_test.TrackerPair.create(io);
+    defer pair.destroy(io);
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    task.info_hash = farewell_test.hash_of(7);
+    task.network.limits.gate = &pair.gate;
+    var url_bytes: [128]u8 = undefined;
+    workspace.catalog.len = 1;
+    workspace.catalog.entries[0] = .{
+        .tier = 0,
+        .url = try pair.silent.url_changed(&url_bytes),
+    };
+    try pair.send_stopped(io, 7);
+    const start_ms = now_ms(io);
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    var schedule: schedule_module.Schedule = .{};
+    _ = try task.iterate(&resolver, &schedule);
+    try std.testing.expect(now_ms(io) - start_ms < 4000);
+    try std.testing.expect(schedule.next_ms >= start_ms + 1_800_000);
+    try std.testing.expect(schedule.next_ms < now_ms(io) + 1_900_000);
+    var journal: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("-+", pair.silent.noted(&journal));
 }
 
 test "tracker announcer: BEP 12 tier walk stops at first success unless all tiers is set" {

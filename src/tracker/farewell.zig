@@ -19,7 +19,7 @@ pub const room_min = tiers.trackers_max;
 pub const quiet_ms_default: u32 = 1000;
 pub const close_ms_max: u32 = 3000;
 pub const wait_ms_max: u32 = 1500;
-pub const silence_ms: i64 = 5000;
+pub const silence_ms_default: i64 = 5000;
 const silences_max = 16;
 const credential_bytes_max = 255;
 const text_bytes_max = 2 * http_url.url_bytes_max + http_response.tracker_id_bytes_max +
@@ -39,7 +39,12 @@ pub const Key = struct {
     tracker: u64,
 
     pub fn of(info_hash: [20]u8, url: []const u8) Key {
-        return .{ .info_hash = info_hash, .tracker = std.hash.Wyhash.hash(0, url) };
+        const scheme = std.mem.indexOf(u8, url, "://");
+        const start = if (scheme) |index| index + 3 else 0;
+        const end = std.mem.indexOfAnyPos(u8, url, start, "/?#") orelse url.len;
+        var hasher: std.hash.Wyhash = .init(0);
+        for (url[0..end]) |byte| hasher.update(&.{std.ascii.toLower(byte)});
+        return .{ .info_hash = info_hash, .tracker = hasher.final() };
     }
 };
 
@@ -188,6 +193,7 @@ pub const Board = struct {
     active: u32 = 0,
     turn: u64 = 0,
     silences: [silences_max]Silence = @splat(.{}),
+    silence_ms: i64 = silence_ms_default,
     answered_ms: i64 = 0,
     limit_ms: i64 = 0,
     quiet_ms: ?u32 = null,
@@ -358,7 +364,8 @@ pub const Board = struct {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         if (answered) self.answered_ms = now_ms(io);
-        self.note_silence(entry.message.tracker, if (answered) 0 else now_ms(io) + silence_ms);
+        const silence_end = if (answered) 0 else now_ms(io) + self.silence_ms;
+        self.note_silence(entry.message.tracker, silence_end);
         if (!answered and self.expired) self.dropped += 1;
         self.vacate(entry);
         self.changed.broadcast(io);
@@ -412,11 +419,14 @@ pub const Board = struct {
     }
 
     pub fn wait_sent(self: *Board, io: Io, key: Key) Io.Cancelable!void {
+        const finish_ms = now_ms(io) + self.silence_ms;
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
         while (true) {
-            const timeout: Io.Timeout = if (self.pending(key)) .none else .{
-                .deadline = timestamp_ms(self.silence_end_ms(io, key.tracker) orelse return),
+            const timeout: Io.Timeout = if (self.pending(key)) .none else timeout: {
+                const end_ms = self.silence_end_ms(io, key.tracker) orelse return;
+                if (now_ms(io) >= finish_ms) return;
+                break :timeout .{ .deadline = timestamp_ms(@min(end_ms, finish_ms)) };
             };
             self.changed.waitTimeout(io, &self.mutex, timeout) catch |err| {
                 if (err == error.Canceled) return error.Canceled;
