@@ -36,6 +36,21 @@ elif name == "no_limit":
     change(swarm, "    if (now_ms(shared.io) < parked.expires_ms) {", "    if (parked.expires_ms != 0) {")
 elif name == "keep_parked":
     change(swarm, "    if (shared.parked) |parked| shared.refuse_inbound(parked.accepted);\n", "")
+elif name == "no_evict_rule":
+    change(swarm, "if (self.leaving.isSet(worker) or self.evict[worker].load(.acquire)) return true;", "if (self.leaving.isSet(worker)) return true;")
+elif name == "victim_first":
+    change(swarm, "        if (self.place_opening(limit)) return true;\n", "")
+    change(swarm, "            .peers_max = @intCast(limit),\n        }) orelse return false;", "            .peers_max = @intCast(limit),\n        }) orelse return self.place_opening(limit);")
+elif name == "no_reset":
+    change(swarm, """) !bool {
+    shared.evict[worker].store(false, .release);
+""", """) !bool {
+""")
+elif name == "left_keeps_flag":
+    change(swarm, """        self.leaving.unset(worker);
+        self.evict[worker].store(false, .release);
+""", """        self.leaving.unset(worker);
+""")
 elif name == "any_place":
     change(swarm, "return (self.leaving.findFirstSet() orelse limit) < limit;", "return self.leaving.count() != 0;")
 elif name == "never_left":

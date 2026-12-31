@@ -18,13 +18,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { ref: bc844f3d33110baceab6a1c778f9bd5cee9913cc, path: room }
+        with: { ref: f46a4f41837258776f582f486b9c9b79060c35ad, path: room }
       - uses: actions/checkout@v4
         with: { ref: 319e257771155101f4c6f187bfae61b974b67392, path: base }
       - uses: mlugg/setup-zig@v2
         with: { version: 0.17.0 }
       - run: |
           . temporary/loop.sh
-          text="a downloader with no candidates completes from a dialing TCP seed"
-          build ${{ matrix.side }} "inbound" "$text" "say_failure say_drops" both
-          for part in 1 2 3 4; do loop both "$text" 300 6 0; done
+          room="one waiting peer costs one outgoing attempt"
+          build room "swarm" "$room" "" green
+          for edit in no_evict_rule victim_first no_reset left_keeps_flag no_end_mark; do build room "swarm inbound room" "$room" "$edit" red; done
+          full="a full swarm replaces a half-open outgoing attempt with an inbound seed"
+          build room "inbound" "$full" "late_end" late
+          loop late "$full" 120 6 0
+          build room "inbound" "$full" "say_failure say_drops" both
+          for part in 1 2 3; do loop both "$full" 300 6 0; done
