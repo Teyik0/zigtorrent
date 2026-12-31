@@ -4,6 +4,7 @@ const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 const merkle = @import("../torrent/merkle.zig");
+const alerts = @import("alerts.zig");
 
 const Engine = engine_module.Engine;
 const piece_bytes = 16384;
@@ -293,6 +294,266 @@ fn check_seed_states(fixture: *Fixture, check_full: bool, expected: Outcome) !vo
         try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
     } else return error.Timeout;
     try fixture.engine.remove(handle);
+}
+
+const sparse_piece_bytes = 4 << 20;
+const sparse_pieces = 5;
+
+fn encode_sparse(output: []u8) ![]const u8 {
+    var hasher: std.crypto.hash.Sha1 = .init(.{});
+    const zeros: [4096]u8 = @splat(0);
+    for (0..sparse_piece_bytes / zeros.len) |_| hasher.update(&zeros);
+    var hash: [20]u8 = undefined;
+    hasher.final(&hash);
+    var writer: Io.Writer = .fixed(output);
+    try writer.print(
+        "d4:infod5:filesld6:lengthi{d}e4:pathl1:aeed6:lengthi{d}e4:pathl1:beee",
+        .{ (sparse_pieces - 1) * sparse_piece_bytes, sparse_piece_bytes },
+    );
+    try writer.print("4:name1:t12:piece lengthi{d}e", .{sparse_piece_bytes});
+    try writer.print("6:pieces{d}:", .{20 * sparse_pieces});
+    for (0..sparse_pieces) |_| try writer.writeAll(&hash);
+    try writer.writeAll("ee");
+    return writer.buffered();
+}
+
+fn write_sparse(fixture: *Fixture, name: []const u8, length_bytes: u64) !void {
+    const file = try fixture.temporary.dir.createFile(testing_io, name, .{});
+    defer file.close(testing_io);
+    try file.setLength(testing_io, length_bytes);
+}
+
+fn wait_unfinished_check(engine: *Engine, handle: u32) !void {
+    var checking = false;
+    const finish_ms = Io.Clock.awake.now(testing_io).toMilliseconds() + 20_000;
+    while (Io.Clock.awake.now(testing_io).toMilliseconds() < finish_ms) {
+        engine.tick();
+        const status = try engine.torrent_status(handle);
+        try std.testing.expect(!status.finished);
+        try std.testing.expect(status.state != .seeding);
+        if (status.state == .checking_files) checking = true;
+        if (checking and status.paused and status.state == .downloading) return;
+    }
+    return error.Timeout;
+}
+
+const SparseSeed = struct {
+    fixture: Fixture,
+    torrent: [512]u8,
+    finishes: usize,
+    pauses: usize,
+
+    fn init(self: *SparseSeed, complete: bool) !engine_module.StartSeed {
+        self.finishes = 0;
+        self.pauses = 0;
+        try self.fixture.init(.v1);
+        errdefer self.fixture.deinit();
+        try write_sparse(&self.fixture, "source/a", (sparse_pieces - 1) * sparse_piece_bytes);
+        if (complete) try write_sparse(&self.fixture, "source/b", sparse_piece_bytes);
+        var settings = self.fixture.engine.session_settings();
+        settings.alert_mask = alerts.mask_all;
+        try self.fixture.engine.apply_settings(settings);
+        var options = try self.fixture.options();
+        options.torrent = try encode_sparse(&self.torrent);
+        return options;
+    }
+
+    fn count_finishes(self: *SparseSeed) !void {
+        while (true) {
+            var buffer: [alerts.pop_max]alerts.Alert = undefined;
+            const popped = try self.fixture.engine.pop_alerts(&buffer);
+            for (popped.alerts) |alert| {
+                self.finishes += @intFromBool(alert.kind == .torrent_finished);
+                self.pauses += @intFromBool(alert.kind == .torrent_paused);
+            }
+            if (popped.pending == 0) return;
+        }
+    }
+
+    fn expect_no_seeding_time(self: *SparseSeed, handle: u32) !void {
+        for (self.fixture.engine.slots) |*slot| {
+            if (slot.handle != handle) continue;
+            try std.testing.expectEqual(@as(i64, 0), slot.seeding_remainder_ms);
+            try std.testing.expectEqual(@as(i64, 0), slot.totals.seeding_time_s);
+            try std.testing.expectEqual(@as(i64, 0), slot.totals.finished_time_s);
+        }
+    }
+
+    fn wait_seeding(self: *SparseSeed, handle: u32) !u32 {
+        const engine = self.fixture.engine;
+        var checking: u32 = 0;
+        for (0..polls_max) |_| {
+            engine.tick();
+            try self.count_finishes();
+            const status = try engine.torrent_status(handle);
+            if (status.finished) {
+                try std.testing.expectEqual(@as(u32, sparse_pieces), status.pieces_verified);
+                try std.testing.expectEqual(@as(u32, 1_000_000), status.progress_ppm);
+                try std.testing.expectEqual(alerts.TorrentState.seeding, status.state);
+                return checking;
+            }
+            try std.testing.expect(status.state != .seeding);
+            try std.testing.expectEqual(@as(usize, 0), self.finishes);
+            try self.expect_no_seeding_time(handle);
+            checking += @intFromBool(status.state == .checking_files);
+            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+        }
+        return error.Timeout;
+    }
+
+    fn expect_one_finish(self: *SparseSeed) !void {
+        for (0..100) |_| {
+            self.fixture.engine.tick();
+            try self.count_finishes();
+            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+        }
+        try std.testing.expectEqual(@as(usize, 1), self.finishes);
+    }
+};
+
+test "engine seed: a healthy seed finishes once and only after its check" {
+    for ([_]bool{ false, true }) |check_full| {
+        errdefer std.debug.print("full check: {}\n", .{check_full});
+        var seed: SparseSeed = undefined;
+        var options = try seed.init(true);
+        defer seed.fixture.deinit();
+        options.check_full = check_full;
+        const handle = try seed.fixture.engine.start_seed(options);
+        try std.testing.expect(try seed.wait_seeding(handle) != 0);
+        try seed.expect_one_finish();
+        try seed.fixture.engine.remove(handle);
+    }
+}
+
+test "engine seed: a trusted seed is finished at once" {
+    var seed: SparseSeed = undefined;
+    var options = try seed.init(true);
+    defer seed.fixture.deinit();
+    options.seed_mode = true;
+    const handle = try seed.fixture.engine.start_seed(options);
+    try std.testing.expect((try seed.fixture.engine.torrent_status(handle)).finished);
+    try seed.expect_one_finish();
+    try seed.fixture.engine.remove(handle);
+}
+
+test "engine seed: a finished seed read again after a resume shows its check" {
+    for ([_]bool{ false, true }) |check_full| {
+        errdefer std.debug.print("full check: {}\n", .{check_full});
+        var seed: SparseSeed = undefined;
+        var options = try seed.init(true);
+        defer seed.fixture.deinit();
+        options.check_full = check_full;
+        const engine = seed.fixture.engine;
+        const handle = try engine.start_seed(options);
+        _ = try seed.wait_seeding(handle);
+        try seed.expect_one_finish();
+        _ = try engine.pause(handle);
+        const paused = try engine.torrent_status(handle);
+        try std.testing.expect(paused.finished);
+        try std.testing.expectEqual(alerts.TorrentState.seeding, paused.state);
+        try write_sparse(&seed.fixture, "source/b", sparse_piece_bytes);
+        _ = try engine.resume_transfer(handle);
+        var unfinished = false;
+        for (0..polls_max) |_| {
+            const status = try engine.torrent_status(handle);
+            unfinished = unfinished or !status.finished;
+            if (status.state == .seeding) break;
+            try std.testing.expectEqual(alerts.TorrentState.checking_files, status.state);
+            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+        } else return error.Timeout;
+        try std.testing.expect(unfinished);
+        const status = try engine.torrent_status(handle);
+        try std.testing.expect(status.finished);
+        try std.testing.expectEqual(@as(u32, sparse_pieces), status.pieces_verified);
+        try engine.remove(handle);
+    }
+}
+
+test "engine seed: a check runs to its end while every download place is taken" {
+    const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var server = try loopback.listen(testing_io, .{ .kernel_backlog = 8 });
+    defer server.deinit(testing_io);
+    for ([_]bool{ false, true }) |check_full| {
+        errdefer std.debug.print("full check: {}\n", .{check_full});
+        var seed: SparseSeed = undefined;
+        var options = try seed.init(true);
+        defer seed.fixture.deinit();
+        options.check_full = check_full;
+        const engine = seed.fixture.engine;
+        var settings = engine.session_settings();
+        settings.queue.active_downloads = 1;
+        settings.queue.dont_count_slow_torrents = false;
+        try engine.apply_settings(settings);
+        var uri: [160]u8 = undefined;
+        const download = try engine.start(.{
+            .magnet = try std.fmt.bufPrint(
+                &uri,
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&x.pe={f}",
+                .{server.socket.address},
+            ),
+            .output_path = "unused-seed-check-output",
+            .timeout_ms = std.math.maxInt(u32),
+        });
+        _ = try engine.queue_control(download, .{ .set_auto_managed = true });
+        const handle = try engine.start_seed(options);
+        _ = try engine.queue_control(handle, .{ .set_auto_managed = true });
+        try std.testing.expect(try seed.wait_seeding(handle) != 0);
+        try seed.expect_one_finish();
+        try std.testing.expectEqual(@as(usize, 0), seed.pauses);
+        try std.testing.expect(!(try engine.torrent_status(download)).paused);
+        try engine.remove(handle);
+        try engine.remove(download);
+    }
+}
+
+test "engine seed: a pause during the check never reads as finished before its end" {
+    for ([_]bool{ false, true }) |check_full| {
+        for ([_]bool{ false, true }) |at_once| {
+            errdefer std.debug.print("full: {}, at once: {}\n", .{ check_full, at_once });
+            var seed: SparseSeed = undefined;
+            var options = try seed.init(true);
+            defer seed.fixture.deinit();
+            options.check_full = check_full;
+            const engine = seed.fixture.engine;
+            const handle = try engine.start_seed(options);
+            _ = if (at_once) try engine.pause(handle) else try engine.request_pause(handle);
+            const paused = try engine.torrent_status(handle);
+            try std.testing.expect(!paused.finished);
+            try std.testing.expect(paused.state != .seeding);
+            _ = try engine.request_resume(handle);
+            _ = try seed.wait_seeding(handle);
+            try seed.expect_one_finish();
+            try engine.remove(handle);
+        }
+    }
+}
+
+test "engine seed: a resumed check with an absent file never reads as finished" {
+    var seed: SparseSeed = undefined;
+    var options = try seed.init(false);
+    defer seed.fixture.deinit();
+    options.check_full = true;
+    const engine = seed.fixture.engine;
+    const handle = try engine.start_seed(options);
+    try wait_unfinished_check(engine, handle);
+    _ = try engine.resume_transfer(handle);
+    try wait_unfinished_check(engine, handle);
+    _ = try engine.resume_transfer(handle);
+    for (0..polls_max) |_| {
+        const status = try engine.torrent_status(handle);
+        try std.testing.expect(!status.finished);
+        if (status.pieces_checked != 0) break;
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    } else return error.Timeout;
+    _ = try engine.pause(handle);
+    try std.testing.expect(!(try engine.torrent_status(handle)).finished);
+    try seed.count_finishes();
+    try std.testing.expectEqual(@as(usize, 0), seed.finishes);
+    try write_sparse(&seed.fixture, "source/b", sparse_piece_bytes);
+    _ = try engine.resume_transfer(handle);
+    _ = try seed.wait_seeding(handle);
+    try seed.expect_one_finish();
+    try engine.remove(handle);
 }
 
 test "engine seed: seeding means every piece, and an absent file is never accepted" {
