@@ -6,6 +6,8 @@ const http_url = @import("http_url.zig");
 const http_client = @import("http_client.zig");
 const obfuscation = @import("obfuscation.zig");
 const farewell = @import("farewell.zig");
+const http_gate = @import("http_gate.zig");
+const reputation = @import("reputation.zig");
 
 pub const Admission = enum { local, proxied };
 pub const Use = proxy.policy.Use;
@@ -32,6 +34,26 @@ pub const Network = struct {
     pub fn wait_farewell(self: Network, io: Io, key: farewell.Key) !i64 {
         const board = self.farewells() orelse return 0;
         return board.wait_answered(io, key);
+    }
+
+    pub fn silent(self: Network, io: Io, url: []const u8) bool {
+        const gate = self.limits.gate orelse return false;
+        return gate.silent(io, reputation.of_text(url) orelse return false);
+    }
+
+    pub fn settle(
+        self: Network,
+        io: Io,
+        url: []const u8,
+        sent: http_gate.Sent,
+        failure: ?anyerror,
+    ) void {
+        const gate = self.limits.gate orelse return;
+        gate.settle(io, .{
+            .tracker = reputation.of_text(url) orelse return,
+            .start_ms = sent.start_ms,
+            .outcome = if (failure) |err| sent.outcome(io, err) else .answered,
+        });
     }
 
     pub fn validate(self: Network) !void {

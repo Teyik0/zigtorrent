@@ -3161,6 +3161,7 @@ pub const Engine = struct {
         if (utp_only and !transports.enable_incoming_utp) return error.TransportDisabled;
         try @import("../net/utp/address.zig").validate_listen(address);
         const io = self.runtime.io();
+        self.http_gate.forget_silence(io);
         const replacing = self.incoming_tcp.snapshot(io).address != null;
         if (replacing or self.has_seeds()) self.suspend_for_relisten();
         defer if (self.relistening) self.finish_relisten();
@@ -3542,6 +3543,7 @@ pub const Engine = struct {
 
     fn stop_listener(self: *Engine) void {
         const io = self.runtime.io();
+        self.http_gate.forget_silence(io);
         defer self.resume_suspended_dht();
         if (self.incoming_tcp.snapshot(io).address == null) {
             self.stop_utp_ingress();
@@ -5736,6 +5738,7 @@ pub const Engine = struct {
         try self.validate_exposure_change(&next);
         if (!network_settings.same_proxy(&self.network.proxy, &next.proxy)) {
             for (self.slots) |*slot| if (slot.state != .empty) return error.EngineBusy;
+            self.http_gate.forget_silence(self.runtime.io());
         }
         try self.apply_reversible_settings(&next);
         self.stop_denied_port_mapping(&next);
@@ -15181,4 +15184,28 @@ test "engine slot: download connection limit covers download workers and seed pe
     );
     slot.v2_options.peers_max = 255;
     try std.testing.expectEqual(@as(u32, 255), slot.download_connection_limit());
+}
+
+test "silent tracker: a new listen address and a new proxy forget the marks" {
+    const engine = try std.testing.allocator.create(Engine);
+    defer std.testing.allocator.destroy(engine);
+    engine.prepare();
+    try engine.init();
+    defer engine.deinit();
+    const io = engine.runtime.io();
+    const reputation = @import("../tracker/reputation.zig");
+    const gate_test = @import("../tracker/http_gate_test.zig");
+    const url = "http://127.0.0.1:9/announce";
+    const tracker = reputation.of_text(url).?;
+    try gate_test.mark_silent(&engine.http_gate, io, url);
+    _ = try engine.listen_tcp(.{ .ip4 = .loopback(0) });
+    try std.testing.expect(!engine.http_gate.silent(io, tracker));
+    try io.sleep(.fromMilliseconds(5), .awake);
+    try gate_test.mark_silent(&engine.http_gate, io, url);
+    var next = engine.session_settings();
+    next.proxy.kind = .http_connect;
+    next.proxy.address = .{ .ip4 = .loopback(8080) };
+    next.proxy.require = false;
+    try engine.apply_settings(next);
+    try std.testing.expect(!engine.http_gate.silent(io, tracker));
 }

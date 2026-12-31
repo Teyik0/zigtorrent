@@ -16,6 +16,7 @@ const accounting = @import("download_accounting.zig");
 const dns_policy = @import("dns_policy.zig");
 const external_address = @import("external_address.zig");
 const announce_network = @import("announce_network.zig");
+const http_gate = @import("http_gate.zig");
 const farewell = @import("farewell.zig");
 const tiers = @import("tiers.zig");
 const http_scrape = @import("http_scrape.zig");
@@ -56,6 +57,8 @@ const Record = struct {
     idle: bool = false,
     updating: bool = false,
     deferred: bool = false,
+    delayed: bool = false,
+    silence_ignored: bool = false,
     schedule: schedule_module.Schedule = .{},
     status: tracker_status.Entry = .{},
 
@@ -633,6 +636,8 @@ pub const Service = struct {
         return self.tick_locked(finish_ms);
     }
 
+    const Pass = enum { listed, delayed };
+
     fn tick_locked(self: Service, finish_ms: i64) !i64 {
         var next_ms = finish_ms;
         try self.sync_board_locked(finish_ms);
@@ -642,10 +647,16 @@ pub const Service = struct {
         var walks = [2]tiers.Walk{ .{ .fanout = fanout }, .{ .fanout = fanout } };
         self.workspace.sync_order();
         const order = self.workspace.order[0..self.workspace.order_len];
-        for (order) |slot| {
+        for (self.workspace.live_records()) |*record| {
+            record.delayed = false;
+            if (record.query == null or !requested) continue;
+            record.silence_ignored = true;
+            record.schedule.request(now_ms(self.io));
+        }
+        for ([_]Pass{ .listed, .delayed }) |pass| for (order) |slot| {
             const record = &self.workspace.records[slot];
             const query_options = record.query orelse continue;
-            if (requested) record.schedule.request(now_ms(self.io));
+            if (pass == .delayed and !record.delayed) continue;
             if (now_ms(self.io) >= finish_ms) break;
             const walk = &walks[@intFromBool(query_options.address == .ip6)];
             if (self.fanout != null and walk.step(query_options.tier) != .attempt) {
@@ -654,16 +665,24 @@ pub const Service = struct {
             }
             const idle = record.idle and !record.schedule.retired;
             if (idle or record.schedule.next_ms <= now_ms(self.io)) {
+                if (pass == .listed and self.delay_silent(record)) continue;
                 record.idle = false;
+                record.silence_ignored = false;
                 self.refresh_locked(record, finish_ms) catch |err| {
                     if (err == error.Canceled) return err;
                 };
             }
             if (record.working) walk.succeeded(query_options.tier);
             next_ms = @min(next_ms, record.schedule.next_ms);
-        }
+        };
         try self.scrape_due(finish_ms);
         return @min(next_ms, self.scrape_wake_ms());
+    }
+
+    fn delay_silent(self: Service, record: *Record) bool {
+        if (record.silence_ignored) return false;
+        record.delayed = self.network.silent(self.io, record.query.?.url);
+        return record.delayed;
     }
 
     fn sync_board_locked(self: Service, finish_ms: i64) !void {
@@ -788,7 +807,9 @@ pub const Service = struct {
             event,
             finish_ms + waited_ms,
         ) catch |err| {
-            if (err != error.Canceled) try self.failed(record, err);
+            if (err == error.TrackerDeferred) {
+                record.schedule.next_ms = now_ms(self.io) + schedule_module.manual_delay_ms_min;
+            } else if (err != error.Canceled) try self.failed(record, err);
             return err;
         };
         if (response == .failure) {
@@ -909,10 +930,16 @@ pub const Service = struct {
         }
         const session = &record.session.?;
         session.timing = self.udp_timing;
+        const sent: http_gate.Sent = .{
+            .start_ms = now_ms(self.io),
+            .timeout_ms = self.timeout_ms,
+            .proxied = session.relay != null,
+        };
         const response = session.announce(self.io, self.options(query_options, event, finish_ms), .{
             .packet = &self.workspace.packet,
             .peers = &self.workspace.peers,
         }) catch |err| {
+            self.network.settle(self.io, query_options.url, sent, err);
             if (event == .started and session.announce_attempted) record.started_attempted = true;
             const relay_doubtful = session.relay != null and err != error.Canceled;
             if (relay_doubtful or !record.started_attempted) {
@@ -921,6 +948,7 @@ pub const Service = struct {
             }
             return err;
         };
+        self.network.settle(self.io, query_options.url, sent, null);
         if (event == .started and session.announce_attempted) record.started_attempted = true;
         return response;
     }
@@ -1343,6 +1371,47 @@ test "download tracker: a silent tracker does not delay the others and keeps its
         try std.testing.expectEqual(@as(u8, 0), status.failed_rounds);
         try std.testing.expectEqual(@as(u32, 0), status.entry.failures);
     }
+}
+
+test "download tracker: waiting for an HTTP place is not a failure and is tried again soon" {
+    const places_test = @import("http_gate_test.zig");
+    const script = @import("download_lifecycle_test.zig");
+    const io = testing_io;
+    var live = try places_test.LiveTracker.init(io);
+    defer live.deinit(io);
+    var live_task = try io.concurrent(places_test.LiveTracker.serve, .{ &live, io });
+    defer _ = live_task.cancel(io) catch {};
+    const harness = try script.Harness.create(io);
+    defer harness.destroy();
+    var gate: http_client.Gate = .{};
+    gate.configure(io, 1);
+    const held = try gate.enter(io, 1, .none);
+    var service = harness.service(io);
+    service.timeout_ms = 200;
+    service.network.limits.gate = &gate;
+    var url_bytes: [128]u8 = undefined;
+    const url = try live.url(&url_bytes);
+    const record = try harness.workspace.admit(.{
+        .address = live.server.socket.address,
+        .http_url = try http_url_module.parse(url),
+        .port = 6881,
+        .left_bytes = 1,
+        .url = url,
+    });
+    const finish_ms = now_ms(io) + 8000;
+    _ = try service.tick(finish_ms);
+    try std.testing.expect(!record.started and !record.started_attempted);
+    try std.testing.expectEqual(@as(u8, 0), record.schedule.failed_rounds);
+    try std.testing.expectEqual(@as(u32, 0), record.status.failures);
+    const retry_ms_max = now_ms(io) + schedule_module.manual_delay_ms_min;
+    try std.testing.expect(record.schedule.next_ms <= retry_ms_max);
+    gate.leave(io, held, .unanswered);
+    while (!record.started) {
+        try std.testing.expect(now_ms(io) < finish_ms);
+        _ = try service.tick(finish_ms);
+        try io.sleep(.fromMilliseconds(20), .awake);
+    }
+    try std.testing.expectEqual(@as(u32, 0), record.status.failures);
 }
 
 const RetryHttpTracker = struct {
@@ -2590,4 +2659,81 @@ test "download tracker: UDP failures ignore stale HTTP retry hints and use norma
     try std.testing.expect(record.schedule.next_ms >= before_ms + schedule_module.backoff_ms_min);
     try std.testing.expect(record.schedule.next_ms <= now_ms(testing_io) + 15000);
     try std.testing.expectEqualStrings("TrackerFailure", monitor.snapshot().error_name);
+}
+
+test "silent tracker: a download asks the next tier first" {
+    const io = testing_io;
+    const script = @import("download_lifecycle_test.zig");
+    const body = "d8:intervali60e5:peers0:e";
+    var primary = try script.ScriptHttpTracker.init(io, &.{body});
+    defer primary.server.deinit(io);
+    var primary_future = try io.concurrent(script.ScriptHttpTracker.serve, .{ &primary, io });
+    defer _ = primary_future.cancel(io) catch {};
+    var backup = try script.ScriptHttpTracker.init(io, &.{body});
+    defer backup.server.deinit(io);
+    var backup_future = try io.concurrent(script.ScriptHttpTracker.serve, .{ &backup, io });
+    defer _ = backup_future.cancel(io) catch {};
+    var primary_bytes: [128]u8 = undefined;
+    var backup_bytes: [128]u8 = undefined;
+    const primary_url = try primary.url(&primary_bytes);
+    const backup_url = try backup.url(&backup_bytes);
+    const harness = try script.Harness.create(io);
+    defer harness.destroy();
+    var service = harness.service(io);
+    service.fanout = .{};
+    var gate: http_gate.Gate = .{};
+    service.network.limits.gate = &gate;
+    _ = try harness.workspace.admit(.{
+        .address = primary.server.socket.address,
+        .http_url = try http_url_module.parse(primary_url),
+        .port = 6881,
+        .left_bytes = 1,
+        .url = primary_url,
+        .tier = 0,
+        .tracker_index = 0,
+    });
+    _ = try harness.workspace.admit(.{
+        .address = backup.server.socket.address,
+        .http_url = try http_url_module.parse(backup_url),
+        .port = 6881,
+        .left_bytes = 1,
+        .url = backup_url,
+        .tier = 1,
+        .tracker_index = 1,
+    });
+    try @import("http_gate_test.zig").mark_silent(&gate, io, primary_url);
+    _ = try service.tick(now_ms(io) + 8000);
+    try std.testing.expectEqual(@as(usize, 0), primary.served);
+    try std.testing.expectEqual(@as(usize, 1), backup.served);
+    try std.testing.expect(harness.workspace.records[1].started);
+}
+
+test "silent tracker: a download with one silent tracker asks it at once" {
+    const io = testing_io;
+    const script = @import("download_lifecycle_test.zig");
+    var primary = try script.ScriptHttpTracker.init(io, &.{"d8:intervali60e5:peers0:e"});
+    defer primary.server.deinit(io);
+    var primary_future = try io.concurrent(script.ScriptHttpTracker.serve, .{ &primary, io });
+    defer _ = primary_future.cancel(io) catch {};
+    var url_bytes: [128]u8 = undefined;
+    const url = try primary.url(&url_bytes);
+    const harness = try script.Harness.create(io);
+    defer harness.destroy();
+    var service = harness.service(io);
+    service.fanout = .{};
+    var gate: http_gate.Gate = .{};
+    service.network.limits.gate = &gate;
+    const record = try harness.workspace.admit(.{
+        .address = primary.server.socket.address,
+        .http_url = try http_url_module.parse(url),
+        .port = 6881,
+        .left_bytes = 1,
+        .url = url,
+    });
+    try @import("http_gate_test.zig").mark_silent(&gate, io, url);
+    const start_ms = now_ms(io);
+    _ = try service.tick(start_ms + 8000);
+    try std.testing.expect(now_ms(io) - start_ms < 1000);
+    try std.testing.expect(record.started);
+    try std.testing.expectEqual(@as(usize, 1), primary.served);
 }
