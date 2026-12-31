@@ -1,0 +1,19 @@
+.github/workflows/focused.yaml
+  s_09181b50159fe6::t_d7943c6e4b0b6d 1,4-6,8-10,18-61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5ebd3bbc8209e1fc7353bba928ca0a29e333d8d0",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
