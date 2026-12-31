@@ -40,7 +40,7 @@ pub fn send(io: Io, socket: *const Io.net.Socket, options: Send) !void {
     }
 }
 
-fn native_io(io: Io) bool {
+pub fn native_io(io: Io) bool {
     return io.vtable.netBindIp == Io.Threaded.global_single_threaded.io().vtable.netBindIp;
 }
 
