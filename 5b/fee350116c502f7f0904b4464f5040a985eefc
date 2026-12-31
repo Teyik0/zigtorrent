@@ -1,0 +1,92 @@
+src/net/peer_failure.zig
+  s_30bfe1abdccc68::t_c1fc3909c205e6 38-62
+src/session/engine_foreign_file_test.zig
+  s_30bfe1abdccc68::t_3626db42775402 188-190,198-199,212,216-220
+  s_30bfe1abdccc68::t_32fd519d6c2bbc 191,195
+  s_30bfe1abdccc68::t_5a5bffbba6badb 192-194,196-197
+src/session/peer_wait.zig
+  s_30bfe1abdccc68::t_3626db42775402 73-74,75,80,82-84
+  s_30bfe1abdccc68::t_fd4ded35c4b55c 76-79,81
+src/session/download.zig
+  s_30bfe1abdccc68::t_a4a92039a6153b 358-359
+src/session/magnet.zig
+  s_30bfe1abdccc68::t_c1fc3909c205e6 521-525,569-579
+  s_44ef9b5ea51dc8::t_484e8bf68814e4 526,580,591,743-744
+  s_30bfe1abdccc68::t_f90a54fba97315 213-216
+src/session/swarm_policy.zig
+  s_30bfe1abdccc68::t_c1fc3909c205e6 10,85
+src/session/engine.zig
+  s_5c0b282ceb219f::t_dabf1f25052273 7201-7202
+  s_30bfe1abdccc68::t_a4a92039a6153b 1227
+  s_30bfe1abdccc68::t_c1fc3909c205e6 1226
+  s_30bfe1abdccc68::t_f90a54fba97315 4532-4535,4560-4563,4618-4621,7140-7144,8393-8395
+  s_30bfe1abdccc68::t_e7d27e88e69862 14383
+  s_30bfe1abdccc68::t_6994594719cb1e 8396-8397
+src/session/v2_policy.zig
+  s_30bfe1abdccc68::t_c1fc3909c205e6 10,131,277
+src/storage/reselection.zig
+  s_30bfe1abdccc68::t_f90a54fba97315 44,264
+src/session/file_policy.zig
+  s_30bfe1abdccc68::t_1f113cde266931 7-8,155-159
+  s_30bfe1abdccc68::t_f90a54fba97315 296-300,313,434-438,450-454
+  s_30bfe1abdccc68::t_6245d20fb077b7 160-161
+src/session/engine_padding_test.zig
+  s_30bfe1abdccc68::t_e7d27e88e69862 1-107,110,112-321
+  s_30bfe1abdccc68::t_16f51dc99550c0 108-109,111
+src/session/resume_session.zig
+  s_30bfe1abdccc68::t_14e77984408897 528-565
+  s_30bfe1abdccc68::t_f90a54fba97315 442-446,452,459-460,463-464
+  s_30bfe1abdccc68::t_03bb1dc001736f 461-462
+  s_30bfe1abdccc68::t_82a05e07c06056 566-567
+src/storage/files.zig
+  s_30bfe1abdccc68::t_f90a54fba97315 892-893,2223,3511
+src/root.zig
+  s_30bfe1abdccc68::t_9d049db3399b78 419
+build.zig
+  s_30bfe1abdccc68::t_9d049db3399b78 813,2286,2333-2337,2347
+src/torrent/selection.zig
+  s_30bfe1abdccc68::t_f90a54fba97315 118-143,595
+  s_30bfe1abdccc68::t_14e77984408897 574-594
+bench/utp/fuzz.py
+  s_30bfe1abdccc68::t_9d049db3399b78 41,56-57,60-61
+src/storage/padding_test.zig
+  s_30bfe1abdccc68::t_16f51dc99550c0 1-21,23-40,42-169,172-218,230-272,274,279-284
+  s_30bfe1abdccc68::t_9d049db3399b78 22,170-171,219-229,273
+  s_30bfe1abdccc68::t_560ce85b31a89d 41
+CHANGELOG.md
+  s_30bfe1abdccc68::t_ddf0c1f7689165 8-9,29-35,40-41,45-46,49
+docs/bep-matrix.md
+  s_30bfe1abdccc68::t_7f53cd0bc04353 154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5bfee350116c502f7f0904b4464f5040a985eefc",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": null
+    },
+    "s_44ef9b5ea51dc8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "733cb252-8834-4613-98cf-f6cd2efa2cb7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_5c0b282ceb219f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "dae9a39c-fa3c-40f6-81c8-e5c6d61419fa",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
