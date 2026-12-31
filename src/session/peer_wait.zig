@@ -70,6 +70,18 @@ test "peer wait: local failures classified at their origin never turn into waiti
     try std.testing.expectEqual(error.InvalidResumeBitfield, invalid_bitfield);
 }
 
+test "peer wait: a storage that cannot open is never read as missing peers" {
+    const files = @import("../storage/files.zig");
+    const names = @typeInfo(peer_failure.ErrorSetOf(files.open)).error_set.error_names.?;
+    inline for (names) |name|
+        try std.testing.expect(!awaiting(swarm.local_failure(@field(anyerror, name))));
+    const layouts = @typeInfo(peer_failure.StorageLayout).error_set.error_names.?;
+    inline for (layouts) |name| {
+        const err = @field(anyerror, name);
+        try std.testing.expectEqual(err, swarm.local_failure(err));
+    }
+}
+
 test "peer wait: retries back off exponentially up to the maximum" {
     try std.testing.expectEqual(@as(i64, 1000), retry_delay_ms(0));
     try std.testing.expectEqual(@as(i64, 2000), retry_delay_ms(1));

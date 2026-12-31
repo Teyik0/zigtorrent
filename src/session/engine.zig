@@ -1100,6 +1100,8 @@ const Slot = struct {
         if (!self.file_paths_mapped) {
             lazy_memory.reset_defaults(file_paths.Mapping, &self.cold.file_paths);
             self.file_paths_mapped = true;
+            self.options.file_paths = &self.cold.file_paths;
+            self.v2_options.file_paths = &self.cold.file_paths;
         }
         return &self.cold.file_paths;
     }
@@ -1223,7 +1225,8 @@ const Slot = struct {
         if (self.dynamic_selection and self.options.seed_after_download != null and
             !self.done_after_flush.load(.acquire))
             _ = try self.incoming.ensure_bound(io);
-        if (!self.dynamic_selection) try self.reopen_auto_seed_storage(io);
+        if (!self.dynamic_selection)
+            self.reopen_auto_seed_storage(io) catch |err| return swarm_module.local_failure(err);
         if (self.v2) return self.run_v2(io);
         const magnet = self.cached_magnet orelse return error.InvalidMetadata;
         const workspace = if (self.auto_seed_done()) self.work() else self.scratch_work();
@@ -1613,7 +1616,6 @@ const Slot = struct {
             .path = self.path[0..self.path_length],
             .file_paths = self.file_mapping(),
             .read_only = true,
-            .virtual_padding = !self.v2,
         });
         const storage = if (self.v2)
             try v2_storage.open_native(
@@ -4529,7 +4531,10 @@ pub const Engine = struct {
                 .memory = self.stamp_memory,
             },
             &self.stamp_files,
-            self.resume_workspace.stamps_buffer(),
+            .{
+                .recorded = data.file_stamps,
+                .output = self.resume_workspace.stamps_buffer(),
+            },
         );
         if (resume_data.stamps_match(data.file_stamps, stamps)) slot.seed_mode = true;
     }
@@ -4554,7 +4559,10 @@ pub const Engine = struct {
                 .memory = self.stamp_memory,
             },
             &self.stamp_files,
-            self.resume_workspace.stamps_buffer(),
+            .{
+                .recorded = data.file_stamps,
+                .output = self.resume_workspace.stamps_buffer(),
+            },
         ) catch return null;
         return resume_session.trusted_pieces(data, piece_count, stamps, &slot.cold.verified_bits);
     }
@@ -4609,7 +4617,10 @@ pub const Engine = struct {
     fn apply_resume_priorities(self: *Engine, slot: *Slot) void {
         if (!slot.resume_priorities_pending) return;
         const priorities = slot.memory.resume_priorities[0..slot.resume_priorities_len];
-        _ = slot.file_policy.request(self.runtime.io(), priorities, false) catch |err| {
+        _ = slot.file_policy.request_files(self.runtime.io(), .{
+            .files = policy_files(slot),
+            .priorities = priorities,
+        }) catch |err| {
             if (err == error.FilePolicyNotReady or err == error.FilePolicyBusy) return;
             slot.resume_priorities_pending = false;
             slot.alert_sink.post_error(self.runtime.io(), .file_prio, err, .none);
@@ -6229,6 +6240,11 @@ pub const Engine = struct {
 
     pub fn request_resume(self: *Engine, handle: u32) !Snapshot {
         const slot = try self.find(handle);
+        const cleared = try self.clear_failure(slot);
+        errdefer if (slot.state == .paused and cleared != null) {
+            slot.failure = cleared;
+            slot.state = .failed;
+        };
         if (slot.state == .paused and self.check_holds(slot)) {
             slot.waiting_active = !slot.auto_managed;
             return self.read_snapshot(handle);
@@ -6237,6 +6253,27 @@ pub const Engine = struct {
             return self.resume_transfer(handle);
         slot.check_then_pause = false;
         return self.read_snapshot(handle);
+    }
+
+    fn clear_failure(self: *Engine, slot: *Slot) !?anyerror {
+        const io = self.runtime.io();
+        slot.reap(io);
+        const dynamic = slot.dynamic_selection and slot.mode == .download;
+        if (dynamic and slot.state == .running and policy_failed(slot, io) and
+            !self.check_running(slot.handle))
+        {
+            self.lifecycle_quiet = true;
+            defer self.lifecycle_quiet = false;
+            _ = try self.pause(slot.handle);
+        }
+        const failed = slot.state == .failed and !slot.awaiting_peers.load(.acquire);
+        const failure = if (failed) slot.failure else null;
+        if (failed) {
+            slot.failure = null;
+            slot.state = .paused;
+        }
+        if (dynamic and slot.state == .paused) try slot.file_policy.retry_failed(io);
+        return failure;
     }
 
     fn check_running(self: *const Engine, handle: u32) bool {
@@ -7128,7 +7165,11 @@ pub const Engine = struct {
         const slot = try self.policy_slot(handle);
         if (slot.state != .running and slot.state != .paused) return error.TransferNotRunning;
         const io = self.runtime.io();
-        _ = slot.file_policy.request(io, priorities, first_last) catch |err| {
+        _ = slot.file_policy.request_files(io, .{
+            .files = policy_files(slot),
+            .priorities = priorities,
+            .first_last = first_last,
+        }) catch |err| {
             slot.alert_sink.post_error(io, .file_prio, err, .none);
             return err;
         };
@@ -7185,7 +7226,8 @@ pub const Engine = struct {
             .stage = &self.reselect_stage,
         }, .{ .deadline_ms = deadline_ms }) catch |err| {
             const update = try slot.file_policy.take_update(io) orelse return err;
-            try slot.file_policy.finalize_failure(io, update.generation, err);
+            const failure = swarm_module.local_failure(err);
+            try slot.file_policy.finalize_failure(io, update.generation, failure);
             return true;
         };
         return true;
@@ -8374,6 +8416,16 @@ fn whole_bitmap(output: []u8, piece_count: u32) []u8 {
     const unused: u3 = @intCast((8 - piece_count % 8) % 8);
     if (length != 0) bits[length - 1] &= @as(u8, 0xff) << unused;
     return bits;
+}
+
+fn policy_files(slot: *const Slot) []const torrent_module.File {
+    const torrent = slot.live.metadata() catch return &.{};
+    return torrent.files;
+}
+
+fn policy_failed(slot: *Slot, io: Io) bool {
+    const external = slot.file_policy.external_error(io);
+    return visible_failure(external orelse slot.file_policy.snapshot(io).failure) != null;
 }
 
 fn policy_awaiting(slot: *Slot, io: Io) bool {
@@ -14361,6 +14413,7 @@ test {
     _ = @import("engine_storage_test.zig");
     _ = @import("engine_foreign_file_test.zig");
     _ = @import("engine_linked_file_test.zig");
+    _ = @import("engine_padding_test.zig");
     _ = @import("engine_pieces_test.zig");
     _ = @import("file_sharing_test.zig");
     _ = @import("engine_priorities_test.zig");

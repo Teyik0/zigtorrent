@@ -270,7 +270,9 @@ arrive with their own code. `bun run check` fails if a new native name has no co
 stays `running` and retries discovery with backoff (1 s doubling to 60 s), switching to
 `keep_discovering`. `Timeout` from the overall `timeout_ms` budget is still reported. Transfer
 failures do not fail calls. They appear in `TransferSnapshot.state === "failed"` and its `error`, in
-`torrent_error` / `file_error` alerts, and in `TorrentStatus.error`.
+`torrent_error` / `file_error` alerts, and in `TorrentStatus.error`. A failed torrent does not
+retry by itself: `resume(h)` starts it again and checks the files on disk, for example once a
+missing disk is back.
 
 | Code | Typical source |
 | --- | --- |

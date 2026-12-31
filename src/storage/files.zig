@@ -255,7 +255,6 @@ pub const Options = struct {
     unselected_storage: UnselectedStorage = .sidecar,
     dynamic_selection: bool = false,
     created: ?*bool = null,
-    virtual_padding: bool = false,
     file_pool_size: u32 = 0,
     allocation: Allocation = .sparse,
     memory: ?Memory = null,
@@ -792,16 +791,12 @@ pub fn open(
 fn validate_open_options(torrent: torrent_module.Torrent, options: Options) !void {
     if (options.file_paths) |mapping| try mapping.validate_layout(torrent);
     if (options.dynamic_selection and options.read_only) return error.InvalidStorage;
-    if (options.virtual_padding and (options.dynamic_selection or
-        options.selected_files != null or options.selected_set != null))
-        return error.InvalidStorage;
     if (options.selected_files != null and options.selected_set != null)
         return error.InvalidStorage;
     if (options.unselected_storage == .part_file and !torrent.multi_file)
         return error.InvalidStorage;
     if (options.file_pool_size > file_pool_size_max) return error.InvalidCapacity;
     if (options.allocation == .allocate and options.read_only) return error.InvalidStorage;
-    if (!options.virtual_padding) try validate_padding_paths(torrent);
     if (options.dynamic_selection and options.unselected_storage == .sidecar)
         _ = try std.math.add(u64, torrent.length_bytes, sidecar_header_bytes);
 }
@@ -894,8 +889,8 @@ fn open_unselected_store(
 }
 
 fn store_wanted(torrent: torrent_module.Torrent, selection: Selection) bool {
-    for (0..torrent.files.len) |index| {
-        if (!selection.wanted(index)) return true;
+    for (torrent.files, 0..) |file, index| {
+        if (!file.attributes.padding and !selection.wanted(index)) return true;
     }
     return false;
 }
@@ -2065,17 +2060,6 @@ fn validate_attributes(torrent: torrent_module.Torrent, file: torrent_module.Fil
     _ = try symlink_text(torrent, file, &bytes);
 }
 
-fn validate_padding_paths(torrent: torrent_module.Torrent) !void {
-    if (!torrent.multi_file) return;
-    for (torrent.files, 0..) |file, index| {
-        if (!file.attributes.padding) continue;
-        for (torrent.files[0..index]) |previous| {
-            if (!previous.attributes.padding) continue;
-            if (conflicting_paths(torrent, previous, file)) return error.ConflictingPaths;
-        }
-    }
-}
-
 fn symlink_text(
     torrent: torrent_module.Torrent,
     file: torrent_module.File,
@@ -2236,7 +2220,7 @@ fn virtual_entry(
     options: Options,
 ) !bool {
     const file = torrent.files[index];
-    if (file.attributes.padding) return options.virtual_padding;
+    if (file.attributes.padding) return true;
     if (!file.attributes.symlink) return false;
     return existing_symlink(io, root, torrent, index, options.file_paths);
 }
@@ -3482,7 +3466,6 @@ test "storage files: symlink targets through foreign links and changed links are
     const storage = try open(io, torrent, .{
         .path = output,
         .resume_existing = true,
-        .virtual_padding = true,
     }, &workspace);
     storage.close(io);
     try temporary.dir.deleteFile(io, "output/bin/a");
@@ -3525,18 +3508,7 @@ test "storage files: virtual padding reads zeros discards writes and allows repe
         "012345678901234567890123456789012345678901234567890123456789ee";
     const torrent = try fixture.parse(source);
     var workspace: Workspace = .{};
-    try std.testing.expectError(error.ConflictingPaths, open(io, torrent, .{
-        .path = output,
-    }, &workspace));
-    try std.testing.expectError(error.InvalidStorage, open(io, torrent, .{
-        .path = output,
-        .virtual_padding = true,
-        .selected_files = 1,
-    }, &workspace));
-    const storage = try open(io, torrent, .{
-        .path = output,
-        .virtual_padding = true,
-    }, &workspace);
+    const storage = try open(io, torrent, .{ .path = output }, &workspace);
     defer storage.close(io);
     try storage.write(io, "AxyzBxyzC", 0);
     var bytes: [9]u8 = undefined;
