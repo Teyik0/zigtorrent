@@ -137,7 +137,8 @@ pub fn launch(
     query: lifecycle.Query,
     finish_ms: i64,
 ) bool {
-    if (service.workspace.records_used == 1) return false;
+    const alone = service.workspace.records_used == 1 and service.workspace.crowd.flying() == 0;
+    if (alone) return false;
     const attempt = claim(service, query.url) orelse return false;
     const flight = table_of(service).?.flight(attempt);
     attempt.slot = service.workspace.slot_of(record);
@@ -216,12 +217,20 @@ pub fn land_finished(service: lifecycle.Service) !void {
 }
 
 fn land(service: lifecycle.Service, attempt: *race.Attempt) !void {
+    const protection = service.io.swapCancelProtection(.blocked);
+    defer _ = service.io.swapCancelProtection(protection);
     const table = table_of(service).?;
     const flight = table.flight(attempt);
     var kept = false;
     defer if (!kept) table.release(service.io, attempt);
     const failure = flight.failure();
     if (failure != null) service.workspace.crowd.start_ms = 0;
+    if (flight.first) |*first| {
+        service.workspace.first[first.index] = if (failure) |err|
+            .{ .failed = err }
+        else
+            .answered;
+    }
     const hint = flight.service.http.retry_hint;
     if (retake(service, attempt, flight)) |record| {
         try service.land(record, .{
@@ -238,10 +247,9 @@ fn land(service: lifecycle.Service, attempt: *race.Attempt) !void {
         flight.service.records_used = 0;
         if (start(service, attempt, flight)) |_| {
             kept = true;
-            return;
+            service.workspace.first[first.index] = .flying;
         } else |_| {}
     };
-    service.workspace.first[first.index] = if (failure) |err| .{ .failed = err } else .answered;
 }
 
 pub fn abandon(service: lifecycle.Service) void {
