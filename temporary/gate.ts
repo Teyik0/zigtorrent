@@ -260,7 +260,7 @@ if (CLOSE_AT_MS > 0) {
     })}`);
     process.exit(0);
 }
-for (let step = 1; step <= 14; step += 1) {
+for (let step = 1; step <= Number(env.SAMPLES ?? "14"); step += 1) {
     await sleep(250);
     remember(`busy_${step * 250}`);
 }
