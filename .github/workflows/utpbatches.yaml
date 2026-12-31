@@ -42,7 +42,7 @@ jobs:
           run --case utp:v1:1:1024:50 --rounds 1 base+shared queue+shared batch+shared reader+shared gather+shared base batch 2>&1 | grep -vE "^\+" | cut -c1-600 | sed 's/^/RESULT count /' || true
           for b in base queue batch reader gather; do mv $W/$b.real $W/bin/zigtorrent-$b; done
           for b in base batch reader gather; do
-            (cd ../$b && zig test src/root.zig -lc --test-filter "uTP" > ../tests-$b.txt 2>&1) && echo "RESULT tests $b passed" || { echo "RESULT tests $b FAILED"; grep -vE "\.\.\.OK$" ../tests-$b.txt | head -80 | cut -c1-300 | sed "s/^/RESULT tests $b /"; }
+            (cd ../$b && zig test src/root.zig -lc -OReleaseSafe --test-filter "uTP" > ../tests-$b.txt 2>&1) && echo "RESULT tests $b passed" || { echo "RESULT tests $b FAILED"; grep -vE "\.\.\.OK$" ../tests-$b.txt | head -80 | cut -c1-300 | sed "s/^/RESULT tests $b /"; }
           done
           cp $W/bin/zigtorrent-batch $W/bin/zigtorrent-nocall.real
           printf '#!/bin/bash\nexec strace -f -q -o %s -e trace=recvmmsg -e inject=recvmmsg:error=ENOSYS %s "$@"\n' "$W/inject.txt" "$W/bin/zigtorrent-nocall.real" > $W/bin/zigtorrent-nocall; chmod +x $W/bin/zigtorrent-nocall
