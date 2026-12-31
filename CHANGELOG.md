@@ -63,6 +63,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   peers are still told the TCP port. It returns to the shared port at the next free `listen_tcp`
 - A DHT stopped before any of its known nodes had answered, for example by two `listen_tcp` in a
   row, keeps the nodes it knew instead of saving an empty table
+- A torrent stopped during an announce to a UDP tracker sends its last `stopped` at once. It
+  opened a new connection to the tracker first, so the message needed one more answer from the
+  tracker and could miss the time limit of `close`
 - A v1 torrent with two padding files of the same path starts with `dynamic_selection`. It
   stayed in `verifying` for ever
 - A download whose files cannot be opened, such as a path taken by a folder or two files
