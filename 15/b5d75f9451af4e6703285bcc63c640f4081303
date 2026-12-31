@@ -1,0 +1,41 @@
+src/storage/reselection.zig
+  s_30bfe1abdccc68::t_7c8d9a95e953ba 44,264
+src/torrent/selection.zig
+  s_30bfe1abdccc68::t_7c8d9a95e953ba 118-143,574-595
+build.zig
+  s_30bfe1abdccc68::t_7c8d9a95e953ba 813,2286,2333-2337,2347
+src/session/engine_padding_test.zig
+  s_30bfe1abdccc68::t_7c8d9a95e953ba 1-321
+src/root.zig
+  s_30bfe1abdccc68::t_7c8d9a95e953ba 419
+src/session/magnet.zig
+  s_30bfe1abdccc68::t_7c8d9a95e953ba 213-216
+src/storage/padding_test.zig
+  s_30bfe1abdccc68::t_7c8d9a95e953ba 1-284
+src/session/engine.zig
+  s_30bfe1abdccc68::t_7c8d9a95e953ba 4532-4535,4560-4563,4618-4621,7140-7144,8393-8397,14383
+bench/utp/fuzz.py
+  s_30bfe1abdccc68::t_7c8d9a95e953ba 41,56-57,60-61
+src/session/resume_session.zig
+  s_30bfe1abdccc68::t_7c8d9a95e953ba 442-446,452,459-464,528-565
+src/storage/files.zig
+  s_30bfe1abdccc68::t_7c8d9a95e953ba 892-893,2223,3511
+src/session/file_policy.zig
+  s_30bfe1abdccc68::t_7c8d9a95e953ba 7-8,155-161,296-300,313,434-438,450-454
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "15b5d75f9451af4e6703285bcc63c640f4081303",
+  "prompts": {},
+  "sessions": {
+    "s_30bfe1abdccc68": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5efc0571-617b-4f7f-8121-cd4e660e33ce",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
