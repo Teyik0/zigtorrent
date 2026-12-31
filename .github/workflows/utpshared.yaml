@@ -28,26 +28,26 @@ jobs:
           sudo ldconfig; export PKG_CONFIG_PATH=$(dirname $(find /usr/local -name libtorrent-rasterbar.pc))
           sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; sudo chmod -R a+rX /sys/kernel/tracing
           lscpu | grep -E "Model name|^CPU\(s\)" | sed 's/^/RESULT /'
-          git worktree add -q ../queue 00ced20ff916272b06ce49fb8870a96a5599503e; git worktree add -q ../batch 5d157b7f95e607cb0be912f231dc0fed04de9c77
+          git worktree add -q ../base f993de6bdf1547f62be4c45a2b66edad54dd0d27; git worktree add -q ../lots b7b26b927be14e74751bacccce321e28005a90b1
           mkdir -p ../w /dev/shm/out; W=$(cd ../w && pwd)
-          python3 bench/peers/run.py --work ../w build --zigtorrent queue=../queue --zigtorrent batch=../batch > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
+          python3 bench/peers/run.py --work ../w build --zigtorrent base=../base --zigtorrent lots=../lots > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
           run() { python3 bench/peers/run.py --work ../w run --load-max 100 --output /dev/shm/out "$@"; }
-          run --case utp:v1:4:1024:10 --case utp:v2:4:1024:10 --rounds 21 queue+shared batch+shared batch btorrent 2>/dev/null | sed 's/^/RESULT time /'
-          run --case utp:v1:4:1024:50 --case utp:v1:1:1024:10 --rounds 7 queue+shared batch+shared batch btorrent 2>/dev/null | sed 's/^/RESULT time /'
-          E=syscalls:sys_enter_recvmsg,syscalls:sys_enter_recvmmsg,syscalls:sys_enter_sendmsg,syscalls:sys_enter_sendto,syscalls:sys_enter_ppoll,syscalls:sys_enter_futex,context-switches,cpu-migrations
-          for b in zigtorrent-batch zigtorrent-queue btorrent-utp; do
+          run --case utp:v1:4:1024:10 --case utp:v2:4:1024:10 --rounds 21 base+shared lots+shared lots btorrent 2>/dev/null | sed 's/^/RESULT time /'
+          set +eo pipefail
+          E=syscalls:sys_enter_futex,context-switches
+          for b in zigtorrent-base zigtorrent-lots btorrent-utp; do
             mv $W/bin/$b $W/$b.real
             printf '#!/bin/bash\nexec perf stat -e %s -- %s "$@"\n' "$E" "$W/$b.real" > $W/bin/$b; chmod +x $W/bin/$b
           done
-          run --case utp:v1:4:1024:10 --rounds 3 queue+shared batch+shared batch btorrent 2>&1 | grep -E "syscalls:|context-sw|migrations|SHARED" | cut -c1-500 | sed 's/^/RESULT count /' || true
-          for b in zigtorrent-batch btorrent-utp; do
+          for v in v1 v2; do for c in base+shared lots+shared lots btorrent; do
+            run --case utp:$v:4:1024:10 --rounds 3 $c 2>&1 | grep -E "sys_enter_futex|context-sw" | awk '{print $(NF-1), $NF}' | sed "s/^/RESULT count $v:$c /"
+          done; done
+          for b in zigtorrent-lots btorrent-utp; do
             printf '#!/bin/bash\nexec perf record -q -F 4999 -g -o %s/perf-$(date +%%s%%N).data -- %s "$@"\n' "$W" "$W/$b.real" > $W/bin/$b
           done
-          set +eo pipefail
-          for c in batch+shared batch btorrent; do
-            rm -f $W/perf-*.data; run --case utp:v1:4:1024:10 --rounds 3 $c 2>/dev/null | sed 's/^/RESULT profiled /'
+          for v in v1 v2; do for c in lots+shared lots btorrent; do
+            rm -f $W/perf-*.data; run --case utp:$v:4:1024:10 --rounds 3 $c 2>/dev/null | sed 's/^/RESULT profiled /'
             for d in $(ls $W/perf-*.data | head -1); do
-              python3 bench/peers/blame.py $d | cut -c1-150 | sed "s/^/RESULT blame $c /"
-              perf report -i $d --no-children -g none --sort symbol --stdio 2>/dev/null | grep -vE "^#|^$" | head -30 | cut -c1-140 | sed "s/^/RESULT self $c /"
+              python3 bench/peers/blame.py $d | cut -c1-150 | sed "s/^/RESULT blame $v:$c /"
             done
-          done
+          done; done
