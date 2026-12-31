@@ -113,6 +113,7 @@ pub const Options = struct {
     ssl_port: ?u16 = null,
     i2p_destination: []const u8 = &.{},
     tracker_id: []const u8 = &.{},
+    place_wait_ms: ?i64 = null,
     limits: Limits = .{},
 };
 
@@ -173,7 +174,11 @@ fn transfer_admitted(
         .proxy = options.proxy,
     };
     const gate = options.limits.gate orelse return transfer(io, transport, workspace, request);
-    const place = try gate.enter(io, reputation.of_http(options.url), transport.timeout);
+    const patience: Io.Timeout = if (options.place_wait_ms) |wait_ms|
+        .{ .duration = .{ .raw = .fromMilliseconds(wait_ms), .clock = .awake } }
+    else
+        transport.timeout;
+    const place = try gate.enter(io, reputation.of_http(options.url), patience);
     var outcome: http_gate.Outcome = .unclear;
     defer gate.leave(io, place, outcome);
     if (options.event != .stopped) transport.timeout.deadline.raw = .fromNanoseconds(

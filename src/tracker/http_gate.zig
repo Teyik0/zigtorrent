@@ -7,6 +7,7 @@ const race = @import("race.zig");
 
 pub const limit_default: u32 = 50;
 const silent_wait_ms_min = 1000;
+const tracker_share_divisor = 12;
 
 pub const Tracker = reputation.Tracker;
 
@@ -61,9 +62,14 @@ pub const Gate = struct {
                 return error.TrackerDeferred;
             }
             const answering = self.trackers.answering(tracker, current_ms);
-            if (self.has_room(answering)) {
+            const allowed = answering or
+                self.trackers.unproven_active(tracker) < self.tracker_share();
+            if (allowed and self.has_room(answering)) {
                 self.active += 1;
-                if (!answering) self.unproven_active += 1;
+                if (!answering) {
+                    self.unproven_active += 1;
+                    self.trackers.asked(tracker, current_ms);
+                }
                 return .{
                     .tracker = tracker,
                     .answering = answering,
@@ -72,7 +78,7 @@ pub const Gate = struct {
                 };
             }
             if (expired) return error.TrackerDeferred;
-            self.wake(io);
+            if (allowed) self.wake(io);
             const released = if (answering) &self.answering_released else &self.unproven_released;
             released.waitTimeout(io, &self.mutex, finish) catch |err| {
                 if (err == error.Canceled) return err;
@@ -89,6 +95,7 @@ pub const Gate = struct {
         if (!place.answering) {
             std.debug.assert(self.unproven_active > 0);
             self.unproven_active -= 1;
+            self.trackers.left(place.tracker);
         }
         self.record(io, .{
             .tracker = place.tracker,
@@ -131,7 +138,11 @@ pub const Gate = struct {
 
     fn wake(self: *Gate, io: Io) void {
         if (self.has_room(true)) self.answering_released.signal(io);
-        if (self.has_room(false)) self.unproven_released.signal(io);
+        if (self.has_room(false)) self.unproven_released.broadcast(io);
+    }
+
+    fn tracker_share(self: *const Gate) u32 {
+        return @max(self.limit / tracker_share_divisor, 2);
     }
 
     fn record(self: *Gate, io: Io, sent: Settled) void {

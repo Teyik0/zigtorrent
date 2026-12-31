@@ -153,6 +153,7 @@ pub const Task = struct {
     timeout_ms: u32 = 3000,
     key: u32,
     fanout: tiers.Fanout = .{},
+    place_wait_ms: ?i64 = null,
     dns_policy: ?*dns_policy.Resolver = null,
     scrape_interval_ms: u32 = 0,
     announce_interval_s_min: u32 = announce_interval_s_min_default,
@@ -335,8 +336,11 @@ pub const Task = struct {
             value.rank = @intCast(index);
             const event: udp.Event = if (value.started) .none else .started;
             self.alerting().announcing(self.io, self.slot_of(value), @backingInt(event));
-            if (self.launch(contest, value)) continue;
-            const result = self.announce(resolver, entry.url);
+            var asking = self;
+            if (pass == .listed and !self.private and catalog.len > 1)
+                asking.place_wait_ms = race.head_start_ms_default;
+            if (asking.launch(contest, value)) continue;
+            const result = asking.announce(resolver, entry.url);
             try self.land(contest, value, result, self.retry_hint(entry.url));
         }
     }
@@ -945,6 +949,7 @@ pub const Task = struct {
             .key = self.key,
             .timeout_ms = self.timeout_ms,
             .deadline = timestamp_ms(finish_ms),
+            .place_wait_ms = self.place_wait_ms,
         });
     }
 
