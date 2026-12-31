@@ -23,6 +23,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `resume` when a file changed, or when it was started from resume data without a check: it
   reads `checking_files` and `is_finished: false`, then finishes again. Actions on completion
   must run once per torrent
+- Linux reads up to 8 waiting uTP packets per system call and wakes each connection once for
+  them. With 200 small peers beside two large uploads, the large ones carry 24 % (x86-64) to 51 %
+  (ARM) more. A connection with its own socket no longer spins through waits under 1 ms and uses
+  about half the processor time
 - A fast uTP peer on the shared port can queue up to a quarter of the free receive pool, at least
   64 packets, instead of 256. On a 50 ms path to one peer, no packet is lost to a full queue and
   384 MiB take 10.7 s instead of 14.9 s on Linux. The pool keeps its fixed size
