@@ -86,7 +86,7 @@ jobs:
         run: zig build --summary all ${{ matrix.os == 'ubuntu-latest' && '-Doptimize=ReleaseSafe' || '' }}
 
       - name: Test all Zig suites
-        run: zig build test --summary all --test-timeout 300s ${{ matrix.os == 'ubuntu-latest' && '-Doptimize=ReleaseSafe' || '' }}
+        run: zig build test --summary all --test-timeout 300s ${{ matrix.os == 'ubuntu-latest' && '-Doptimize=ReleaseSafe -Derror-tracing' || '' }}
 
   sdk:
     name: SDK network suite (${{ matrix.os }})

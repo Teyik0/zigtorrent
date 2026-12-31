@@ -58,7 +58,12 @@ pub fn build(b: *std.Build) void {
 
     const unit_filters = b.option([]const []const u8, "unit-filter", "Filter module unit tests");
     const mod_tests = b.addTest(.{
-        .root_module = mod,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/root.zig"),
+            .target = target,
+            .optimize = optimize,
+            .error_tracing = b.option(bool, "error-tracing", "Trace errors in unit tests"),
+        }),
         .filters = unit_filters orelse &.{},
     });
 
