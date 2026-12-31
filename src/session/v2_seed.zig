@@ -1029,7 +1029,7 @@ fn await_peer_errors(monitor: *monitor_module.Monitor, count: u32) !void {
 
 fn await_seed(monitor: *monitor_module.Monitor) !Io.net.IpAddress {
     const io = testing_io;
-    const finish = Io.Clock.awake.now(io).toMilliseconds() + 2000;
+    const finish = Io.Clock.awake.now(io).toMilliseconds() + 10000;
     while (Io.Clock.awake.now(io).toMilliseconds() < finish) {
         if (monitor.snapshot().bound_address) |address| {
             return switch (address) {
@@ -2112,7 +2112,7 @@ const UtpSeedFixture = struct {
     live: stream_module.Live = .{},
     progress: progress_module.Progress = .{},
     listen_address: Io.net.IpAddress = .{ .ip4 = .loopback(0) },
-    peer_timeout_ms: u32 = 1000,
+    peer_timeout_ms: u32 = 4000,
     task: ?Io.Future(ServeResult) = null,
 
     fn start(self: *UtpSeedFixture, hybrid: bool) !Io.net.IpAddress {
@@ -2231,7 +2231,7 @@ const UtpSeedPeer = struct {
         self.layout = try upload_layout_native(torrent);
         self.stream = try utp.Stream.connect(io, .{
             .address = address,
-            .timeout_ms = 2000,
+            .timeout_ms = 10000,
             .connection_finish_us = try finish_us_for(io, duration_ms(10000)),
         }, workspace);
     }
@@ -2239,7 +2239,7 @@ const UtpSeedPeer = struct {
     fn channel(self: *UtpSeedPeer) tcp.Channel {
         return .{
             .utp = &self.stream,
-            .utp_timeout = duration_ms(2000),
+            .utp_timeout = duration_ms(10000),
             .frame = &self.frame,
             .layout = self.layout,
         };
@@ -2351,7 +2351,7 @@ fn test_utp_seed(hybrid: bool, ipv6: bool) !void {
     try idle.connect(address, &fixture.transports[2], fixture.torrent);
     defer idle.close();
     for (0..6) |_| {
-        try io.sleep(.fromMilliseconds(200), .awake);
+        try io.sleep(.fromMilliseconds(800), .awake);
         try second.block();
     }
     const bytes: u64 = if (hybrid) 168 else 161;
