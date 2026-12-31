@@ -1029,23 +1029,15 @@ pub const Shared = struct {
         if (writing.chunk) |chunk| {
             const view = self.slot_view(writing.slot, writing.piece.length_bytes);
             self.workspace.leaves.hash(writing.slot, chunk, view);
-            const hashed = self.store_early(writing, chunk) catch |err|
-                return self.local_failure(err);
-            if (!hashed) return .stored;
+            self.store_early(writing, chunk) catch |err| return self.local_failure(err);
+            if (!self.chunk_hashed(writing.slot, chunk)) return .stored;
         }
         defer self.end_verifying(writing);
         return self.finish_piece(writing.worker, writing);
     }
 
-    fn store_early(self: *Shared, writing: Writing, chunk: v2_leaves.Chunk) !bool {
-        if (self.torrent.hybrid != null) return self.chunk_hashed(writing.slot, chunk);
-        self.commit_mutex.lockUncancelable(self.io);
-        defer self.commit_mutex.unlock(self.io);
-        if (self.early_allowed(writing, chunk)) try self.write_early(writing, chunk);
-        return self.chunk_hashed(writing.slot, chunk);
-    }
-
-    fn write_early(self: *Shared, writing: Writing, chunk: v2_leaves.Chunk) !void {
+    fn store_early(self: *Shared, writing: Writing, chunk: v2_leaves.Chunk) !void {
+        if (self.torrent.hybrid != null or !self.reserve_early(writing, chunk)) return;
         const previous = self.io.swapCancelProtection(.blocked);
         defer _ = self.io.swapCancelProtection(previous);
         try self.store_chunk(writing.slot, writing.piece, chunk);
@@ -1055,13 +1047,13 @@ pub const Shared = struct {
         self.workspace.blocks.release_range(writing.slot, chunk.first_block, chunk.blocks_len);
     }
 
-    fn early_allowed(self: *Shared, writing: Writing, chunk: v2_leaves.Chunk) bool {
+    fn reserve_early(self: *Shared, writing: Writing, chunk: v2_leaves.Chunk) bool {
         self.lock_uncancelable();
         defer self.unlock();
         const index = writing.piece.index;
         if (self.failure != null or has(self.verified, index)) return false;
         if (!self.piece_wanted(index)) return false;
-        return !self.workspace.leaves.completes(writing.slot, chunk);
+        return self.workspace.leaves.reserve_early(writing.slot, chunk);
     }
 
     fn store_chunk(
