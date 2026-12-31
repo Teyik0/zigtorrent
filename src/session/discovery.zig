@@ -163,6 +163,7 @@ pub const Source = struct {
     peers_len: usize = 0,
     endpoint_next: usize = 0,
     tracker_next: usize = 0,
+    delayed_trackers: TrackerMask = 0,
     active_tracker: ?usize = null,
     queried_trackers: TrackerMask = 0,
     addresses_len: usize = 0,
@@ -543,7 +544,8 @@ pub const Source = struct {
             const candidate = try candidate_context(
                 io,
                 context,
-                self.addresses_len - self.address_next + self.trackers_len - self.tracker_next,
+                self.addresses_len - self.address_next + self.trackers_len - self.tracker_next +
+                    @popCount(self.delayed_trackers),
             );
             self.query(io, address, index, candidate) catch |err| {
                 if (scope(err) == .transfer) return err;
@@ -818,15 +820,13 @@ pub const Source = struct {
                 self.address_next += 1;
                 return address;
             }
-            if (self.tracker_next == self.trackers_len) return null;
-            const index = self.tracker_next;
-            self.tracker_next += 1;
-            if (self.replayed_trackers & tracker_bit(index) != 0) continue;
+            const index = self.next_tracker_index(io) orelse return null;
             switch (self.tier_step(index)) {
                 .attempt => {},
                 .skip => continue,
                 .stop => {
                     self.tracker_next = self.trackers_len;
+                    self.delayed_trackers = 0;
                     return null;
                 },
             }
@@ -839,6 +839,20 @@ pub const Source = struct {
             self.addresses_len = addresses.len;
             self.address_next = 0;
         }
+    }
+
+    fn next_tracker_index(self: *Source, io: Io) ?usize {
+        while (self.tracker_next < self.trackers_len) {
+            const index = self.tracker_next;
+            self.tracker_next += 1;
+            if (self.replayed_trackers & tracker_bit(index) != 0) continue;
+            if (!self.network.silent(io, self.workspace.tracker_urls[index])) return index;
+            self.delayed_trackers |= tracker_bit(index);
+        }
+        if (self.delayed_trackers == 0) return null;
+        const index = @ctz(self.delayed_trackers);
+        self.delayed_trackers &= ~tracker_bit(index);
+        return index;
     }
 
     pub fn set_network(self: *Source, network: announce_network.Network) !void {
@@ -2839,4 +2853,33 @@ test "discovery tiers: BEP 12 walk stops after the first working tier unless fan
     try std.testing.expectEqual(@as(u32, 1), try tier_walk_case(.{}));
     const all: tracker_tiers.Fanout = .{ .announce_to_all_tiers = true };
     try std.testing.expectEqual(@as(u32, 2), try tier_walk_case(all));
+}
+
+test "silent tracker: a download's first announces leave it for the end" {
+    const io = testing_io;
+    const gate_test = @import("../tracker/http_gate_test.zig");
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var catalog: tracker_tiers.Catalog = .{};
+    try catalog.append("http://127.0.0.1:1/a", 0);
+    try catalog.append("http://127.0.0.1:2/a", 1);
+    try catalog.append("http://127.0.0.1:3/a", 2);
+    var source = try Source.init_catalog(catalog, workspace, &.{});
+    defer source.deinit(io);
+    var gate: http_client.Gate = .{};
+    source.network.limits.gate = &gate;
+    try gate_test.mark_silent(&gate, io, source.tracker_url_at(0).?);
+    try std.testing.expectEqual(@as(?usize, 1), source.next_tracker_index(io));
+    try std.testing.expectEqual(@as(?usize, 2), source.next_tracker_index(io));
+    try std.testing.expectEqual(@as(?usize, 0), source.next_tracker_index(io));
+    try std.testing.expectEqual(@as(?usize, null), source.next_tracker_index(io));
+    for ([_]usize{ 1, 2 }) |index| {
+        try gate_test.mark_silent(&gate, io, source.tracker_url_at(index).?);
+    }
+    source.tracker_next = 0;
+    source.delayed_trackers = 0;
+    try std.testing.expectEqual(@as(?usize, 0), source.next_tracker_index(io));
+    try std.testing.expectEqual(@as(?usize, 1), source.next_tracker_index(io));
+    try std.testing.expectEqual(@as(?usize, 2), source.next_tracker_index(io));
+    try std.testing.expectEqual(@as(?usize, null), source.next_tracker_index(io));
 }
