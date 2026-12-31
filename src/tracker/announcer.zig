@@ -2067,3 +2067,11 @@ test "silent tracker: a UDP tracker that does not answer is marked and one that 
         try std.testing.expect(gate.trackers.answering(tracker_id, now_ms(io)));
     }
 }
+
+pub fn test_round(task: Task, resolver: *discovery.Source) !?u32 {
+    return task.round(resolver);
+}
+
+pub fn test_stop(task: Task) void {
+    task.stop();
+}

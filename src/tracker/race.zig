@@ -204,3 +204,7 @@ test "tracker race: the table lends 32 attempts and takes them back" {
     try std.testing.expectEqual(@as(u32, 0), table.active);
     try std.testing.expectEqual(@as(u32, attempts_max), table.active_max);
 }
+
+test {
+    _ = @import("race_test.zig");
+}
