@@ -7,6 +7,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- A download starts or resumes when a selected file has a second hard link. The file is opened
+  read-only and served if it is complete after the check. If a piece that lies entirely in it is
+  missing or damaged, the torrent stops with `HardLinkUnsupported` before it writes anything. A
+  v1 piece shared with another file is downloaded and compared with the linked file: if the
+  bytes are the same, only the other file is written. If not, the torrent stops with that error
+- The `file_error` alert has an optional `file_index`. It is set when a hard-linked file stops a
+  v1 torrent
+- A seed reads `checking_files` and `is_finished: false` until every piece is checked and it
+  serves. With the `fast` check it read `seeding` and finished as soon as it was added, and
+  after a full check that found missing or damaged pieces it did so during the check that
+  follows `resume`
+- A seed that waits for a place before its first check reads `checking_files` instead of `seeding`
+- `torrent_finished` can be posted more than once for a torrent. A finished seed is read again on
+  `resume` when a file changed, or when it was started from resume data without a check: it
+  reads `checking_files` and `is_finished: false`, then finishes again. Actions on completion
+  must run once per torrent
+- A fast uTP peer on the shared port can queue up to a quarter of the free receive pool, at least
+  64 packets, instead of 256. On a 50 ms path to one peer, no packet is lost to a full queue and
+  384 MiB take 10.7 s instead of 14.9 s on Linux. The pool keeps its fixed size
 - Removing or pausing a torrent, and `close`, no longer wait for each tracker in turn. The
   last `stopped` message goes out in the background with the counters taken at that moment,
   and `remove` answers at once. `close` sends all of them together. It ends after 1 second
@@ -22,7 +41,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is not shown in the snapshot either, and seeding starts without the answer to `completed`.
   An application that counted announces to see that the tracker was told must not do so
 
-## [0.1.6] - Unreleased
+### Fixed
+
+- A download that cannot use a selected file because it is not a regular file, is another
+  symbolic link or needs a repair while it has a second hard link stops with that error. v1
+  kept trying forever in `checking_files`, and v2 and hybrid reported `LocalTransferFailure`.
+  Resume it once the file is corrected
+
+## [0.1.6] - 2026-12-31
 
 Downloads faster from distant peers, uses less memory on Windows, and fixes torrents that
 stopped or waited for good. The SDK adds one status field and removes nothing. Resume data with

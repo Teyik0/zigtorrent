@@ -75,6 +75,13 @@ paused: the state leaves `checking_files` and `torrent_checked` is posted (**ver
 `resume_existing: true`, a missing root folder of a multi-file torrent is created like a fresh
 download, as single-file dynamic downloads already were.
 
+**A seed is finished only after its check:** with `check_mode: "fast"` or `"full"`, a seed reads
+`checking_files` and `is_finished: false` from `start_seed` until every piece is checked and it
+serves, also while it waits for a place before that check. With `seed_mode: true` or trusted
+resume data it is finished at once. On `resume`, a finished seed is read again when a file
+changed, or when it was started from resume data without a check: it reads `checking_files`,
+then finishes again.
+
 **Waiting for a check:** read `state` in `torrent_status(h)`. It is `checking_files` while the
 check waits its turn and while it runs, with `is_finished: false`. `pieces_verified` is the result
 of a check only once `torrent_checked` is posted, so `0` then means that no piece matched. A check
@@ -164,7 +171,7 @@ handles is now affordable but unnecessary.
 | Metadata received | `metadata_received` (magnets only; see Q1) |
 | Tracker reply or error | `tracker_reply`, `tracker_error`, `tracker_warning` and `scrape_reply`. These are **aggregate counter deltas**, not per URL. Read `trackers(h)` for each URL's `seeders`, `leechers`, `interval_s`, `min_interval_s`, `last_error` and `message` (`T` `AnnounceEntry`). A hybrid seed lists each tracker twice, once per announced hash; `info_hash_version` says which. |
 | Piece finished | `piece_finished { piece_index }` (needs the `piece_progress` category). For the UI, use `availability(h).piece_bits`. |
-| Torrent finished after a physical flush | `torrent_finished`. It is posted when the phase reaches `complete` or `seeding`, after the `flushing` phase (**verified**). `TransferSnapshot.state === "complete"` gives the same signal. |
+| Torrent finished after a physical flush | `torrent_finished`. It is posted when the phase reaches `complete` or `seeding`, after the `flushing` phase (**verified**). `TransferSnapshot.state === "complete"` gives the same signal. It can be posted **more than once** for a torrent: after `force_recheck`, and after a resume that reads the files of a seed again. Run actions such as a move or a completion date once per torrent. |
 | Errors | `torrent_error`, `file_error` (I/O names), `metadata_failed`, `listen_failed`, `portmap_error`, `peer_blocked` and `alerts_dropped`. `alert.error` is an `ErrorCode`. |
 
 Use `peer_info(h)` for per-peer stats.

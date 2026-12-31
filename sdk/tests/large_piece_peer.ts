@@ -39,6 +39,7 @@ let payload_bytes = 0;
 let corruptions = 0;
 let metadata_count = 0;
 const records: Connection[] = [];
+const closed_codes = new Set(["ECONNABORTED", "ECONNRESET", "EPIPE"]);
 const sockets = new Map<Socket, Connection>();
 
 function frame(payload: Uint8Array): Buffer {
@@ -243,7 +244,7 @@ function accept(socket: Socket): void {
         }
     });
     socket.on("error", (error: NodeJS.ErrnoException) => {
-        if (error.code !== "ECONNRESET" && error.code !== "ECONNABORTED") {
+        if (!closed_codes.has(error.code ?? "")) {
             fail(error, socket);
         }
     });
