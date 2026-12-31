@@ -1,0 +1,41 @@
+build.zig
+  s_09181b50159fe6::t_b609f305c5be97 1208
+docs/native-partial-seeding.md
+  s_09181b50159fe6::t_fde317b5bd50cd 175
+src/bindings/engine.zig
+  s_09181b50159fe6::t_02624f77f05165 1438-1439
+src/session/engine.zig
+  s_09181b50159fe6::t_16e313d68f0572 730-731,1439-1441,1443,1472,1478,1480,1484,1489,1503,1534,1957,3783,6606,8345,11025,11045,11058,11066,11105,11111,14346
+src/session/engine_linked_file_test.zig
+  s_09181b50159fe6::t_f547489da1ffa5 116,203
+src/session/resume_session.zig
+  s_09181b50159fe6::t_e2e96f57d10113 452-453
+src/session/seed.zig
+  s_09181b50159fe6::t_8abdeb3d1a4737 637
+src/session/seed_core.zig
+  s_09181b50159fe6::t_eddf0416126169 480,517-520,523,525,527-528
+src/session/v2_seed.zig
+  s_09181b50159fe6::t_f3f17460fe7591 344-345
+src/storage/files.zig
+  s_09181b50159fe6::t_adfb46cbee2d28 795-796,1284
+src/storage/full_check.zig
+  s_09181b50159fe6::t_d4c4a483f74dd2 51-52,56,60,67-68,100-101,106,116,127-128
+src/torrent/selection.zig
+  s_09181b50159fe6::t_595c9aeccdc420 323
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7176c4ab825af8dd015724b219a7c3b097c26aff",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
