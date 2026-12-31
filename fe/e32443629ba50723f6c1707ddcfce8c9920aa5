@@ -1,0 +1,31 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_be787042b99f8f 113-115
+src/session/engine.zig
+  s_09181b50159fe6::t_deebc2866e9a2f 6387,7862-7863,8057,8223,8478-8482
+src/session/engine_check_test.zig
+  s_1c16936042807f::t_79397e27147986 318-397
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fee32443629ba50723f6c1707ddcfce8c9920aa5",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    },
+    "s_1c16936042807f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a9ca38a5-f524-48eb-9fde-c8f012237424",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
