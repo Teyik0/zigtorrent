@@ -1,0 +1,23 @@
+.github/workflows/flakes.yaml
+  s_09181b50159fe6::t_704f44b64b4130 21,23,28-30
+temporary/edit.py
+  s_09181b50159fe6::t_0ccffb926633ae 69-103
+temporary/loop.sh
+  s_09181b50159fe6::t_fea057253e9fab 35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cffcaff8bc2f2392e004a4b789132ce537f5afca",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
