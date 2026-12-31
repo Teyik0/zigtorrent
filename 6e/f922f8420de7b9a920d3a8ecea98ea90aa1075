@@ -1,0 +1,21 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_a0adb1e63338c8 26-28,37
+src/net/utp/multiplexer.zig
+  s_09181b50159fe6::t_bec6cceace00ef 17,576,1852-1853,1859,1862-1870,2342-2343
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6ef922f8420de7b9a920d3a8ecea98ea90aa1075",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
