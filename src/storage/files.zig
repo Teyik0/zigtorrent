@@ -8,6 +8,7 @@ const piece_view = @import("../torrent/piece_view.zig");
 const Io = std.Io;
 const file_paths = @import("file_paths.zig");
 const file_lock = @import("file_lock.zig");
+const file_look = @import("file_look.zig");
 const part_file = @import("part_file.zig");
 const torrent_module = @import("../torrent/metainfo.zig");
 
@@ -39,6 +40,7 @@ pub const Entry = struct {
     writable: bool = true,
     last_used: u64 = 0,
     linked_number: Io.File.INode = 0,
+    look: file_look.Look = .{},
 };
 
 pub const AttributeReport = struct {

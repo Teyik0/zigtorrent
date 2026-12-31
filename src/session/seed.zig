@@ -38,6 +38,7 @@ const piece_stage = @import("../storage/piece_stage.zig");
 const verified_piece = @import("../storage/verified_piece.zig");
 const choker_module = @import("choker.zig");
 const seed_mode = @import("seed_mode.zig");
+const file_look = @import("../storage/file_look.zig");
 const mse = @import("../net/mse/root.zig");
 const proxy = @import("../net/proxy/root.zig");
 const seed_utp_relay = @import("seed_utp_relay.zig");
@@ -478,6 +479,12 @@ fn verify_file(
     const layout = try validated_layout(torrent);
     if (options.available) |bits| try availability.validate(layout.piece_count, bits);
     if (options.live) |live| live.begin_check();
+    const watched: Core.WatchedFiles = .{
+        .io = io,
+        .storage = storage,
+        .torrent = torrent,
+        .verified = &options.workspace.verified,
+    };
     var verified_bytes: u64 = 0;
     for (0..layout.piece_count) |index| {
         if (options.available) |bits| {
@@ -486,6 +493,7 @@ fn verify_file(
         if (options.storage_lock) |lock| try lock.lock(io);
         defer if (options.storage_lock) |lock| lock.unlock(io);
         const info = try piece_module.info(torrent, @intCast(index));
+        const settled = watched.settled(V1Format.piece_range(torrent, info));
         if (info.length_bytes > tcp.piece_bytes_max) {
             try verified_piece.verify_storage(
                 io,
@@ -504,7 +512,7 @@ fn verify_file(
                 &options.workspace.peer(0).bytes,
             );
         }
-        options.workspace.verified.mark(@intCast(index));
+        if (settled) |revision| watched.verified.mark(io, info.index, revision);
         if (options.live) |live| {
             live.count_checked();
             try live.mark_verified(@intCast(index));
@@ -729,16 +737,35 @@ const V1Format = struct {
         return info.length_bytes > tcp.piece_bytes_max;
     }
 
-    pub fn read_trusted_block(source: Source, _: Piece, request: wire.Request) !?[]const u8 {
-        const block = try verified_piece.read_trusted(source.io, source.storage, source.torrent, .{
+    pub fn stage_holds(source: Source, info: Piece) bool {
+        if (!staged(source.torrent, info)) return false;
+        const stage = if (source.workspace.stage_cache) |*value| value else return false;
+        return stage.ready() and stage.expected.piece_index == info.index;
+    }
+
+    pub fn piece_range(torrent: Torrent, info: Piece) seed_core.SourceRange {
+        return .{
+            .start_bytes = @as(u64, info.index) * torrent.piece_length_bytes,
+            .length_bytes = info.length_bytes,
+        };
+    }
+
+    pub fn pieces_within(torrent: Torrent, range: seed_core.SourceRange) seed_mode.PieceRange {
+        const end_bytes = @min(range.start_bytes +| range.length_bytes, torrent.length_bytes);
+        const whole = end_bytes / torrent.piece_length_bytes;
+        const partial = @intFromBool(end_bytes % torrent.piece_length_bytes != 0);
+        return .{
+            .start = @intCast(range.start_bytes / torrent.piece_length_bytes),
+            .end = @intCast(whole + partial),
+        };
+    }
+
+    pub fn read_trusted_block(source: Source, _: Piece, request: wire.Request) ![]const u8 {
+        return verified_piece.read_trusted(source.io, source.storage, source.torrent, .{
             .piece_index = request.piece_index,
             .begin_bytes = request.begin_bytes,
             .length_bytes = request.length_bytes,
         }, source.workspace.bytes[0..request.length_bytes]);
-        const piece_start = @as(u64, request.piece_index) * source.torrent.piece_length_bytes;
-        if (!Core.source_unchanged(source, piece_start + request.begin_bytes, block.len))
-            return null;
-        return block;
     }
 
     pub fn read_piece_block(source: Source, info: Piece, request: wire.Request) ![]const u8 {
@@ -764,7 +791,7 @@ const V1Format = struct {
             source.deadline,
             source.operation_timeout_ms,
         );
-        if (!stage.ready() or stage.expected.piece_index != info.index) {
+        if (!stage_holds(source, info)) {
             try stage.load_verified(
                 source.storage,
                 @as(u64, info.index) * source.torrent.piece_length_bytes,
@@ -800,9 +827,6 @@ pub const refresh_upload_choke = Core.refresh_upload_choke;
 pub const update_upload_choke = Core.update_upload_choke;
 pub const super_seed_mode_changed = Core.super_seed_mode_changed;
 pub const publish_super_seed = Core.publish_super_seed;
-pub const verified_known = Core.verified_known;
-pub const mark_verified = Core.mark_verified;
-pub const source_unchanged = Core.source_unchanged;
 pub const lazy_servable = Core.lazy_servable;
 pub const lazy_passed = Core.lazy_passed;
 pub const record_upload = Core.record_upload;
@@ -1623,6 +1647,7 @@ test "seed: partial verification skips absent pieces and authenticates available
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     workspace.enter_peers(null);
+    try workspace.verified.reset(torrent.piece_count());
     try verify_file(io, .{ .single = file }, torrent, .{
         .workspace = workspace,
         .live = null,
@@ -1769,6 +1794,7 @@ test "seed: partial cross file pieces authenticate sidecar bytes without ignored
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     workspace.enter_peers(null);
+    try workspace.verified.reset(torrent.piece_count());
     const verification = Verification{
         .workspace = workspace,
         .live = null,
@@ -2838,42 +2864,191 @@ test "seed mode: lazy verification serves good pieces and drops a corrupt one" {
     try std.testing.expectError(error.UploadPieceUnavailable, fixture.exchange(source, 1));
 }
 
-test "seed: a verified piece is served by block reads until its file changes on disk" {
-    const io = testing_io;
-    var fixture: PartialSeedFixture = .{};
-    const torrent = try fixture.torrent();
+const timestamp_step_ms = 50;
+
+const WatchedSeed = struct {
+    fixture: PartialSeedFixture = .{},
+    torrent: torrent_module.Torrent = undefined,
+    file: Io.File = undefined,
+    peers: [2]*PeerWorkspace = undefined,
+    verified: *seed_mode.Verified = undefined,
+
+    fn init(self: *WatchedSeed, dir: Io.Dir) !void {
+        const allocator = std.testing.allocator;
+        self.torrent = try self.fixture.torrent();
+        self.file = try dir.createFile(testing_io, "data", .{ .read = true });
+        errdefer self.file.close(testing_io);
+        try self.file.writeStreamingAll(testing_io, "abcdef");
+        for (&self.peers) |*peer| peer.* = try allocator.create(PeerWorkspace);
+        self.verified = try allocator.create(seed_mode.Verified);
+        try self.verified.reset(2);
+    }
+
+    fn deinit(self: *WatchedSeed) void {
+        self.file.close(testing_io);
+        for (self.peers) |peer| std.testing.allocator.destroy(peer);
+        std.testing.allocator.destroy(self.verified);
+    }
+
+    fn read(self: *WatchedSeed, peer: usize, index: u32) ![]const u8 {
+        return Core.read_upload_block(.{
+            .io = testing_io,
+            .torrent = self.torrent,
+            .storage = .{ .single = self.file },
+            .workspace = self.peers[peer],
+            .peer_id = @splat(1),
+            .deadline = null,
+            .verified = self.verified,
+        }, try piece_module.info(self.torrent, index), .{
+            .piece_index = index,
+            .begin_bytes = 0,
+            .length_bytes = 3,
+        });
+    }
+
+    fn overwrite(self: *WatchedSeed, bytes: []const u8) !void {
+        try testing_io.sleep(.fromMilliseconds(timestamp_step_ms), .awake);
+        try self.file.writePositionalAll(testing_io, bytes, 0);
+    }
+
+    fn pass_margin(self: *WatchedSeed) void {
+        self.verified.single.first_ms -= file_look.settle_ms + 1;
+    }
+
+    fn flip_expected_hashes(self: *WatchedSeed) void {
+        for (self.fixture.source[self.torrent.pieces.start..self.torrent.pieces.end]) |*byte|
+            byte.* ^= 0xff;
+    }
+};
+
+test "seed: a file written just now is checked once per piece after it settles, for all peers" {
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
-    const file = try temporary.dir.createFile(io, "data", .{ .read = true });
-    defer file.close(io);
-    try file.writeStreamingAll(io, "abcdef");
-    const workspace = try std.testing.allocator.create(PeerWorkspace);
-    defer std.testing.allocator.destroy(workspace);
-    const verified = try std.testing.allocator.create(seed_mode.Verified);
-    defer std.testing.allocator.destroy(verified);
-    const later_ns = Io.Clock.real.now(io).nanoseconds + std.time.ns_per_hour;
-    try verified.reset(2, .fromNanoseconds(later_ns));
-    const source: Source = .{
-        .io = io,
-        .torrent = torrent,
-        .storage = .{ .single = file },
-        .workspace = workspace,
-        .peer_id = @splat(1),
-        .deadline = null,
-        .verified = verified,
-    };
-    var messages: [8]wire.Message = undefined;
-    const layout = try tcp.layout_for(torrent);
-    const served = try exchanged_messages(try fixture.exchange(source, 0), layout, &messages);
-    try std.testing.expectEqualStrings("abc", served[served.len - 1].piece.block);
-    try std.testing.expect(verified.has(0) and !verified.has(1));
-    try file.writePositionalAll(io, "ABCDEX", 0);
-    const trusted = try exchanged_messages(try fixture.exchange(source, 0), layout, &messages);
-    try std.testing.expectEqualStrings("ABC", trusted[trusted.len - 1].piece.block);
-    verified.epoch = .zero;
-    try std.testing.expectError(error.HashMismatch, fixture.exchange(source, 0));
-    try std.testing.expectError(error.HashMismatch, fixture.exchange(source, 1));
-    try std.testing.expect(!verified.has(1));
+    var seed_files: WatchedSeed = .{};
+    try seed_files.init(temporary.dir);
+    defer seed_files.deinit();
+    try std.testing.expectEqualStrings("abc", try seed_files.read(0, 0));
+    try std.testing.expect(!seed_files.verified.has(0));
+    seed_files.pass_margin();
+    try std.testing.expectEqualStrings("abc", try seed_files.read(0, 0));
+    try std.testing.expect(seed_files.verified.has(0) and !seed_files.verified.has(1));
+    seed_files.flip_expected_hashes();
+    try std.testing.expectEqualStrings("abc", try seed_files.read(0, 0));
+    try std.testing.expectEqualStrings("abc", try seed_files.read(1, 0));
+    try std.testing.expectError(error.HashMismatch, seed_files.read(1, 1));
+    seed_files.flip_expected_hashes();
+    try std.testing.expectEqualStrings("def", try seed_files.read(1, 1));
+    try std.testing.expect(seed_files.verified.has(1));
+}
+
+test "seed: a byte changed before, between or after the looks is never served" {
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var seed_files: WatchedSeed = .{};
+    try seed_files.init(temporary.dir);
+    defer seed_files.deinit();
+    try seed_files.overwrite("Xbc");
+    try std.testing.expectError(error.HashMismatch, seed_files.read(0, 0));
+    try seed_files.overwrite("abc");
+    try std.testing.expectEqualStrings("abc", try seed_files.read(0, 0));
+    try seed_files.overwrite("aXc");
+    seed_files.pass_margin();
+    try std.testing.expectError(error.HashMismatch, seed_files.read(0, 0));
+    seed_files.pass_margin();
+    try std.testing.expectError(error.HashMismatch, seed_files.read(0, 0));
+    try std.testing.expect(!seed_files.verified.has(0));
+    try seed_files.overwrite("abc");
+    _ = try seed_files.read(0, 0);
+    seed_files.pass_margin();
+    _ = try seed_files.read(0, 0);
+    try std.testing.expect(seed_files.verified.has(0));
+    try seed_files.overwrite("abX");
+    for (0..2) |peer|
+        try std.testing.expectError(error.HashMismatch, seed_files.read(peer, 0));
+    try std.testing.expect(!seed_files.verified.has(0));
+}
+
+fn read_repeatedly(seed_files: *WatchedSeed, peer: usize) anyerror!void {
+    for (0..200) |step| {
+        const index: u32 = @intCast(step % 2);
+        const expected: []const u8 = if (index == 0) "abc" else "def";
+        try std.testing.expectEqualStrings(expected, try seed_files.read(peer, index));
+    }
+}
+
+fn read_together(seed_files: *WatchedSeed) !void {
+    const io = testing_io;
+    var other = try io.concurrent(read_repeatedly, .{ seed_files, 1 });
+    defer _ = other.cancel(io) catch {};
+    try read_repeatedly(seed_files, 0);
+    try other.await(io);
+}
+
+test "seed: two peers reading at the same time agree before and after the file settles" {
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var seed_files: WatchedSeed = .{};
+    try seed_files.init(temporary.dir);
+    defer seed_files.deinit();
+    try read_together(&seed_files);
+    seed_files.pass_margin();
+    try read_together(&seed_files);
+    try std.testing.expect(seed_files.verified.has(0) and seed_files.verified.has(1));
+    try seed_files.overwrite("Xbc");
+    try std.testing.expectError(error.HashMismatch, read_together(&seed_files));
+    try std.testing.expect(!seed_files.verified.has(0));
+}
+
+test "seed: a date moved without a change costs one more check of each piece" {
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var seed_files: WatchedSeed = .{};
+    try seed_files.init(temporary.dir);
+    defer seed_files.deinit();
+    _ = try seed_files.read(0, 0);
+    seed_files.pass_margin();
+    for (0..2) |index| _ = try seed_files.read(0, @intCast(index));
+    try std.testing.expect(seed_files.verified.has(0) and seed_files.verified.has(1));
+    const ahead_ns = Io.Clock.real.now(testing_io).nanoseconds + std.time.ns_per_day;
+    try seed_files.file.setTimestamps(testing_io, .{
+        .modify_timestamp = .{ .new = .fromNanoseconds(ahead_ns) },
+    });
+    try std.testing.expectEqualStrings("abc", try seed_files.read(0, 0));
+    try std.testing.expect(!seed_files.verified.has(0) and !seed_files.verified.has(1));
+    seed_files.pass_margin();
+    try std.testing.expectEqualStrings("abc", try seed_files.read(0, 0));
+    try std.testing.expect(seed_files.verified.has(0) and !seed_files.verified.has(1));
+    seed_files.flip_expected_hashes();
+    try std.testing.expectEqualStrings("abc", try seed_files.read(1, 0));
+}
+
+test "seed: a piece held in a peer stage does not vouch for a file changed since" {
+    const io = testing_io;
+    const allocator = std.testing.allocator;
+    const length_bytes = tcp.piece_bytes_max + 3 * wire.block_bytes_max;
+    const data = try allocator.alloc(u8, length_bytes);
+    defer allocator.free(data);
+    @memset(data, 7);
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var seed_files: WatchedSeed = .{};
+    try seed_files.init(temporary.dir);
+    defer seed_files.deinit();
+    try seed_files.file.writePositionalAll(io, data, 0);
+    const hashes = seed_files.fixture.source[seed_files.torrent.pieces.start..][0..20];
+    std.crypto.hash.Sha1.hash(data, hashes, .{});
+    seed_files.torrent.length_bytes = length_bytes;
+    seed_files.torrent.piece_length_bytes = 2 * tcp.piece_bytes_max;
+    seed_files.torrent.pieces.end = seed_files.torrent.pieces.start + 20;
+    for (seed_files.peers) |peer| peer.stage_cache = null;
+    defer for (seed_files.peers) |peer| if (peer.stage_cache) |*stage| stage.close();
+    try std.testing.expectEqualStrings("\x07\x07\x07", try seed_files.read(0, 0));
+    try seed_files.overwrite("bad");
+    try std.testing.expectEqualStrings("\x07\x07\x07", try seed_files.read(0, 0));
+    seed_files.pass_margin();
+    try std.testing.expectEqualStrings("\x07\x07\x07", try seed_files.read(0, 0));
+    try std.testing.expect(!seed_files.verified.has(0));
+    try std.testing.expectError(error.HashMismatch, seed_files.read(1, 0));
 }
 
 test "seed choker: a zero slot configuration keeps an interested peer choked" {
