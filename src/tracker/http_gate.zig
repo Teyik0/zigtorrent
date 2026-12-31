@@ -49,6 +49,23 @@ pub const Gate = struct {
     }
 
     pub fn enter(self: *Gate, io: Io, tracker: Tracker, timeout: Io.Timeout) !Place {
+        return self.enter_within(io, tracker, timeout, std.math.maxInt(u32));
+    }
+
+    pub fn enter_shared(self: *Gate, io: Io, tracker: Tracker, wait_ms: i64) !Place {
+        const timeout: Io.Timeout = .{
+            .duration = .{ .raw = .fromMilliseconds(wait_ms), .clock = .awake },
+        };
+        return self.enter_within(io, tracker, timeout, self.tracker_share());
+    }
+
+    fn enter_within(
+        self: *Gate,
+        io: Io,
+        tracker: Tracker,
+        timeout: Io.Timeout,
+        share: u32,
+    ) !Place {
         const start_ms = now_ms(io);
         const finish = timeout.toDeadline(io);
         try self.mutex.lock(io);
@@ -63,7 +80,7 @@ pub const Gate = struct {
             }
             const answering = self.trackers.answering(tracker, current_ms);
             const allowed = answering or
-                self.trackers.unproven_active(tracker) < self.tracker_share();
+                self.trackers.unproven_active(tracker) < share;
             if (allowed and self.has_room(answering)) {
                 self.active += 1;
                 if (!answering) {

@@ -174,11 +174,11 @@ fn transfer_admitted(
         .proxy = options.proxy,
     };
     const gate = options.limits.gate orelse return transfer(io, transport, workspace, request);
-    const patience: Io.Timeout = if (options.place_wait_ms) |wait_ms|
-        .{ .duration = .{ .raw = .fromMilliseconds(wait_ms), .clock = .awake } }
+    const tracker = reputation.of_http(options.url);
+    const place = if (options.place_wait_ms) |wait_ms|
+        try gate.enter_shared(io, tracker, wait_ms)
     else
-        transport.timeout;
-    const place = try gate.enter(io, reputation.of_http(options.url), patience);
+        try gate.enter(io, tracker, transport.timeout);
     var outcome: http_gate.Outcome = .unclear;
     defer gate.leave(io, place, outcome);
     if (options.event != .stopped) transport.timeout.deadline.raw = .fromNanoseconds(
