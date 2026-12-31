@@ -1,0 +1,21 @@
+.github/workflows/race.yaml
+  s_09181b50159fe6::t_0139ddd2259fca 23
+temporary/gate.ts
+  s_09181b50159fe6::t_3ed1a61ba9c5f7 1,80-94,108,142,145,164-169,196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8b2f7b48041888096d6652cb034f11ad4deec1fd",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
