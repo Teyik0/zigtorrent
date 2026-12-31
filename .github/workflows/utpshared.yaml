@@ -28,7 +28,7 @@ jobs:
           sudo ldconfig; export PKG_CONFIG_PATH=$(dirname $(find /usr/local -name libtorrent-rasterbar.pc))
           sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; sudo chmod -R a+rX /sys/kernel/tracing
           lscpu | grep -E "Model name|^CPU\(s\)" | sed 's/^/RESULT /'
-          git worktree add -q ../queue 71394a4a; git worktree add -q ../batch 4b51d5fea6fafdffc5c6002e7393e28142d615c3
+          git worktree add -q ../queue 00ced20ff916272b06ce49fb8870a96a5599503e; git worktree add -q ../batch 5d157b7f95e607cb0be912f231dc0fed04de9c77
           mkdir -p ../w /dev/shm/out; W=$(cd ../w && pwd)
           python3 bench/peers/run.py --work ../w build --zigtorrent queue=../queue --zigtorrent batch=../batch > build.txt 2>&1 || { tail -60 build.txt; exit 1; }
           run() { python3 bench/peers/run.py --work ../w run --load-max 100 --output /dev/shm/out "$@"; }
