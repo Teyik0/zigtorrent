@@ -1084,7 +1084,10 @@ test "silent tracker: a refused connection marks no tracker" {
         .key = 3,
         .limits = .{ .gate = &gate },
     };
-    try std.testing.expectError(error.ConnectionRefused, announce(io, options, workspace));
+    for (0..2) |_| {
+        const refused = announce(io, options, workspace);
+        try std.testing.expectError(error.ConnectionRefused, refused);
+    }
     try std.testing.expect(!gate.silent(io, reputation.of_text(url_text).?));
     try std.testing.expectEqual(@as(u32, 0), gate.active);
 }
