@@ -1,17 +1,19 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const Sha256 = std.crypto.hash.sha2.Sha256;
+const sha256 = @import("sha256.zig");
+const sha_instructions = @import("sha_instructions.zig");
+const round_constants = sha256.round_constants;
+const Sha256 = sha256.Sha256;
+const Standard = std.crypto.hash.sha2.Sha256;
 
-pub const hardware_enabled = builtin.cpu.arch == .aarch64 and
-    builtin.zig_backend == .stage2_llvm and builtin.cpu.has(.aarch64, .sha2);
+const interleaved = sha_instructions.supported and builtin.cpu.arch == .aarch64;
 
 pub const Digest = [Sha256.digest_length]u8;
 const block_bytes = Sha256.block_length;
 const State = [8]u32;
-const length_bytes = @sizeOf(u64);
 
 pub fn hash(first: []const u8, second: []const u8, output: *[2]Digest) void {
-    if (!hardware_enabled or first.len != second.len) {
+    if (!interleaved or !sha_instructions.available() or first.len != second.len) {
         Sha256.hash(first, &output[0], .{});
         Sha256.hash(second, &output[1], .{});
         return;
@@ -21,27 +23,10 @@ pub fn hash(first: []const u8, second: []const u8, output: *[2]Digest) void {
     if (whole_bytes != 0)
         rounds(&states, first[0..whole_bytes], second[0..whole_bytes]);
     var tails: [2][2 * block_bytes]u8 = undefined;
-    const tail_bytes = pad(&tails[0], first, whole_bytes);
-    _ = pad(&tails[1], second, whole_bytes);
+    const tail_bytes = sha256.pad(&tails[0], first[whole_bytes..], first.len);
+    _ = sha256.pad(&tails[1], second[whole_bytes..], second.len);
     rounds(&states, tails[0][0..tail_bytes], tails[1][0..tail_bytes]);
-    for (output, states) |*digest, state| {
-        for (state, 0..) |word, index|
-            std.mem.writeInt(u32, digest[index * 4 ..][0..4], word, .big);
-    }
-}
-
-fn pad(tail: *[2 * block_bytes]u8, bytes: []const u8, whole_bytes: usize) usize {
-    const rest = bytes[whole_bytes..];
-    const tail_bytes: usize = if (rest.len + 1 + length_bytes > block_bytes)
-        2 * block_bytes
-    else
-        block_bytes;
-    @memset(tail, 0);
-    @memcpy(tail[0..rest.len], rest);
-    tail[rest.len] = 0x80;
-    const length_field = tail[tail_bytes - length_bytes ..][0..length_bytes];
-    std.mem.writeInt(u64, length_field, @as(u64, bytes.len) * 8, .big);
-    return tail_bytes;
+    for (output, states) |*digest, state| sha256.write_digest(state, digest);
 }
 
 fn rounds(states: *[2]State, first: []const u8, second: []const u8) void {
@@ -94,7 +79,7 @@ const lanes = [2]Lane{ .{
 
 const rounds_text = text: {
     @setEvalBranchQuota(1_000_000);
-    var text: []const u8 = "";
+    var text: []const u8 = ".arch_extension sha2\n";
     for (lanes) |lane| text = text ++ move_state("ldp", lane);
     text = text ++ "1:\n";
     for (lanes) |lane| text = text ++ load_words(lane);
@@ -193,17 +178,6 @@ const initial_state: State = .{
     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 };
 
-const round_constants = [64]u32{
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-};
-
 test "SHA256 pair: unaligned messages at padding boundaries match standard digests" {
     var bytes: [2 * 4112]u8 = undefined;
     for (&bytes, 0..) |*byte, index| byte.* = @truncate(index * 17 + index / 31);
@@ -235,8 +209,8 @@ fn fuzz_pair(_: void, smith: *std.testing.Smith) !void {
 fn check_pair(first: []const u8, second: []const u8) !void {
     var expected: [2]Digest = undefined;
     var actual: [2]Digest = undefined;
-    Sha256.hash(first, &expected[0], .{});
-    Sha256.hash(second, &expected[1], .{});
+    Standard.hash(first, &expected[0], .{});
+    Standard.hash(second, &expected[1], .{});
     hash(first, second, &actual);
     try std.testing.expectEqual(expected, actual);
 }

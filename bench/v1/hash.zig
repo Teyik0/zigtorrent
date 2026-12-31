@@ -23,7 +23,12 @@ pub fn main(init: std.process.Init) !void {
     var writer = std.Io.File.stdout().writer(init.io, &output);
     try writer.interface.print(
         "{{\"sha1\":\"{x}\",\"bytes\":{d},\"backend\":\"{s}\",\"hardware\":{}}}\n",
-        .{ digest, @as(u64, repeats) * input.len, backend, use_accelerated and accelerated.hardware_enabled },
+        .{
+            digest,
+            @as(u64, repeats) * input.len,
+            backend,
+            use_accelerated and accelerated.hardware_enabled(),
+        },
     );
     try writer.interface.flush();
     try measure.write(&writer.interface);

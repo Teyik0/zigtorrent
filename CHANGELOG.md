@@ -59,6 +59,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   per write, it takes 6.6 to 6.9 s instead of 25.9 to 32.0 s in 0.1.6. Torrents that use the
   file pool (more files than `file_pool_size`, or more than 64 with `dynamic_selection`) still
   write one part at a time
+- SHA-1 and SHA-256 use the SHA instructions of x86-64 processors, and of ARM processors on
+  Linux, found when the program runs, so the published builds use them too. With one fast local
+  peer on x86-64, a 384 MiB v1 download takes about 40 % less time, and a v2 one about 70 %
+  less. On ARM Linux, about 25 % and 50 % less
 
 ### Fixed
 
