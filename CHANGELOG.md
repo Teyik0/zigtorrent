@@ -23,6 +23,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `resume` when a file changed, or when it was started from resume data without a check: it
   reads `checking_files` and `is_finished: false`, then finishes again. Actions on completion
   must run once per torrent
+- A fast uTP peer on the shared port can queue up to a quarter of the free receive pool, at least
+  64 packets, instead of 256. On a 50 ms path to one peer, no packet is lost to a full queue and
+  384 MiB take 10.7 s instead of 14.9 s on Linux. The pool keeps its fixed size
 
 ### Fixed
 
@@ -31,7 +34,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   kept trying forever in `checking_files`, and v2 and hybrid reported `LocalTransferFailure`.
   Resume it once the file is corrected
 
-## [0.1.6] - Unreleased
+## [0.1.6] - 2026-12-31
 
 Downloads faster from distant peers, uses less memory on Windows, and fixes torrents that
 stopped or waited for good. The SDK adds one status field and removes nothing. Resume data with
