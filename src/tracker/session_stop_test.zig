@@ -16,8 +16,12 @@ const Totals = struct { downloaded_bytes: u64, left_bytes: u64, uploaded_bytes: 
 
 const SilentRefreshTracker = struct {
     socket: Io.net.Socket,
+    lost_starts_max: u32 = 0,
+    start_lost: Io.Event = .unset,
+    start_answered: Io.Event = .unset,
     refreshed: Io.Event = .unset,
     connects: u32 = 0,
+    starts: u32 = 0,
     stopped: ?Totals = null,
 
     fn init(io: Io) !SilentRefreshTracker {
@@ -44,6 +48,14 @@ const SilentRefreshTracker = struct {
                 if (event == 0) {
                     self.refreshed.set(io);
                     continue;
+                }
+                if (event == 2) {
+                    self.starts += 1;
+                    if (self.starts <= self.lost_starts_max) {
+                        self.start_lost.set(io);
+                        continue;
+                    }
+                    self.start_answered.set(io);
                 }
                 if (event == 3) self.stopped = .{
                     .downloaded_bytes = std.mem.readInt(u64, message.data[56..64], .big),
@@ -101,6 +113,45 @@ test "tracker session stop: a seed stopped during an announce sends its final to
     handle.cancel(io);
     try server.await(io);
     try tracker.expect_direct_stop(0);
+}
+
+test "tracker session stop: a seed sends a lost started again before it stops" {
+    const io = testing_io;
+    var tracker: SilentRefreshTracker = try .init(io);
+    defer tracker.socket.close(io);
+    tracker.lost_starts_max = 1;
+    var server = try io.concurrent(SilentRefreshTracker.serve, .{ &tracker, io });
+    defer server.cancel(io) catch {};
+    var url: [64]u8 = undefined;
+    var workspace: announcer.Workspace = undefined;
+    in_place.assign_defaults(announcer.Workspace, &workspace);
+    workspace.catalog.len = 1;
+    workspace.catalog.entries[0] = .{
+        .tier = 0,
+        .url = try std.fmt.bufPrint(&url, "udp://{f}", .{tracker.socket.address}),
+    };
+    var monitor: monitor_module.Monitor = .{};
+    var uploaded: std.atomic.Value(u64) = .init(0);
+    var handle = (try announcer.Task.start(.{
+        .io = io,
+        .workspace = &workspace,
+        .monitor = &monitor,
+        .uploaded_bytes = &uploaded,
+        .info_hash = @splat(1),
+        .peer_id = @splat(2),
+        .address = .{ .ip4 = .loopback(6881) },
+        .key = 3,
+        .timeout_ms = 300,
+    })).?;
+    defer handle.cancel(io);
+    try tracker.start_lost.waitTimeout(io, packet_timeout);
+    try monitor.request_reannounce(io);
+    try tracker.start_answered.waitTimeout(io, packet_timeout);
+    handle.cancel(io);
+    try server.await(io);
+    try std.testing.expect(tracker.stopped != null);
+    try std.testing.expectEqual(@as(u32, 2), tracker.starts);
+    try std.testing.expectEqual(@as(u32, 2), tracker.connects);
 }
 
 test "tracker session stop: a download stopped during an announce sends its final totals at once" {
