@@ -34,6 +34,7 @@ const Record = struct {
     session: ?client.Session = null,
     http_address: ?Io.net.IpAddress = null,
     udp_address: ?Io.net.IpAddress = null,
+    proxy_failed: bool = false,
     started: bool = false,
     started_attempted: bool = false,
     retired: bool = false,
@@ -544,12 +545,16 @@ pub const Task = struct {
                 .port = port,
                 .literal = if (parsed.literal) |literal| with_port(literal, port) else null,
             }, .tracker_udp, self.context(finish_ms));
-            value.session = try client.Session.open_host(self.io, .{
+            value.session = client.Session.open_host(self.io, .{
                 .address = try self.matching_address(addresses),
                 .hostname = parsed.host,
                 .config = self.network.proxy,
                 .finish = timestamp_ms(finish_ms),
-            });
+            }) catch |err| {
+                if (err != error.Canceled) value.proxy_failed = true;
+                return err;
+            };
+            value.proxy_failed = false;
             value.udp_address = value.session.?.address;
         }
         try self.admit_tracker(value.session.?.address);
@@ -575,7 +580,8 @@ pub const Task = struct {
             finish_ms,
         ), self.buffers()) catch |err| {
             value.started_attempted = attempted_before or value.session.?.announce_attempted;
-            if (value.session.?.relay != null or !value.started_attempted) {
+            const relay_doubtful = value.session.?.relay != null and err != error.Canceled;
+            if (relay_doubtful or !value.started_attempted) {
                 value.session.?.deinit(self.io);
                 value.session = null;
             }
@@ -879,11 +885,13 @@ pub const Task = struct {
             options_http.tracker_id = value.status.tracker_id_bytes();
             break :request .{ .http = options_http };
         } else request: {
-            const session = value.session orelse return null;
+            const reopened = self.network.udp_trackers_relayed() and !value.proxy_failed;
+            if (value.session == null and !reopened) return null;
+            const address = value.udp_address orelse return null;
             const parsed = tracker_url.parse_udp(value.url) catch return null;
             break :request .{ .udp = .{
-                .session = session,
-                .options = self.options(session.address, parsed, .stopped, finish_ms),
+                .session = value.session,
+                .options = self.options(address, parsed, .stopped, finish_ms),
                 .hostname = parsed.host,
                 .config = self.network.proxy,
             } };
