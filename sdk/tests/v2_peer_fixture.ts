@@ -73,6 +73,15 @@ export async function peer(mode: string): Promise<Peer> {
     }
 }
 
+export async function assert_running(remote: Peer): Promise<void> {
+    const { exitCode, signalCode } = remote.child;
+    if (exitCode === null && signalCode === null) {
+        return;
+    }
+    await bounded(remote.closed);
+    throw new Error(`TestPeerExited code ${exitCode} signal ${signalCode}: ${remote.stderr()}`);
+}
+
 export async function stop(remote: Peer): Promise<void> {
     if (remote.child.exitCode === null && remote.child.signalCode === null) {
         remote.child.kill("SIGTERM");

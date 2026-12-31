@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
 import type { Socket } from "node:net";
 import { data, info_hash } from "./auto_seed_fixture.ts";
+import { replace_file } from "./replace_file.ts";
 import { options } from "./tls_profile_fixture.ts";
 import { Mutator } from "./tls_profile_mutator.ts";
 
@@ -122,7 +123,7 @@ function stats(): void {
         "tracker.stats.tmp",
         JSON.stringify({ entries, errors, mutations: mutator?.mutations ?? 0, requests, secure })
     );
-    renameSync("tracker.stats.tmp", "tracker.stats");
+    replace_file("tracker.stats.tmp", "tracker.stats");
 }
 function stop(): void {
     clearTimeout(deadline);

@@ -117,6 +117,8 @@ more than 16 trackers does not start on 0.1.5 or earlier.
   by itself
 - Pausing, removing or closing a download while it reloads the blocks of its unfinished pieces no
   longer waits until the transfer time limit
+- Pausing, removing or closing a download just after its first web seed is added no longer waits
+  until the peers leave
 - `cancel_check` pauses again a torrent that was paused before its check
 - A forced recheck of a torrent that never had a slot no longer trusts its resume data
 - Resume data saved while a check waits or runs keeps the paused flag, and its pieces are not
@@ -216,6 +218,13 @@ more than 16 trackers does not start on 0.1.5 or earlier.
 
 - On Windows, banning a peer does not interrupt a read already in progress; that read
   ends only at its timeout
+- A v1 download is slower than with 0.1.5 on a network share that waits for each write: mounted
+  with `cache=none` on Linux, or mapped with `UseWriteThrough` on Windows. 512 MiB took about
+  1.5 to 5 times longer from peers sending 100 MB/s, and 5 to 12 times longer without a rate
+  limit. These are not the default settings of a share. With the default ones on Windows, 4
+  peers at 100 MB/s took 1 % longer
+- On Windows, with more files than `file_pool_size` (40 by default), a pause can wait until a
+  finished file is saved to disk. A large file on a slow disk or share can take tens of seconds
 - macOS x64 and Linux arm64 binaries are cross-compiled and not tested
 - The API can change before 1.0
 
