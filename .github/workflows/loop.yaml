@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: a0b5d58ec537459b35db0fe443c5e486bdbb9fbe
+          ref: 7070caea353e0d6ffc4647949da6d1a5925ef12e
           path: old
       - uses: actions/checkout@v4
         with:
