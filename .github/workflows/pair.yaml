@@ -1,0 +1,31 @@
+name: listen pair
+on:
+  push:
+    branches: ["verify/listen-pair"]
+defaults:
+  run:
+    shell: bash
+jobs:
+  pair:
+    name: pair ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          git worktree add -q ../old f88872ba3c82488418c5e1ad23bf3ce08a980cc0
+          X=; [ "$RUNNER_OS" != Windows ] || X=.exe; PY=python3; command -v python3 > /dev/null || PY=python
+          b() { zig build-exe -O ReleaseSafe --dep zigtorrent -Mroot=.github/listen_pair.zig -OReleaseSafe -Mzigtorrent=$1/src/root.zig -femit-bin=pair-$2$X; }
+          b ../old old; b . new
+          [ "$RUNNER_OS" != Windows ] || { netsh int ipv4 show excludedportrange protocol=udp; netsh int ipv4 show excludedportrange protocol=tcp; }
+          for x in old new; do echo "RESULT free $x: $(./pair-$x$X 2>&1 | tail -1)"; done
+          ulimit -n 10000 || true; $PY .github/hold.py 8000 > hold.txt 2>&1 & sleep 5; echo "RESULT holder: $(tail -1 hold.txt)"
+          for x in old new; do echo "RESULT 8000 taken $x: $(./pair-$x$X 2>&1 | tail -1)"; done
+          zig test src/root.zig -OReleaseSafe --test-filter "TCP listener" > t.txt 2>&1 && echo "RESULT tests: $(grep -a 'passed' t.txt | tail -1)" || { grep -av 'OK$' t.txt | head -40; exit 1; }
