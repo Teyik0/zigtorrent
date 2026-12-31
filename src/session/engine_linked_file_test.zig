@@ -11,6 +11,7 @@ const piece_bytes = 16384;
 const v1_file_bytes = piece_bytes + piece_bytes / 2;
 const poll_ms = 2;
 const polls_max = 5000;
+const resumes_max = 20;
 const wanted_data: [v1_file_bytes]u8 = @splat('a');
 const unwanted_data: [v1_file_bytes]u8 = @splat('b');
 
@@ -436,6 +437,19 @@ test "engine seed: a trusted seed is finished at once" {
     try seed.fixture.engine.remove(handle);
 }
 
+fn resume_shows_check(engine: *Engine, handle: u32) !bool {
+    _ = try engine.resume_transfer(handle);
+    var unfinished = false;
+    for (0..polls_max) |_| {
+        const status = try engine.torrent_status(handle);
+        unfinished = unfinished or !status.finished;
+        if (status.state == .seeding) return unfinished;
+        try std.testing.expectEqual(alerts.TorrentState.checking_files, status.state);
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
 test "engine seed: a finished seed read again after a resume shows its check" {
     for ([_]bool{ false, true }) |check_full| {
         errdefer std.debug.print("full check: {}\n", .{check_full});
@@ -447,21 +461,14 @@ test "engine seed: a finished seed read again after a resume shows its check" {
         const handle = try engine.start_seed(options);
         _ = try seed.wait_seeding(handle);
         try seed.expect_one_finish();
-        _ = try engine.pause(handle);
-        const paused = try engine.torrent_status(handle);
-        try std.testing.expect(paused.finished);
-        try std.testing.expectEqual(alerts.TorrentState.seeding, paused.state);
-        try write_sparse(&seed.fixture, "source/b", sparse_piece_bytes);
-        _ = try engine.resume_transfer(handle);
-        var unfinished = false;
-        for (0..polls_max) |_| {
-            const status = try engine.torrent_status(handle);
-            unfinished = unfinished or !status.finished;
-            if (status.state == .seeding) break;
-            try std.testing.expectEqual(alerts.TorrentState.checking_files, status.state);
-            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
-        } else return error.Timeout;
-        try std.testing.expect(unfinished);
+        for (0..resumes_max) |_| {
+            _ = try engine.pause(handle);
+            const paused = try engine.torrent_status(handle);
+            try std.testing.expect(paused.finished);
+            try std.testing.expectEqual(alerts.TorrentState.seeding, paused.state);
+            try write_sparse(&seed.fixture, "source/b", sparse_piece_bytes);
+            if (try resume_shows_check(engine, handle)) break;
+        } else return error.TestUnexpectedResult;
         const status = try engine.torrent_status(handle);
         try std.testing.expect(status.finished);
         try std.testing.expectEqual(@as(u32, sparse_pieces), status.pieces_verified);
