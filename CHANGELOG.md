@@ -127,6 +127,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a seed, after the proxy closed its idle connection. Nothing was sent, so a private tracker
   could miss the last upload. The message only goes through the proxy; when the proxy cannot
   be reached it is dropped
+- A v1 download whose places are all taken no longer refuses an incoming peer while one of its
+  outgoing attempts starts or ends. The peer waits for that place, at most for the peer time
+  limit. With no other peer to call, the download could wait until its own time limit
 
 ## [0.1.6] - 2026-12-31
 

@@ -501,6 +501,14 @@ fn wait_verified(engine: *engine_module.Engine, handle: u32, bytes: u64) !void {
     return error.Timeout;
 }
 
+fn wait_listening(engine: *engine_module.Engine, handle: u32) !void {
+    for (0..5000) |_| {
+        if ((try engine.snapshot(handle)).network.listening) return;
+        try engine.runtime.io().sleep(.fromMilliseconds(2), .awake);
+    }
+    return error.Timeout;
+}
+
 fn engine_inbound(seed_transport: tcp.Transport) !void {
     const io = testing_io;
     const setup = try std.testing.allocator.create(EngineSetup);
@@ -534,6 +542,7 @@ fn engine_inbound(seed_transport: tcp.Transport) !void {
         .announce_trackers = false,
         .transport = seed_transport,
     });
+    try wait_listening(leecher, handle);
     _ = try seeder.connect_peer(seed_handle, listening);
     try wait_verified(leecher, handle, EngineSetup.content_bytes_len);
     const output = try std.testing.allocator.alloc(u8, EngineSetup.content_bytes_len);
