@@ -3,6 +3,7 @@ const metainfo = @import("metainfo_v2.zig");
 const merkle = @import("merkle.zig");
 const piece_view = @import("piece_view.zig");
 const wire = @import("../peer/message.zig");
+const Sha1 = @import("../crypto/sha1.zig").Sha1;
 
 pub const piece_bytes_max = 1024 * 1024;
 pub const native_piece_bytes_max = 64 * 1024 * 1024;
@@ -265,7 +266,7 @@ fn verify_hybrid_piece(
     if (offset >= hybrid.length_bytes) return error.InvalidMetadata;
     const v1_length = @min(torrent.piece_length_bytes, hybrid.length_bytes - offset);
     if (view.length_bytes > v1_length) return error.InvalidMetadata;
-    var digest = std.crypto.hash.Sha1.init(.{});
+    var digest = Sha1.init(.{});
     var runs = view.runs();
     while (runs.next()) |run| digest.update(run.bytes);
     const zeros: [4096]u8 = @splat(0);

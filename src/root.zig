@@ -416,6 +416,8 @@ test {
     _ = upload_rates;
     _ = sha1;
     _ = sha256_pair;
+    _ = @import("crypto/sha256.zig");
+    _ = @import("crypto/sha_instructions.zig");
     _ = ffi_async;
     _ = file_priority_table;
     _ = storage_reselection;
