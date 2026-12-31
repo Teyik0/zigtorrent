@@ -1,0 +1,14 @@
+.github/workflows/port.yaml
+  h_a2cbd1b0e3ae6e 1,4-6,8-10,17,20-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7125cd9e7a8d2830c3837d02a56c8cde424090ac",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
