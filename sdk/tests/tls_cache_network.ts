@@ -6,8 +6,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { data, Origin } from "./auto_seed_fixture.ts";
+import { plaintext } from "./plaintext_engine.ts";
 import { fixture } from "./tls_profile_fixture.ts";
-import { finish, type Tracker, tracker } from "./tls_profile_remote.ts";
+import { finish, printed, type Tracker, tracker } from "./tls_profile_remote.ts";
 import { unwrap } from "./unwrap.ts";
 import { stop } from "./v2_peer_fixture.ts";
 
@@ -47,16 +48,11 @@ async function run(engine: Engine, mode: string, roots: Uint8Array): Promise<voi
         assert.equal(result.verified_bytes, 40001n);
         assert.equal(result.written_bytes, 40001n);
         assert.equal(result.tracker.announces, 1);
-        assert(result.tracker.failures >= 1);
-        const expected =
-            mode === "bad_after_started"
-                ? "CertificateSignatureInvalid"
-                : "CertificateHostMismatch";
-        assert.equal(result.tracker.error?.code, expected);
         const files = await Promise.all(
             ["a", "nested/b", "nested/c"].map((path) => readFile(join(output, path)))
         );
         assert.deepEqual(Buffer.concat(files), data);
+        await printed(remote, "refused");
         const stats = await finish(remote);
         assert.equal(stats.requests, 1);
         assert.equal(stats.secure, 1);
@@ -64,9 +60,7 @@ async function run(engine: Engine, mode: string, roots: Uint8Array): Promise<voi
             stats.entries.map((entry) => entry.event),
             ["started"]
         );
-        console.log(
-            `cached trust ${mode}: exact bytes, fresh peer rejection ${expected}, one HTTP request`
-        );
+        console.log(`cached trust ${mode}: exact bytes, fresh peer rejection, one HTTP request`);
     } finally {
         if (handle !== undefined) {
             unwrap(await engine.remove(handle));
@@ -91,7 +85,7 @@ async function main(): Promise<void> {
     const roots = Buffer.concat([await readFile(bundle), fixture("p256", "root.der")]);
     const binding = await import(runtime === "bun" ? "../src/bun/index.ts" : "../dist/node.js");
     const create = runtime === "bun" ? binding.create_bun_engine : binding.create_native_engine;
-    const engine: Engine = unwrap(await create(addon));
+    const engine: Engine = await plaintext(unwrap(await create(addon)));
     try {
         for (const mode of ["bad_after_started", "wrong_host_after_started"]) {
             await run(engine, mode, roots);

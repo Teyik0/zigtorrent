@@ -95,6 +95,7 @@ pub const Server = struct {
     slots_len: std.atomic.Value(u32) = .init(0),
     counters: Counters = .{},
     refusing: std.atomic.Value(bool) = .init(false),
+    muted: std.atomic.Value(bool) = .init(false),
     stopping: std.atomic.Value(bool) = .init(false),
 
     pub fn init(io: Io, options: Options) !Server {
@@ -108,6 +109,10 @@ pub const Server = struct {
 
     pub fn set_refusing(self: *Server, refusing: bool) void {
         self.refusing.store(refusing, .release);
+    }
+
+    pub fn mute(self: *Server) void {
+        self.muted.store(true, .release);
     }
 
     pub fn start(self: *Server, io: Io) !void {
@@ -176,6 +181,7 @@ pub const Server = struct {
     }
 
     fn handle(self: *Server, io: Io, stream: Io.net.Stream) !void {
+        while (self.muted.load(.acquire)) try io.sleep(.fromMilliseconds(20), .awake);
         try greet(io, stream);
         var header: [4]u8 = undefined;
         try read_exact(io, stream, &header);
@@ -244,6 +250,7 @@ pub const Server = struct {
                     else => return,
                 };
             if (slot.closed.load(.acquire)) return;
+            if (self.muted.load(.acquire)) continue;
             if (from_client(slot, message.from, message.data, self.options.client_learning)) {
                 self.outbound(io, slot, message.data) catch |err| {
                     if (err == error.Canceled) return;

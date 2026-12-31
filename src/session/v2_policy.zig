@@ -7,6 +7,7 @@ const table = @import("../torrent/v2_file_policy.zig");
 const controller = @import("file_policy.zig");
 const storage_module = @import("../storage/files.zig");
 const v2_storage = @import("../storage/v2.zig");
+const local_failure = @import("swarm.zig").local_failure;
 const reselection = @import("../storage/v2_reselection.zig");
 const bitmap = @import("../storage/resume.zig");
 const progress_module = @import("progress.zig");
@@ -127,7 +128,7 @@ pub const Context = struct {
             .verified = self.verified,
             .piece = self.piece,
         }, .{ .deadline_ms = self.deadline_ms, .report = &report }) catch |err| blk: {
-            failure = err;
+            failure = local_failure(err);
             break :blk report;
         };
         try self.policy.record_storage_report(self.io, update.generation, .{
@@ -273,7 +274,7 @@ pub const Context = struct {
                 else
                     null,
             }) catch |err| blk: {
-                failure = err;
+                failure = local_failure(err);
                 break :blk report;
             };
         }

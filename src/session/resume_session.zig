@@ -439,21 +439,29 @@ pub fn peer_addresses(
     return output[0..length];
 }
 
+pub const Stamps = struct {
+    recorded: []const resume_data.FileStamp,
+    output: []resume_data.FileStamp,
+};
+
 pub fn file_stamps_for(
     io: Io,
     torrent: torrent_module.Torrent,
     options: files_module.Options,
     workspace: *files_module.Workspace,
-    output: []resume_data.FileStamp,
+    stamps: Stamps,
 ) ![]const resume_data.FileStamp {
     var read_only = options;
     read_only.read_only = true;
     read_only.resume_existing = true;
-    read_only.virtual_padding = options.selected_files == null and
-        options.selected_set == null and !options.dynamic_selection;
     const storage = try files_module.open(io, torrent, read_only, workspace);
     defer storage.close(io);
-    return capture_stamps(io, storage, output);
+    const captured = try capture_stamps(io, storage, stamps.output);
+    if (stamps.recorded.len != torrent.files.len) return captured;
+    for (torrent.files, stamps.recorded, stamps.output[0..captured.len]) |file, recorded, *output| {
+        if (file.attributes.padding) output.* = recorded;
+    }
+    return captured;
 }
 
 test "resume session: identity, completion and compact peer restoration are explicit" {
@@ -515,6 +523,46 @@ test "resume session: partial pieces become a trusted bitfield only when stamps 
     const hostile: resume_data.ResumeData = .{ .pieces = &.{ 1, 9, 1 }, .file_stamps = &stamps };
     const rejected = trusted_pieces(hostile, 3, &stamps, &output);
     try std.testing.expectError(error.InvalidResumeData, rejected);
+}
+
+test "resume session: recorded padding stamps stay trusted without the padding files" {
+    const io = testing_io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    try temporary.dir.createDirPath(io, "output/.pad");
+    try temporary.dir.writeFile(io, .{ .sub_path = "output/a", .data = "a" });
+    try temporary.dir.writeFile(io, .{ .sub_path = "output/.pad/3", .data = "xxx" });
+    var nodes: [32]@import("../bencode.zig").Node = undefined;
+    var files: [2]torrent_module.File = undefined;
+    var components: [3]@import("../bencode.zig").Span = undefined;
+    const torrent = try torrent_module.parse("d4:infod5:filesl" ++
+        "d6:lengthi1e4:pathl1:aeed4:attr1:p6:lengthi3e4:pathl4:.pad1:3ee" ++
+        "e4:name4:root12:piece lengthi4e6:pieces20:01234567890123456789ee", .{
+        .nodes = &nodes,
+        .files = &files,
+        .path_components = &components,
+    });
+    var parent: [files_module.path_bytes_max]u8 = undefined;
+    const parent_len = try temporary.dir.realPath(io, &parent);
+    var path: [files_module.path_bytes_max]u8 = undefined;
+    const output = try std.fmt.bufPrint(&path, "{s}/output", .{parent[0..parent_len]});
+    var workspace: files_module.Workspace = .{};
+    var stamps: [2]resume_data.FileStamp = undefined;
+    const recorded = [_]resume_data.FileStamp{
+        .{ .size_bytes = 9, .mtime_s = 1 },
+        .{ .size_bytes = 3, .mtime_s = 77 },
+    };
+    const actual = try file_stamps_for(io, torrent, .{ .path = output }, &workspace, .{
+        .recorded = &recorded,
+        .output = &stamps,
+    });
+    try std.testing.expectEqual(recorded[1], actual[1]);
+    try std.testing.expectEqual(@as(u64, 1), actual[0].size_bytes);
+    const unknown = try file_stamps_for(io, torrent, .{ .path = output }, &workspace, .{
+        .recorded = &.{},
+        .output = &stamps,
+    });
+    try std.testing.expectEqual(@as(u64, 0), unknown[1].size_bytes);
 }
 
 test "resume session: published download queue becomes libtorrent unfinished bitmasks" {

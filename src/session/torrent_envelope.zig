@@ -68,7 +68,7 @@ pub fn decode(source: []const u8, nodes: []bencode.Node) !View {
     }
     if (offset >= source.len) return error.UnexpectedEof;
     if (offset + 1 != source.len) return error.InvalidFormat;
-    if (!has_tiers) if (announce) |address| try catalog.append(address, 0);
+    if (!has_tiers) if (announce) |address| try catalog.append_usable(address, 0);
     return .{
         .info = info orelse return error.MissingField,
         .piece_layers = piece_layers,

@@ -5,6 +5,7 @@ const destination = @import("../net/i2p/destination.zig");
 const http_url = @import("http_url.zig");
 const http_client = @import("http_client.zig");
 const obfuscation = @import("obfuscation.zig");
+const farewell = @import("farewell.zig");
 
 pub const Admission = enum { local, proxied };
 pub const Use = proxy.policy.Use;
@@ -21,6 +22,16 @@ pub const Network = struct {
     pub fn announce_admitted(self: Network) bool {
         const flag = self.admitted orelse return true;
         return flag.load(.acquire);
+    }
+
+    pub fn farewells(self: Network) ?*farewell.Board {
+        const gate = self.limits.gate orelse return null;
+        return gate.farewells;
+    }
+
+    pub fn wait_farewell(self: Network, io: Io, key: farewell.Key) !i64 {
+        const board = self.farewells() orelse return 0;
+        return board.wait_answered(io, key);
     }
 
     pub fn validate(self: Network) !void {
@@ -47,6 +58,11 @@ pub const Network = struct {
 
     pub fn udp_trackers_allowed(self: Network) bool {
         return proxy.exposure(self.proxy).udp_trackers;
+    }
+
+    pub fn udp_trackers_relayed(self: Network) bool {
+        const active = self.proxy orelse return false;
+        return active.route(.tracker_udp) == .udp_relay;
     }
 
     pub fn admit(

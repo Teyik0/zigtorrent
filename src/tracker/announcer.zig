@@ -18,6 +18,7 @@ const discovery = @import("../session/discovery.zig");
 const monitor_module = @import("monitor.zig");
 const schedule_module = @import("schedule.zig");
 const announce_network = @import("announce_network.zig");
+const farewell = @import("farewell.zig");
 const tracker_status = @import("tracker_status.zig");
 const alerts = @import("../session/alerts.zig");
 
@@ -33,9 +34,11 @@ const Record = struct {
     session: ?client.Session = null,
     http_address: ?Io.net.IpAddress = null,
     udp_address: ?Io.net.IpAddress = null,
+    proxy_failed: bool = false,
     started: bool = false,
     started_attempted: bool = false,
     retired: bool = false,
+    postponed: bool = false,
     retry_after_ms: i64 = 0,
     failed_rounds: u8 = 0,
     scrape_next_ms: i64 = 0,
@@ -280,7 +283,21 @@ pub const Task = struct {
 
     fn round(self: Task, resolver: *discovery.Source) !?u32 {
         try self.order_by_policy();
+        for (self.workspace.live_records()) |*value| value.postponed = false;
         var walk: tiers.Walk = .{ .fanout = self.fanout };
+        const first = try self.announce_listed(resolver, &walk, .listed);
+        const last = try self.announce_listed(resolver, &walk, .postponed);
+        return @min(first orelse last orelse return null, last orelse first.?);
+    }
+
+    const Pass = enum { listed, postponed };
+
+    fn announce_listed(
+        self: Task,
+        resolver: *discovery.Source,
+        walk: *tiers.Walk,
+        pass: Pass,
+    ) !?u32 {
         var interval: ?u32 = null;
         const catalog = &self.workspace.catalog;
         for (0..catalog.len) |index| {
@@ -291,7 +308,9 @@ pub const Task = struct {
                 .stop => break,
             }
             const value = try self.record(entry.url);
+            if (pass == .postponed and !value.postponed) continue;
             if (value.retired or now_ms(self.io) < value.retry_after_ms) continue;
+            if (!try self.farewell_sent(value, pass)) continue;
             const event: udp.Event = if (value.started) .none else .started;
             self.alerting().announcing(self.io, self.slot_of(value), @backingInt(event));
             const announced = self.announce(resolver, entry.url) catch |err| {
@@ -306,11 +325,31 @@ pub const Task = struct {
             value.retry_after_ms = 0;
             self.alerting().announced(self.io, &value.status, self.slot_of(value));
             try self.monitor.success();
-            try catalog.promote(index);
+            if (!self.postponed_any()) try catalog.promote(index);
             walk.succeeded(entry.tier);
             interval = @min(interval orelse announced, announced);
         }
         return interval;
+    }
+
+    fn postponed_any(self: Task) bool {
+        for (self.workspace.live_records()) |*value| if (value.postponed) return true;
+        return false;
+    }
+
+    fn farewell_sent(self: Task, value: *Record, pass: Pass) !bool {
+        if (value.started) return true;
+        const key: farewell.Key = .of(self.info_hash, value.url);
+        if (pass == .postponed) {
+            if (self.network.farewells()) |board| try board.wait_sent(self.io, key);
+            return true;
+        }
+        _ = self.network.wait_farewell(self.io, key) catch |err| {
+            if (err != error.Timeout) return err;
+            value.postponed = true;
+            return false;
+        };
+        return true;
     }
 
     fn alerting(self: Task) tracker_status.Alerting {
@@ -506,12 +545,16 @@ pub const Task = struct {
                 .port = port,
                 .literal = if (parsed.literal) |literal| with_port(literal, port) else null,
             }, .tracker_udp, self.context(finish_ms));
-            value.session = try client.Session.open_host(self.io, .{
+            value.session = client.Session.open_host(self.io, .{
                 .address = try self.matching_address(addresses),
                 .hostname = parsed.host,
                 .config = self.network.proxy,
                 .finish = timestamp_ms(finish_ms),
-            });
+            }) catch |err| {
+                if (err != error.Canceled) value.proxy_failed = true;
+                return err;
+            };
+            value.proxy_failed = false;
             value.udp_address = value.session.?.address;
         }
         try self.admit_tracker(value.session.?.address);
@@ -537,7 +580,8 @@ pub const Task = struct {
             finish_ms,
         ), self.buffers()) catch |err| {
             value.started_attempted = attempted_before or value.session.?.announce_attempted;
-            if (value.session.?.relay != null or !value.started_attempted) {
+            const relay_doubtful = value.session.?.relay != null and err != error.Canceled;
+            if (relay_doubtful or !value.started_attempted) {
                 value.session.?.deinit(self.io);
                 value.session = null;
             }
@@ -810,6 +854,7 @@ pub const Task = struct {
         defer for (self.workspace.live_records()) |*value| {
             if (value.session) |*session| session.deinit(self.io);
         };
+        self.hand_over();
         const finish_ms = now_ms(self.io) + stop_budget_ms;
         for ([_]bool{ true, false }) |confirmed| {
             for (self.workspace.live_records()) |*value| {
@@ -819,6 +864,44 @@ pub const Task = struct {
             }
         }
         self.monitor.phase.store(.stopped, .release);
+    }
+
+    fn hand_over(self: Task) void {
+        const board = self.network.farewells() orelse return;
+        for (self.workspace.live_records()) |*value| {
+            if (!value.started_attempted) continue;
+            const message = self.farewell_message(value) orelse continue;
+            if (!board.send(self.io, message)) return;
+            value.started_attempted = false;
+            value.session = null;
+        }
+    }
+
+    fn farewell_message(self: Task, value: *const Record) ?farewell.Message {
+        const finish_ms = now_ms(self.io) + stop_budget_ms;
+        const request: farewell.Request = if (value.http_address) |address| request: {
+            const parsed = http_url.parse(value.url) catch return null;
+            var options_http = self.http_options(address, parsed, .stopped, finish_ms);
+            options_http.tracker_id = value.status.tracker_id_bytes();
+            break :request .{ .http = options_http };
+        } else request: {
+            const reopened = self.network.udp_trackers_relayed() and !value.proxy_failed;
+            if (value.session == null and !reopened) return null;
+            const address = value.udp_address orelse return null;
+            const parsed = tracker_url.parse_udp(value.url) catch return null;
+            break :request .{ .udp = .{
+                .session = value.session,
+                .options = self.options(address, parsed, .stopped, finish_ms),
+                .hostname = parsed.host,
+                .config = self.network.proxy,
+            } };
+        };
+        return .{
+            .request = request,
+            .tracker = farewell.Key.of(self.info_hash, value.url).tracker,
+            .budget_ms = stop_budget_ms,
+            .likely = value.started and value.failed_rounds == 0,
+        };
     }
 
     fn stop_http(self: Task, value: *Record, finish_ms: i64) void {
@@ -1303,6 +1386,69 @@ fn fanout_round(fanout: tiers.Fanout) ![2]u32 {
     var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
     try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
     return .{ trackers[0].announces.load(.acquire), trackers[1].announces.load(.acquire) };
+}
+
+test "tracker announcer: a silent tracker is announced last and keeps its place in the list" {
+    const farewell_test = @import("farewell_test.zig");
+    const io = testing_io;
+    const pair = try farewell_test.TrackerPair.create(io);
+    defer pair.destroy(io);
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    task.info_hash = farewell_test.hash_of(7);
+    task.fanout = .{ .announce_to_all_trackers = true };
+    task.network.limits.gate = &pair.gate;
+    var urls: [2][128]u8 = undefined;
+    const silent = try pair.silent.url_changed(&urls[0]);
+    const live = try pair.live.url_changed(&urls[1]);
+    workspace.catalog.len = 2;
+    workspace.catalog.entries[0..2].* = .{
+        .{ .tier = 0, .url = silent },
+        .{ .tier = 0, .url = live },
+    };
+    try pair.send_stopped(io, 7);
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    try pair.expect_live_first();
+    try std.testing.expectEqualStrings(silent, workspace.catalog.entries[0].url);
+    try std.testing.expectEqualStrings(live, workspace.catalog.entries[1].url);
+    for ([_][]const u8{ silent, live }) |url| {
+        const value = task.find_record(url).?;
+        try std.testing.expect(value.started);
+        try std.testing.expectEqual(@as(u8, 0), value.failed_rounds);
+        try std.testing.expectEqual(@as(u32, 0), value.status.failures);
+    }
+}
+
+test "tracker announcer: the only tracker is announced after its silence at the usual interval" {
+    const farewell_test = @import("farewell_test.zig");
+    const io = testing_io;
+    const pair = try farewell_test.TrackerPair.create(io);
+    defer pair.destroy(io);
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    task.info_hash = farewell_test.hash_of(7);
+    task.network.limits.gate = &pair.gate;
+    var url_bytes: [128]u8 = undefined;
+    workspace.catalog.len = 1;
+    workspace.catalog.entries[0] = .{
+        .tier = 0,
+        .url = try pair.silent.url_changed(&url_bytes),
+    };
+    try pair.send_stopped(io, 7);
+    const start_ms = now_ms(io);
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    var schedule: schedule_module.Schedule = .{};
+    _ = try task.iterate(&resolver, &schedule);
+    try std.testing.expect(now_ms(io) - start_ms < 4000);
+    try std.testing.expect(schedule.next_ms >= start_ms + 1_800_000);
+    try std.testing.expect(schedule.next_ms < now_ms(io) + 1_900_000);
+    var journal: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("-+", pair.silent.noted(&journal));
 }
 
 test "tracker announcer: BEP 12 tier walk stops at first success unless all tiers is set" {

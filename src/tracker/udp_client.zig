@@ -214,7 +214,18 @@ pub const Session = struct {
         self.announce_attempted = false;
         try validate_options(options, buffers);
         if (!options.address.eql(&self.address)) return error.InvalidTrackerAddress;
-        errdefer self.connection = null;
+        return self.announce_connected(io, options, buffers) catch |err| {
+            if (err != error.Canceled) self.connection = null;
+            return err;
+        };
+    }
+
+    fn announce_connected(
+        self: *Session,
+        io: Io,
+        options: Options,
+        buffers: Buffers,
+    ) !codec.AnnounceResponse {
         var endpoint = Endpoint{
             .io = io,
             .socket = self.socket,
@@ -264,7 +275,18 @@ pub const Session = struct {
     ) !codec.ScrapeResponse {
         try validate_scrape(options, buffers);
         if (!options.address.eql(&self.address)) return error.InvalidTrackerAddress;
-        errdefer self.connection = null;
+        return self.scrape_connected(io, options, buffers) catch |err| {
+            if (err != error.Canceled) self.connection = null;
+            return err;
+        };
+    }
+
+    fn scrape_connected(
+        self: *Session,
+        io: Io,
+        options: ScrapeOptions,
+        buffers: ScrapeBuffers,
+    ) !codec.ScrapeResponse {
         var endpoint = Endpoint{
             .io = io,
             .socket = self.socket,
@@ -498,6 +520,10 @@ pub fn peer_address(peer: codec.Peer) Io.net.IpAddress {
         .ipv4 => |value| .{ .ip4 = .{ .bytes = value.address, .port = value.port } },
         .ipv6 => |value| .{ .ip6 = .{ .bytes = value.address, .port = value.port } },
     };
+}
+
+test {
+    _ = @import("session_stop_test.zig");
 }
 
 test "tracker UDP client: retry delays follow bounded exponential schedule" {

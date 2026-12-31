@@ -7,17 +7,111 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- A download starts or resumes when a selected file has a second hard link. The file is opened
+  read-only and served if it is complete after the check. If a piece that lies entirely in it is
+  missing or damaged, the torrent stops with `HardLinkUnsupported` before it writes anything. A
+  v1 piece shared with another file is downloaded and compared with the linked file: if the
+  bytes are the same, only the other file is written. If not, the torrent stops with that error
+- The `file_error` alert has an optional `file_index`. It is set when a hard-linked file stops a
+  v1 torrent
+- A seed reads `checking_files` and `is_finished: false` until every piece is checked and it
+  serves. With the `fast` check it read `seeding` and finished as soon as it was added, and
+  after a full check that found missing or damaged pieces it did so during the check that
+  follows `resume`
+- A seed that waits for a place before its first check reads `checking_files` instead of `seeding`
+- `torrent_finished` can be posted more than once for a torrent. A finished seed is read again on
+  `resume` when a file changed, or when it was started from resume data without a check: it
+  reads `checking_files` and `is_finished: false`, then finishes again. Right after `resume`,
+  `is_finished` can stay true beside `checking_files` until the engine has compared the files.
+  Actions on completion must run once per torrent
+- A fast uTP peer on the shared port can queue up to a quarter of the free receive pool, at least
+  64 packets, instead of 256. On a 50 ms path to one peer, no packet is lost to a full queue and
+  384 MiB take 10.7 s instead of 14.9 s on Linux. The pool keeps its fixed size
+- Removing or pausing a torrent, and `close`, no longer wait for each tracker in turn. The
+  last `stopped` message goes out in the background with the counters taken at that moment,
+  and `remove` answers at once. `close` sends all of them together. It ends after 1 second
+  without any answer, and after 3 seconds even if answers still arrive; the messages left
+  are dropped. `stop_tracker_timeout` replaces either limit when it is longer. Thirty
+  torrents on a tracker that does not answer took 30 seconds and take 1 second. A torrent
+  added again waits for its own `stopped` to a tracker before it announces `started` there, and
+  not for its other trackers. A tracker that does not answer is announced after the others.
+  These messages do not count in `max_concurrent_http_announces`: at most 16 are sent at a
+  time, or 64 on `close` or when more than 512 wait
+- `tracker.announces` no longer counts the last `stopped` of a torrent, nor the `completed` sent
+  when its download ends, because nothing waits for their answers. A failure of these messages
+  is not shown in the snapshot either, and seeding starts without the answer to `completed`.
+  An application that counted announces to see that the tracker was told must not do so
+- v1 padding files (`attr` with `p`) are never created, opened or written, also with
+  `dynamic_selection` or a file selection. They read as zeros, keep their file index and
+  take the priority of the real file before them, whatever priority is set. Padding files
+  that an earlier version wrote stay on disk as they are
+- `resume` starts a torrent that ended as `failed` again, once the disk is back, the file in the
+  way is gone or the limit of open files is no longer reached. A seed whose files were missing or
+  damaged is checked again. It answered `TransferNotPaused`, so the torrent had to be removed
+  and added again
+- A v2 download starts a thread and its memory for a peer when it has one to talk to, instead
+  of for every peer it may have. With 4 peers and `peers_max` at 32, 13 threads run instead of
+  40 and the peak goes from 12.5 to 10.6 MiB on macOS. At the default of 8 it saves 0.3 MiB
+- v2 downloads write several parts of a file at the same time, and hash two blocks at once on
+  ARM processors with SHA-2 instructions. With `peers_max` at 40 and 30 fast local peers, a
+  128 MiB download written to memory takes 18 % less time on x86-64 and 35 % less on ARM. With 4
+  peers, 5 % and 14 % less. With one peer the time does not change. On a disk that takes 50 ms
+  per write, it takes 6.6 to 6.9 s instead of 25.9 to 32.0 s in 0.1.6. Torrents that use the
+  file pool (more files than `file_pool_size`, or more than 64 with `dynamic_selection`) still
+  write one part at a time
 - SHA-1 and SHA-256 use the SHA instructions of x86-64 processors, and of ARM processors on
   Linux, found when the program runs, so the published builds use them too. With one fast local
   peer on x86-64, a 384 MiB v1 download takes about 40 % less time, and a v2 one about 70 %
   less. On ARM Linux, about 25 % and 50 % less
-- v2 downloads write several parts of a file at the same time, and hash two blocks at once on
-  ARM processors with SHA-2 instructions. With 30 fast local peers, a 128 MiB download takes
-  about 20 % less time on x86-64 and 37 % less on ARM. With 4 peers, 9 % and 16 % less
-- A v2 download starts a thread and its memory for a peer when it has one to talk to, instead
-  of for every peer it may have. Peak memory with 4 peers went from about 12 to 9 MiB
 
-## [0.1.6] - Unreleased
+### Fixed
+
+- A seed paused while its full check ends on missing or damaged pieces stays paused. Now and then
+  it ended as `complete` with a completion date, and `resume` answered `TransferNotPaused`
+- A download that cannot use a selected file because it is not a regular file, is another
+  symbolic link or needs a repair while it has a second hard link stops with that error. v1
+  kept trying forever in `checking_files`, and v2 and hybrid reported `LocalTransferFailure`.
+  Resume it once the file is corrected
+- `listen_tcp` with port 0 on Linux and macOS picks a port that is free in both TCP and UDP, as
+  it did on Windows. A port taken in UDP left the engine without its shared uTP port, and
+  without the DHT when it starts on its own. A port chosen by the application is never replaced
+- When the port chosen by the application is taken in UDP, the DHT that starts on its own opens a
+  free UDP port on the same address instead of staying off. `listen_failed` is still posted and
+  peers are still told the TCP port. It returns to the shared port at the next free `listen_tcp`
+- A DHT stopped before any of its known nodes had answered, for example by two `listen_tcp` in a
+  row, keeps the nodes it knew instead of saving an empty table
+- A torrent stopped during an announce to a UDP tracker sends its last `stopped` at once. It
+  opened a new connection to the tracker first, so the message needed one more answer from the
+  tracker and could miss the time limit of `close`
+- A v1 torrent with two padding files of the same path starts with `dynamic_selection`. It
+  stayed in `verifying` for ever
+- A download whose files cannot be opened, such as a path taken by a folder or two files
+  of one path, ends as `failed` with its error. It stayed `running` without an error and
+  waited for peers
+- A v1 download with padding files and `dynamic_selection` no longer checks every piece again
+  at each restart
+- A download keeps the name of a file renamed with `rename_file` after a pause or a restart.
+  It created the file again under the old name, unless other names were given when it was added
+- A tracker address that the engine refuses, such as one with `key`, `ip` or `port` in its
+  query, no longer refuses the whole torrent at `start`. Only that tracker is left out, the
+  others keep their tiers, and `trackers` lists the address with the reason in `last_error`.
+  A torrent with no other tracker starts too: it uses DHT and peers added by hand, and a private
+  one starts without peers. `start_seed` already did this
+- An empty, unreadable or too long tracker text in a torrent or a magnet leaves out that entry
+  instead of refusing the torrent. Such an entry is not listed
+- A uTP peer that has received everything, closes and then resets the connection at once no
+  longer counts as an error when this side reads both together. A seed limited to one
+  connection, such as the command line, could end with `ConnectionReset` after serving its
+  client, and data received just before was lost
+- A uTP connection that has no time left when it closes now sends its goodbye before it resets.
+  It sent only the reset, and the other side reported `ConnectionReset`
+- A torrent on a UDP tracker behind a SOCKS5 proxy sends its last `stopped`, with the final
+  totals, when it is stopped during an announce, after an announce without an answer, or, for
+  a seed, after the proxy closed its idle connection. Nothing was sent, so a private tracker
+  could miss the last upload. The message only goes through the proxy; when the proxy cannot
+  be reached it is dropped
+
+## [0.1.6] - 2026-12-31
 
 Downloads faster from distant peers, uses less memory on Windows, and fixes torrents that
 stopped or waited for good. The SDK adds one status field and removes nothing. Resume data with

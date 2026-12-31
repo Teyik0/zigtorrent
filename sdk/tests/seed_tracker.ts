@@ -3,6 +3,7 @@ import { createSocket, type RemoteInfo, type Socket } from "node:dgram";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { create_https_tracker } from "./https_tracker.ts";
+import { tracker_stopped } from "./tracker_stopped.ts";
 import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 
@@ -174,7 +175,8 @@ export async function check_seed_tracker(
         assert.equal(paused.tracker.phase, "stopped");
         assert.equal(paused.tracker.error, null);
         assert.equal(paused.tracker.failures, 0);
-        assert.equal(paused.tracker.announces, 3);
+        assert.equal(paused.tracker.announces, 2);
+        await tracker_stopped(() => tracker.events);
         assert.deepEqual(tracker.events, [2, 0, 3]);
         unwrap(await engine.remove(handle));
         const disabled = unwrap(

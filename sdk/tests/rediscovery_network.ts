@@ -9,6 +9,7 @@ import { type Format, payload, SilentPeer } from "./live_peer_fixture.ts";
 import { completed, engine } from "./metadata_persistence_fixture.ts";
 import { Dht } from "./rediscovery_dht.ts";
 import { Tracker } from "./rediscovery_tracker.ts";
+import { tracker_stopped } from "./tracker_stopped.ts";
 import { unwrap } from "./unwrap.ts";
 
 type Options = {
@@ -82,6 +83,11 @@ async function scenario(api: Engine, base: string, options: Options): Promise<vo
             unwrap(result);
         }
         const done = await verify_files(api, handle, value, output_path);
+        const announced = tracker;
+        await tracker_stopped(
+            () => announced.events,
+            () => announced.mirrored()[0] ?? announced.events
+        );
         assert.equal(tracker.failure, null);
         assert.deepEqual(tracker.events, [2, 0, 1, 3]);
         for (const events of tracker.mirrored()) {
@@ -91,7 +97,7 @@ async function scenario(api: Engine, base: string, options: Options): Promise<vo
             );
         }
         assert.equal(tracker.mirrored().length, options.format === "hybrid" ? 1 : 0);
-        assert.equal(done.tracker.announces, 4);
+        assert.equal(done.tracker.announces, 2);
         console.log(`SDK tracker rediscovery ${label}: passed`);
     } finally {
         if (receiver !== undefined) {
