@@ -247,7 +247,7 @@ writes the other name.
 | `listen_system_port_fallback` | bool | `1` | gap |  | Listening is explicit (listen_tcp); interface selection is owned by net/interfaces |
 | `local_service_announce_interval` | int | `300` | supported | `lsd/policy.zig` | Live: the LSD registry re-announces each torrent at this cadence |
 | `max_allowed_in_request_queue` | int | `2000` | partial | `session/upload_rates.zig` Queue.limit | Bounds each peer upload queue (v1 swarm, seeds); capped at 512; applied at torrent start |
-| `max_concurrent_http_announces` | int | `50` | supported | `tracker/http_client.zig` | Live. A session-wide gate bounds HTTP(S) announces in flight; waiting announces keep their deadline |
+| `max_concurrent_http_announces` | int | `50` | supported | `tracker/http_gate.zig` | Live. A session-wide gate bounds HTTP(S) announces in flight. Trackers that have not answered in the last 10 minutes share at most half of the places. An announce without a place after its timeout is tried again later and is not a failure of the tracker. The `stopped` of a removed or paused torrent does not take a place: at most 16 are sent at a time, or 64 on `close` or when more than 512 wait |
 | `max_failcount` | int | `3` | partial | `session/peer_candidates.zig`, `session/dial_control.zig` | Live. The v1 swarm keeps a per-peer fail counter in its peer list; a peer at the limit is no longer dialed and its record can be reused. Only refused and unreachable dials count; proxied and relayed routes do not count, since the failure cannot be attributed to the peer. An explicit add (`connect_peer`, magnet `x.pe`, manual redial) clears the counter, as libtorrent's `connect_peer` connects at once |
 | `max_http_recv_buffer_size` | int | `835584` | gap |  | Socket buffers and DSCP are fixed |
 | `max_metadata_size` | int | `31457280` | partial | `peer/metadata.zig` | Bounded by the startup metadata allocation |
@@ -330,7 +330,7 @@ writes the other name.
 | `smooth_connects` | bool | `1` | gap |  | Swarm and peer internals use fixed constants (session/swarm.zig, peer/); needs swarm plumbing |
 | `socks5_udp_send_local_ep` | bool | `0` | gap |  | Proxy wire options are fixed |
 | `ssrf_mitigation` | bool | `1` | partial | `tracker/ssrf.zig`, `engine.zig tracker_limits` | HTTP trackers on loopback, private, link-local, CGNAT or unique-local addresses must use a path ending in `/announce`; tracker URLs received from peers (lt_tex) on such hosts are dropped. Web seeds and `xs=` sources on those addresses are refused unless added by the user or `allow_local_web_seeds` (ZigTorrent key, default `0`) is set; applied to torrents started after the change |
-| `stop_tracker_timeout` | int | `5` | partial | `engine.zig apply_tracker_settings` | Default 1 s instead of 5 s; maximum 60 s |
+| `stop_tracker_timeout` | int | `5` | partial | `engine.zig apply_tracker_settings` | Default 1 s instead of 5 s; maximum 60 s. `close` waits for all `stopped` messages together: 1 s without an answer, 3 s in total, or this value where it is longer |
 | `strict_end_game_mode` | bool | `1` | gap |  | Swarm and peer internals use fixed constants (session/swarm.zig, peer/); needs swarm plumbing |
 | `suggest_mode` | int | `0` | gap |  | Disk and cache behaviour is fixed (storage/) |
 | `support_merkle_torrents` | bool | `0` | gap |  | Not wired |

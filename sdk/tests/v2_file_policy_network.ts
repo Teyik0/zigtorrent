@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Engine, FilePolicySnapshot } from "../src/types.ts";
 import { plaintext } from "./plaintext_engine.ts";
+import { tracker_stopped } from "./tracker_stopped.ts";
 import { unwrap } from "./unwrap.ts";
 import {
     dispose,
@@ -328,6 +329,9 @@ async function offline(value: Case): Promise<void> {
         assert(first.events.every((event) => event.event !== 1));
     }
     assert.equal(unwrap(await value.api.pause(value.handle)).state, "paused");
+    if (value.tracker) {
+        await tracker_stopped(() => value.tracker?.sessions.at(-1)?.events);
+    }
     const announcements = value.tracker?.sessions.reduce(
         (count, session) => count + session.events.length,
         0
@@ -414,7 +418,9 @@ async function scenario(api: Engine, hybrid: boolean, route: Route, transport: "
         handle = undefined;
         assert.equal((await api.file_policy(value.handle)).error?.code, "InvalidTransferHandle");
         if (announcer) {
-            const latest = announcer.sessions.at(-1);
+            const { sessions } = announcer;
+            await tracker_stopped(() => sessions.at(-1)?.events);
+            const latest = sessions.at(-1);
             assert(latest && latest.events.at(-1)?.event === 3);
             assert.equal(latest.events.at(-1)?.left, 0n);
             assert.equal(latest.events.filter((event) => event.event === 1).length, 1);
@@ -571,6 +577,7 @@ async function empty_observations(value: Case, announcer: Announcer): Promise<vo
         await assert.rejects(stat(join(value.output, name)), { code: "ENOENT" });
     }
     assert.equal(unwrap(await value.api.pause(value.handle)).state, "paused");
+    await tracker_stopped(() => announcer.sessions[0]?.events);
     const [session] = announcer.sessions;
     assert(session && announcer.sessions.length === 1);
     assert.equal(session.events.at(-1)?.event, 3);

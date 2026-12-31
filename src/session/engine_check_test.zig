@@ -255,6 +255,7 @@ test "engine check: a forced recheck of paused torrents runs beside busy slots" 
     }
     for (handles) |handle| _ = try engine.force_recheck(handle, 0);
     for (handles, 0..) |handle, index| {
+        errdefer describe(engine, handle, index);
         const status = try wait_checked(engine, handle);
         const intact = index % 4 != 3;
         try std.testing.expectEqual(@as(u32, @intFromBool(intact)), status.pieces_verified);
@@ -262,6 +263,83 @@ test "engine check: a forced recheck of paused torrents runs beside busy slots" 
         try std.testing.expect(status.paused);
     }
     try fixture.holders_running();
+}
+
+fn describe(engine: *Engine, handle: u32, index: usize) void {
+    const snapshot = engine.snapshot(handle) catch |err| {
+        std.debug.print("torrent {d}: {t}\n", .{ index, err });
+        return;
+    };
+    std.debug.print("torrent {d}: state {t}, phase {t}, error '{s}'\n", .{
+        index, snapshot.state, snapshot.progress.phase, snapshot.error_name,
+    });
+}
+
+fn wait_ended(engine: *Engine, handle: u32) !void {
+    for (engine.slots) |*slot| {
+        if (slot.state != .running or slot.handle != handle) continue;
+        for (0..polls_max) |_| {
+            if (slot.done.load(.acquire)) return slot.done.store(false, .release);
+            try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+        }
+        return error.Timeout;
+    }
+    return error.TestUnexpectedResult;
+}
+
+test "engine check: a seed stopped just after its check found damage is paused" {
+    var fixture: Fixture = undefined;
+    try fixture.open(.{ .transfers_limit = 3, .active_transfers_max = 3 });
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    for (formats, 0..) |format, index| {
+        const handle = try fixture.add_seed(.{
+            .index = index,
+            .format = format,
+            .intact = false,
+            .check_full = true,
+        });
+        try wait_ended(engine, handle);
+        const stopped = try engine.pause(handle);
+        try std.testing.expectEqual(engine_module.State.paused, stopped.state);
+        const incomplete = try engine.torrent_status(handle);
+        try std.testing.expectEqual(@as(i64, 0), incomplete.completed_time_s);
+        try std.testing.expectError(error.TransferNotFinished, engine.completion(handle));
+        var path: [engine_module.path_bytes_max]u8 = undefined;
+        _ = try fixture.write_content(.{ .index = index, .format = format }, &path);
+        _ = try engine.request_resume(handle);
+        try wait_seeding(engine, handle);
+        const status = try engine.torrent_status(handle);
+        try std.testing.expectEqual(@as(u32, 1), status.pieces_verified);
+        try std.testing.expect(status.finished);
+    }
+}
+
+fn wait_failed(engine: *Engine, handle: u32) !void {
+    for (0..polls_max) |_| {
+        const snapshot = try engine.snapshot(handle);
+        if (snapshot.state == .failed) {
+            try std.testing.expectEqualStrings("HashMismatch", snapshot.error_name);
+            return;
+        }
+        try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
+test "engine check: a seed whose first check failed serves after its file is back and a resume" {
+    var fixture: Fixture = undefined;
+    try fixture.open(.{ .transfers_limit = 3, .active_transfers_max = 3 });
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    for (formats, 0..) |format, index| {
+        const handle = try fixture.add_seed(.{ .index = index, .format = format, .intact = false });
+        try wait_failed(engine, handle);
+        var path: [engine_module.path_bytes_max]u8 = undefined;
+        _ = try fixture.write_content(.{ .index = index, .format = format }, &path);
+        _ = try engine.request_resume(handle);
+        try wait_seeding(engine, handle);
+    }
 }
 
 fn expect_queued(engine: *Engine, handle: u32) !void {

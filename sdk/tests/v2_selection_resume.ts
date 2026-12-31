@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Engine } from "../src/types.ts";
 import { until } from "./auto_seed_fixture.ts";
+import { tracker_stopped } from "./tracker_stopped.ts";
 import { unwrap } from "./unwrap.ts";
 import { stop } from "./v2_peer_fixture.ts";
 import {
@@ -74,6 +75,7 @@ async function run(engine: Engine, hybrid: boolean, route: Route, kind: Kind): P
         const paused = unwrap(await engine.pause(handle));
         assert.equal(paused.state, "paused");
         assert.equal(paused.total_bytes, 40_001n);
+        await tracker_stopped(() => announcer.sessions[0]?.events);
         assert(announcer.sessions[0]);
         cycle(announcer.sessions[0], false, false);
         assert.deepEqual(unwrap(await engine.metadata(handle)), metadata);
@@ -88,6 +90,7 @@ async function run(engine: Engine, hybrid: boolean, route: Route, kind: Kind): P
         await finish(remote);
         await files(remote, [1]);
         await catalogue(engine, handle, remote);
+        await tracker_stopped(() => announcer.sessions[1]?.events);
         assert(announcer.sessions[1]);
         cycle(announcer.sessions[1], true, true);
         assert.equal(announcer.sessions.length, 2);
@@ -190,6 +193,7 @@ async function selection_case(
         assert.equal(announcer.failure, null);
         assert.equal(gate.failure, null);
         assert.equal(announcer.sessions.length, 1);
+        await tracker_stopped(() => announcer?.sessions[0]?.events);
         const [session] = announcer.sessions;
         assert(session);
         final_events(session, 105_538n, full ? 105_538n : 0n);
@@ -291,6 +295,7 @@ async function zero_transfer(
         assert.equal(unwrap(await engine.metadata(handle)).length_bytes, 0n);
         assert.equal((await readFile(join(directory, "download", "empty"))).length, 0);
         assert.equal(announcer.failure, null);
+        await tracker_stopped(() => announcer?.sessions[0]?.events);
         const [session] = announcer.sessions;
         assert(session);
         final_events(session, 0n, 0n);

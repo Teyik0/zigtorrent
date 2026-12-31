@@ -41,6 +41,7 @@ const Transaction = struct {
 
     fn prepare(self: *Transaction, selected: []const u64) !void {
         for (self.target.active_entries(), 0..) |*entry, index| {
+            if (entry.virtual) continue;
             entry.selected = has_word(selected, index);
             if (!entry.selected or entry.materialized) continue;
             try check(self.io, self.options.deadline_ms);
@@ -260,7 +261,7 @@ fn excludes_data(entries: []const files.Entry, selected: []const u64) bool {
 
 fn differs(entries: []const files.Entry, selected: []const u64) bool {
     for (entries, 0..) |entry, index| {
-        if (entry.selected != has_word(selected, index)) return true;
+        if (!entry.virtual and entry.selected != has_word(selected, index)) return true;
     }
     return false;
 }

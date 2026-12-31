@@ -4,6 +4,7 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const files = @import("files.zig");
 const merkle = @import("../torrent/merkle.zig");
+const piece_view = @import("../torrent/piece_view.zig");
 const wire = @import("../peer/message.zig");
 const Sha1 = @import("../crypto/sha1.zig").Sha1;
 const Sha256 = @import("../crypto/sha256.zig").Sha256;
@@ -166,6 +167,15 @@ pub const Stage = struct {
         _ = std.math.add(u64, offset_bytes, self.expected.data_length_bytes) catch
             return error.InvalidRange;
         errdefer self.phase = .failed;
+        const range: files.ByteRange = .{
+            .offset_bytes = offset_bytes,
+            .length_bytes = self.expected.data_length_bytes,
+        };
+        if (storage.holds_piece(range)) for (0..self.block_count()) |index| {
+            try self.check(deadline_ms);
+            const view: piece_view.View = .contiguous(try self.checked_block(@intCast(index)));
+            try storage.compare_linked(self.io, view, offset_bytes + index * block_bytes_max);
+        };
         for (0..self.block_count()) |index| {
             try self.check(deadline_ms);
             const bytes = try self.checked_block(@intCast(index));

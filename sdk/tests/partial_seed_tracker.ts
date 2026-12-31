@@ -83,15 +83,22 @@ export class PartialTracker {
 
     async announced(address: string, expected_left: bigint): Promise<void> {
         const port = Number(address.split(":").at(-1));
-        const entry = await until(
-            () => {
-                this.healthy();
-                return this.events.find((value) => value.port === port && value.event === 2);
-            },
-            (value) => value !== undefined
-        );
-        assert(entry);
-        assert.equal(entry.left, expected_left);
+        const started = (value: Entry) =>
+            value.port === port && value.event === 2 && value.left === expected_left;
+        try {
+            await until(
+                () => {
+                    this.healthy();
+                    return this.events.some(started);
+                },
+                (found) => found
+            );
+        } catch (cause) {
+            const seen = this.events.map(({ event, left, port: from }) => [event, from, left]);
+            throw new Error(`StartedAnnounceMissing:${port}:${expected_left}:${seen.join(" ")}`, {
+                cause,
+            });
+        }
     }
 
     healthy(): void {

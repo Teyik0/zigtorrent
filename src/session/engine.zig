@@ -111,6 +111,7 @@ pub const i2p_peers = @import("i2p_peers.zig");
 pub const relay_origins = @import("relay_origins.zig");
 const ssl_cert = @import("../torrent/ssl_cert.zig");
 const announce_network = @import("../tracker/announce_network.zig");
+const farewell_quiet_ms_default = @import("../tracker/farewell.zig").quiet_ms_default;
 pub const tracker_status = @import("../tracker/tracker_status.zig");
 pub const tracker_list_max = 2 * tracker_status.records_max;
 pub const TrackerEntry = tracker_status.Published;
@@ -769,6 +770,7 @@ const Slot = struct {
     check_full: bool align(slot_head_alignment) = false,
     check_then_pause: bool align(slot_head_alignment) = false,
     seed_partial: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
+    seed_check_due: std.atomic.Value(bool) align(slot_head_alignment) = .init(false),
     route_listener: ?*incoming_listener.Listener align(slot_head_alignment) = null,
     download_route: ?incoming_listener.Route align(slot_head_alignment) = null,
     ssl_route: ?ssl_torrents.PeerRoute align(slot_head_alignment) = null,
@@ -1099,6 +1101,8 @@ const Slot = struct {
         if (!self.file_paths_mapped) {
             lazy_memory.reset_defaults(file_paths.Mapping, &self.cold.file_paths);
             self.file_paths_mapped = true;
+            self.options.file_paths = &self.cold.file_paths;
+            self.v2_options.file_paths = &self.cold.file_paths;
         }
         return &self.cold.file_paths;
     }
@@ -1222,7 +1226,8 @@ const Slot = struct {
         if (self.dynamic_selection and self.options.seed_after_download != null and
             !self.done_after_flush.load(.acquire))
             _ = try self.incoming.ensure_bound(io);
-        if (!self.dynamic_selection) try self.reopen_auto_seed_storage(io);
+        if (!self.dynamic_selection)
+            self.reopen_auto_seed_storage(io) catch |err| return swarm_module.local_failure(err);
         if (self.v2) return self.run_v2(io);
         const magnet = self.cached_magnet orelse return error.InvalidMetadata;
         const workspace = if (self.auto_seed_done()) self.work() else self.scratch_work();
@@ -1439,6 +1444,7 @@ const Slot = struct {
         self.files_unchanged = same_files(self.files_checked, found);
         if (self.files_unchanged) return self.serve_seed(io);
         self.files_checked = null;
+        if (reads_all) self.seed_check_due.store(true, .release);
         try self.serve_seed(io);
         if (!self.seed_partial.load(.acquire)) self.files_checked = found;
     }
@@ -1611,7 +1617,6 @@ const Slot = struct {
             .path = self.path[0..self.path_length],
             .file_paths = self.file_mapping(),
             .read_only = true,
-            .virtual_padding = !self.v2,
         });
         const storage = if (self.v2)
             try v2_storage.open_native(
@@ -1899,9 +1904,12 @@ const Slot = struct {
         self.join_host(io);
         self.future = null;
         self.release_route(io);
-        self.state = if (self.failure != null) .failed else .complete;
-        if (self.state == .complete and self.mode == .seed and self.seed_partial.load(.acquire))
-            self.state = .paused;
+        self.state = if (self.failure != null) .failed else self.ended_state();
+    }
+
+    fn ended_state(self: *const Slot) State {
+        const partial = self.mode == .seed and self.seed_partial.load(.acquire);
+        return if (partial) .paused else .complete;
     }
 
     fn publish_incoming(self: *Slot) void {
@@ -1959,7 +1967,7 @@ const Slot = struct {
         if (self.failure) |err| {
             self.state = if (err == error.Canceled) .paused else .failed;
         } else {
-            self.state = .complete;
+            self.state = self.ended_state();
         }
     }
 };
@@ -2149,12 +2157,12 @@ fn validate_super_seed_storage(live: *const stream_module.Live) !void {
 }
 
 const reopened_fields = [_][]const u8{
-    "dht",           "lsd",           "natpmp",             "ip_filter",        "incoming_tcp",
+    "dht",           "lsd",           "natpmp",             "ip_filter",        "dht_from_listener",
     "utp_ingress",   "rtc",           "rates",              "external_address", "dht_job",
     "port_mapping",  "peer_classes",  "check_queue",        "alert_queue",      "session_watch",
     "torrent_order", "dht_state_len", "dht_external",       "local_trackers",   "connection_budget",
     "dht_share",     "dht_shared",    "dht_resume_pending", "network",          "listener_utp_only",
-    "dht_automatic",
+    "dht_automatic", "incoming_tcp",
 };
 
 pub const DhtListen = struct {
@@ -2271,6 +2279,8 @@ pub const Engine = struct {
     swarm_live: network_settings.swarm_settings.Live = .{},
     dial_control: dial_control.Control = .{},
     http_gate: @import("../tracker/http_client.zig").Gate = .{},
+    farewells: @import("../tracker/farewell.zig").Board = .{},
+    farewells_dropped: u32 = 0,
     utp_tuning: utp_mux.TuningSource = .{},
     ssl: ssl_torrents.Service = .{},
     i2p: i2p_peers.Service = .{},
@@ -2300,6 +2310,7 @@ pub const Engine = struct {
     dht_shared: bool = false,
     dht_resume_pending: bool = false,
     dht_automatic: bool = false,
+    dht_from_listener: bool = false,
 
     pub fn super_seeding(self: *Engine, handle: u32) !bool {
         const slot = try self.find(handle);
@@ -2430,12 +2441,19 @@ pub const Engine = struct {
     }
 
     fn autostart_listener_dht(self: *Engine) void {
-        if (!self.network_autostart or self.dht.ip4_enabled or self.dht.ip6_enabled) return;
-        const utp = self.utp_ingress.snapshot(self.runtime.io()).address orelse return;
-        self.autostart_dht(switch (utp) {
-            .ip4 => .{ .address_ip4 = .{ .ip4 = .unspecified(0) } },
-            .ip6 => .{ .address_ip6 = .{ .ip6 = .unspecified(0) } },
+        if (!self.network_autostart or !self.network.transports.enable_incoming_utp) return;
+        const io = self.runtime.io();
+        if (self.dht_from_listener and !self.dht_shared) _ = self.release_automatic_dht();
+        if (self.dht.ip4_enabled or self.dht.ip6_enabled) return;
+        const listener = self.utp_ingress.snapshot(io).address orelse
+            self.incoming_tcp.local_address(io) orelse return;
+        const address = unbound_port(listener);
+        self.autostart_dht(switch (address) {
+            .ip4 => .{ .address_ip4 = address },
+            .ip6 => .{ .address_ip6 = address },
         });
+        self.dht_from_listener = self.dht_automatic;
+        for (self.slots) |*slot| slot.dht_port = null;
     }
 
     fn autostart_dht(self: *Engine, listen: DhtListen) void {
@@ -2615,6 +2633,7 @@ pub const Engine = struct {
         self.lsd.deinit(self.runtime.io());
         self.local_trackers.stop(self.runtime.io());
         self.dht_job.close(self.runtime.io());
+        self.farewells.begin_close(self.runtime.io(), self.farewell_quiet_ms());
         for (self.slots) |*slot| {
             self.detach_dht(slot);
             if (slot.state == .running) slot.cancel(self.runtime.io());
@@ -2635,10 +2654,16 @@ pub const Engine = struct {
         self.utp_relay.stop(self.runtime.io());
         self.incoming_tcp.stop(self.runtime.io());
         self.jobs.close(self.runtime.io());
+        self.farewells_dropped = self.farewells.close(self.runtime.io());
         self.runtime.deinit();
         self.free_slots();
         self.initialized = false;
         if (close_failure) |failure| return failure;
+    }
+
+    fn farewell_quiet_ms(self: *const Engine) u32 {
+        const budget_ms = self.network.tracker.stop_timeout_ms();
+        return @max(budget_ms, farewell_quiet_ms_default);
     }
 
     pub fn allocate_slots(self: *Engine, options: InitOptions) !void {
@@ -2649,6 +2674,8 @@ pub const Engine = struct {
         self.slots = self.slots_reserved[0..0];
         errdefer self.free_slots();
         self.trust = try .init(allocator);
+        self.farewells = try .init(allocator);
+        self.http_gate.farewells = &self.farewells;
         self.tables = try engine_tables.Tables.init(allocator, options.tables());
         self.active_pool = try ActivePool.init(allocator, options.active_memory());
         self.admission = try lazy_memory.alloc(allocator, Admission, 1);
@@ -2810,6 +2837,7 @@ pub const Engine = struct {
         self.torrent_region = &.{};
         self.resume_workspace.attach(.{});
         self.trust.deinit(allocator);
+        self.farewells.deinit(allocator);
         self.trust_default = &.{};
         lazy_memory.free(allocator, self.slots_reserved);
         self.slots_reserved = &.{};
@@ -3133,6 +3161,7 @@ pub const Engine = struct {
         if (utp_only and !transports.enable_incoming_utp) return error.TransportDisabled;
         try @import("../net/utp/address.zig").validate_listen(address);
         const io = self.runtime.io();
+        self.http_gate.forget_silence(io);
         const replacing = self.incoming_tcp.snapshot(io).address != null;
         if (replacing or self.has_seeds()) self.suspend_for_relisten();
         defer if (self.relistening) self.finish_relisten();
@@ -3514,6 +3543,7 @@ pub const Engine = struct {
 
     fn stop_listener(self: *Engine) void {
         const io = self.runtime.io();
+        self.http_gate.forget_silence(io);
         defer self.resume_suspended_dht();
         if (self.incoming_tcp.snapshot(io).address == null) {
             self.stop_utp_ingress();
@@ -3877,6 +3907,8 @@ pub const Engine = struct {
         if (!status.listening()) return stored;
         const saved = self.dht.save_state(io, &self.dht_state_scratch) catch return stored;
         if (saved.len <= "de".len) return stored;
+        const known = dht_node.state_has_nodes(saved) catch return stored;
+        if (!known and stored.len > saved.len) return stored;
         @memcpy(self.dht_state[0..saved.len], saved);
         self.dht_state_len = saved.len;
         return self.dht_state[0..saved.len];
@@ -4527,7 +4559,10 @@ pub const Engine = struct {
                 .memory = self.stamp_memory,
             },
             &self.stamp_files,
-            self.resume_workspace.stamps_buffer(),
+            .{
+                .recorded = data.file_stamps,
+                .output = self.resume_workspace.stamps_buffer(),
+            },
         );
         if (resume_data.stamps_match(data.file_stamps, stamps)) slot.seed_mode = true;
     }
@@ -4552,7 +4587,10 @@ pub const Engine = struct {
                 .memory = self.stamp_memory,
             },
             &self.stamp_files,
-            self.resume_workspace.stamps_buffer(),
+            .{
+                .recorded = data.file_stamps,
+                .output = self.resume_workspace.stamps_buffer(),
+            },
         ) catch return null;
         return resume_session.trusted_pieces(data, piece_count, stamps, &slot.cold.verified_bits);
     }
@@ -4607,7 +4645,10 @@ pub const Engine = struct {
     fn apply_resume_priorities(self: *Engine, slot: *Slot) void {
         if (!slot.resume_priorities_pending) return;
         const priorities = slot.memory.resume_priorities[0..slot.resume_priorities_len];
-        _ = slot.file_policy.request(self.runtime.io(), priorities, false) catch |err| {
+        _ = slot.file_policy.request_files(self.runtime.io(), .{
+            .files = policy_files(slot),
+            .priorities = priorities,
+        }) catch |err| {
             if (err == error.FilePolicyNotReady or err == error.FilePolicyBusy) return;
             slot.resume_priorities_pending = false;
             slot.alert_sink.post_error(self.runtime.io(), .file_prio, err, .none);
@@ -5051,7 +5092,8 @@ pub const Engine = struct {
         _ = self.pause(slot.handle) catch |err| {
             slot.alert_sink.post_error(self.runtime.io(), .torrent_error, err, .none);
         };
-        slot.waiting_active = !then_pause and !slot.auto_managed and slot.state == .paused;
+        slot.waiting_active = !then_pause and !slot.auto_managed and slot.state == .paused and
+            !slot.seed_partial.load(.acquire);
     }
 
     fn check_holds(self: *const Engine, slot: *const Slot) bool {
@@ -5696,6 +5738,7 @@ pub const Engine = struct {
         try self.validate_exposure_change(&next);
         if (!network_settings.same_proxy(&self.network.proxy, &next.proxy)) {
             for (self.slots) |*slot| if (slot.state != .empty) return error.EngineBusy;
+            self.http_gate.forget_silence(self.runtime.io());
         }
         try self.apply_reversible_settings(&next);
         self.stop_denied_port_mapping(&next);
@@ -5846,6 +5889,7 @@ pub const Engine = struct {
         self.prepare_dht(slot);
         slot.first_check_due = slot.mode == .seed and !slot.seed_mode and
             slot.seed_verified == null;
+        slot.seed_check_due.store(slot.first_check_due or slot.check_full, .release);
         const active_held = slot.active != null;
         errdefer if (!active_held) self.release_active(slot);
         if (self.reserve_active(slot)) try self.launch(slot) else slot.queue_for_active();
@@ -6226,6 +6270,11 @@ pub const Engine = struct {
 
     pub fn request_resume(self: *Engine, handle: u32) !Snapshot {
         const slot = try self.find(handle);
+        const cleared = try self.clear_failure(slot);
+        errdefer if (slot.state == .paused and cleared != null) {
+            slot.failure = cleared;
+            slot.state = .failed;
+        };
         if (slot.state == .paused and self.check_holds(slot)) {
             slot.waiting_active = !slot.auto_managed;
             return self.read_snapshot(handle);
@@ -6234,6 +6283,27 @@ pub const Engine = struct {
             return self.resume_transfer(handle);
         slot.check_then_pause = false;
         return self.read_snapshot(handle);
+    }
+
+    fn clear_failure(self: *Engine, slot: *Slot) !?anyerror {
+        const io = self.runtime.io();
+        slot.reap(io);
+        const dynamic = slot.dynamic_selection and slot.mode == .download;
+        if (dynamic and slot.state == .running and policy_failed(slot, io) and
+            !self.check_running(slot.handle))
+        {
+            self.lifecycle_quiet = true;
+            defer self.lifecycle_quiet = false;
+            _ = try self.pause(slot.handle);
+        }
+        const failed = slot.state == .failed and !slot.awaiting_peers.load(.acquire);
+        const failure = if (failed) slot.failure else null;
+        if (failed) {
+            slot.failure = null;
+            slot.state = .paused;
+        }
+        if (dynamic and slot.state == .paused) try slot.file_policy.retry_failed(io);
+        return failure;
     }
 
     fn check_running(self: *const Engine, handle: u32) bool {
@@ -6346,6 +6416,8 @@ pub const Engine = struct {
         slot.options.verified_pieces = null;
         if (slot.v2) slot.v2_options.verified_pieces = null;
         slot.seed_verified = null;
+        const phase = slot.progress.phase.load(.acquire);
+        slot.seed_check_due.store(seed_unchecked(slot, phase), .release);
         const opened = slot.progress.output_opened.load(.acquire);
         if (slot.v2 and slot.mode == .download) {
             slot.v2_options.resume_existing = slot.v2_options.resume_existing or opened;
@@ -7123,7 +7195,11 @@ pub const Engine = struct {
         const slot = try self.policy_slot(handle);
         if (slot.state != .running and slot.state != .paused) return error.TransferNotRunning;
         const io = self.runtime.io();
-        _ = slot.file_policy.request(io, priorities, first_last) catch |err| {
+        _ = slot.file_policy.request_files(io, .{
+            .files = policy_files(slot),
+            .priorities = priorities,
+            .first_last = first_last,
+        }) catch |err| {
             slot.alert_sink.post_error(io, .file_prio, err, .none);
             return err;
         };
@@ -7180,7 +7256,8 @@ pub const Engine = struct {
             .stage = &self.reselect_stage,
         }, .{ .deadline_ms = deadline_ms }) catch |err| {
             const update = try slot.file_policy.take_update(io) orelse return err;
-            try slot.file_policy.finalize_failure(io, update.generation, err);
+            const failure = swarm_module.local_failure(err);
+            try slot.file_policy.finalize_failure(io, update.generation, failure);
             return true;
         };
         return true;
@@ -7513,7 +7590,8 @@ pub const Engine = struct {
         const ready = if (slot.live.metadata_format()) |_| true else |_| false;
         const seed_partial = slot.seed_partial.load(.acquire);
         const check_queued = self.check_queue.find(slot.handle) != null;
-        const finished = !check_queued and finished_with(slot, value, seed_partial);
+        const unchecked = seed_unchecked(slot, value.progress.phase);
+        const finished = !check_queued and finished_with(slot, value, unchecked);
         const counts = slot.peers.counts(io);
         const swarm = slot.peers.swarm_snapshot(io);
         const scrape = value.network.tracker.swarm;
@@ -7526,6 +7604,7 @@ pub const Engine = struct {
                 .ready = ready,
                 .check_queued = check_queued,
                 .seed_partial = seed_partial,
+                .seed_unchecked = unchecked,
             }),
             .paused = value.state == .paused,
             .auto_managed = slot.auto_managed,
@@ -7580,7 +7659,7 @@ pub const Engine = struct {
         for (catalog.entries[0..catalog.len]) |entry| {
             if (count == output.len) break;
             if (tracker_listed(output[0..count], entry.url)) continue;
-            output[count] = unannounced_tracker(entry);
+            output[count] = unannounced_tracker(entry, slot.tls_roots);
             output[count].status.url = output[count].url_text();
             count += 1;
         }
@@ -7773,7 +7852,7 @@ pub const Engine = struct {
         stats.incoming_connections +|= network.connections_accepted;
         stats.tracker_announces +|= network.tracker.announces;
         stats.tracker_failures +|= network.tracker.failures;
-        const finished = slot_finished(slot, value);
+        const finished = takes_seed_place(slot, value);
         if (value.state == .failed) {
             stats.num_error_torrents += 1;
         } else if (value.progress.phase == .verifying or
@@ -7830,7 +7909,8 @@ pub const Engine = struct {
         const value = self.read_snapshot(slot.handle) catch return;
         const seed_partial = slot.seed_partial.load(.acquire);
         const check_queued = self.check_queue.find(slot.handle) != null;
-        const finished = !check_queued and finished_with(slot, value, seed_partial);
+        const unchecked = seed_unchecked(slot, value.progress.phase);
+        const finished = !check_queued and finished_with(slot, value, unchecked);
         account_time(slot, finished, now_ms);
         const ready = if (slot.live.metadata_format()) |_| true else |_| false;
         if (ready and slot.web_seeds_deferred) self.adopt_deferred_web_seeds(slot);
@@ -7847,6 +7927,7 @@ pub const Engine = struct {
                 .ready = ready,
                 .check_queued = check_queued,
                 .seed_partial = seed_partial,
+                .seed_unchecked = unchecked,
             }),
             .finished = finished,
             .failed = value.state == .failed,
@@ -7973,7 +8054,7 @@ pub const Engine = struct {
             if (!slot.auto_managed or (slot.state != .running and slot.state != .paused)) continue;
             if (self.check_holds(slot)) continue;
             const value = self.read_snapshot(slot.handle) catch continue;
-            const finished = slot_finished(slot, value);
+            const finished = takes_seed_place(slot, value);
             slot.seed_limit_reached = finished and torrent_queue.seed_limit_reached(settings, .{
                 .uploaded_bytes = slot.totals.uploaded_bytes +| value.network.uploaded_bytes,
                 .downloaded_bytes = slot.totals.downloaded_bytes +| value.network.received_bytes,
@@ -8367,6 +8448,16 @@ fn whole_bitmap(output: []u8, piece_count: u32) []u8 {
     return bits;
 }
 
+fn policy_files(slot: *const Slot) []const torrent_module.File {
+    const torrent = slot.live.metadata() catch return &.{};
+    return torrent.files;
+}
+
+fn policy_failed(slot: *Slot, io: Io) bool {
+    const external = slot.file_policy.external_error(io);
+    return visible_failure(external orelse slot.file_policy.snapshot(io).failure) != null;
+}
+
 fn policy_awaiting(slot: *Slot, io: Io) bool {
     const policy = slot.file_policy.snapshot(io);
     const external: ?anyerror = slot.file_policy.external_error(io);
@@ -8382,7 +8473,7 @@ fn primary_announces_v2(slot: *const Slot) bool {
     return magnet.info_hash_v2 != null;
 }
 
-fn slot_finished(slot: *const Slot, value: Snapshot) bool {
+fn takes_seed_place(slot: *const Slot, value: Snapshot) bool {
     return finished_with(slot, value, slot.seed_partial.load(.acquire));
 }
 
@@ -8399,8 +8490,14 @@ fn wanted_bytes(progress: progress_module.Snapshot, policy: ?file_policy_module.
     };
 }
 
-fn finished_with(slot: *const Slot, value: Snapshot, seed_partial: bool) bool {
-    if (slot.mode == .seed) return !seed_partial;
+fn seed_unchecked(slot: *const Slot, phase: progress_module.Phase) bool {
+    if (slot.mode != .seed) return false;
+    if (slot.seed_check_due.load(.acquire) and phase != .seeding) return true;
+    return slot.seed_partial.load(.acquire);
+}
+
+fn finished_with(slot: *const Slot, value: Snapshot, unchecked: bool) bool {
+    if (slot.mode == .seed) return !unchecked;
     const phase = value.progress.phase;
     return value.state == .complete or phase == .completed or phase == .seeding;
 }
@@ -8467,6 +8564,7 @@ const StateContext = struct {
     ready: bool,
     check_queued: bool,
     seed_partial: bool,
+    seed_unchecked: bool,
 };
 
 fn torrent_state(slot: *const Slot, value: Snapshot, context: StateContext) alerts.TorrentState {
@@ -8474,6 +8572,7 @@ fn torrent_state(slot: *const Slot, value: Snapshot, context: StateContext) aler
     const ready = context.ready;
     if (context.check_queued) return .checking_files;
     if (slot.mode == .seed and context.seed_partial) return .downloading;
+    if (slot.mode == .seed and context.seed_unchecked) return .checking_files;
     if (phase == .verifying and slot.state != .paused) return .checking_files;
     if (slot.mode == .seed and phase == .discovering and slot.state == .running)
         return .checking_files;
@@ -8720,7 +8819,8 @@ fn tracker_listed(entries: []const TrackerEntry, url: []const u8) bool {
     return false;
 }
 
-fn unannounced_tracker(entry: tracker_tiers.Entry) TrackerEntry {
+fn unannounced_tracker(entry: tracker_tiers.Entry, tls_root_der: []const u8) TrackerEntry {
+    const refusal = discovery.tracker_refusal(entry.url, tls_root_der);
     var result: TrackerEntry = .{
         .status = .{
             .url = &.{},
@@ -8735,7 +8835,7 @@ fn unannounced_tracker(entry: tracker_tiers.Entry) TrackerEntry {
             .completed_sent = false,
             .working = false,
             .updating = false,
-            .entry = .{},
+            .entry = .{ .error_code = if (refusal) |err| @intFromError(err) else 0 },
         },
         .url = undefined,
         .url_len = 0,
@@ -8869,6 +8969,12 @@ fn validate_direct_auto(options: StartV2) !void {
     }
 }
 
+fn names_tracker(magnet: magnet_module.Magnet) bool {
+    for (magnet.parameters) |parameter|
+        if (std.mem.eql(u8, magnet.text(parameter.key), "tr")) return true;
+    return false;
+}
+
 fn v2_sources(
     magnet: magnet_module.Magnet,
     options: Start,
@@ -8888,7 +8994,8 @@ fn v2_sources(
     } else _ = discovery.Source.init_v2_sources(magnet, &workspace.sources, .{
         .dht = dht_source,
         .tls_root_der = options.tls_root_der,
-        .allow_empty = @import("../webseed/exact_source.zig").present(magnet),
+        .allow_empty = names_tracker(magnet) or
+            @import("../webseed/exact_source.zig").present(magnet),
     }) catch |err| return if (err == error.PeerDiscoveryUnsupported) error.NoPeers else err;
     return .{
         .info_hash = magnet.info_hash_v2 orelse return error.UnsupportedFormat,
@@ -14343,6 +14450,8 @@ test {
     _ = @import("engine_parity_test.zig");
     _ = @import("engine_storage_test.zig");
     _ = @import("engine_foreign_file_test.zig");
+    _ = @import("engine_linked_file_test.zig");
+    _ = @import("engine_padding_test.zig");
     _ = @import("engine_pieces_test.zig");
     _ = @import("file_sharing_test.zig");
     _ = @import("engine_priorities_test.zig");
@@ -15075,4 +15184,28 @@ test "engine slot: download connection limit covers download workers and seed pe
     );
     slot.v2_options.peers_max = 255;
     try std.testing.expectEqual(@as(u32, 255), slot.download_connection_limit());
+}
+
+test "silent tracker: a new listen address and a new proxy forget the marks" {
+    const engine = try std.testing.allocator.create(Engine);
+    defer std.testing.allocator.destroy(engine);
+    engine.prepare();
+    try engine.init();
+    defer engine.deinit();
+    const io = engine.runtime.io();
+    const reputation = @import("../tracker/reputation.zig");
+    const gate_test = @import("../tracker/http_gate_test.zig");
+    const url = "http://127.0.0.1:9/announce";
+    const tracker = reputation.of_text(url).?;
+    try gate_test.mark_silent(&engine.http_gate, io, url);
+    _ = try engine.listen_tcp(.{ .ip4 = .loopback(0) });
+    try std.testing.expect(!engine.http_gate.silent(io, tracker));
+    try io.sleep(.fromMilliseconds(5), .awake);
+    try gate_test.mark_silent(&engine.http_gate, io, url);
+    var next = engine.session_settings();
+    next.proxy.kind = .http_connect;
+    next.proxy.address = .{ .ip4 = .loopback(8080) };
+    next.proxy.require = false;
+    try engine.apply_settings(next);
+    try std.testing.expect(!engine.http_gate.silent(io, tracker));
 }

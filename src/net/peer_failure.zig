@@ -22,6 +22,10 @@ pub const Storage = ErrorSetOf(files.Storage.sync) || ErrorSetOf(piece_stage.Sta
     FileLengthMismatch,
     FileTooLarge,
     FileNotSelected,
+    HardLinkUnsupported,
+    InvalidFileKind,
+    SymlinkMismatch,
+    SourceChanged,
     InvalidStorage,
     InvalidStorageRange,
     InvalidFileIndex,
@@ -29,6 +33,31 @@ pub const Storage = ErrorSetOf(files.Storage.sync) || ErrorSetOf(piece_stage.Sta
     StageClosed,
     StageNotVerified,
     StageIntegrityMismatch,
+};
+
+pub const StorageLayout = error{
+    ConflictingPaths,
+    DynamicSelectionUnsupported,
+    FileTooBig,
+    HardLinkUnsupported,
+    InvalidAttributes,
+    InvalidCapacity,
+    InvalidFileKind,
+    InvalidPath,
+    InvalidSymlink,
+    IsDir,
+    NotDir,
+    PathAlreadyExists,
+    PathTooLong,
+    RenameUnsupported,
+    SymLinkLoop,
+    SymlinkEscapesRoot,
+    SymlinkMappingUnsupported,
+    SymlinkMismatch,
+    SymlinkPlaceholderModified,
+    SymlinkTargetUnsafe,
+    TooManyFiles,
+    VirtualFile,
 };
 
 pub fn ErrorSetOf(comptime function: anytype) type {
@@ -118,6 +147,10 @@ test "peer failure: only local faults and the declared fatal set end a transfer"
         error.FileNotFound,
         error.FileLengthMismatch,
         error.StageCapacityExceeded,
+        error.HardLinkUnsupported,
+        error.InvalidFileKind,
+        error.SymlinkMismatch,
+        error.SourceChanged,
     }) |err| try std.testing.expectEqual(Scope.transfer, scope(Storage, err));
 }
 

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Engine, TransferSnapshot } from "../src/types.ts";
 import { create_tracker, type Tracker, torrent_with_tracker } from "./seed_tracker.ts";
+import { tracker_stopped } from "./tracker_stopped.ts";
 import { unwrap } from "./unwrap.ts";
 
 const metadata_pattern = /11:ut_metadatai(?<id>\d+)e/u;
@@ -461,7 +462,7 @@ function check_tracker(network: Network, snapshot: TransferSnapshot, stopped: bo
     assert.equal(tracker.failure, undefined);
     assert.equal(snapshot.tracker.enabled, true);
     assert.equal(snapshot.tracker.phase, stopped ? "stopped" : "waiting");
-    assert.equal(snapshot.tracker.announces, stopped ? 2 : 1);
+    assert.equal(snapshot.tracker.announces, 1);
     assert.equal(snapshot.tracker.failures, 0);
     assert.equal(snapshot.tracker.error, null);
     assert.deepEqual(tracker.events, stopped ? [2, 3] : [2]);
@@ -485,6 +486,10 @@ async function pause(
     assert.equal(paused.uploaded_bytes, BigInt(data.length));
     assert.equal(paused.dht.announces, network.mode === "success" ? 2 : 1);
     assert.equal(paused.dht.lookups, 1);
+    const { tracker } = network;
+    if (tracker) {
+        await tracker_stopped(() => tracker.events);
+    }
     check_tracker(network, paused, true);
     for (const client of clients) {
         await client.closed();
@@ -707,6 +712,7 @@ export async function check_manual_dht_seed(
         await delay(30);
         assert.equal(network.packets, packets);
         if (network.tracker) {
+            await tracker_stopped(() => network.tracker?.events);
             assert.deepEqual(network.tracker.events, [2, 0, 3]);
         }
         unwrap(await engine.remove(handle));

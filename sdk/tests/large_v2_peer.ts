@@ -12,6 +12,7 @@ writeFileSync("data.torrent", data.torrent);
 writeFileSync("expected.info", data.info);
 writeFileSync("info.hash", data.hash.toString("hex"));
 const connections: number[][] = [];
+const closed_codes = new Set(["ECONNABORTED", "ECONNRESET", "EPIPE"]);
 const sockets = new Map<Socket, State>();
 type Request = { piece: number; begin: number; length: number };
 type State = {
@@ -206,7 +207,7 @@ function accept(socket: Socket): void {
         }
     });
     socket.on("error", (error: NodeJS.ErrnoException) => {
-        if (error.code !== "ECONNRESET" && error.code !== "ECONNABORTED") {
+        if (!closed_codes.has(error.code ?? "")) {
             fail(error, socket);
         }
     });
