@@ -1,6 +1,6 @@
 const std = @import("std");
 const piece_view = @import("piece_view.zig");
-const Sha256 = std.crypto.hash.sha2.Sha256;
+const Sha256 = @import("../crypto/sha256.zig").Sha256;
 
 pub const Hash = [32]u8;
 pub const block_bytes: u64 = 16384;
