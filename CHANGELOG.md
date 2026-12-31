@@ -5,7 +5,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.1.6] - Unreleased
+## [0.1.6] - 2026-12-31
 
 Downloads faster from distant peers, uses less memory on Windows, and fixes torrents that
 stopped or waited for good. The SDK adds one status field and removes nothing. Resume data with
