@@ -1,0 +1,24 @@
+src/net/tcp_listener.zig
+  s_7be80827c127fe::t_6c71688acb8f32 15-18,30-43,240-257
+  s_7be80827c127fe::t_f3029be1a1910a 14
+src/net/tcp_listener_windows.zig
+  s_7be80827c127fe::t_6c71688acb8f32 56
+CHANGELOG.md
+  s_7be80827c127fe::t_b47b478009fc7e 8-13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "70bd01d8f8190212669e9e71f1e7d7d8daf36208",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
