@@ -79,8 +79,10 @@ pub const Table = struct {
             attempt.busy = true;
             self.active += 1;
             self.active_max = @max(self.active_max, self.active);
+            std.debug.print("RACE {d} {d}\n", .{ Io.Clock.awake.now(io).toMilliseconds(), self.active });
             return attempt;
         }
+        std.debug.print("FULL {d}\n", .{Io.Clock.awake.now(io).toMilliseconds()});
         return null;
     }
 
@@ -91,6 +93,7 @@ pub const Table = struct {
         lazy_memory.decommit(self.memory(attempt));
         attempt.busy = false;
         self.active -= 1;
+        std.debug.print("RACE {d} {d}\n", .{ Io.Clock.awake.now(io).toMilliseconds(), self.active });
     }
 
     fn memory(self: *const Table, attempt: *const Attempt) []u8 {
