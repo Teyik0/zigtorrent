@@ -9,7 +9,7 @@ import { data, Origin } from "./auto_seed_fixture.ts";
 import { settle_ms } from "./deadlines.ts";
 import { plaintext } from "./plaintext_engine.ts";
 import { fixture, names, verify_manifest } from "./tls_profile_fixture.ts";
-import { finish, type Tracker, tracker } from "./tls_profile_remote.ts";
+import { finish, printed, type Tracker, tracker } from "./tls_profile_remote.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded, stop } from "./v2_peer_fixture.ts";
 
@@ -148,6 +148,9 @@ async function run(engine: Engine, profile: string, mode: string): Promise<void>
         await verify_result(await terminal(engine, handle, mode), origin, output, mode);
         unwrap(await engine.remove(handle));
         handle = undefined;
+        if (mode === "valid") {
+            await printed(remote, "answered: stopped");
+        }
         verify_stats(await finish(remote), origin, mode);
         process.stdout.write(`SDK TLS ${profile} ${mode}: passed\n`);
     } finally {

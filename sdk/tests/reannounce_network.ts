@@ -10,6 +10,7 @@ import { check_manual_dht_seed } from "./dht_seed.ts";
 import { check_manual_download_tracker } from "./download_tracker.ts";
 import { engine } from "./metadata_persistence_fixture.ts";
 import { check_seed_tracker, create_tracker } from "./seed_tracker.ts";
+import { tracker_stopped } from "./tracker_stopped.ts";
 import { unwrap } from "./unwrap.ts";
 import { fixture, names } from "./v2_file_policy_fixture.ts";
 
@@ -66,6 +67,10 @@ async function v2_seed(api: Engine, directory: string, hybrid: boolean, transpor
             assert.deepEqual(tracker.mirror.events, [2, 0]);
         }
         unwrap(await api.pause(handle));
+        await tracker_stopped(
+            () => tracker.events,
+            () => (tracker.mirror ?? tracker).events
+        );
         assert.deepEqual(tracker.events, [2, 0, 3]);
         assert.deepEqual(tracker.mirror?.events ?? [2, 0, 3], [2, 0, 3]);
         assert.equal(tracker.failure, undefined);

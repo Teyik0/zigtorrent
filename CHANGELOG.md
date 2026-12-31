@@ -26,6 +26,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A fast uTP peer on the shared port can queue up to a quarter of the free receive pool, at least
   64 packets, instead of 256. On a 50 ms path to one peer, no packet is lost to a full queue and
   384 MiB take 10.7 s instead of 14.9 s on Linux. The pool keeps its fixed size
+- Removing or pausing a torrent, and `close`, no longer wait for each tracker in turn. The
+  last `stopped` message goes out in the background with the counters taken at that moment,
+  and `remove` answers at once. `close` sends all of them together. It ends after 1 second
+  without any answer, and after 3 seconds even if answers still arrive; the messages left
+  are dropped. `stop_tracker_timeout` replaces either limit when it is longer. Thirty
+  torrents on a tracker that does not answer took 30 seconds and take 1 second. A torrent
+  added again waits for its own `stopped` to a tracker before it announces `started` there, and
+  not for its other trackers. A tracker that does not answer is announced after the others.
+  These messages do not count in `max_concurrent_http_announces`: at most 16 are sent at a
+  time, or 64 on `close` or when more than 512 wait
+- `tracker.announces` no longer counts the last `stopped` of a torrent, nor the `completed` sent
+  when its download ends, because nothing waits for their answers. A failure of these messages
+  is not shown in the snapshot either, and seeding starts without the answer to `completed`.
+  An application that counted announces to see that the tracker was told must not do so
 - v1 padding files (`attr` with `p`) are never created, opened or written, also with
   `dynamic_selection` or a file selection. They read as zeros, keep their file index and
   take the priority of the real file before them, whatever priority is set. Padding files

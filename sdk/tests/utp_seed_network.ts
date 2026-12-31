@@ -12,6 +12,7 @@ import { until } from "./auto_seed_fixture.ts";
 import { settle_ms } from "./deadlines.ts";
 import { check_utp_dht_seed } from "./dht_seed.ts";
 import { create_tracker, torrent_with_tracker } from "./seed_tracker.ts";
+import { tracker_stopped } from "./tracker_stopped.ts";
 import { report_socket_errors } from "./udp_errors.ts";
 import { unwrap } from "./unwrap.ts";
 import { bounded } from "./v2_peer_fixture.ts";
@@ -573,6 +574,7 @@ async function tracker(engine: Engine, source_path: string): Promise<void> {
         assert.equal(server.peer_port, Number(endpoint(ready).split(":")[1]));
         assert.deepEqual(server.events, [2]);
         unwrap(await engine.pause(handle));
+        await tracker_stopped(() => server.events);
         assert.deepEqual(server.events, [2, 3]);
         assert.equal(server.failure, undefined);
     } finally {

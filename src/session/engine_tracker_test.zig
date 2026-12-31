@@ -5,6 +5,7 @@ const engine_module = @import("engine.zig");
 const alerts = @import("alerts.zig");
 const network_settings = @import("network_settings.zig");
 const script = @import("../tracker/download_lifecycle_test.zig");
+const SlowHttpTracker = @import("../tracker/farewell_test.zig").SlowHttpTracker;
 
 const Engine = engine_module.Engine;
 const poll_ms = 20;
@@ -72,6 +73,7 @@ const UdpTracker = struct {
 const Tuning = struct {
     auto_scrape_interval_s: ?u32 = null,
     min_announce_interval_s: ?u32 = null,
+    transfers_limit: u16 = engine_module.transfers_max,
 };
 
 const Fixture = struct {
@@ -93,9 +95,10 @@ const Fixture = struct {
     ) !*Fixture {
         const io = testing_io;
         const fixture = try std.testing.allocator.create(Fixture);
+        fixture.path = @splat(0);
         errdefer std.testing.allocator.destroy(fixture);
         fixture.engine.prepare();
-        try fixture.engine.init();
+        try fixture.engine.init_with_options(.{ .transfers_limit = tuning.transfers_limit });
         errdefer fixture.engine.deinit();
         var settings = fixture.engine.session_settings();
         settings.alert_mask = alerts.mask_all;
@@ -125,6 +128,25 @@ const Fixture = struct {
             .source_timeout_ms = 1000,
         });
         return fixture;
+    }
+
+    fn add(self: *Fixture, tracker: []const u8, digit: u8) !u32 {
+        var uri: [256]u8 = undefined;
+        const digits: [40]u8 = @splat(digit);
+        const magnet = try std.fmt.bufPrint(&uri, "magnet:?xt=urn:btih:{s}&tr={s}", .{
+            digits, tracker,
+        });
+        var root: [engine_module.path_bytes_max]u8 = undefined;
+        const first = std.mem.sliceTo(&self.path, 0);
+        const parent = std.fs.path.dirname(first).?;
+        const path = try std.fmt.bufPrint(&root, "{s}/out{c}", .{ parent, digit });
+        return self.engine.start(.{
+            .magnet = magnet,
+            .output_path = path,
+            .keep_discovering = true,
+            .timeout_ms = 30000,
+            .source_timeout_ms = 1000,
+        });
     }
 
     fn close(self: *Fixture) void {
@@ -288,6 +310,65 @@ test "engine trackers: UDP scrape replies and replaced tiers promote the working
     try std.testing.expectEqualStrings(url, entries[0].url_text());
     try std.testing.expectEqualStrings(dead_udp, entries[1].url_text());
     try std.testing.expect(entries[1].status.entry.failures >= 1);
+}
+
+fn wait_journal(remote: *const SlowHttpTracker, length: usize) !void {
+    var bytes: [32]u8 = undefined;
+    for (0..polls_max) |_| {
+        if (remote.noted(&bytes).len >= length) return;
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.TrackerEntryTimeout;
+}
+
+fn now_ms() i64 {
+    return Io.Clock.awake.now(testing_io).toMilliseconds();
+}
+
+test "engine trackers: a silent tracker delays no removal and close waits for it once" {
+    const io = testing_io;
+    var remote = try SlowHttpTracker.init(io, null);
+    defer remote.deinit(io);
+    var future = try io.concurrent(SlowHttpTracker.serve, .{ &remote, io });
+    defer _ = future.cancel(io) catch {};
+    var url_bytes: [128]u8 = undefined;
+    const url = try remote.url_text(&url_bytes);
+    var directory = std.testing.tmpDir(.{});
+    defer directory.cleanup();
+    const fixture = try Fixture.open_tuned(&.{url}, &directory, .{ .transfers_limit = 6 });
+    var opened = true;
+    defer if (opened) fixture.close();
+    for ("23456") |digit| _ = try fixture.add(url, digit);
+    try wait_journal(&remote, 6);
+    const removal_ms = now_ms();
+    try fixture.engine.remove(fixture.handle());
+    try std.testing.expect(now_ms() - removal_ms < 900);
+    const close_ms = now_ms();
+    opened = false;
+    fixture.close();
+    try std.testing.expect(now_ms() - close_ms < 4000);
+    var bytes: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("++++++------", remote.noted(&bytes));
+}
+
+test "engine trackers: a torrent added again announces started after its stopped arrived" {
+    const io = testing_io;
+    var remote = try SlowHttpTracker.init(io, 400);
+    defer remote.deinit(io);
+    var future = try io.concurrent(SlowHttpTracker.serve, .{ &remote, io });
+    defer _ = future.cancel(io) catch {};
+    var url_bytes: [128]u8 = undefined;
+    const url = try remote.url_text(&url_bytes);
+    var directory = std.testing.tmpDir(.{});
+    defer directory.cleanup();
+    const fixture = try Fixture.open(&.{url}, &directory);
+    defer fixture.close();
+    try wait_journal(&remote, 1);
+    try fixture.engine.remove(fixture.handle());
+    _ = try fixture.add(url, '1');
+    try wait_journal(&remote, 3);
+    var bytes: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("+-+", remote.noted(&bytes));
 }
 
 const SimilarTorrent = struct {

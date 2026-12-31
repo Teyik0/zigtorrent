@@ -111,6 +111,7 @@ pub const i2p_peers = @import("i2p_peers.zig");
 pub const relay_origins = @import("relay_origins.zig");
 const ssl_cert = @import("../torrent/ssl_cert.zig");
 const announce_network = @import("../tracker/announce_network.zig");
+const farewell_quiet_ms_default = @import("../tracker/farewell.zig").quiet_ms_default;
 pub const tracker_status = @import("../tracker/tracker_status.zig");
 pub const tracker_list_max = 2 * tracker_status.records_max;
 pub const TrackerEntry = tracker_status.Published;
@@ -2275,6 +2276,8 @@ pub const Engine = struct {
     swarm_live: network_settings.swarm_settings.Live = .{},
     dial_control: dial_control.Control = .{},
     http_gate: @import("../tracker/http_client.zig").Gate = .{},
+    farewells: @import("../tracker/farewell.zig").Board = .{},
+    farewells_dropped: u32 = 0,
     utp_tuning: utp_mux.TuningSource = .{},
     ssl: ssl_torrents.Service = .{},
     i2p: i2p_peers.Service = .{},
@@ -2627,6 +2630,7 @@ pub const Engine = struct {
         self.lsd.deinit(self.runtime.io());
         self.local_trackers.stop(self.runtime.io());
         self.dht_job.close(self.runtime.io());
+        self.farewells.begin_close(self.runtime.io(), self.farewell_quiet_ms());
         for (self.slots) |*slot| {
             self.detach_dht(slot);
             if (slot.state == .running) slot.cancel(self.runtime.io());
@@ -2647,10 +2651,16 @@ pub const Engine = struct {
         self.utp_relay.stop(self.runtime.io());
         self.incoming_tcp.stop(self.runtime.io());
         self.jobs.close(self.runtime.io());
+        self.farewells_dropped = self.farewells.close(self.runtime.io());
         self.runtime.deinit();
         self.free_slots();
         self.initialized = false;
         if (close_failure) |failure| return failure;
+    }
+
+    fn farewell_quiet_ms(self: *const Engine) u32 {
+        const budget_ms = self.network.tracker.stop_timeout_ms();
+        return @max(budget_ms, farewell_quiet_ms_default);
     }
 
     pub fn allocate_slots(self: *Engine, options: InitOptions) !void {
@@ -2661,6 +2671,8 @@ pub const Engine = struct {
         self.slots = self.slots_reserved[0..0];
         errdefer self.free_slots();
         self.trust = try .init(allocator);
+        self.farewells = try .init(allocator);
+        self.http_gate.farewells = &self.farewells;
         self.tables = try engine_tables.Tables.init(allocator, options.tables());
         self.active_pool = try ActivePool.init(allocator, options.active_memory());
         self.admission = try lazy_memory.alloc(allocator, Admission, 1);
@@ -2822,6 +2834,7 @@ pub const Engine = struct {
         self.torrent_region = &.{};
         self.resume_workspace.attach(.{});
         self.trust.deinit(allocator);
+        self.farewells.deinit(allocator);
         self.trust_default = &.{};
         lazy_memory.free(allocator, self.slots_reserved);
         self.slots_reserved = &.{};
