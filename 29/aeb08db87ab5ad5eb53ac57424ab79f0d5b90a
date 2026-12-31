@@ -1,0 +1,16 @@
+.github/workflows/processor.yaml
+  h_a2cbd1b0e3ae6e 16,45-47,50-58
+bench/peers/count_sha_x86.py
+  h_a2cbd1b0e3ae6e 1-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "29aeb08db87ab5ad5eb53ac57424ab79f0d5b90a",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
