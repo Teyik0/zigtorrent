@@ -239,9 +239,8 @@ pub const Connection = struct {
         if (incoming.connection_id != self.receive_id) return error.WrongConnectionId;
         if (incoming.kind == .reset) {
             if (!self.reset_acknowledges_sent(incoming.ack_nr)) return;
-            if (!self.only_fin_unconfirmed()) return self.poison(error.ConnectionReset);
-            self.confirm_fin();
-            return self.update_state();
+            if (!self.exchange_confirmed()) return self.poison(error.ConnectionReset);
+            return self.close_after_reset();
         }
         if (self.state == .syn_sent) return self.establish(incoming, now_us);
         self.synack_sequence = null;
@@ -474,22 +473,30 @@ pub const Connection = struct {
         return syn.kind == .syn and syn.transmissions != 0;
     }
 
-    fn only_fin_unconfirmed(self: *Connection) bool {
-        if (!self.remote_fin or self.send_count != 1) return false;
-        const entry = self.outgoing(0);
-        return entry.kind == .fin and entry.transmissions != 0;
+    fn exchange_confirmed(self: *Connection) bool {
+        if (!self.remote_fin) return false;
+        if (self.send_count == 0) return true;
+        return self.send_count == 1 and self.outgoing(0).kind == .fin;
+    }
+
+    fn close_after_reset(self: *Connection) void {
+        if (self.send_count != 0) self.confirm_fin();
+        self.finish_requested = true;
+        self.fin_queued = true;
+        self.fin_acknowledged = true;
+        self.fin_acknowledges_remote = true;
+        self.update_state();
     }
 
     fn confirm_fin(self: *Connection) void {
         const fin = self.outgoing(0);
         std.debug.assert(fin.kind == .fin and self.send_count == 1);
-        if (!fin.resend) self.release_flight(fin);
+        if (fin.transmissions != 0 and !fin.resend) self.release_flight(fin);
         fin.acknowledged = true;
         fin.resend = false;
         self.workspace.outgoing_buffers.release(fin.buffer);
         self.send_base +%= 1;
         self.send_count = 0;
-        self.fin_acknowledged = true;
     }
 
     pub fn close_confirmed(self: *const Connection) bool {
@@ -1408,6 +1415,60 @@ test "uTP connection: a reset that confirms our FIN releases it from the bytes i
         try expect_packet_caches(&pair.server);
         const buffers = &pair.server.workspace.outgoing_buffers;
         try std.testing.expectEqual(buffers.fresh, buffers.free_len);
+    }
+}
+
+test "uTP connection: a reset read with the peer FIN closes cleanly and keeps received data" {
+    for ([_]bool{ false, true }) |fin_unsent| {
+        var pair = try TestPair.init();
+        defer pair.deinit();
+        _ = try pair.client.write("tail", pair.now_us);
+        try pair.client.finish(pair.now_us);
+        for (0..2) |_| try std.testing.expect(try pair.move(&pair.client, &pair.server));
+        try std.testing.expect(pair.server.remote_fin);
+        if (fin_unsent) try pair.server.finish(pair.now_us);
+        try std.testing.expectEqual(@intFromBool(fin_unsent), pair.server.send_count);
+        var bytes: [packet.header_bytes]u8 = undefined;
+        const acknowledged = pair.server.send_base -% 1;
+        const reset = try test_control(.reset, pair.server.receive_id, acknowledged, &bytes);
+        for (0..2) |_| try pair.server.ingest(reset, pair.now_us);
+        try expect_packet_caches(&pair.server);
+        try std.testing.expectEqual(State.closed, pair.server.state);
+        var output: [8]u8 = undefined;
+        try std.testing.expectEqualStrings("tail", output[0..try pair.server.read(&output)]);
+        try std.testing.expect(pair.server.eof());
+        try std.testing.expectError(error.ConnectionClosed, pair.server.write("x", pair.now_us));
+        try pair.server.finish(pair.now_us);
+        try std.testing.expect(pair.server.close_confirmed());
+        try std.testing.expectEqual(@as(u32, 0), pair.server.in_flight());
+    }
+}
+
+test "uTP connection: a reset before the peer FIN or with unconfirmed data stays an error" {
+    for ([_]enum { no_fin, fin_after_gap, unconfirmed }{
+        .no_fin,
+        .fin_after_gap,
+        .unconfirmed,
+    }) |case| {
+        var pair = try TestPair.init();
+        defer pair.deinit();
+        _ = try pair.client.write("request", pair.now_us);
+        if (case != .no_fin) try pair.client.finish(pair.now_us);
+        if (case == .fin_after_gap) {
+            _ = (try pair.client.poll(pair.now_us)) orelse return error.TestUnexpectedResult;
+            try pair.client.sent(pair.now_us);
+        }
+        while (try pair.move(&pair.client, &pair.server)) {}
+        const fin_waits = pair.server.incoming_slots.count != 0;
+        try std.testing.expectEqual(case == .fin_after_gap, fin_waits);
+        try std.testing.expectEqual(case == .unconfirmed, pair.server.remote_fin);
+        if (case == .unconfirmed) _ = try pair.server.write("answer", pair.now_us);
+        var bytes: [packet.header_bytes]u8 = undefined;
+        const acknowledged = pair.server.send_base -% 1;
+        const reset = try test_control(.reset, pair.server.receive_id, acknowledged, &bytes);
+        const outcome = pair.server.ingest(reset, pair.now_us);
+        try std.testing.expectError(error.ConnectionReset, outcome);
+        try std.testing.expectEqual(State.failed, pair.server.state);
     }
 }
 

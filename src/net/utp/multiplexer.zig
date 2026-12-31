@@ -14,7 +14,7 @@ const udp_send = @import("../udp_send.zig");
 const Io = std.Io;
 
 pub const queue_packets_max = 64;
-pub const queue_packets_shared_max = 256;
+pub const queue_free_share = 4;
 pub const pending_timeout_us = 3000000;
 pub const send_timeout_us_max = 100000;
 pub const network_error_pause_ms = 10;
@@ -573,8 +573,7 @@ const Router = struct {
     }
 
     fn queue_limit(self: *const Router) usize {
-        const share = self.datagrams.len / 8;
-        return std.math.clamp(share, queue_packets_max, queue_packets_shared_max);
+        return @max(queue_packets_max, self.datagrams_free_len / queue_free_share);
     }
 
     fn dequeue(self: *Router, entry: *Endpoint, output: []u8) ![]const u8 {
@@ -1850,16 +1849,25 @@ test "uTP multiplexer: a larger datagram pool deepens each queue without letting
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(1000) };
     const token = try test_add(router, address, 20, 1);
     var bytes: [128]u8 = undefined;
-    for (0..queue_packets_shared_max + 1) |index| {
+    const queued_alone = 2048 / (queue_free_share + 1);
+    for (0..queued_alone + 1) |index| {
         const route = try router.ingest(.{
             .address = address,
             .bytes = try test_packet(&bytes, .data, 21, @intCast(index), "x"),
             .now_us = 2,
         });
-        try std.testing.expectEqual(index < queue_packets_shared_max, route == .queued);
+        try std.testing.expectEqual(index < queued_alone, route == .queued);
     }
     const entry = try router.checked(token);
-    try std.testing.expectEqual(@as(u16, queue_packets_shared_max), entry.count);
+    try std.testing.expectEqual(@as(u16, queued_alone), entry.count);
+    const other_address: Io.net.IpAddress = .{ .ip4 = .loopback(1001) };
+    const other = try router.checked(try test_add(router, other_address, 20, 2));
+    for (0..queue_packets_max * 4) |index| try std.testing.expect(try router.ingest(.{
+        .address = other_address,
+        .bytes = try test_packet(&bytes, .data, 21, @intCast(index), "y"),
+        .now_us = 2,
+    }) == .queued);
+    try std.testing.expectEqual(@as(u16, queue_packets_max * 4), other.count);
     try std.testing.expectEqual(@as(u64, 0), router.snapshot().pool_full);
     try std.testing.expectEqual(@as(u64, 1), router.snapshot().queue_full);
 }
@@ -2331,7 +2339,8 @@ fn fuzz_entry_invariants(router: *const Router) !void {
     var active: usize = 0;
     const fresh = router.entries[0..router.entries_fresh];
     for (fresh, 0..) |*entry, index| {
-        try std.testing.expect(entry.count <= router.queue_limit());
+        const alone = @max(queue_packets_max, router.datagrams.len / queue_free_share);
+        try std.testing.expect(entry.count <= alone);
         queued += entry.count;
         if (entry.state == .free) {
             try std.testing.expectEqual(@as(u8, 0), entry.count);

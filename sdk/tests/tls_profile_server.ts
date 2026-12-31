@@ -88,7 +88,9 @@ const server = createServer(options(profile, rotation ? "valid" : mode), (reques
             "Content-Length": body.length,
             "Content-Type": "application/x-bittorrent",
         });
-        response.end(body);
+        response.end(body, () => {
+            process.stdout.write(`answered: ${event}\n`);
+        });
     } catch (cause) {
         failure ??= cause;
         response.destroy();
@@ -113,6 +115,7 @@ server.on("secureConnection", (socket) => {
 });
 server.on("tlsClientError", (_error, socket) => {
     errors += 1;
+    process.stdout.write("refused\n");
     socket.destroy();
 });
 function stats(): void {

@@ -5,11 +5,17 @@ const operation_deadline = @import("operation_deadline.zig");
 const socket_failure = @import("socket_failure.zig");
 
 const network_deadlines_raced = builtin.os.tag == .windows;
+const cancels_lost_in_stack_traces = builtin.os.tag == .macos;
 const base = std.testing.io;
+const platform_vtable: *const Io.VTable = if (network_deadlines_raced)
+    &raced_vtable
+else if (cancels_lost_in_stack_traces)
+    &protected_start_vtable
+else
+    base.vtable;
 
 pub fn io() Io {
-    if (!network_deadlines_raced) return base;
-    return .{ .userdata = base.userdata, .vtable = &raced_vtable };
+    return .{ .userdata = base.userdata, .vtable = platform_vtable };
 }
 
 pub const SlowClock = struct {
@@ -83,7 +89,7 @@ fn network_read(batch: *const Io.Batch) bool {
 }
 
 fn clock_vtable(now: *const fn (?*anyopaque, Io.Clock) Io.Timestamp) Io.VTable {
-    var vtable = if (network_deadlines_raced) raced_vtable else base.vtable.*;
+    var vtable = platform_vtable.*;
     vtable.now = now;
     return vtable;
 }
@@ -101,6 +107,45 @@ const raced_vtable: Io.VTable = vtable: {
     vtable.netAccept = net_accept;
     break :vtable vtable;
 };
+
+const protected_start_vtable: Io.VTable = vtable: {
+    var vtable = base.vtable.*;
+    vtable.concurrent = concurrent_protected;
+    vtable.groupConcurrent = group_concurrent_protected;
+    break :vtable vtable;
+};
+
+fn concurrent_protected(
+    userdata: ?*anyopaque,
+    result_bytes: usize,
+    result_alignment: std.mem.Alignment,
+    context: []const u8,
+    context_alignment: std.mem.Alignment,
+    start: *const fn (context: *const anyopaque, result: *anyopaque) void,
+) Io.ConcurrentError!*Io.AnyFuture {
+    const protection = base.swapCancelProtection(.blocked);
+    defer _ = base.swapCancelProtection(protection);
+    return base.vtable.concurrent(
+        userdata,
+        result_bytes,
+        result_alignment,
+        context,
+        context_alignment,
+        start,
+    );
+}
+
+fn group_concurrent_protected(
+    userdata: ?*anyopaque,
+    group: *Io.Group,
+    context: []const u8,
+    context_alignment: std.mem.Alignment,
+    start: *const fn (context: *const anyopaque) void,
+) Io.ConcurrentError!void {
+    const protection = base.swapCancelProtection(.blocked);
+    defer _ = base.swapCancelProtection(protection);
+    return base.vtable.groupConcurrent(userdata, group, context, context_alignment, start);
+}
 
 fn batch_await_concurrent(
     userdata: ?*anyopaque,
@@ -224,6 +269,41 @@ pub const SendRefusal = struct {
         return index;
     }
 };
+
+const Starter = struct {
+    const tasks = 4;
+    const rounds = 100;
+
+    fn start_until_canceled(test_io: Io) anyerror!void {
+        var group: Io.Group = .init;
+        defer group.cancel(test_io);
+        const finish_ms = Io.Clock.awake.now(test_io).toMilliseconds() + 5000;
+        while (Io.Clock.awake.now(test_io).toMilliseconds() < finish_ms) {
+            for (0..2) |_| try group.concurrent(test_io, finish_at_once, .{});
+            try group.await(test_io);
+        }
+        return error.Timeout;
+    }
+
+    fn finish_at_once() void {}
+};
+
+test "testing io: a cancel that arrives while a task starts others is not lost" {
+    const test_io = io();
+    for (0..Starter.rounds) |_| {
+        var futures: [Starter.tasks]Io.Future(anyerror!void) = undefined;
+        for (&futures) |*future|
+            future.* = try test_io.concurrent(Starter.start_until_canceled, .{test_io});
+        test_io.sleep(.fromMilliseconds(1), .awake) catch {};
+        var lost: u32 = 0;
+        for (&futures) |*future| if (future.cancel(test_io)) |_| {
+            lost += 1;
+        } else |err| if (err != error.Canceled) {
+            lost += 1;
+        };
+        try std.testing.expectEqual(@as(u32, 0), lost);
+    }
+}
 
 test "testing io: a socket receive deadline expires on every platform" {
     const test_io = io();

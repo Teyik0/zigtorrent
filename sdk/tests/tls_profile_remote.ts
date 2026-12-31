@@ -3,11 +3,12 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { bounded, type Peer } from "./v2_peer_fixture.ts";
 
 const ready_pattern = /^listening: (?<address>127\.0\.0\.1:\d+)\n/u;
-export type Tracker = Peer & { url: string };
+export type Tracker = Peer & { stdout: () => string; url: string };
 export async function tracker(
     profile: string,
     mode: string,
@@ -62,8 +63,19 @@ export async function tracker(
         closed,
         directory,
         stderr: () => stderr,
+        stdout: () => stdout,
         url: `https://${address}/announce`,
     };
+}
+export async function printed(remote: Tracker, line: string): Promise<void> {
+    const finish_ms = Date.now() + 5000;
+    while (Date.now() < finish_ms) {
+        if (remote.stdout().includes(`${line}\n`)) {
+            return;
+        }
+        await delay(5);
+    }
+    throw new Error(`TlsProfileOutputDeadline:${line}`);
 }
 export async function finish(remote: Tracker): Promise<{
     requests: number;

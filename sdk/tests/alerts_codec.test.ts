@@ -114,6 +114,24 @@ test("alert codec decodes typed payloads endpoints errors and dropped types", ()
     expect(Object.isFrozen(decoded.alerts)).toBe(true);
 });
 
+test("alert codec names the file of a file error only when the engine knows it", () => {
+    const linked = error_code_names().indexOf("HardLinkUnsupported") + 1;
+    const fill = (view: DataView) => view.setUint32(16, linked, true);
+    const decoded = decode_alerts(
+        alert_batch([
+            record(35, 3, fill),
+            record(35, 3, (view, bytes) => {
+                fill(view);
+                bytes[1] = 1;
+            }),
+        ])
+    );
+    const [unknown, known] = decoded.alerts as Alert[];
+    expect(unknown).toMatchObject({ error: "HardLinkUnsupported", type: "file_error" });
+    expect(unknown).not.toHaveProperty("file_index");
+    expect(known).toMatchObject({ error: "HardLinkUnsupported", file_index: 0 });
+});
+
 test("alert codec rejects unknown kinds states lengths and error codes", () => {
     expect(() => decode_alerts(alert_batch([record(99, 0, () => undefined)]))).toThrow(
         "InvalidAlertRecord"

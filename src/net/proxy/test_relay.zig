@@ -159,9 +159,10 @@ fn splice(io: Io, client: Io.net.Stream, upstream: Io.net.Stream) !void {
     var forward = try io.concurrent(pump, .{ io, client, upstream, &done });
     const returned = pump(io, upstream, client, &done);
     done.store(true, .release);
-    const forwarded = forward.await(io);
+    const protection = io.swapCancelProtection(.blocked);
+    forward.await(io) catch {};
+    _ = io.swapCancelProtection(protection);
     returned catch |err| if (err == error.Canceled) return error.Canceled;
-    forwarded catch |err| if (err == error.Canceled) return error.Canceled;
 }
 
 fn pump(

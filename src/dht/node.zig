@@ -208,6 +208,13 @@ pub fn validate_state(state: []const u8) !void {
     _ = try persistence.decode(state);
 }
 
+pub fn state_has_nodes(state: []const u8) !bool {
+    const decoded = try persistence.decode(state);
+    if (decoded.ip4) |family| if (family.nodes.len != 0) return true;
+    if (decoded.ip6) |family| if (family.nodes.len != 0) return true;
+    return false;
+}
+
 pub fn create_in_place(node: *Node) void {
     in_place.assign_defaults(Node, node);
 }

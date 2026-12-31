@@ -18,6 +18,8 @@ const discovery = @import("../session/discovery.zig");
 const monitor_module = @import("monitor.zig");
 const schedule_module = @import("schedule.zig");
 const announce_network = @import("announce_network.zig");
+const http_gate = @import("http_gate.zig");
+const farewell = @import("farewell.zig");
 const tracker_status = @import("tracker_status.zig");
 const alerts = @import("../session/alerts.zig");
 
@@ -33,9 +35,12 @@ const Record = struct {
     session: ?client.Session = null,
     http_address: ?Io.net.IpAddress = null,
     udp_address: ?Io.net.IpAddress = null,
+    proxy_failed: bool = false,
     started: bool = false,
     started_attempted: bool = false,
     retired: bool = false,
+    postponed: bool = false,
+    delayed: bool = false,
     retry_after_ms: i64 = 0,
     failed_rounds: u8 = 0,
     scrape_next_ms: i64 = 0,
@@ -106,6 +111,7 @@ pub const Workspace = struct {
     catalog: tiers.Catalog = .{},
     records: [tiers.trackers_max]Record = undefined,
     records_used: u8 align(head_alignment) = 0,
+    silence_ignored: bool align(head_alignment) = false,
     resolver: discovery.Workspace = undefined,
     scrape_stats: [1]udp.Scrape = undefined,
     scrape_files: [scrape_files_max]http_scrape.File = undefined,
@@ -162,6 +168,7 @@ pub const Task = struct {
         }
         if (self.workspace.catalog.len == 0 and self.monitor.board == null) return null;
         self.workspace.root_cache = .{};
+        self.workspace.silence_ignored = false;
         var entropy: [32]u8 = undefined;
         self.io.random(&entropy);
         self.workspace.catalog.shuffle(entropy);
@@ -218,6 +225,7 @@ pub const Task = struct {
     fn take_reannounce(self: Task, schedule: *schedule_module.Schedule) void {
         if (!self.monitor.take_reannounce()) return;
         self.clear_retry_backoff();
+        self.workspace.silence_ignored = true;
         schedule.request(now_ms(self.io));
     }
 
@@ -280,7 +288,25 @@ pub const Task = struct {
 
     fn round(self: Task, resolver: *discovery.Source) !?u32 {
         try self.order_by_policy();
+        for (self.workspace.live_records()) |*value| {
+            value.postponed = false;
+            value.delayed = false;
+        }
+        defer self.workspace.silence_ignored = false;
         var walk: tiers.Walk = .{ .fanout = self.fanout };
+        const first = try self.announce_listed(resolver, &walk, .listed);
+        const last = try self.announce_listed(resolver, &walk, .postponed);
+        return @min(first orelse last orelse return null, last orelse first.?);
+    }
+
+    const Pass = enum { listed, postponed };
+
+    fn announce_listed(
+        self: Task,
+        resolver: *discovery.Source,
+        walk: *tiers.Walk,
+        pass: Pass,
+    ) !?u32 {
         var interval: ?u32 = null;
         const catalog = &self.workspace.catalog;
         for (0..catalog.len) |index| {
@@ -291,11 +317,18 @@ pub const Task = struct {
                 .stop => break,
             }
             const value = try self.record(entry.url);
+            if (pass == .postponed and !value.postponed and !value.delayed) continue;
             if (value.retired or now_ms(self.io) < value.retry_after_ms) continue;
+            if (pass == .listed and self.delay_silent(value)) continue;
+            if (!try self.farewell_sent(value, pass)) continue;
             const event: udp.Event = if (value.started) .none else .started;
             self.alerting().announcing(self.io, self.slot_of(value), @backingInt(event));
             const announced = self.announce(resolver, entry.url) catch |err| {
                 if (err == error.Canceled) return err;
+                if (err == error.TrackerDeferred) {
+                    self.defer_waiting(value, pass);
+                    continue;
+                }
                 if (err != error.TrackerFailure) value.status.record_failure(err, &.{});
                 self.alerting().failed(self.io, &value.status, self.slot_of(value), err);
                 self.defer_record(value, self.retry_hint(entry.url));
@@ -306,11 +339,43 @@ pub const Task = struct {
             value.retry_after_ms = 0;
             self.alerting().announced(self.io, &value.status, self.slot_of(value));
             try self.monitor.success();
-            try catalog.promote(index);
+            if (!self.postponed_any()) try catalog.promote(index);
             walk.succeeded(entry.tier);
             interval = @min(interval orelse announced, announced);
         }
         return interval;
+    }
+
+    fn delay_silent(self: Task, value: *Record) bool {
+        if (self.workspace.silence_ignored) return false;
+        value.delayed = self.network.silent(self.io, value.url);
+        return value.delayed;
+    }
+
+    fn defer_waiting(self: Task, value: *Record, pass: Pass) void {
+        value.delayed = pass == .listed;
+        if (pass == .listed) return;
+        value.retry_after_ms = now_ms(self.io) +| schedule_module.manual_delay_ms_min;
+    }
+
+    fn postponed_any(self: Task) bool {
+        for (self.workspace.live_records()) |*value| if (value.postponed) return true;
+        return false;
+    }
+
+    fn farewell_sent(self: Task, value: *Record, pass: Pass) !bool {
+        if (value.started) return true;
+        const key: farewell.Key = .of(self.info_hash, value.url);
+        if (pass == .postponed) {
+            if (self.network.farewells()) |board| try board.wait_sent(self.io, key);
+            return true;
+        }
+        _ = self.network.wait_farewell(self.io, key) catch |err| {
+            if (err != error.Timeout) return err;
+            value.postponed = true;
+            return false;
+        };
+        return true;
     }
 
     fn alerting(self: Task) tracker_status.Alerting {
@@ -506,12 +571,16 @@ pub const Task = struct {
                 .port = port,
                 .literal = if (parsed.literal) |literal| with_port(literal, port) else null,
             }, .tracker_udp, self.context(finish_ms));
-            value.session = try client.Session.open_host(self.io, .{
+            value.session = client.Session.open_host(self.io, .{
                 .address = try self.matching_address(addresses),
                 .hostname = parsed.host,
                 .config = self.network.proxy,
                 .finish = timestamp_ms(finish_ms),
-            });
+            }) catch |err| {
+                if (err != error.Canceled) value.proxy_failed = true;
+                return err;
+            };
+            value.proxy_failed = false;
             value.udp_address = value.session.?.address;
         }
         try self.admit_tracker(value.session.?.address);
@@ -530,19 +599,27 @@ pub const Task = struct {
 
     fn announce_udp(self: Task, value: *Record, parsed: tracker_url.Udp, finish_ms: i64) !u32 {
         const attempted_before = value.started_attempted;
+        const sent: http_gate.Sent = .{
+            .start_ms = now_ms(self.io),
+            .timeout_ms = self.timeout_ms,
+            .proxied = value.session.?.relay != null,
+        };
         const response = value.session.?.announce(self.io, self.options(
             value.session.?.address,
             parsed,
             if (value.started) .none else .started,
             finish_ms,
         ), self.buffers()) catch |err| {
+            self.network.settle(self.io, value.url, sent, err);
             value.started_attempted = attempted_before or value.session.?.announce_attempted;
-            if (value.session.?.relay != null or !value.started_attempted) {
+            const relay_doubtful = value.session.?.relay != null and err != error.Canceled;
+            if (relay_doubtful or !value.started_attempted) {
                 value.session.?.deinit(self.io);
                 value.session = null;
             }
             return err;
         };
+        self.network.settle(self.io, value.url, sent, null);
         value.started_attempted = attempted_before or value.session.?.announce_attempted;
         if (response == .failure) {
             if (!value.started) value.started_attempted = attempted_before;
@@ -810,6 +887,7 @@ pub const Task = struct {
         defer for (self.workspace.live_records()) |*value| {
             if (value.session) |*session| session.deinit(self.io);
         };
+        self.hand_over();
         const finish_ms = now_ms(self.io) + stop_budget_ms;
         for ([_]bool{ true, false }) |confirmed| {
             for (self.workspace.live_records()) |*value| {
@@ -819,6 +897,44 @@ pub const Task = struct {
             }
         }
         self.monitor.phase.store(.stopped, .release);
+    }
+
+    fn hand_over(self: Task) void {
+        const board = self.network.farewells() orelse return;
+        for (self.workspace.live_records()) |*value| {
+            if (!value.started_attempted) continue;
+            const message = self.farewell_message(value) orelse continue;
+            if (!board.send(self.io, message)) return;
+            value.started_attempted = false;
+            value.session = null;
+        }
+    }
+
+    fn farewell_message(self: Task, value: *const Record) ?farewell.Message {
+        const finish_ms = now_ms(self.io) + stop_budget_ms;
+        const request: farewell.Request = if (value.http_address) |address| request: {
+            const parsed = http_url.parse(value.url) catch return null;
+            var options_http = self.http_options(address, parsed, .stopped, finish_ms);
+            options_http.tracker_id = value.status.tracker_id_bytes();
+            break :request .{ .http = options_http };
+        } else request: {
+            const reopened = self.network.udp_trackers_relayed() and !value.proxy_failed;
+            if (value.session == null and !reopened) return null;
+            const address = value.udp_address orelse return null;
+            const parsed = tracker_url.parse_udp(value.url) catch return null;
+            break :request .{ .udp = .{
+                .session = value.session,
+                .options = self.options(address, parsed, .stopped, finish_ms),
+                .hostname = parsed.host,
+                .config = self.network.proxy,
+            } };
+        };
+        return .{
+            .request = request,
+            .tracker = farewell.Key.of(self.info_hash, value.url).tracker,
+            .budget_ms = stop_budget_ms,
+            .likely = value.started and value.failed_rounds == 0,
+        };
     }
 
     fn stop_http(self: Task, value: *Record, finish_ms: i64) void {
@@ -1305,6 +1421,69 @@ fn fanout_round(fanout: tiers.Fanout) ![2]u32 {
     return .{ trackers[0].announces.load(.acquire), trackers[1].announces.load(.acquire) };
 }
 
+test "tracker announcer: a silent tracker is announced last and keeps its place in the list" {
+    const farewell_test = @import("farewell_test.zig");
+    const io = testing_io;
+    const pair = try farewell_test.TrackerPair.create(io);
+    defer pair.destroy(io);
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    task.info_hash = farewell_test.hash_of(7);
+    task.fanout = .{ .announce_to_all_trackers = true };
+    task.network.limits.gate = &pair.gate;
+    var urls: [2][128]u8 = undefined;
+    const silent = try pair.silent.url_changed(&urls[0]);
+    const live = try pair.live.url_changed(&urls[1]);
+    workspace.catalog.len = 2;
+    workspace.catalog.entries[0..2].* = .{
+        .{ .tier = 0, .url = silent },
+        .{ .tier = 0, .url = live },
+    };
+    try pair.send_stopped(io, 7);
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    try pair.expect_live_first();
+    try std.testing.expectEqualStrings(silent, workspace.catalog.entries[0].url);
+    try std.testing.expectEqualStrings(live, workspace.catalog.entries[1].url);
+    for ([_][]const u8{ silent, live }) |url| {
+        const value = task.find_record(url).?;
+        try std.testing.expect(value.started);
+        try std.testing.expectEqual(@as(u8, 0), value.failed_rounds);
+        try std.testing.expectEqual(@as(u32, 0), value.status.failures);
+    }
+}
+
+test "tracker announcer: the only tracker is announced after its silence at the usual interval" {
+    const farewell_test = @import("farewell_test.zig");
+    const io = testing_io;
+    const pair = try farewell_test.TrackerPair.create(io);
+    defer pair.destroy(io);
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    task.info_hash = farewell_test.hash_of(7);
+    task.network.limits.gate = &pair.gate;
+    var url_bytes: [128]u8 = undefined;
+    workspace.catalog.len = 1;
+    workspace.catalog.entries[0] = .{
+        .tier = 0,
+        .url = try pair.silent.url_changed(&url_bytes),
+    };
+    try pair.send_stopped(io, 7);
+    const start_ms = now_ms(io);
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    var schedule: schedule_module.Schedule = .{};
+    _ = try task.iterate(&resolver, &schedule);
+    try std.testing.expect(now_ms(io) - start_ms < 4000);
+    try std.testing.expect(schedule.next_ms >= start_ms + 1_800_000);
+    try std.testing.expect(schedule.next_ms < now_ms(io) + 1_900_000);
+    var journal: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("-+", pair.silent.noted(&journal));
+}
+
 test "tracker announcer: BEP 12 tier walk stops at first success unless all tiers is set" {
     try std.testing.expectEqual([2]u32{ 1, 0 }, try fanout_round(.{}));
     try std.testing.expectEqual(
@@ -1428,4 +1607,361 @@ test "tracker announcer: IP filtered seed tracker is skipped until the filter al
 
 test "tracker announcer: the record count sits at the head of the workspace" {
     try std.testing.expectEqual(@as(usize, 0), @offsetOf(Workspace, "records_used"));
+}
+
+const places_test = @import("http_gate_test.zig");
+const places_timeout_ms = 1000;
+
+const PlacesTorrent = struct {
+    task: Task,
+    monitor: monitor_module.Monitor,
+    workspace: Workspace,
+    uploaded: std.atomic.Value(u64),
+    resolver: discovery.Source,
+    failure: ?anyerror,
+
+    fn init(
+        self: *PlacesTorrent,
+        index: usize,
+        urls: []const []const u8,
+        gate: *http_client.Gate,
+    ) void {
+        in_place.assign_defaults(Workspace, &self.workspace);
+        self.failure = null;
+        self.uploaded = .init(index);
+        self.monitor = .{};
+        for (urls, 0..) |url, tier| {
+            self.workspace.catalog.entries[tier] = .{ .tier = @intCast(tier), .url = url };
+        }
+        self.workspace.catalog.len = @intCast(urls.len);
+        self.resolver = .{ .workspace = &self.workspace.resolver };
+        self.task = test_task(&self.workspace, &self.monitor);
+        self.task.uploaded_bytes = &self.uploaded;
+        self.task.timeout_ms = places_timeout_ms;
+        self.task.fanout = .{
+            .announce_to_all_trackers = true,
+            .announce_to_all_tiers = true,
+        };
+        self.task.network.limits.gate = gate;
+        std.mem.writeInt(u64, self.task.info_hash[0..8], index, .big);
+    }
+
+    fn run(self: *PlacesTorrent) void {
+        _ = self.task.round(&self.resolver) catch |err| {
+            self.failure = err;
+        };
+    }
+};
+
+fn expect_live_reached(
+    torrents: []const PlacesTorrent,
+    live: *const places_test.LiveTracker,
+    live_url: []const u8,
+    start_ms: i64,
+) !void {
+    var delays_ms: [places_test.torrents_count]i64 = undefined;
+    var failures: u32 = 0;
+    for (torrents, live.arrivals, &delays_ms) |*torrent, arrival, *delay_ms| {
+        try std.testing.expectEqual(@as(?anyerror, null), torrent.failure);
+        const record = torrent.task.find_record(live_url).?;
+        failures += record.status.failures;
+        const arrival_ms = arrival.load(.acquire);
+        delay_ms.* = if (arrival_ms == 0) std.math.maxInt(i64) else arrival_ms - start_ms;
+    }
+    std.mem.sort(i64, &delays_ms, {}, std.sort.asc(i64));
+    const median_ms = delays_ms[delays_ms.len / 2];
+    errdefer std.debug.print("{d} failures, median {d} ms, last {d} ms\n", .{
+        failures, median_ms, delays_ms[delays_ms.len - 1],
+    });
+    try std.testing.expectEqual(@as(u32, 0), failures);
+    try std.testing.expect(median_ms < places_timeout_ms);
+    try std.testing.expect(delays_ms[delays_ms.len - 1] != std.math.maxInt(i64));
+}
+
+test "tracker places: 300 torrents reach a live tracker listed before three silent ones" {
+    const io = testing_io;
+    var live = try places_test.LiveTracker.init(io);
+    defer live.deinit(io);
+    var live_task = try io.concurrent(places_test.LiveTracker.serve, .{ &live, io });
+    defer _ = live_task.cancel(io) catch {};
+    var silent: [3]Io.net.Server = undefined;
+    var opened: usize = 0;
+    defer for (silent[0..opened]) |*server| server.deinit(io);
+    var url_bytes: [4][128]u8 = undefined;
+    var urls: [4][]const u8 = undefined;
+    urls[0] = try live.url(&url_bytes[0]);
+    for (&silent, url_bytes[1..], urls[1..]) |*server, *bytes, *url| {
+        const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+        server.* = try loopback.listen(io, .{ .kernel_backlog = 512 });
+        opened += 1;
+        url.* = try std.fmt.bufPrint(bytes, "http://{f}/announce", .{server.socket.address});
+    }
+    const allocator = std.heap.page_allocator;
+    const torrents = try allocator.alloc(PlacesTorrent, places_test.torrents_count);
+    defer allocator.free(torrents);
+    var gate: http_client.Gate = .{};
+    for (torrents, 0..) |*torrent, index| torrent.init(index, &urls, &gate);
+    const start_ms = now_ms(io);
+    var group: Io.Group = .init;
+    defer group.cancel(io);
+    for (torrents) |*torrent| try group.concurrent(io, PlacesTorrent.run, .{torrent});
+    try group.await(io);
+    try expect_live_reached(torrents, &live, urls[0], start_ms);
+    try std.testing.expectEqual(@as(u32, 0), gate.active);
+}
+
+test "silent tracker: a torrent with one silent tracker asks it at once" {
+    const io = testing_io;
+    const reputation = @import("reputation.zig");
+    var live = try places_test.LiveTracker.init(io);
+    defer live.deinit(io);
+    var live_task = try io.concurrent(places_test.LiveTracker.serve, .{ &live, io });
+    defer _ = live_task.cancel(io) catch {};
+    var url_bytes: [128]u8 = undefined;
+    const url = try live.url(&url_bytes);
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    var gate: http_gate.Gate = .{};
+    task.network.limits.gate = &gate;
+    workspace.catalog.len = 1;
+    workspace.catalog.entries[0] = .{ .tier = 0, .url = url };
+    const tracker = reputation.of_text(url).?;
+    try places_test.mark_silent(&gate, io, url);
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    const start_ms = now_ms(io);
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    try std.testing.expect(now_ms(io) - start_ms < 1000);
+    try std.testing.expect(!gate.silent(io, tracker));
+    try std.testing.expect(live.arrivals[0].load(.acquire) != 0);
+}
+
+test "silent tracker: the next tier is asked first and the silent one only when all are announced" {
+    const io = testing_io;
+    var live0 = try places_test.LiveTracker.init(io);
+    defer live0.deinit(io);
+    var live1 = try places_test.LiveTracker.init(io);
+    defer live1.deinit(io);
+    var task0 = try io.concurrent(places_test.LiveTracker.serve, .{ &live0, io });
+    defer _ = task0.cancel(io) catch {};
+    var task1 = try io.concurrent(places_test.LiveTracker.serve, .{ &live1, io });
+    defer _ = task1.cancel(io) catch {};
+    var url0_bytes: [128]u8 = undefined;
+    var url1_bytes: [128]u8 = undefined;
+    const url0 = try live0.url(&url0_bytes);
+    const url1 = try live1.url(&url1_bytes);
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    var gate: http_gate.Gate = .{};
+    task.network.limits.gate = &gate;
+    workspace.catalog.len = 2;
+    workspace.catalog.entries[0] = .{ .tier = 0, .url = url0 };
+    workspace.catalog.entries[1] = .{ .tier = 1, .url = url1 };
+    try places_test.mark_silent(&gate, io, url0);
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    try std.testing.expect(live1.arrivals[0].load(.acquire) != 0);
+    try std.testing.expectEqual(@as(i64, 0), live0.arrivals[0].load(.acquire));
+    live1.delay_ms = 50;
+    task.fanout = .{ .announce_to_all_tiers = true, .announce_to_all_trackers = true };
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    const tier1_ms = live1.arrivals[0].load(.acquire);
+    const tier0_ms = live0.arrivals[0].load(.acquire);
+    try std.testing.expect(tier0_ms != 0);
+    try std.testing.expect(tier1_ms < tier0_ms);
+}
+
+test "silent tracker: a reannounce asked by the user ignores the mark once" {
+    const io = testing_io;
+    var live0 = try places_test.LiveTracker.init(io);
+    defer live0.deinit(io);
+    var live1 = try places_test.LiveTracker.init(io);
+    defer live1.deinit(io);
+    var task0 = try io.concurrent(places_test.LiveTracker.serve, .{ &live0, io });
+    defer _ = task0.cancel(io) catch {};
+    var task1 = try io.concurrent(places_test.LiveTracker.serve, .{ &live1, io });
+    defer _ = task1.cancel(io) catch {};
+    var url0_bytes: [128]u8 = undefined;
+    var url1_bytes: [128]u8 = undefined;
+    const url0 = try live0.url(&url0_bytes);
+    const url1 = try live1.url(&url1_bytes);
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    var gate: http_gate.Gate = .{};
+    task.network.limits.gate = &gate;
+    workspace.catalog.len = 2;
+    workspace.catalog.entries[0] = .{ .tier = 0, .url = url0 };
+    workspace.catalog.entries[1] = .{ .tier = 1, .url = url1 };
+    try places_test.mark_silent(&gate, io, url0);
+    monitor.phase.store(.waiting, .release);
+    try monitor.request_reannounce(io);
+    var schedule: schedule_module.Schedule = .{};
+    task.take_reannounce(&schedule);
+    try std.testing.expect(task.workspace.silence_ignored);
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    try std.testing.expect(!task.workspace.silence_ignored);
+    try std.testing.expect(live0.arrivals[0].load(.acquire) != 0);
+    try std.testing.expectEqual(@as(i64, 0), live1.arrivals[0].load(.acquire));
+}
+
+test "silent tracker: one lost answer of a good tracker changes no order" {
+    const io = testing_io;
+    const script = @import("download_lifecycle_test.zig");
+    const reputation = @import("reputation.zig");
+    const body = "d8:intervali1800e5:peers0:e";
+    var first = try script.ScriptHttpTracker.init(io, &.{body});
+    var first_open = true;
+    defer if (first_open) first.server.deinit(io);
+    var first_future = try io.concurrent(script.ScriptHttpTracker.serve, .{ &first, io });
+    defer _ = first_future.cancel(io) catch {};
+    var second = try script.ScriptHttpTracker.init(io, &.{ body, body });
+    defer second.server.deinit(io);
+    var second_future = try io.concurrent(script.ScriptHttpTracker.serve, .{ &second, io });
+    defer _ = second_future.cancel(io) catch {};
+    var url0_bytes: [128]u8 = undefined;
+    var url1_bytes: [128]u8 = undefined;
+    const url0 = try first.url(&url0_bytes);
+    const url1 = try second.url(&url1_bytes);
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    var gate: http_gate.Gate = .{};
+    task.network.limits.gate = &gate;
+    workspace.catalog.len = 2;
+    workspace.catalog.entries[0] = .{ .tier = 0, .url = url0 };
+    workspace.catalog.entries[1] = .{ .tier = 1, .url = url1 };
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    try std.testing.expectEqual(@as(usize, 1), first.served);
+    try std.testing.expectEqual(@as(usize, 0), second.served);
+    const tracker = reputation.of_text(url0).?;
+    try io.sleep(.fromMilliseconds(5), .awake);
+    gate.settle(io, .{
+        .tracker = tracker,
+        .start_ms = now_ms(io),
+        .outcome = .unanswered,
+    });
+    try std.testing.expect(!gate.silent(io, tracker));
+    first.server.deinit(io);
+    first_open = false;
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    try std.testing.expectEqual(@as(usize, 1), second.served);
+    const record0 = task.find_record(url0).?;
+    try std.testing.expectEqual(@as(u32, 1), record0.status.failures);
+    record0.retry_after_ms = 0;
+    record0.failed_rounds = 0;
+    try io.sleep(.fromMilliseconds(5), .awake);
+    gate.settle(io, .{
+        .tracker = tracker,
+        .start_ms = now_ms(io),
+        .outcome = .unanswered,
+    });
+    try std.testing.expect(gate.silent(io, tracker));
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    try std.testing.expectEqual(@as(usize, 2), second.served);
+    try std.testing.expectEqual(@as(u32, 1), record0.status.failures);
+    try std.testing.expectEqual(@as(usize, 1), first.served);
+}
+
+test "silent tracker: one lost request long after the last answer changes no order" {
+    const io = testing_io;
+    const reputation = @import("reputation.zig");
+    var trackers: [2]places_test.LiveTracker = undefined;
+    var serving: [2]Io.Future(anyerror!void) = undefined;
+    var url_bytes: [2][128]u8 = undefined;
+    var opened: usize = 0;
+    defer for (trackers[0..opened], serving[0..opened]) |*tracker, *future| {
+        _ = future.cancel(io) catch {};
+        tracker.deinit(io);
+    };
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    for (&trackers, &serving, &url_bytes, 0..) |*tracker, *future, *bytes, tier| {
+        tracker.* = try places_test.LiveTracker.init(io);
+        errdefer tracker.deinit(io);
+        future.* = try io.concurrent(places_test.serve_live, .{ tracker, io });
+        opened += 1;
+        const url = try tracker.url(bytes);
+        workspace.catalog.entries[tier] = .{ .tier = @intCast(tier), .url = url };
+        workspace.catalog.len = tier + 1;
+    }
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    var gate: http_gate.Gate = .{};
+    task.network.limits.gate = &gate;
+    const main_tracker = reputation.of_text(workspace.catalog.entries[0].url).?;
+    const current_ms = now_ms(io);
+    gate.trackers.answered(main_tracker, current_ms - 30 * std.time.ms_per_min);
+    try std.testing.expect(!gate.trackers.answering(main_tracker, current_ms));
+    gate.settle(io, .{
+        .tracker = main_tracker,
+        .start_ms = current_ms,
+        .outcome = .unanswered,
+    });
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    try std.testing.expect(trackers[0].arrivals[0].load(.acquire) != 0);
+    try std.testing.expectEqual(@as(i64, 0), trackers[1].arrivals[0].load(.acquire));
+}
+
+test "silent tracker: a UDP tracker that does not answer is marked and one that answers is not" {
+    const io = testing_io;
+    const reputation = @import("reputation.zig");
+    const silent_socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(
+        io,
+        .{ .mode = .dgram, .protocol = .udp },
+    );
+    defer silent_socket.close(io);
+    var silent_bytes: [64]u8 = undefined;
+    const silent_url = try std.fmt.bufPrint(&silent_bytes, "udp://{f}", .{
+        silent_socket.address,
+    });
+    {
+        var workspace: Workspace = undefined;
+        in_place.assign_defaults(Workspace, &workspace);
+        defer release_sessions(&workspace);
+        var monitor: monitor_module.Monitor = .{};
+        var task = test_task(&workspace, &monitor);
+        task.timeout_ms = 1000;
+        var gate: http_gate.Gate = .{};
+        task.network.limits.gate = &gate;
+        workspace.catalog.len = 1;
+        workspace.catalog.entries[0] = .{ .tier = 0, .url = silent_url };
+        var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+        const silent_tracker = reputation.of_text(silent_url).?;
+        for ([_]bool{ false, true }) |silent| {
+            workspace.records[0].retry_after_ms = 0;
+            _ = try task.round(&resolver);
+            try std.testing.expectEqual(silent, gate.silent(io, silent_tracker));
+        }
+    }
+    {
+        var tracker = try FakeUdpTracker.init(io);
+        defer tracker.socket.close(io);
+        var url_bytes: [64]u8 = undefined;
+        const url = try tracker.url(&url_bytes);
+        var server = try io.concurrent(FakeUdpTracker.serve, .{ &tracker, io, 2 });
+        defer server.cancel(io) catch {};
+        var workspace: Workspace = undefined;
+        in_place.assign_defaults(Workspace, &workspace);
+        defer release_sessions(&workspace);
+        var monitor: monitor_module.Monitor = .{};
+        var task = test_task(&workspace, &monitor);
+        var gate: http_gate.Gate = .{};
+        task.network.limits.gate = &gate;
+        workspace.catalog.len = 1;
+        workspace.catalog.entries[0] = .{ .tier = 0, .url = url };
+        var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+        try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+        const tracker_id = reputation.of_text(url).?;
+        try std.testing.expect(!gate.silent(io, tracker_id));
+        try std.testing.expect(gate.trackers.answering(tracker_id, now_ms(io)));
+    }
 }

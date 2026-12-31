@@ -55,7 +55,7 @@ pub const ScriptHttpTracker = struct {
     }
 };
 
-fn read_head(io: Io, stream: Io.net.Stream, output: []u8) !usize {
+pub fn read_head(io: Io, stream: Io.net.Stream, output: []u8) !usize {
     var count: usize = 0;
     while (count < output.len) {
         var slices = [_][]u8{output[count..]};
@@ -71,7 +71,7 @@ fn read_head(io: Io, stream: Io.net.Stream, output: []u8) !usize {
     return error.BufferTooSmall;
 }
 
-fn write_all(io: Io, stream: Io.net.Stream, bytes: []const u8) !void {
+pub fn write_all(io: Io, stream: Io.net.Stream, bytes: []const u8) !void {
     var sent: usize = 0;
     while (sent < bytes.len) {
         const result = try io.operateTimeout(.{ .net_write = .{
@@ -84,7 +84,7 @@ fn write_all(io: Io, stream: Io.net.Stream, bytes: []const u8) !void {
     }
 }
 
-fn contains(haystack: []const u8, needle: []const u8) bool {
+pub fn contains(haystack: []const u8, needle: []const u8) bool {
     return std.mem.indexOf(u8, haystack, needle) != null;
 }
 
@@ -92,7 +92,7 @@ fn now_ms(io: Io) i64 {
     return Io.Clock.awake.now(io).toMilliseconds();
 }
 
-const Harness = struct {
+pub const Harness = struct {
     workspace: lifecycle.Workspace,
     monitor: monitor_module.Monitor,
     progress: progress_module.Progress,
@@ -102,7 +102,7 @@ const Harness = struct {
     sink: alerts.Sink,
     statuses: [lifecycle.records_max]lifecycle.Status,
 
-    fn create(io: Io) !*Harness {
+    pub fn create(io: Io) !*Harness {
         const harness = try std.testing.allocator.create(Harness);
         in_place.assign_defaults(lifecycle.Workspace, &harness.workspace);
         harness.monitor = .{};
@@ -114,11 +114,11 @@ const Harness = struct {
         return harness;
     }
 
-    fn destroy(self: *Harness) void {
+    pub fn destroy(self: *Harness) void {
         std.testing.allocator.destroy(self);
     }
 
-    fn service(self: *Harness, io: Io) lifecycle.Service {
+    pub fn service(self: *Harness, io: Io) lifecycle.Service {
         return .{
             .io = io,
             .workspace = &self.workspace,
@@ -138,7 +138,7 @@ const Harness = struct {
     }
 };
 
-fn http_query(remote: *const ScriptHttpTracker, url: []const u8, tier: u8) !lifecycle.Query {
+pub fn http_query(remote: *const ScriptHttpTracker, url: []const u8, tier: u8) !lifecycle.Query {
     return .{
         .address = remote.server.socket.address,
         .http_url = try http_url.parse(url),

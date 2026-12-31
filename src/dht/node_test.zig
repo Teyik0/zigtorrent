@@ -48,6 +48,15 @@ fn wait_peer(io: Io, sink: *PeerSink, address: Io.net.IpAddress) !void {
     return error.DhtPeerNotFound;
 }
 
+fn wait_search_response(io: Io, node: *Node) !node_module.Status {
+    for (0..600) |_| {
+        const status = try node.snapshot(io);
+        if (status.ip4.traffic.searches.responses != 0) return status;
+        try io.sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
 test "DHT shared node: twenty node loopback network finds torrent peers through one node" {
     var network: Network(20) = undefined;
     try network.init(19);
@@ -89,8 +98,7 @@ test "DHT shared node: twenty node loopback network finds torrent peers through 
         error.InvalidDhtTorrent,
         network.nodes[15].torrent_stats(io, seeker),
     );
-    const reader = try network.nodes[19].snapshot(io);
-    try std.testing.expect(reader.ip4.traffic.searches.responses >= 1);
+    const reader = try wait_search_response(io, network.nodes[19]);
     try std.testing.expectEqual(@as(u64, 0), reader.ip4.traffic.sent);
 }
 
