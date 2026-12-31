@@ -38,7 +38,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("target", choices=[
         "packet", "congestion", "path-mtu", "connection", "flow-control", "batching", "duplex",
-        "multiplexer", "sha1", "storage-padding",
+        "multiplexer", "sha1", "sha256",
+        "storage-padding",
     ])
     parser.add_argument("--iterations", default="10K", type=iteration_limit)
     parser.add_argument("--output", type=Path)
@@ -52,12 +53,12 @@ def main():
         args.output.mkdir(parents=True, exist_ok=False)
         root = Path(__file__).resolve().parents[2]
         sources = [Path(__file__).resolve(), root / "build.zig",
-                   root / "src/crypto/sha1.zig",
+                   *sorted((root / "src/crypto").glob("sha*.zig")),
                    *sorted((root / "src/net/utp").glob("*.zig")),
                    *sorted((root / "src/storage").glob("*.zig"))]
         hashes = {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
                   for path in sources}
-        prefix = "fuzz-" if args.target in ("sha1", "storage-padding") else "fuzz-utp-"
+        prefix = "fuzz-" if args.target in ("sha1", "sha256", "storage-padding") else "fuzz-utp-"
         target = prefix + args.target
         command = ["zig", "build", target,
                    "--fuzz=" + str(args.iterations), "-j1", "--summary", "all"]

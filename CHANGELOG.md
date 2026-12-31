@@ -52,6 +52,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A v2 download starts a thread and its memory for a peer when it has one to talk to, instead
   of for every peer it may have. With 4 peers and `peers_max` at 32, 13 threads run instead of
   40 and the peak goes from 12.5 to 10.6 MiB on macOS. At the default of 8 it saves 0.3 MiB
+- v2 downloads write several parts of a file at the same time, and hash two blocks at once on
+  ARM processors with SHA-2 instructions. With `peers_max` at 40 and 30 fast local peers, a
+  128 MiB download written to memory takes 18 % less time on x86-64 and 35 % less on ARM. With 4
+  peers, 5 % and 14 % less. With one peer the time does not change. On a disk that takes 50 ms
+  per write, it takes 6.6 to 6.9 s instead of 25.9 to 32.0 s in 0.1.6. Torrents that use the
+  file pool (more files than `file_pool_size`, or more than 64 with `dynamic_selection`) still
+  write one part at a time
+- SHA-1 and SHA-256 use the SHA instructions of x86-64 processors, and of ARM processors on
+  Linux, found when the program runs, so the published builds use them too. With one fast local
+  peer on x86-64, a 384 MiB v1 download takes about 40 % less time, and a v2 one about 70 %
+  less. On ARM Linux, about 25 % and 50 % less
 
 ### Fixed
 
@@ -115,6 +126,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a seed, after the proxy closed its idle connection. Nothing was sent, so a private tracker
   could miss the last upload. The message only goes through the proxy; when the proxy cannot
   be reached it is dropped
+- A v1 download whose places are all taken no longer refuses an incoming peer while one of its
+  outgoing attempts starts or ends. The peer waits for that place, at most for the peer time
+  limit. With no other peer to call, the download could wait until its own time limit
 
 ## [0.1.6] - 2026-12-31
 
