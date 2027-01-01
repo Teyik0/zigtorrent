@@ -25,7 +25,7 @@ function fill(path: string, bytes: number, seed: number): void {
     }
     closeSync(file);
 }
-const engine = await ok("create", sdk.create_engine({ native_path: env.ADDON, network_autostart: false, capacity: { active_transfers_max: 8, transfers_max: 64 } }));
+const engine = await ok("create", sdk.create_engine({ native_path: env.ADDON, network_autostart: false, capacity: { active_transfers_max: 32, download_peers_max: 64, seed_peers_max: 128, transfers_max: 4096 } }));
 await ok("settings", engine.apply_settings({ enable_dht: false, enable_lsd: false, enable_natpmp: false, enable_upnp: false, zt_enable_pcp: false }));
 const listener = await ok("listen", engine.listen_tcp({ listen_address: "127.0.0.1:0" }));
 const viewer = await ok("inspector", sdk.create_inspector({ native_path: env.ADDON }));
