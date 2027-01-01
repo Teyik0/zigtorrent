@@ -15,7 +15,7 @@ const lost_ms_max = 5000;
 const interval_s_long = 1800;
 const interval_s_short = 2;
 
-const Format = enum { v1, v2, hybrid };
+pub const Format = enum { v1, v2, hybrid };
 const Known = enum { given, tracker, tracker_again };
 
 fn now_ms() i64 {
@@ -53,7 +53,7 @@ const Tracker = struct {
     }
 };
 
-const Fixture = struct {
+pub const Fixture = struct {
     temporary: std.testing.TmpDir,
     seeder: *Engine,
     leecher: *Engine,
@@ -68,7 +68,7 @@ const Fixture = struct {
     seed: u32 = 0,
     handle: u32 = 0,
 
-    fn init(self: *Fixture, format: Format) !void {
+    pub fn init(self: *Fixture, format: Format) !void {
         self.* = .{
             .temporary = std.testing.tmpDir(.{}),
             .seeder = undefined,
@@ -101,7 +101,7 @@ const Fixture = struct {
         };
     }
 
-    fn deinit(self: *Fixture) void {
+    pub fn deinit(self: *Fixture) void {
         close_engine(self.leecher);
         close_engine(self.seeder);
         self.temporary.cleanup();
@@ -154,11 +154,11 @@ const Fixture = struct {
         self.magnet_len = writer.end;
     }
 
-    fn path(self: *const Fixture, name: []const u8, output: []u8) ![]u8 {
+    pub fn path(self: *const Fixture, name: []const u8, output: []u8) ![]u8 {
         return std.fmt.bufPrint(output, "{s}/{s}", .{ self.root[0..self.root_len], name });
     }
 
-    fn open_seed(self: *Fixture) !void {
+    pub fn open_seed(self: *Fixture) !void {
         var buffer: [engine_module.path_bytes_max]u8 = undefined;
         self.seed = try self.seeder.start_seed(.{
             .torrent = self.torrent[0..self.torrent_len],
@@ -207,7 +207,7 @@ const Fixture = struct {
         return snapshot.error_name;
     }
 
-    fn give_once(self: *Fixture) !void {
+    pub fn give_once(self: *Fixture) !void {
         const end_ms = now_ms() + wait_ms_max;
         while (now_ms() < end_ms) {
             if (self.leecher.connect_peer(self.handle, self.source)) |_| return else |_| {}
@@ -216,7 +216,7 @@ const Fixture = struct {
         return error.Timeout;
     }
 
-    fn wait_pieces(self: *Fixture, wanted: u32) !void {
+    pub fn wait_pieces(self: *Fixture, wanted: u32) !void {
         const end_ms = now_ms() + wait_ms_max;
         while (now_ms() < end_ms) {
             self.leecher.tick();
@@ -272,7 +272,7 @@ const Fixture = struct {
         try self.expect_output();
     }
 
-    fn expect_output(self: *Fixture) !void {
+    pub fn expect_output(self: *Fixture) !void {
         for (0..pieces_count) |index| {
             var name_bytes: [8]u8 = undefined;
             const name = try std.fmt.bufPrint(&name_bytes, "output/{c}", .{names[index]});
