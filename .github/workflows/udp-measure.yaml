@@ -1,0 +1,60 @@
+name: UDP share
+on:
+  push:
+    branches: ["ci/udp-measure"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: 8aac59f46ea07ddbe4bb2f12e94ef5188e48cb85, path: before }
+      - uses: actions/checkout@v4
+        with: { ref: 45c0740be9b78a259cf6ba96ac47d6f63afe3958, path: share }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - name: Build
+        run: |
+          for name in before share; do
+            (cd $name && git log -1 --format=%H && zig build sdk -Doptimize=ReleaseSafe && cd sdk && bun install --frozen-lockfile) || exit 1
+          done
+      - name: Measure
+        run: |
+          set +e +o pipefail
+          each() {
+            for label in before share; do
+              env SDK="$PWD/$label/sdk/src/index.ts" ADDON="$PWD/$label/zig-out/lib/zigtorrent.node" LABEL="$label" KIND=download TOFU=1 ORDER=live_last LATE_COUNT=0 LATE_MS=5000 "$@" \
+                timeout 150 bun run temporary/gate.ts > last.log 2>&1
+              code=$?
+              grep -aE '^RESULT_' last.log
+              [ "$code" = 0 ] || { echo "FAILED $label $* exit $code"; tail -20 last.log; }
+            done
+          }
+          echo "== one download"
+          each PROTOCOL=udp COUNT=1 SILENT=10 ALL=0
+          each PROTOCOL=udp COUNT=1 SILENT=3 ALL=0 ANSWER_MS=750
+          echo "== 40 and 300, three silent"
+          for kind in download seed; do for count in 40 300; do for all in 0 1; do each PROTOCOL=udp KIND=$kind COUNT=$count SILENT=3 ALL=$all; done; done; done
+          echo "== private and single"
+          for kind in download seed; do each PROTOCOL=udp KIND=$kind COUNT=300 SILENT=3 ALL=0 PRIVATE=1; each PROTOCOL=udp KIND=$kind COUNT=300 SILENT=0 ALL=0 ANSWER_MS=750; done
+          echo "== a slow working tracker first"
+          for kind in download seed; do for answer in 750 1250; do each PROTOCOL=udp KIND=$kind COUNT=300 SILENT=2 ALL=0 ORDER=live_first ANSWER_MS=$answer FINISH_MS=120000; done; done
+          echo "== HTTP as before"
+          each COUNT=300 SILENT=3 ALL=0
+          each KIND=seed COUNT=300 SILENT=3 ALL=0 SAMPLES=56
+          echo "== seeds, a 2.5 s HTTP tracker first, five times"
+          for again in 1 2 3 4 5; do each KIND=seed COUNT=300 SILENT=2 ALL=0 ORDER=live_first ANSWER_MS=2500 FINISH_MS=120000; done
+          echo "== memory over 14 s"
+          for count in 300 900; do each PROTOCOL=udp KIND=seed COUNT=$count SILENT=3 ALL=0 SAMPLES=56; done
+          echo "== close while requests are open"
+          for private in 0 1; do each PROTOCOL=udp COUNT=40 SILENT=3 ALL=0 PRIVATE=$private CLOSE_AT_MS=1500; done
+          each PROTOCOL=udp KIND=seed COUNT=40 SILENT=3 ALL=0 CLOSE_AT_MS=1500
+          each PROTOCOL=udp COUNT=300 SILENT=1 ALL=0 CLOSE_AT_MS=2500
