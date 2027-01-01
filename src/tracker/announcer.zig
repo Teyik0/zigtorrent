@@ -154,6 +154,7 @@ pub const Task = struct {
     timeout_ms: u32 = 3000,
     key: u32,
     fanout: tiers.Fanout = .{},
+    place_wait_ms: ?i64 = null,
     dns_policy: ?*dns_policy.Resolver = null,
     scrape_interval_ms: u32 = 0,
     announce_interval_s_min: u32 = announce_interval_s_min_default,
@@ -336,8 +337,11 @@ pub const Task = struct {
             value.rank = @intCast(index);
             const event: udp.Event = if (value.started) .none else .started;
             self.alerting().announcing(self.io, self.slot_of(value), @backingInt(event));
-            if (self.launch(contest, value)) continue;
-            const result = self.announce(resolver, entry.url);
+            var asking = self;
+            if (pass == .listed and !self.private and catalog.len > 1)
+                asking.place_wait_ms = race.head_start_ms_default;
+            if (asking.launch(contest, value)) continue;
+            const result = asking.announce(resolver, entry.url);
             try self.land(contest, value, result, self.retry_hint(entry.url));
         }
     }
@@ -951,6 +955,7 @@ pub const Task = struct {
             .key = self.key,
             .timeout_ms = self.timeout_ms,
             .deadline = timestamp_ms(finish_ms),
+            .place_wait_ms = self.place_wait_ms,
         });
     }
 
@@ -1822,6 +1827,53 @@ test "tracker places: 300 torrents reach a live tracker listed before three sile
     try group.await(io);
     try expect_live_reached(torrents, &live, urls[0], start_ms);
     try std.testing.expectEqual(@as(u32, 0), gate.active);
+}
+
+const Sharing = enum { several, private, single };
+
+fn asked_with_a_full_share(sharing: Sharing) ![2]bool {
+    const io = testing_io;
+    var trackers: [2]places_test.LiveTracker = undefined;
+    trackers[0] = try .init(io);
+    defer trackers[0].deinit(io);
+    trackers[1] = try .init(io);
+    defer trackers[1].deinit(io);
+    var serving: [2]Io.Future(anyerror!void) = undefined;
+    serving[0] = try io.concurrent(places_test.serve_live, .{ &trackers[0], io });
+    defer _ = serving[0].cancel(io) catch {};
+    serving[1] = try io.concurrent(places_test.serve_live, .{ &trackers[1], io });
+    defer _ = serving[1].cancel(io) catch {};
+    var url_bytes: [2][128]u8 = undefined;
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    const entries = workspace.catalog.entries[0..2];
+    for (&trackers, &url_bytes, entries, 0..) |*tracker, *bytes, *entry, tier|
+        entry.* = .{ .tier = @intCast(tier), .url = try tracker.url(bytes) };
+    workspace.catalog.len = if (sharing == .single) 1 else 2;
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    task.private = sharing == .private;
+    var gate: http_gate.Gate = .{};
+    gate.configure(io, 8);
+    task.network.limits.gate = &gate;
+    const first = reputation.of_text(workspace.catalog.entries[0].url).?;
+    var held: [2]http_gate.Place = undefined;
+    for (&held) |*place| place.* = try gate.enter_shared(io, first, 10);
+    defer for (held) |place| gate.leave(io, place, .unclear);
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    const delayed = task.find_record(entries[0].url).?.delayed;
+    try std.testing.expectEqual(sharing == .several, delayed);
+    return .{
+        trackers[0].arrivals[0].load(.acquire) != 0,
+        trackers[1].arrivals[0].load(.acquire) != 0,
+    };
+}
+
+test "tracker places: only a public torrent with another tracker leaves a full share" {
+    try std.testing.expectEqual([2]bool{ false, true }, try asked_with_a_full_share(.several));
+    try std.testing.expectEqual([2]bool{ true, false }, try asked_with_a_full_share(.private));
+    try std.testing.expectEqual([2]bool{ true, false }, try asked_with_a_full_share(.single));
 }
 
 test "silent tracker: a torrent with one silent tracker asks it at once" {

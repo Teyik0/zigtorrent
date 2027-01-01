@@ -34,6 +34,7 @@ const Arrivals = struct {
 pub const SlowHttpTracker = struct {
     server: Io.net.Server,
     delay_ms: ?i64,
+    started_delay_ms: i64 = 0,
     arrivals: Arrivals = .{},
     journal: [journal_max]std.atomic.Value(u8) = @splat(.init(0)),
     journal_len: std.atomic.Value(u32) = .init(0),
@@ -72,6 +73,7 @@ pub const SlowHttpTracker = struct {
             if (script.contains(bytes[0..length], "event=started")) {
                 self.note('+');
                 self.started_ms.store(now_ms(io), .release);
+                io.sleep(.fromMilliseconds(self.started_delay_ms), .awake) catch return;
             }
             script.write_all(io, stream, reply_plain) catch {};
             return;

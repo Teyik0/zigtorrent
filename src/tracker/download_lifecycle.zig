@@ -46,6 +46,7 @@ pub const Query = struct {
     url: []const u8 = &.{},
     tier: u8 = 0,
     tracker_index: u8 = 0,
+    place_wait_ms: ?i64 = null,
 };
 
 pub const Begun = struct { event: udp.Event, attempted_before: bool };
@@ -813,6 +814,7 @@ pub const Service = struct {
 
     fn refresh_query(self: Service, listed: Query) Query {
         var query_options = listed;
+        query_options.place_wait_ms = null;
         query_options.left_bytes = self.announce_left(query_options.left_bytes);
         query_options.num_want = if (self.peer_inbox != null and query_options.left_bytes != 0)
             self.num_want
@@ -1060,6 +1062,7 @@ pub const Service = struct {
             .uploaded_bytes = common.uploaded_bytes,
             .timeout_ms = common.timeout_ms,
             .deadline = common.deadline,
+            .place_wait_ms = if (event == .started) query_options.place_wait_ms else null,
         });
     }
 

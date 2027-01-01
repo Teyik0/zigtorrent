@@ -2635,6 +2635,7 @@ pub const Engine = struct {
         self.local_trackers.stop(self.runtime.io());
         self.dht_job.close(self.runtime.io());
         self.farewells.begin_close(self.runtime.io(), self.farewell_quiet_ms());
+        self.http_gate.closing.store(true, .release);
         for (self.slots) |*slot| {
             self.detach_dht(slot);
             if (slot.state == .running) slot.cancel(self.runtime.io());
@@ -2676,9 +2677,8 @@ pub const Engine = struct {
         errdefer self.free_slots();
         self.trust = try .init(allocator);
         self.farewells = try .init(allocator);
-        self.http_gate.farewells = &self.farewells;
         self.tracker_race = try .init(allocator);
-        self.http_gate.race = &self.tracker_race;
+        self.http_gate = .{ .farewells = &self.farewells, .race = &self.tracker_race };
         self.tables = try engine_tables.Tables.init(allocator, options.tables());
         self.active_pool = try ActivePool.init(allocator, options.active_memory());
         self.admission = try lazy_memory.alloc(allocator, Admission, 1);

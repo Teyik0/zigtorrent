@@ -114,6 +114,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A download of a `.torrent` that waits for peers no longer asks a tracker a second time right after
   it failed to answer. The tracker waits for its retry time, 15 seconds after the first failure, and
   the answer of another tracker no longer waits behind that second request
+- With many torrents on the same trackers, an HTTP tracker that has not answered yet gets a twelfth
+  of `max_concurrent_http_announces`, 4 by default, instead of half. A torrent that finds no place
+  there within 1 second asks its next tracker. Private torrents and torrents with one tracker wait
+  as before
 - A v1 torrent with two padding files of the same path starts with `dynamic_selection`. It
   stayed in `verifying` for ever
 - A download whose files cannot be opened, such as a path taken by a folder or two files
@@ -147,6 +151,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An automatically managed seed whose full check found missing or damaged pieces stays paused. The
   queue started it again at once, so the check ran without end. `resume` and `force_recheck` check
   it again; a `resume` without a free place waits for one
+- Closing the engine no longer sends `started`, and `stopped` right after it, for torrents that
+  were still waiting for their turn to announce. Each torrent closed before them gave its HTTP
+  place to the next one
 
 ## [0.1.6] - 2026-12-31
 
