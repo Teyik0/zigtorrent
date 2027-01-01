@@ -1,0 +1,43 @@
+src/session/testing/ignoring_peer.zig
+  s_7be80827c127fe::t_973334a9f2ce16 38-54
+src/session/hybrid_magnet.zig
+  s_7be80827c127fe::t_5bdd83ff52cc91 193-194
+  s_7be80827c127fe::t_e45d80a2dbd4bb 17,95-97,192,195-197,208,219-221
+src/session/v2_magnet.zig
+  s_7be80827c127fe::t_e45d80a2dbd4bb 13,74,117,318,322-324,334,350-352
+  s_7be80827c127fe::t_41ae717cec1222 319-321
+src/session/engine_magnet_options_test.zig
+  s_7be80827c127fe::t_973334a9f2ce16 1-13,15-111,113-119,121-123,125-130,132-133,135-136,141-158,160-167,169-202,204-210,212-230,232-251,256-260
+  s_7be80827c127fe::t_5bdd83ff52cc91 159,168
+  s_7be80827c127fe::t_24099e93ae07af 124
+  s_7be80827c127fe::t_6e90eb22c1f2e4 14,112,134,137-140,211
+  s_7be80827c127fe::t_3cae5481a6241a 120,131,203,231,252-255
+src/session/engine.zig
+  s_7be80827c127fe::t_e45d80a2dbd4bb 1304
+  s_7be80827c127fe::t_41ae717cec1222 32,362-368
+  s_7be80827c127fe::t_973334a9f2ce16 14479
+  s_7be80827c127fe::t_330339ee0e484f 369
+src/session/magnet.zig
+  s_7be80827c127fe::t_e45d80a2dbd4bb 918-930,984-987
+src/session/v2_forward.zig
+  s_7be80827c127fe::t_e45d80a2dbd4bb 1-5,8,10-20,22-41
+  s_7be80827c127fe::t_7714429f15d426 6-7,9,21
+CHANGELOG.md
+  s_7be80827c127fe::t_0385cadc8d8ead 75-78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fb4c7b0bc5abd7988e2cbe923badf25f738016fb",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": null
+    }
+  }
+}
