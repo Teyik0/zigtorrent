@@ -255,7 +255,10 @@ async function check_transfer(
         assert(Date.now() - started_ms > 5000);
     } else if (!peers || process.argv.includes("--data-stall")) {
         assert(trackers.silent_bytes > 0);
-        assert(trackers.silent_closed > 0);
+        for (const finish = Date.now() + 1000; trackers.silent_closed === 0; ) {
+            assert(Date.now() < finish, "SilentConnectionStaysOpen");
+            await delay(5);
+        }
     }
     if (process.argv.includes("--data-stall")) {
         assert(trackers.stalled.requests > 0);
