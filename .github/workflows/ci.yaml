@@ -1,0 +1,47 @@
+name: CI
+on:
+  workflow_dispatch:
+    inputs:
+      head: { type: string, default: 7cec8abefa1c87ed52e47efc70b8fa102cd898b9 }
+      fixed: { type: string, default: 99087a8d5fe6b4dd56f34746ba7deae84553aebc }
+      workers: { type: string, default: "24" }
+      seconds: { type: string, default: "1500" }
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { copy: [1, 2, 3, 4] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.fixed }}", path: fixed }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.head }}", path: head }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - name: Build both
+        run: |
+          for v in head fixed; do
+            ( cd $v; python3 ../loop/instrument.py; git log -1 --format='%H %s'
+              sed -i 's/"integration utp v2 cli:"/"integration utp v2 cli: btmh dual"/' build.zig
+              zig build test-utp-v2-cli-network -Doptimize=ReleaseSafe --cache-dir $PWD/.zig-cache --summary all
+              find .zig-cache/o -name test -type f -perm -u+x | tee tests.txt
+              test $(wc -l < tests.txt) = 1; cp "$(cat tests.txt)" loop-test; ./loop-test 2>&1 | tail -3 )
+          done
+      - name: Loop under load
+        run: |
+          nproc; export ROOT=$PWD; mkdir -p out; end=$(( $(date +%s) + ${{ inputs.seconds }} ))
+          for w in $(seq ${{ inputs.workers }}); do sudo -E env PATH="$PATH" ROOT="$ROOT" bash loop/worker.sh $w $end $PWD/out & done
+          sleep 60; uptime; wait
+          sudo chown -R runner out
+          for v in head fixed; do echo "$v rounds $(cat out/results-*.txt | grep -c "^$v ") red $(cat out/results-*.txt | grep "^$v " | grep -vc ' 0$')"; done
+          echo "green rounds by shape of their six transfers:"; sort out/green-shapes.txt | uniq -c | sort -rn | head; cat out/queues-*.txt | sort | uniq -c | sort -rn | head -60
+      - name: Failures
+        if: always()
+        run: |
+          for l in out/*.log; do [ -e "$l" ] || continue; echo "=== $l"; tail -c 3000 $l; python3 loop/pcap.py ${l%.log}.pcap; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "captures-${{ matrix.copy }}", path: out }
