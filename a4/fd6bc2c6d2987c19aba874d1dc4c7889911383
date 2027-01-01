@@ -1,0 +1,44 @@
+src/tracker/download_accounting.zig
+  s_7be80827c127fe::t_1b63a666c9306c 33-34
+  s_7be80827c127fe::t_9f70e4c0446e84 53-57
+src/tracker/download_lifecycle.zig
+  s_7be80827c127fe::t_1b63a666c9306c 520,528,538,546-547
+src/session/v2_magnet.zig
+  s_7be80827c127fe::t_1fa7807b78b961 239-242,399-402
+src/tracker/announcer.zig
+  s_7be80827c127fe::t_9f70e4c0446e84 1109
+src/session/seed_core.zig
+  s_7be80827c127fe::t_9f70e4c0446e84 346-347,458
+src/session/hybrid_magnet.zig
+  s_7be80827c127fe::t_1fa7807b78b961 178-181,266-269
+src/session/v2_discovery_work.zig
+  s_7be80827c127fe::t_1b63a666c9306c 69,75
+sdk/tests/tracker_completed_network.ts
+  s_7be80827c127fe::t_bb2427828b6b14 355,369,371-399,500
+  s_7be80827c127fe::t_3b175fe180f427 338
+  s_7be80827c127fe::t_baa81113546bb1 370
+src/session/magnet.zig
+  s_7be80827c127fe::t_1fa7807b78b961 597,604-608,622-629,809
+src/session/incoming_seed.zig
+  s_7be80827c127fe::t_9f70e4c0446e84 329
+CHANGELOG.md
+  s_7be80827c127fe::t_78d25d80947709 78-79
+docs/download-trackers.md
+  s_7be80827c127fe::t_a982c6c3263e82 65-73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a4fd6bc2c6d2987c19aba874d1dc4c7889911383",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
