@@ -1254,9 +1254,11 @@ const Connection = struct {
             return if (live.keep_discovering) .waiting else .exhausted;
         };
         const shared = self.shared orelse return work.next_address(self.io, self.finish_ms);
-        try shared.work_mutex.lock(self.io);
+        if (!shared.work_mutex.tryLock()) return .waiting;
         defer shared.work_mutex.unlock(self.io);
         if (shared.work_exhausted.load(.acquire)) return .exhausted;
+        if (self.worker != 0) shared.helper_asks_since_ms.store(now_ms(self.io), .release);
+        defer shared.helper_asks_since_ms.store(std.math.maxInt(i64), .release);
         const next = try work.next_address(self.io, self.finish_ms);
         if (next == .exhausted) shared.work_exhausted.store(true, .release);
         return next;
@@ -2107,6 +2109,7 @@ const IpFilter = struct {
 };
 
 const reserve_poll_ms = 5;
+const asking_helper_ms = 250;
 
 const SwarmRun = struct {
     primary: *Connection,
@@ -2141,7 +2144,9 @@ const SwarmRun = struct {
 
     fn helper_wanted(self: *const SwarmRun, shared: *const v2_swarm.Shared) bool {
         if (self.next_helper >= shared.config.peers_max) return false;
-        return self.helpers_idle.load(.acquire) == 0;
+        const asks_since_ms = shared.helper_asks_since_ms.load(.acquire);
+        const asking = now_ms(self.primary.io) -| asks_since_ms >= asking_helper_ms;
+        return self.helpers_idle.load(.acquire) -| @intFromBool(asking) == 0;
     }
 
     fn start_wanted(self: *SwarmRun, shared: *v2_swarm.Shared) !bool {

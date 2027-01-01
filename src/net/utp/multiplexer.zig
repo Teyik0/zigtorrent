@@ -1019,6 +1019,13 @@ pub const Multiplexer = struct {
         };
     }
 
+    pub fn remote_address(self: *Multiplexer, io: Io, handle: Handle) ?Io.net.IpAddress {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        const entry = self.checked(handle) catch return null;
+        return entry.address;
+    }
+
     pub fn reserve_outgoing(self: *Multiplexer, io: Io, options: OutgoingOptions) !Handle {
         try address_policy.validate_peer(options.address);
         self.mutex.lockUncancelable(io);

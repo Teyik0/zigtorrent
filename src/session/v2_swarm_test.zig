@@ -32,6 +32,7 @@ const job_pool = @import("../io/job_pool.zig");
 const CommitLimit = @import("engine_commit_limit_test.zig").CommitLimit;
 const discovery = @import("discovery.zig");
 const discovery_work = @import("v2_discovery_work.zig");
+const tiers = @import("../tracker/tiers.zig");
 const dial_control = @import("dial_control.zig");
 
 const piece_bytes = 32768;
@@ -197,6 +198,7 @@ const Seed = struct {
     presence: ?*Presence = null,
     connections: u32 = 0,
     outage: ?Outage = null,
+    greeted: Io.Event = .unset,
 
     fn run(self: *Seed) anyerror!void {
         try self.refuse_connections();
@@ -218,6 +220,7 @@ const Seed = struct {
                 continue;
             };
             self.connections += 1;
+            self.greeted.set(self.io);
             if (self.outage) |*outage| if (outage.dropped_ms != null) {
                 outage.returned_ms = now_ms(self.io);
             };
@@ -1788,18 +1791,28 @@ const BackgroundFetch = struct {
     }
 };
 
-fn fetch_discovered(run: *Run, swarm: *const Swarm, peers_max: u8) !void {
+const tracker_timeout_ms = 1000;
+
+const Discovered = struct {
+    peers_max: u8 = 4,
+    known: ?usize = null,
+    tracker: ?[]const u8 = null,
+    inbound: ?incoming_tcp.Inbound = null,
+};
+
+fn fetch_discovered(run: *Run, swarm: *const Swarm, settings: Discovered) anyerror!void {
     const io = testing_io;
     const workspace = try std.testing.allocator.create(discovery.Workspace);
     defer std.testing.allocator.destroy(workspace);
-    for (0..swarm.count) |index| workspace.peers[index] = swarm.address(index);
+    const known = settings.known orelse swarm.count;
+    for (0..known) |index| workspace.peers[index] = swarm.address(index);
     run.live.bind_inboxes(&run.live_inboxes);
-    var source: discovery.Source = .{
-        .workspace = workspace,
-        .peers_len = swarm.count,
-        .peer_inbox = &run.live.peers,
-        .wait_for_peers = true,
-    };
+    var catalog: tiers.Catalog = .{};
+    if (settings.tracker) |url| _ = try catalog.append_new_fitting(url, 0);
+    var source = try discovery.Source.init_catalog(catalog, workspace, &.{});
+    source.peers_len = known;
+    source.peer_inbox = &run.live.peers;
+    source.wait_for_peers = true;
     var work: discovery_work.Work = .{
         .source = &source,
         .tracker_mask = 0,
@@ -1809,11 +1822,15 @@ fn fetch_discovered(run: *Run, swarm: *const Swarm, peers_max: u8) !void {
             .peer_id = @splat(0x71),
             .key = 3,
             .deadline_ms = now_ms(io) + 15000,
-            .operation_timeout_ms = 1000,
+            .operation_timeout_ms = tracker_timeout_ms,
         },
     };
     defer work.stop(io);
-    try run.fetch_with(.{ .peers_max = peers_max, .work = &work });
+    try run.fetch_with(.{
+        .peers_max = settings.peers_max,
+        .work = &work,
+        .inbound = settings.inbound,
+    });
 }
 
 test "v2 swarm redial: a peer that gave data then left is dialed one second later" {
@@ -1826,7 +1843,7 @@ test "v2 swarm redial: a peer that gave data then left is dialed one second late
     const seed = &swarm.seeds[0];
     seed.outage = .{ .refusals = 2, .blocks_before = 4 };
     try swarm.launch(io);
-    try fetch_discovered(&run, &swarm, 4);
+    try fetch_discovered(&run, &swarm, .{});
     try run.expect_files();
     const outage = seed.outage.?;
     const absent_ms = outage.returned_ms.? - outage.dropped_ms.?;
@@ -1850,7 +1867,7 @@ test "v2 swarm redial: a returning peer respects the limit and keeps healthy pee
         }
         swarm.seeds[0].outage = .{ .blocks_before = 4 };
         try swarm.launch(io);
-        try fetch_discovered(&run, &swarm, 2);
+        try fetch_discovered(&run, &swarm, .{ .peers_max = 2 });
         try run.expect_files();
         try std.testing.expectEqual(@as(u32, 2), presence.peak.load(.acquire));
         for (swarm.seeds[1..known]) |seed|
@@ -1953,6 +1970,45 @@ test "v2 swarm inbound: a peer that announces its listen port does not stop the 
     const record = run.scratch.candidates.records[0];
     try std.testing.expectEqual(@as(u16, 6882), record.address.getPort());
     try std.testing.expect(!record.incoming);
+}
+
+test "v2 swarm inbound: a peer that calls us does not wait for a silent tracker" {
+    const io = testing_io;
+    const silent = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{ .mode = .dgram });
+    defer silent.close(io);
+    var url: [64]u8 = undefined;
+    const tracker = try std.fmt.bufPrint(&url, "udp://127.0.0.1:{d}", .{silent.address.getPort()});
+    var run = try Run.init(false);
+    defer run.deinit();
+    var route: InboundRoute = .{
+        .io = io,
+        .server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{}),
+        .layout = try layout_module.layout_for_native(run.fixture.torrent),
+    };
+    defer route.server.deinit(io);
+    try route.queue.activate(io, route.ticket);
+    defer route.queue.retire(io, route.ticket);
+    var router = try io.concurrent(InboundRoute.run, .{ &route, 1 });
+    defer _ = router.cancel(io) catch {};
+    var swarm: Swarm = .{};
+    defer swarm.deinit(io);
+    try swarm.start(io, run.fixture, 2);
+    swarm.seeds[0].delay_ms = 100;
+    swarm.seeds[1].dial = route.server.socket.address;
+    swarm.tasks[0] = try io.concurrent(Seed.run, .{&swarm.seeds[0]});
+    const settings: Discovered = .{ .known = 1, .tracker = tracker, .inbound = route.inbound() };
+    var future = try io.concurrent(fetch_discovered, .{ &run, &swarm, settings });
+    defer _ = future.cancel(io) catch {};
+    var packet: [512]u8 = undefined;
+    for (0..2) |_| _ = try silent.receiveTimeout(io, &packet, timeout_ms(5000));
+    try swarm.seeds[0].greeted.waitTimeout(io, timeout_ms(5000));
+    const called_ms = now_ms(io);
+    swarm.tasks[1] = try io.concurrent(Seed.run, .{&swarm.seeds[1]});
+    try swarm.seeds[1].greeted.waitTimeout(io, timeout_ms(10000));
+    const waited_ms = now_ms(io) - called_ms;
+    try future.await(io);
+    try run.expect_files();
+    try std.testing.expect(waited_ms < tracker_timeout_ms / 2);
 }
 
 test "v2 swarm classes: a zero TCP download class stalls requests until it is lifted" {

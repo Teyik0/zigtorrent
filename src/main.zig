@@ -11,6 +11,7 @@ const trust_cli = @import("cli/trust.zig");
 const v2_cli = @import("cli/v2.zig");
 const utp_cli = @import("cli/utp.zig");
 const transport_cli = @import("cli/transport.zig");
+const peer_report = @import("cli/peer_report.zig");
 const create_cli = @import("cli/create.zig");
 
 pub const std_options: std.Options = .{ .unexpected_error_tracing = false };
@@ -304,6 +305,7 @@ fn seed_torrent(
         .tls_root_der = options.tls_root_der,
         .status = writer,
         .monitor = &monitor,
+        .peer_failed = peer_report.peer_failed,
         .connections_limit = if (args.len >= 7) try std.fmt.parseInt(u16, args[6], 10) else 1,
         .timeout_ms = if (args.len >= 6) try std.fmt.parseInt(u32, args[5], 10) else 30000,
         .tracker_policy = .{ .announce_interval_s_min = try announce_interval_s_min(args) },

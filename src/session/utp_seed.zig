@@ -46,6 +46,7 @@ pub const Options = struct {
     encryption: mse.policy.Settings = .{},
     peers_max: u8 = 0,
     peer_arena: ?seed_peers.Arena = null,
+    peer_failed: ?seed.PeerFailed = null,
 };
 const PeerResult = struct { index: u8, failure: ?anyerror };
 const Completion = union(enum) { accepted: anyerror!multiplexer.Handle, peer: PeerResult };
@@ -180,8 +181,13 @@ const State = struct {
     mutex: Io.Mutex = .init,
 
     fn work(self: *State, handle: multiplexer.Handle, index: u8) PeerResult {
+        const io = self.session.io;
+        const report = self.session.options.peer_failed;
+        const address = if (report != null) handle.owner.remote_address(io, handle) else null;
         serve_peer(self.session, handle, index) catch |err| {
-            if (err != error.Canceled and self.fatal(err)) self.record_failure(err);
+            if (self.fatal(err)) {
+                if (err != error.Canceled) self.record_failure(err);
+            } else if (report) |peer_failed| peer_failed(address, err);
             return .{ .index = index, .failure = err };
         };
         return .{ .index = index, .failure = null };

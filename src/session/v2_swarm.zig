@@ -203,6 +203,7 @@ pub const Shared = struct {
     active_sessions: std.atomic.Value(u32) = .init(0),
     work_mutex: Io.Mutex = .init,
     work_exhausted: std.atomic.Value(bool) = .init(false),
+    helper_asks_since_ms: std.atomic.Value(i64) = .init(std.math.maxInt(i64)),
     rarity_published_ms: i64 = 0,
     remote_ids: [peers_capacity]?[20]u8 = @splat(null),
     incoming_worker: [peers_capacity]bool = @splat(false),

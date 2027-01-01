@@ -1712,6 +1712,10 @@ fn add_sdk_cross_step(b: *std.Build, package_sdk: *std.Build.Step) void {
             b.fmt("lib/sdk/{s}/zigtorrent.node", .{platform.directory}),
         );
         step.dependOn(&install.step);
+        if (!std.mem.startsWith(u8, platform.directory, "darwin-")) continue;
+        const check = b.addSystemCommand(&.{ "bun", "sdk/scripts/check_darwin_addon.ts" });
+        check.addFileArg(addon.getEmittedBin());
+        step.dependOn(&check.step);
     }
     step.dependOn(&update_sources.step);
 }
