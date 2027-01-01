@@ -1,0 +1,22 @@
+sdk/tests/udp_errors.ts
+  s_7be80827c127fe::t_47f7bdcb3c87c3 1,10-14
+  s_7be80827c127fe::t_e2e4b3e071ea13 15-17
+sdk/tests/tracker_log_fixture.ts
+  s_7be80827c127fe::t_47f7bdcb3c87c3 7,125,137-138,142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7cec8abefa1c87ed52e47efc70b8fa102cd898b9",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
