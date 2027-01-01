@@ -44,16 +44,16 @@ jobs:
           show() { grep -aE "Build Summary|failed:$|leaked|expected |\.zig:[0-9]+:[0-9]+: error" "$1" | head -60; }
           zig build test-unit --summary all -Dunit-filter="tracker" -Dunit-filter="HTTP gate" -Dunit-filter="discovery" -Dunit-filter="magnet" -Dunit-filter="incomplete seed" > green.log 2>&1; echo "RESULT green exit $?"; show green.log
           rm -rf .zig-cache
-          zig build test-unit --summary all -Dunit-filter="HTTP gate" -Dunit-filter="tracker places" -Dunit-filter="tracker race: a download" -Dunit-filter="while a silent one is waited for" > small.log 2>&1; echo "RESULT small exit $?"; show small.log
+          zig build test-unit --summary all -Dunit-filter="HTTP gate" -Dunit-filter="tracker places" -Dunit-filter="tracker race: a" -Dunit-filter="while a silent one is waited for" > small.log 2>&1; echo "RESULT small exit $?"; show small.log
           for candidate in $(ls -t .zig-cache/o/*/test); do
-            LC_ALL=C grep -aq "asks a failed tracker again only after" "$candidate" && cp "$candidate" ./share.test && break
+            LC_ALL=C grep -aq "asks no failed tracker again" "$candidate" && cp "$candidate" ./share.test && break
           done
           passed=0; tried=0; began=$SECONDS
           while [ $tried -lt 100 ] && [ $((SECONDS - began)) -lt 300 ]; do
             tried=$((tried + 1))
             if timeout 300 ./share.test --seed=$tried > round.log 2>&1; then passed=$((passed + 1)); else echo "=== red $tried"; show round.log; fi
           done
-          echo "RESULT loop $passed of $tried in $((SECONDS - began)) s, lists the test $(grep -ac 'asks a failed tracker again only after' round.log)"
+          echo "RESULT loop $passed of $tried in $((SECONDS - began)) s, lists the test $(grep -ac 'asks no failed tracker again' round.log)"
           red() {
             git checkout -q -- src; rm -rf .zig-cache
             python3 - "$2" "$3" "$4" <<'P' || { echo "RESULT $1 edit failed"; return; }
@@ -63,7 +63,7 @@ jobs:
           assert text.count(old) == 1, text.count(old)
           open(path, "w").write(text.replace(old, new))
           P
-            zig build test-unit --summary all -Dunit-filter="HTTP gate" -Dunit-filter="tracker places:" -Dunit-filter="ends the wait of an incomplete seed" -Dunit-filter="tracker race: a download" > red.log 2>&1; echo "RESULT $1 exit $?"; show red.log
+            zig build test-unit --summary all -Dunit-filter="HTTP gate" -Dunit-filter="tracker places:" -Dunit-filter="ends the wait of an incomplete seed" -Dunit-filter="tracker race: a" > red.log 2>&1; echo "RESULT $1 exit $?"; show red.log
           }
           red "failed asked at once" src/session/discovery.zig "if (self.failed_trackers & tracker_bit(index) != 0) {" "if (self.failed_trackers == 65535 and self.trackers_len == 0) {"
           red "no schedule" src/session/discovery.zig "if (!self.wait_for_peers) return false;" "if (self.trackers_len != 0) return false;"
