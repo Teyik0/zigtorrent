@@ -2635,6 +2635,7 @@ pub const Engine = struct {
         self.local_trackers.stop(self.runtime.io());
         self.dht_job.close(self.runtime.io());
         self.farewells.begin_close(self.runtime.io(), self.farewell_quiet_ms());
+        self.http_gate.closing.store(true, .release);
         for (self.slots) |*slot| {
             self.detach_dht(slot);
             if (slot.state == .running) slot.cancel(self.runtime.io());

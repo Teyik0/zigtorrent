@@ -174,6 +174,8 @@ fn transfer_admitted(
         .proxy = options.proxy,
     };
     const gate = options.limits.gate orelse return transfer(io, transport, workspace, request);
+    if (options.event == .stopped and gate.closing.load(.acquire))
+        return transfer(io, transport, workspace, request);
     const tracker = reputation.of_http(options.url);
     const place = if (options.place_wait_ms) |wait_ms|
         try gate.enter_shared(io, tracker, wait_ms)

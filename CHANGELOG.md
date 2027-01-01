@@ -136,6 +136,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An automatically managed seed whose full check found missing or damaged pieces stays paused. The
   queue started it again at once, so the check ran without end. `resume` and `force_recheck` check
   it again; a `resume` without a free place waits for one
+- Closing the engine no longer sends `started`, and `stopped` right after it, for torrents that
+  were still waiting for their turn to announce. Each torrent closed before them gave its HTTP
+  place to the next one
 
 ## [0.1.6] - 2026-12-31
 

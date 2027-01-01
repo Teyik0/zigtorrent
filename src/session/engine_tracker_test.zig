@@ -357,6 +357,29 @@ test "engine trackers: a silent tracker delays no removal and close waits for it
     try std.testing.expectEqualStrings("++++++------", remote.noted(&bytes));
 }
 
+test "engine trackers: a close starts no announce of a torrent that waited for a place" {
+    const io = testing_io;
+    var remote = try SlowHttpTracker.init(io, null);
+    defer remote.deinit(io);
+    var future = try io.concurrent(SlowHttpTracker.serve, .{ &remote, io });
+    defer _ = future.cancel(io) catch {};
+    var url_bytes: [128]u8 = undefined;
+    const url = try remote.url_text(&url_bytes);
+    var directory = std.testing.tmpDir(.{});
+    defer directory.cleanup();
+    const fixture = try Fixture.open_tuned(&.{url}, &directory, .{ .transfers_limit = 6 });
+    var opened = true;
+    defer if (opened) fixture.close();
+    fixture.engine.http_gate.configure(io, 2);
+    try wait_journal(&remote, 1);
+    for ("23456") |digit| _ = try fixture.add(url, digit);
+    try io.sleep(.fromMilliseconds(300), .awake);
+    opened = false;
+    fixture.close();
+    var bytes: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("+-", remote.noted(&bytes));
+}
+
 test "engine trackers: a torrent added again announces started after its stopped arrived" {
     const io = testing_io;
     var remote = try SlowHttpTracker.init(io, 400);

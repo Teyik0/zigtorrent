@@ -36,6 +36,7 @@ pub const Gate = struct {
     active: u32 = 0,
     unproven_active: u32 = 0,
     limit: u32 = limit_default,
+    closing: std.atomic.Value(bool) = .init(false),
     trackers: reputation.Table = .{},
     farewells: ?*farewell.Board = null,
     race: ?*race.Table = null,
@@ -149,6 +150,7 @@ pub const Gate = struct {
     }
 
     fn has_room(self: *const Gate, answering: bool) bool {
+        if (self.closing.load(.acquire)) return false;
         if (self.active >= self.limit) return false;
         return answering or self.unproven_active < @max(self.limit / 2, 1);
     }
@@ -307,6 +309,38 @@ test "HTTP gate: a tracker that has not answered leaves places for another one" 
 fn shared_waiter(gate: *Gate, io: Io, ready: *Io.Event) !Place {
     ready.set(io);
     return gate.enter_shared(io, 1, 5000);
+}
+
+test "HTTP gate: a gate that closes gives no place back and still lets stopped through" {
+    const places_test = @import("http_gate_test.zig");
+    const http_client = @import("http_client.zig");
+    const io = testing_io;
+    var live = try places_test.LiveTracker.init(io);
+    defer live.deinit(io);
+    var serving = try io.concurrent(places_test.serve_live, .{ &live, io });
+    defer _ = serving.cancel(io) catch {};
+    var gate: Gate = .{};
+    gate.configure(io, 1);
+    const held = try gate.enter(io, 1, .none);
+    gate.closing.store(true, .release);
+    gate.leave(io, held, .unclear);
+    try std.testing.expectError(error.TrackerDeferred, gate.enter(io, 1, gate_timeout(10)));
+    const workspace = try std.testing.allocator.create(http_client.Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var url_bytes: [128]u8 = undefined;
+    const response = try http_client.announce(io, .{
+        .address = live.server.socket.address,
+        .url = try @import("http_url.zig").parse(try live.url(&url_bytes)),
+        .info_hash = @splat(1),
+        .peer_id = @splat(2),
+        .port = 6881,
+        .left_bytes = 0,
+        .key = 3,
+        .event = .stopped,
+        .limits = .{ .gate = &gate },
+    }, workspace);
+    try std.testing.expect(response == .success);
+    try std.testing.expectEqual(@as(u32, 0), gate.active);
 }
 
 test "HTTP gate: a place given back within the share goes to a waiter of that tracker" {
