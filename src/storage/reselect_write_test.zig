@@ -524,7 +524,7 @@ test "reselect write: a failed clear cuts the store back to the files it held" {
     case.buffers.verified[0] = verified_mask;
     const held_bytes = try case.workspace.sidecar.?.length(testing_io);
     const observed = WriteSpy.observe(testing_io);
-    WriteSpy.limit_room(piece_bytes, error.NoSpaceLeft);
+    WriteSpy.limit_room(1, error.NoSpaceLeft);
     const result = case.reselect(observed, storage, 0);
     WriteSpy.free_room();
     try std.testing.expectError(error.NoSpaceLeft, result);
