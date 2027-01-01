@@ -1,0 +1,46 @@
+name: Source return
+on:
+  push:
+    branches: ["ci/source-probe"]
+permissions:
+  contents: read
+jobs:
+  returns:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, ref: next }
+          - { os: ubuntu-latest, ref: v0.1.5 }
+          - { os: ubuntu-latest, ref: v0.1.6 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          [ -f .github/final_test.zig ] && cp .github/final_test.zig src/session/engine_source_return_test.zig
+          cp src/session/engine_source_return_test.zig "$RUNNER_TEMP/"
+          if [ "${{ matrix.ref }}" != next ]; then
+            rm -rf src; git checkout -q ${{ matrix.ref }} -- src build.zig build.zig.zon
+            cp "$RUNNER_TEMP/engine_source_return_test.zig" src/session/
+            grep -q engine_source_return src/session/engine.zig || sed -i '/^    _ = @import("engine_storage_test.zig");/a\    _ = @import("engine_source_return_test.zig");' src/session/engine.zig
+          fi
+          echo "RESULT imported $(grep -c engine_source_return src/session/engine.zig)"
+          failed=0
+          for round in 1 2 3; do
+            began=$SECONDS
+            zig build test-unit --summary all -Dunit-filter="engine source return" --test-timeout 400s > build.log 2>&1
+            code=$?; [ $code = 0 ] || failed=1
+            echo "RESULT ${{ matrix.os }} ${{ matrix.ref }} round $round: exit $code $((SECONDS-began)) s $(grep -a 'Build Summary' build.log)"
+            grep -a "ended '\|: error:\|error: '" build.log | sort | uniq | sed "s/^ */RESULT ${{ matrix.ref }} /" | cut -c1-260
+            touch src/root.zig; rm -rf .zig-cache/h
+          done
+          exit $failed

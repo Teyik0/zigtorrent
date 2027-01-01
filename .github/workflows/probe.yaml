@@ -1,0 +1,40 @@
+name: Source probe
+on:
+  push:
+    branches: ["ci/source-probe"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [v0.1.5, v0.1.6]
+        known: [given, "tracker 1800", "tracker 20"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          cp src/session/engine_source_return_test.zig /tmp/
+          if [ "${{ matrix.ref }}" != next ]; then
+            rm -rf src; git checkout -q ${{ matrix.ref }} -- src build.zig build.zig.zon
+            cp /tmp/engine_source_return_test.zig src/session/
+          fi
+          grep -q engine_source_return src/session/engine.zig || sed -i '/^    _ = @import("engine_storage_test.zig");/a\    _ = @import("engine_source_return_test.zig");' src/session/engine.zig
+          echo "RESULT imported $(grep -c engine_source_return src/session/engine.zig)"
+          for round in 1 2; do
+            zig build test-unit --summary all -Dunit-filter="source probe: ${{ matrix.known }}" --test-timeout 400s > build.log 2>&1
+            echo "RESULT ${{ matrix.ref }} ${{ matrix.known }} round $round: exit $? $(grep -a 'Build Summary' build.log)"
+            grep -a "SOURCE\|: error:\|error: '" build.log | sort | uniq | sed "s/^ */${{ matrix.ref }} /" | cut -c1-260
+            touch src/root.zig; rm -rf .zig-cache/h
+          done
+          exit 0

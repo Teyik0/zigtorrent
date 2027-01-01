@@ -8,16 +8,13 @@ const Engine = engine_module.Engine;
 const piece_bytes_len = 16384;
 const pieces_count = names.len;
 const poll_ms = 20;
+const polls_max = 1500;
 const names = "abcdefghijklmnop";
-const away_ms = 1000;
-const wait_ms_max = 120_000;
-const lost_ms_max = 5000;
-const interval_s_long = 1800;
-const interval_s_short = 2;
-const event_completed = 1;
+const watch_ms = 90_000;
 
 const Format = enum { v1, v2, hybrid };
-const Known = enum { given, tracker, tracker_again };
+const Known = enum { given, tracker };
+const Case = struct { format: Format, known: Known, interval_s: u32, away_s: u32 = 15 };
 
 fn now_ms() i64 {
     return Io.Clock.awake.now(testing_io).toMilliseconds();
@@ -28,6 +25,7 @@ const Tracker = struct {
     peer: Io.net.IpAddress,
     interval_s: u32,
     announces: std.atomic.Value(u32) = .init(0),
+    announced_ms: std.atomic.Value(i64) = .init(0),
 
     fn serve(self: *Tracker, io: Io) !void {
         var bytes: [256]u8 = undefined;
@@ -40,9 +38,8 @@ const Tracker = struct {
             if (connecting) {
                 std.mem.writeInt(u64, reply[8..16], 99, .big);
             } else {
-                if (message.data.len < 98) continue;
-                if (std.mem.readInt(u32, message.data[80..84], .big) != event_completed)
-                    _ = self.announces.fetchAdd(1, .acq_rel);
+                _ = self.announces.fetchAdd(1, .acq_rel);
+                self.announced_ms.store(now_ms(), .release);
                 std.mem.writeInt(u32, reply[0..4], 1, .big);
                 std.mem.writeInt(u32, reply[8..12], self.interval_s, .big);
                 reply[20..24].* = self.peer.ip4.bytes;
@@ -98,7 +95,7 @@ const Fixture = struct {
         self.tracker = .{
             .socket = try loopback.bind(testing_io, .{ .mode = .dgram, .protocol = .udp }),
             .peer = self.source,
-            .interval_s = interval_s_long,
+            .interval_s = 0,
         };
     }
 
@@ -166,7 +163,7 @@ const Fixture = struct {
             .source_path = try self.path("source", &buffer),
             .announce_trackers = false,
         });
-        const end_ms = now_ms() + wait_ms_max;
+        const end_ms = now_ms() + 30_000;
         while (now_ms() < end_ms) {
             if ((try self.seeder.snapshot(self.seed)).progress.phase == .seeding) return;
             try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
@@ -174,14 +171,14 @@ const Fixture = struct {
         return error.Timeout;
     }
 
-    fn start(self: *Fixture, known: Known) !void {
+    fn start(self: *Fixture, case: Case) !void {
         var buffer: [engine_module.path_bytes_max]u8 = undefined;
         try self.open_seed();
-        if (known == .tracker_again) self.tracker.interval_s = interval_s_short;
+        self.tracker.interval_s = case.interval_s;
         var uri: [512]u8 = undefined;
         var writer: Io.Writer = .fixed(&uri);
         try writer.writeAll(self.magnet[0..self.magnet_len]);
-        if (known != .given)
+        if (case.known == .tracker)
             try writer.print("&tr=udp://127.0.0.1:{d}", .{self.tracker.socket.address.getPort()});
         self.handle = try self.leecher.start(.{
             .magnet = writer.buffered(),
@@ -190,7 +187,7 @@ const Fixture = struct {
             .keep_discovering = true,
             .dynamic_selection = true,
             .seed_after_download = .{},
-            .timeout_ms = 2 * wait_ms_max,
+            .timeout_ms = 120_000,
         });
         _ = try self.leecher.set_rate_limits(self.handle, .{
             .download_limit_bytes_s = piece_bytes_len,
@@ -209,68 +206,54 @@ const Fixture = struct {
     }
 
     fn give_once(self: *Fixture) !void {
-        const end_ms = now_ms() + wait_ms_max;
-        while (now_ms() < end_ms) {
+        for (0..polls_max) |_| {
             if (self.leecher.connect_peer(self.handle, self.source)) |_| return else |_| {}
             try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
         }
         return error.Timeout;
     }
 
-    fn wait_pieces(self: *Fixture, wanted: u32) !void {
-        const end_ms = now_ms() + wait_ms_max;
+    fn wait_pieces(self: *Fixture, wanted: u32, limit_ms: i64) !bool {
+        const end_ms = now_ms() + limit_ms;
         while (now_ms() < end_ms) {
             self.leecher.tick();
-            if (try self.verified() >= wanted) return;
+            if (try self.verified() >= wanted) return true;
             try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
         }
-        return error.Timeout;
+        return false;
     }
 
-    fn wait_named(self: *Fixture) !void {
-        const before = self.tracker.announces.load(.acquire);
-        const end_ms = now_ms() + wait_ms_max;
-        while (now_ms() < end_ms) {
-            self.leecher.tick();
-            if (self.tracker.announces.load(.acquire) != before) return;
-            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
-        }
-        return error.Timeout;
-    }
-
-    fn wait_no_peer(self: *Fixture) !void {
-        const end_ms = now_ms() + lost_ms_max;
-        while (now_ms() < end_ms) {
-            self.leecher.tick();
-            if ((try self.leecher.torrent_status(self.handle)).num_peers == 0) return;
-            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
-        }
-        return error.Timeout;
-    }
-
-    fn lose_source(self: *Fixture) !void {
-        const next = try open_engine();
+    fn lose_source(self: *Fixture, away_s: u32) !void {
         close_engine(self.seeder);
-        self.seeder = next;
-        try self.wait_no_peer();
-        try testing_io.sleep(.fromMilliseconds(away_ms), .awake);
+        self.seeder = try open_engine();
+        const end_ms = now_ms() + @as(i64, away_s) * 1000;
+        while (now_ms() < end_ms) {
+            self.leecher.tick();
+            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+        }
     }
 
-    fn run(self: *Fixture, known: Known) !void {
-        try self.start(known);
-        if (known == .given) try self.give_once();
-        try self.wait_pieces(1);
-        try self.lose_source();
-        try std.testing.expect(try self.verified() < pieces_count);
+    fn measure(self: *Fixture, case: Case) !void {
+        try self.start(case);
+        if (case.known == .given) try self.give_once();
+        if (!try self.wait_pieces(1, 30_000)) return error.Timeout;
+        try self.lose_source(case.away_s);
+        const before = try self.verified();
         const announces = self.tracker.announces.load(.acquire);
         _ = try self.seeder.listen_tcp(self.source);
         try self.open_seed();
-        if (known == .tracker_again) try self.wait_named();
         _ = try self.leecher.set_rate_limits(self.handle, .{});
-        try self.wait_pieces(pieces_count);
-        if (known == .tracker)
-            try std.testing.expectEqual(announces, self.tracker.announces.load(.acquire));
-        try self.expect_output();
+        const back_ms = now_ms();
+        const moved = try self.wait_pieces(before + 1, watch_ms);
+        const waited_ms = now_ms() - back_ms;
+        const named = self.tracker.announces.load(.acquire) - announces;
+        const named_ms = self.tracker.announced_ms.load(.acquire) - back_ms;
+        const whole = moved and try self.wait_pieces(pieces_count, watch_ms);
+        std.debug.print("SOURCE {t} {t} interval {d} s away {d} s: {d} of {d} pieces before, {s} after " ++
+            "{d} ms, {d} announces since, last at {d} ms, whole {}, peers {d}\n", .{
+            case.format,                      case.known, case.interval_s, case.away_s, before, pieces_count,
+            if (moved) "data" else "no data", waited_ms,  named,           named_ms,    whole,  (try self.leecher.torrent_status(self.handle)).num_peers,
+        });
     }
 
     fn expect_output(self: *Fixture) !void {
@@ -312,57 +295,66 @@ fn close_engine(engine: *Engine) void {
     std.testing.allocator.destroy(engine);
 }
 
-fn check_source_returns(format: Format, known: Known) !void {
+fn measure_case(case: Case) !void {
     const fixture = try std.testing.allocator.create(Fixture);
     defer std.testing.allocator.destroy(fixture);
-    try fixture.init(format);
+    try fixture.init(case.format);
     defer fixture.deinit();
     defer fixture.tracker.socket.close(testing_io);
     var serving = try testing_io.concurrent(Tracker.serve, .{ &fixture.tracker, testing_io });
     defer serving.cancel(testing_io) catch {};
-    fixture.run(known) catch |err| {
-        std.debug.print("{t} {t}: {t}, {d} of {d} pieces, {d} announces, ended '{s}'\n", .{
-            format,          known,
-            err,             fixture.verified() catch 0,
-            pieces_count,    fixture.tracker.announces.load(.acquire),
-            fixture.ended(),
+    fixture.measure(case) catch |err| {
+        std.debug.print("SOURCE {t} {t} interval {d} s away {d} s: error {t}, torrent error '{s}', {d} pieces\n", .{
+            case.format,     case.known,                 case.interval_s, case.away_s, err,
+            fixture.ended(), fixture.verified() catch 0,
         });
-        return err;
     };
 }
 
-test "engine source return: a v1 source given once comes back" {
-    try check_source_returns(.v1, .given);
+test "source probe: given v1" {
+    try measure_case(.{ .format = .v1, .known = .given, .interval_s = 0 });
 }
 
-test "engine source return: a v2 source given once comes back" {
-    try check_source_returns(.v2, .given);
+test "source probe: given 0 v2" {
+    try measure_case(.{ .format = .v2, .known = .given, .interval_s = 0 });
 }
 
-test "engine source return: a hybrid source given once comes back" {
-    try check_source_returns(.hybrid, .given);
+test "source probe: given 0 hybrid" {
+    try measure_case(.{ .format = .hybrid, .known = .given, .interval_s = 0 });
 }
 
-test "engine source return: a v1 source from a tracker comes back" {
-    try check_source_returns(.v1, .tracker);
+test "source probe: tracker 1800 v1" {
+    try measure_case(.{ .format = .v1, .known = .tracker, .interval_s = 1800 });
 }
 
-test "engine source return: a v2 source from a tracker comes back" {
-    try check_source_returns(.v2, .tracker);
+test "source probe: tracker 1800 v2" {
+    try measure_case(.{ .format = .v2, .known = .tracker, .interval_s = 1800 });
 }
 
-test "engine source return: a hybrid source from a tracker comes back" {
-    try check_source_returns(.hybrid, .tracker);
+test "source probe: tracker 1800 hybrid" {
+    try measure_case(.{ .format = .hybrid, .known = .tracker, .interval_s = 1800 });
 }
 
-test "engine source return: a v1 source comes back and its tracker names it again" {
-    try check_source_returns(.v1, .tracker_again);
+test "source probe: tracker 20 v1" {
+    try measure_case(.{ .format = .v1, .known = .tracker, .interval_s = 20 });
 }
 
-test "engine source return: a v2 source comes back and its tracker names it again" {
-    try check_source_returns(.v2, .tracker_again);
+test "source probe: tracker 20 v2" {
+    try measure_case(.{ .format = .v2, .known = .tracker, .interval_s = 20 });
 }
 
-test "engine source return: a hybrid source comes back and its tracker names it again" {
-    try check_source_returns(.hybrid, .tracker_again);
+test "source probe: tracker 20 hybrid" {
+    try measure_case(.{ .format = .hybrid, .known = .tracker, .interval_s = 20 });
+}
+
+test "source probe: given away long v1" {
+    try measure_case(.{ .format = .v1, .known = .given, .interval_s = 0, .away_s = 60 });
+}
+
+test "source probe: given away long v2" {
+    try measure_case(.{ .format = .v2, .known = .given, .interval_s = 0, .away_s = 60 });
+}
+
+test "source probe: given away long hybrid" {
+    try measure_case(.{ .format = .hybrid, .known = .given, .interval_s = 0, .away_s = 60 });
 }
