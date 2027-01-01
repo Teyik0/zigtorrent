@@ -8,6 +8,8 @@ const metainfo_v2 = @import("../torrent/metainfo_v2.zig");
 const merkle = @import("../torrent/merkle.zig");
 const scheduler_module = @import("../torrent/scheduler.zig");
 const files = @import("../storage/files.zig");
+const file_lock = @import("../storage/file_lock.zig");
+const reselection = @import("../storage/reselection.zig");
 const part_file = @import("../storage/part_file.zig");
 const stage = @import("../storage/piece_stage.zig");
 const storage_v2 = @import("../storage/v2.zig");
@@ -235,6 +237,61 @@ fn reprioritize_v1(context: swarm_policy.Context, fixture: *V1Fixture, dir: Io.D
     var read: [v1_file_bytes]u8 = undefined;
     _ = try context.storage.read(io, &read, offset);
     try std.testing.expectEqualSlices(u8, expected, &read);
+}
+
+fn reselect_first(fixture: *V1Fixture, storage: files.Storage, selected: bool) !void {
+    if (selected) fixture.words[0] |= 1 else fixture.words[0] &= ~@as(u64, 1);
+    const torrent = try fixture.torrent();
+    _ = try reselection.reselect_set(testing_io, storage, torrent, &fixture.words, .{
+        .verified = &fixture.verified,
+        .piece = &fixture.piece,
+        .stage = &fixture.stage_workspace,
+    }, .{ .deadline_ms = Io.Clock.awake.now(testing_io).toMilliseconds() + 60000 });
+}
+
+fn claim(dir: Io.Dir, index: usize) !void {
+    var name: [name_bytes]u8 = undefined;
+    var path: [64]u8 = undefined;
+    const relative = try std.fmt.bufPrint(&path, "output/{s}", .{try file_name(index, &name)});
+    const options: Io.Dir.OpenFileOptions = .{ .mode = .read_write };
+    const file = try file_lock.open(testing_io, dir, relative, options, .exclusive);
+    file.close(testing_io);
+}
+
+test "file capacity: a pooled selection change keeps one lock per file and leaves none behind" {
+    const io = testing_io;
+    const allocator = std.testing.allocator;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const fixture = try allocator.create(V1Fixture);
+    defer allocator.destroy(fixture);
+    in_place.assign_defaults(V1Fixture, fixture);
+    var memory = try V1Memory.init(allocator);
+    defer memory.deinit(allocator);
+    const torrent = try fixture.torrent();
+    var path: [files.path_bytes_max]u8 = undefined;
+    const storage = try files.open(io, torrent, .{
+        .path = try output_path(temporary.dir, &path),
+        .selected_set = fixture.select(),
+        .dynamic_selection = true,
+        .memory = memory.storage,
+    }, &fixture.storage_workspace);
+    {
+        defer storage.close(io);
+        try storage.write(io, fixture.payload[0..v1_piece_bytes], 0);
+        @memset(&fixture.verified, 0);
+        fixture.verified[0] = 0x80;
+        for ([_]bool{ false, true, false, true }) |selected| {
+            try reselect_first(fixture, storage, selected);
+            try std.testing.expectError(error.WouldBlock, claim(temporary.dir, 1));
+            try std.testing.expectEqual(@as(u8, 0x80), fixture.verified[0]);
+            var bytes: [v1_piece_bytes]u8 = undefined;
+            _ = try storage.read(io, &bytes, 0);
+            try std.testing.expectEqualSlices(u8, fixture.payload[0..v1_piece_bytes], &bytes);
+            try storage.write(io, &bytes, 0);
+        }
+    }
+    for (0..10) |index| try claim(temporary.dir, index);
 }
 
 test "file capacity: 5000 file v1 static selection keeps unselected bytes in the part file" {
