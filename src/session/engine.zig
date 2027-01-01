@@ -722,7 +722,6 @@ const Slot = struct {
     resume_priorities_len: u32 align(slot_head_alignment) = 0,
     start_selection: ?file_policy_module.Initial align(slot_head_alignment) = null,
     resume_priorities_pending: bool align(slot_head_alignment) = false,
-    requested_priorities_len: u32 align(slot_head_alignment) = 0,
     resume_trackers: bool align(slot_head_alignment) = false,
     observed_uploaded_bytes: u64 align(slot_head_alignment) = 0,
     observed_received_bytes: u64 align(slot_head_alignment) = 0,
@@ -1034,7 +1033,7 @@ const Slot = struct {
 
     fn copy_selection(self: *Slot, file_priorities: []const u8, selected_set: ?[]const u64) !void {
         self.start_selection = null;
-        self.requested_priorities_len = 0;
+        self.forget_priorities();
         if (file_priorities.len != 0 and selected_set != null)
             return error.InvalidFilePriority;
         if (file_priorities.len != 0) {
@@ -1051,6 +1050,11 @@ const Slot = struct {
         if (words.len > self.memory.start_words.len) return error.TooManyFiles;
         @memcpy(self.memory.start_words[0..words.len], words);
         self.start_selection = .{ .words = self.memory.start_words[0..words.len] };
+    }
+
+    fn forget_priorities(self: *Slot) void {
+        self.resume_priorities_len = 0;
+        self.resume_priorities_pending = false;
     }
 
     fn copy_direct_selection(self: *Slot, torrent: v2_metainfo.Torrent, options: StartV2) !void {
@@ -4452,7 +4456,8 @@ pub const Engine = struct {
             priority.* = file_policy_module.initial_priority(requested, index);
         @memcpy(memory.start_priorities[0..stored.len], stored);
         slot.start_selection = .{ .priorities = memory.start_priorities[0..stored.len] };
-        slot.requested_priorities_len = @intCast(stored.len);
+        slot.resume_priorities_len = @intCast(stored.len);
+        slot.resume_priorities_pending = true;
     }
 
     fn direct_v2_options(self: *Engine, slot: *Slot, options: StartV2) !v2_download.Options {
@@ -4629,8 +4634,7 @@ pub const Engine = struct {
         slot.resume_controls.reset();
         slot.live.limits = .{};
         slot.resume_length = 0;
-        slot.resume_priorities_len = 0;
-        slot.resume_priorities_pending = false;
+        if (slot.mode == .seed) slot.forget_priorities();
         slot.resume_trackers = false;
         slot.upload_mode.store(false, .release);
         slot.options.tracker_override = null;
@@ -4664,8 +4668,8 @@ pub const Engine = struct {
 
     fn stash_priorities(self: *Engine, slot: *Slot, data: resume_data.ResumeData) void {
         _ = self;
-        const requested = slot.mode == .download and slot.requested_priorities_len != 0;
-        const count = if (requested) slot.requested_priorities_len else data.file_priority.len;
+        const requested = slot.resume_priorities_pending;
+        const count = if (requested) slot.resume_priorities_len else data.file_priority.len;
         if (count == 0 or count > slot.memory.resume_priorities.len) return;
         if (!requested) @memcpy(slot.memory.resume_priorities[0..count], data.file_priority);
         slot.resume_priorities_len = @intCast(count);
