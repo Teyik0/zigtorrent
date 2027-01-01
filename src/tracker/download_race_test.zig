@@ -591,7 +591,7 @@ test "tracker race: a private download asks a tracker again that had no free pla
     harness.gate.configure(io, 1);
     const held = try harness.gate.enter(io, 99, .none);
     try source.replay_trackers(io, context, 1);
-    try std.testing.expectEqual(@as(?anyerror, error.TrackerDeferred), source.last_error);
+    try std.testing.expect(source.last_error == error.TrackerDeferred);
     try std.testing.expectEqual(@as(u32, 0), farm.trackers[0].started.load(.acquire));
     harness.gate.leave(io, held, .unclear);
     const batch = (try source.next_batch(io, context)) orelse return error.TestUnexpectedResult;
