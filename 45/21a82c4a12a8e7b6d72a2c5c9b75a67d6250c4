@@ -1,0 +1,64 @@
+sdk/tests/tracker_completed_network.ts
+  s_7be80827c127fe::t_4453d217547a7c 469-474,484,581-582
+  s_7be80827c127fe::t_ec6d65613f6b30 357-381,393,465,467,498-515,517-530,587-593,599-600
+  s_7be80827c127fe::t_b735a7d4c3fbf5 395-398,489,516
+  s_7be80827c127fe::t_dfbe070e52e109 348-356,382-392,394,438-464,466,468,531
+src/session/v2_discovery_work.zig
+  s_7be80827c127fe::t_b735a7d4c3fbf5 66-71,75
+sdk/tests/tracker_log_fixture.ts
+  s_7be80827c127fe::t_9041d7c3f39b85 19-22,33,123-124,141-150,170-180
+  s_7be80827c127fe::t_4fdd3e35398cdf 12-18,181
+src/tracker/download_lifecycle.zig
+  s_7be80827c127fe::t_b735a7d4c3fbf5 520-522,526-530,535-547
+  s_7be80827c127fe::t_bac740659c58b8 518-519,548-558
+src/session/v2_magnet.zig
+  s_7be80827c127fe::t_b735a7d4c3fbf5 239-242,399-402
+src/session/hybrid_magnet.zig
+  s_7be80827c127fe::t_b735a7d4c3fbf5 178-181,266-269
+CHANGELOG.md
+  s_7be80827c127fe::t_5bd43cab0d4113 82-83
+  s_7be80827c127fe::t_b00903ea37d86f 69-71
+docs/download-trackers.md
+  s_7be80827c127fe::t_af534201c06b51 65-73
+src/session/incoming_seed.zig
+  s_7be80827c127fe::t_f924c1abdc973d 329
+src/session/magnet.zig
+  s_7be80827c127fe::t_3c01ed270ad23b 597,601-602,604-608,622-629,809
+src/session/seed_core.zig
+  s_7be80827c127fe::t_29863e22045eb0 346-347,458,593-596,630-631,633,637,641-650,692-715,740-748,750,772
+src/session/seed_host.zig
+  s_7be80827c127fe::t_ef32dccc6fd1db 57-60
+src/session/v2_seed.zig
+  s_7be80827c127fe::t_68f095d1b5b3cd 186
+src/tracker/announcer.zig
+  s_7be80827c127fe::t_c5592f4b4b9464 38,59-62,653-658,660,662,664,667,670,672,683-686,777,843-845,906-907,1048-1060,1102,1108-1109,1685-1726
+src/tracker/download_accounting.zig
+  s_7be80827c127fe::t_98d537c14ffc41 5,33-34,41-62,66-70,74-78,81-83
+src/tracker/tracker_status.zig
+  s_7be80827c127fe::t_8e0db583103bf4 49,68-73
+src/session/v2_swarm_test.zig
+  s_7be80827c127fe::t_a70fa81d3b9d85 2012-2013
+  s_7be80827c127fe::t_297d14773cdab0 2003-2004
+  s_7be80827c127fe::t_4fedff707c4adf 35,1810-1815
+  s_7be80827c127fe::t_58cec2130f396a 201,223,1794-1803,1807-1808,1825,1829-1833,1846,1870,1975-2002,2005-2011
+src/session/v2_download.zig
+  s_7be80827c127fe::t_d68840ed845e27 1257,1260-1261,2112,2147-2149
+src/session/v2_swarm.zig
+  s_7be80827c127fe::t_1f6db93aaac398 206
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4521a82c4a12a8e7b6d72a2c5c9b75a67d6250c4",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
