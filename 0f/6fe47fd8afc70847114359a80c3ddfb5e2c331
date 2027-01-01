@@ -1,0 +1,19 @@
+src/tracker/download_lifecycle.zig
+  s_7be80827c127fe::t_c5c62bcf588767 2151,2187-2189,2231-2232,2262-2264,2271,2274,2317
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0f6fe47fd8afc70847114359a80c3ddfb5e2c331",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
