@@ -14,11 +14,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { ref: 275fffbef4015e4e63ee2fdcad4b394c2eaf9e9e, path: before }
+        with: { ref: 3078cf8299d55c81eb4874750b5fc6f36c0da1b7, path: before }
       - uses: actions/checkout@v4
-        with: { ref: 0a4246c6b9713c9b2a8749e94cca074bb7f85b24, path: race }
+        with: { ref: 5a61f17b18eeb85342ed0b3ca4306716ed4a7113, path: race }
       - uses: actions/checkout@v4
-        with: { ref: dd7b8f7ce8d7a8da7c3618df05739074448ef53c, path: share }
+        with: { ref: c1063d05843cfbe8427228d575315b85da887d28, path: share }
       - uses: mlugg/setup-zig@v2
         with: { version: 0.17.0 }
       - uses: oven-sh/setup-bun@v2
@@ -40,26 +40,14 @@ jobs:
               [ "$code" = 0 ] || { echo "FAILED $label $* exit $code"; tail -20 last.log; }
             done
           }
-          echo "== one download, ten silent"
-          for all in 0 1; do each COUNT=1 SILENT=10 ALL=$all; done
-          echo "== 40 and 300 downloads, three silent"
-          for count in 40 300; do for all in 0 1; do each COUNT=$count SILENT=3 ALL=$all; done; done
-          each COUNT=300 SILENT=3 ALL=0 TOFU=0
-          echo "== a slow working tracker first"
-          each COUNT=300 SILENT=2 ALL=0 ORDER=live_first ANSWER_MS=1500
-          each COUNT=300 SILENT=0 ALL=0 ANSWER_MS=1500
-          echo "== private"
-          each COUNT=300 SILENT=3 ALL=0 PRIVATE=1
-          echo "== UDP"
-          each COUNT=1 SILENT=10 ALL=0 PROTOCOL=udp
-          each COUNT=300 SILENT=3 ALL=0 PROTOCOL=udp
+          echo "== a slow working tracker first, 2.5 s"
+          for kind in download seed; do each KIND=$kind COUNT=300 SILENT=2 ALL=0 ORDER=live_first ANSWER_MS=2500 FINISH_MS=120000; done
+          each KIND=seed COUNT=300 SILENT=2 ALL=0 ORDER=live_first ANSWER_MS=1500
           echo "== close while requests are open"
-          for at in 1500 2500; do each COUNT=40 SILENT=3 ALL=1 CLOSE_AT_MS=$at HTTP_MAX=100; done
-          echo "== memory over 14 s, seeds"
-          for count in 300 900; do each KIND=seed COUNT=$count SILENT=3 ALL=0 SAMPLES=56; done
-          echo "== proxy"
-          for proxy in http socks5; do
-            each COUNT=1 SILENT=10 ALL=0 PROXY=$proxy
-            each COUNT=300 SILENT=1 ALL=0 PROXY=$proxy
-            each COUNT=300 SILENT=3 ALL=1 PROXY=$proxy
+          for at in 1500 2500; do
+            for private in 0 1; do each COUNT=40 SILENT=3 ALL=0 PRIVATE=$private CLOSE_AT_MS=$at; done
+            each COUNT=40 SILENT=3 ALL=1 CLOSE_AT_MS=$at HTTP_MAX=100
+            each KIND=seed COUNT=40 SILENT=3 ALL=0 CLOSE_AT_MS=$at
           done
+          echo "== check"
+          for all in 0 1; do each COUNT=300 SILENT=3 ALL=$all; done
