@@ -400,6 +400,34 @@ test "engine check: an incomplete seed resumed without a free place is checked w
     try wait_ticked_seeding(engine, handle);
 }
 
+test "engine check: a pause ends the wait of an incomplete seed for a place" {
+    var fixture: Fixture = undefined;
+    try fixture.open(.{ .transfers_limit = 2, .active_transfers_max = 1 });
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    const handle = try fixture.add_seed(.{
+        .index = 0,
+        .format = .v1,
+        .intact = false,
+        .check_full = true,
+    });
+    _ = try engine.queue_control(handle, .{ .set_auto_managed = true });
+    try wait_left_alone(engine, handle);
+    const holder = try fixture.add_seed(.{ .index = 1, .format = .v1 });
+    try wait_seeding(engine, holder);
+    var path: [engine_module.path_bytes_max]u8 = undefined;
+    _ = try fixture.write_content(.{ .index = 0, .format = .v1 }, &path);
+    _ = try engine.request_resume(handle);
+    const waiting = try engine.torrent_status(handle);
+    try std.testing.expectEqual(alerts.TorrentState.checking_files, waiting.state);
+    _ = try engine.request_pause(handle);
+    try expect_left_alone(engine, handle);
+    _ = try engine.pause(holder);
+    try expect_left_alone(engine, handle);
+    _ = try engine.request_resume(handle);
+    try wait_ticked_seeding(engine, handle);
+}
+
 test "engine check: a parked incomplete seed stays parked while queued torrents use its place" {
     var fixture: Fixture = undefined;
     try fixture.open(.{ .transfers_limit = 4, .active_transfers_max = 1 });
