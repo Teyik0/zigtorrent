@@ -513,6 +513,47 @@ test "tracker race: a walk takes the answer at once and asks no failed tracker a
     for ([_]bool{ true, false }) |waiting| try expect_answer_first(waiting);
 }
 
+fn expect_private_walk(waiting: bool) !void {
+    const io = testing_io;
+    var load: helpers.Load = .{};
+    var farm = try helpers.Farm.init(3);
+    defer farm.destroy(io);
+    try farm.add_options(io, &load, false, 0, .{ .body = "d14:failure reason2:noe" });
+    try farm.add(io, &load, true, 0);
+    try farm.add(io, &load, false, 0);
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    harness.service.private = true;
+    harness.service.deadline_ms = now_ms(io) + 60_000;
+    const catalog = try catalog_of(farm.urls);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    source.private_torrent = true;
+    source.wait_for_peers = waiting;
+    try std.testing.expectEqual(
+        @as(?discovery.Batch, null),
+        try walk_again(io, harness, &source, 7),
+    );
+    if (waiting) try expect_waiting(io, harness, &farm, 2);
+    for (farm.trackers, [3]u32{ 2, 2, 1 }) |*tracker, count| {
+        const expected = if (waiting) 1 else count;
+        try std.testing.expectEqual(expected, tracker.started.load(.acquire));
+    }
+    if (waiting) for (farm.trackers, 0..) |*tracker, index| {
+        const order = tracker.arrival_order.load(.acquire);
+        try std.testing.expectEqual(@as(u32, @intCast(index)), order);
+    };
+    harness.service.stop();
+}
+
+test "tracker race: a private download that waits leaves failed trackers to their schedule" {
+    try expect_private_walk(true);
+}
+
+test "tracker race: a private download that ends without peers asks failed trackers again" {
+    try expect_private_walk(false);
+}
+
 test "tracker race: a tracker never asked does not wait behind a failed one" {
     const io = testing_io;
     const peer: Io.net.IpAddress = .{ .ip4 = .loopback(7003) };

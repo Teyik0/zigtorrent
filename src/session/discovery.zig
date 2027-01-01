@@ -631,7 +631,7 @@ pub const Source = struct {
     fn left_to_schedule(self: *const Source, index: usize) !bool {
         if (!self.wait_for_peers) return false;
         const url = self.workspace.tracker_urls[index];
-        const service = self.tracking.?.*;
+        const service = (self.tracking orelse return false).*;
         const next_ms = try download_race.scheduled_ms(service, url) orelse return false;
         if (self.waited_trackers & tracker_bit(index) == 0) return true;
         return next_ms > lifecycle.now_ms(service.io) + schedule.manual_delay_ms_min;
@@ -1018,6 +1018,8 @@ pub const Source = struct {
                 return address;
             }
             const index = self.next_tracker_index(io) orelse return null;
+            const failed = self.failed_trackers & tracker_bit(index) != 0;
+            if (failed and try self.left_to_schedule(index)) continue;
             switch (self.tier_step(index)) {
                 .attempt => {},
                 .skip => continue,
