@@ -3,6 +3,7 @@ const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 const merkle = @import("../torrent/merkle.zig");
+const file_lock = @import("../storage/file_lock.zig");
 
 const Engine = engine_module.Engine;
 const piece_bytes_len = 16384;
@@ -355,6 +356,67 @@ const Fixture = struct {
         try self.expect_output();
     }
 
+    fn outcome(self: *Fixture, name: []const u8, result: anyerror!void) void {
+        const text = if (result) |_| "ok" else |err| @errorName(err);
+        std.debug.print("OUTSIDE {t} {d} {t}: {s} {s}\n", .{
+            self.case.format, self.case.files_count, self.case.stage, name, text,
+        });
+    }
+
+    fn open_plain(dir: Io.Dir, mode: Io.Dir.OpenFileOptions.Mode) anyerror!void {
+        const file = try dir.openFile(testing_io, "output/f00", .{ .mode = mode });
+        file.close(testing_io);
+    }
+
+    fn open_locked(dir: Io.Dir, mode: file_lock.Mode) anyerror!void {
+        const file = try file_lock.open(
+            testing_io,
+            dir,
+            "output/f00",
+            .{ .mode = .read_write },
+            mode,
+        );
+        file.close(testing_io);
+    }
+
+    fn outside(self: *Fixture) !void {
+        const dir = self.temporary.dir;
+        self.outcome("read", open_plain(dir, .read_only));
+        self.outcome("write", open_plain(dir, .read_write));
+        self.outcome("lock shared", open_locked(dir, .shared));
+        self.outcome("lock exclusive", open_locked(dir, .exclusive));
+        self.outcome("rename", dir.rename("output/f00", dir, "output/moved", testing_io));
+        self.outcome("rename back", dir.rename("output/moved", dir, "output/f00", testing_io));
+        try dir.writeFile(testing_io, .{ .sub_path = "other", .data = "other" });
+        self.outcome("replace", dir.rename("other", dir, "output/f00", testing_io));
+        self.outcome("delete", dir.deleteFile(testing_io, "output/f00"));
+        self.outcome("create", dir.writeFile(testing_io, .{
+            .sub_path = "output/f00",
+            .data = "new",
+        }));
+    }
+
+    fn run_outside(self: *Fixture) !void {
+        try self.start_seed();
+        self.priorities[0] = 7;
+        try self.start_download(&.{});
+        self.step = "first file";
+        try self.wait_first_file(if (self.case.stage == .unfinished) 1 else pieces_per_file);
+        self.step = "unselect";
+        try self.select_first_file(0);
+        self.step = "download after unselect";
+        try self.wait_progress();
+        if (self.case.stage == .restarted) {
+            self.step = "restart";
+            try self.restart();
+            try self.wait_progress();
+        }
+        self.step = "outside";
+        try self.outside();
+        self.step = "download after outside";
+        try self.wait_progress();
+    }
+
     fn describe(self: *Fixture, failure: anyerror) void {
         std.debug.print("{t}, {d} files, {t}, step {s}: {t}\n", .{
             self.case.format, self.case.files_count, self.case.stage, self.step, failure,
@@ -417,4 +479,21 @@ test "engine many files: a hybrid pack of 64 goes on when a file is selected aga
 
 test "engine many files: a hybrid pack of 65 goes on when a file is selected again" {
     try check_reselected(.hybrid, 65);
+}
+
+fn probe_outside(format: Format, files_count: usize) !void {
+    for (std.enums.values(Stage)) |stage| {
+        const fixture = try std.testing.allocator.create(Fixture);
+        defer std.testing.allocator.destroy(fixture);
+        try fixture.init(.{ .format = format, .files_count = files_count, .stage = stage });
+        defer fixture.deinit();
+        fixture.run_outside() catch |err| fixture.describe(err);
+    }
+}
+
+test "outside program: an unselected file" {
+    for (std.enums.values(Format)) |format| {
+        try probe_outside(format, 64);
+        try probe_outside(format, 65);
+    }
 }
