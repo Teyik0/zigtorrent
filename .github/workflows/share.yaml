@@ -1,0 +1,58 @@
+name: Tracker share
+on:
+  push:
+    branches: ["ci/share-tests"]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          show() { grep -aE "Build Summary|failed:$|leaked|expected |\.zig:[0-9]+:[0-9]+: error" "$1" | head -20; }
+          zig build test-unit --summary all -Dunit-filter="tracker" -Dunit-filter="HTTP gate" -Dunit-filter="discovery" -Dunit-filter="magnet" -Dunit-filter="incomplete seed" > green.log 2>&1; echo "RESULT green exit $?"; show green.log
+          rm -rf .zig-cache
+          zig build test-unit --summary all -Dunit-filter="HTTP gate" -Dunit-filter="tracker places" -Dunit-filter="tracker race" > small.log 2>&1; echo "RESULT small exit $?"; show small.log
+          for candidate in $(ls -t .zig-cache/o/*/test); do
+            LC_ALL=C grep -aq "only a public torrent with another tracker leaves" "$candidate" && cp "$candidate" ./share.test && break
+          done
+          passed=0; tried=0; began=$SECONDS
+          while [ $tried -lt 100 ] && [ $((SECONDS - began)) -lt 900 ]; do
+            tried=$((tried + 1))
+            if timeout 300 ./share.test --seed=$tried > round.log 2>&1; then passed=$((passed + 1)); else echo "=== red $tried"; show round.log; fi
+          done
+          echo "RESULT loop $passed of $tried in $((SECONDS - began)) s, lists the test $(grep -ac 'only a public torrent with another tracker leaves' round.log)"
+          red() {
+            git checkout -q -- src; rm -rf .zig-cache
+            python3 - "$2" "$3" "$4" <<'P' || { echo "RESULT $1 edit failed"; return; }
+          import sys
+          path, old, new = sys.argv[1:]
+          text = open(path).read()
+          assert text.count(old) == 1, text.count(old)
+          open(path, "w").write(text.replace(old, new))
+          P
+            zig build test-unit --summary all -Dunit-filter="HTTP gate" -Dunit-filter="tracker places:" -Dunit-filter="ends the wait of an incomplete seed" -Dunit-filter="a close starts no announce" > red.log 2>&1; echo "RESULT $1 exit $?"; show red.log
+          }
+          red "no share" src/tracker/http_gate.zig "self.trackers.unproven_active(tracker) < share;" "share != 0;"
+          red "one waiter woken" src/tracker/http_gate.zig "if (self.has_room(false)) self.unproven_released.broadcast(io)" "if (self.has_room(false)) self.unproven_released.signal(io)"
+          red "private shares" src/tracker/announcer.zig "pass == .listed and !self.private and catalog.len > 1" "pass == .listed and catalog.len > 1"
+          red "single shares" src/tracker/announcer.zig "pass == .listed and !self.private and catalog.len > 1" "pass == .listed and !self.private"
+          red "place not counted back" src/tracker/http_gate.zig "            self.trackers.left(place.tracker);
+          " ""
+          red "downloads without the share" src/session/discovery.zig ".place_wait_ms = self.place_wait_ms(index)," ".place_wait_ms = null,"
+          red "never asked again" src/session/discovery.zig "        self.waited_trackers |= tracker_bit(index);
+                  self.delayed_trackers |= tracker_bit(index);" "        self.waited_trackers |= tracker_bit(index);"
+          red "asked again at once" src/session/discovery.zig "if (self.flying_trackers != 0 and self.waited_trackers" "if (self.flying_trackers == 255 and self.waited_trackers"
+          red "a pause keeps the wait" src/session/engine.zig "trim(paused_peers_max);
+                  slot.waiting_active = false;" "trim(paused_peers_max);"
+          red "places while closing" src/tracker/http_gate.zig "if (self.closing.load(.acquire)) return false;" "if (self.limit == 0) return false;"
+          red "stopped needs a place" src/tracker/http_client.zig "options.event == .stopped and gate.closing" "options.event == .completed and gate.closing"
