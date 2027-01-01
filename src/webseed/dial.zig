@@ -67,8 +67,8 @@ fn resolve(io: Io, host: []const u8, port: u16, timeout: Io.Timeout) !Io.net.IpA
         else => return error.InvalidDeadline,
     };
     var servers: [dns_client.resolvers_max]Io.net.IpAddress = undefined;
-    const listed = dns_client.load_resolvers(io, &servers) catch
-        return error.WebseedUnresolved;
+    const listed = dns_client.load_resolvers(io, &servers) catch |err|
+        return if (err == error.Canceled) error.Canceled else error.WebseedUnresolved;
     if (listed.len == 0) return error.WebseedUnresolved;
     var packet: [512]u8 = undefined;
     const found = dns_client.resolve(io, .{
