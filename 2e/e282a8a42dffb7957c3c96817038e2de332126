@@ -1,0 +1,75 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_93520810b21001 69-80
+build.zig
+  s_09181b50159fe6::t_7392f059483e1a 1205
+docs/download-trackers.md
+  s_09181b50159fe6::t_28787ece11aa1b 63-72
+sdk/tests/rediscovery_tracker.ts
+  s_09181b50159fe6::t_c421415460ad13 80,84-88
+sdk/tests/tracker_completed_network.ts
+  s_09181b50159fe6::t_a69e8eb7add49e 1-427
+sdk/tests/tracker_log_fixture.ts
+  s_09181b50159fe6::t_6ad3aef45ca951 7,125,137-138,142
+sdk/tests/udp_errors.ts
+  s_09181b50159fe6::t_36cfc863ff7b6d 1,10-17
+src/session/auto_seed_v2.zig
+  s_09181b50159fe6::t_9d395328b1305a 50,115
+src/session/direct_v2_discovery.zig
+  s_09181b50159fe6::t_5a0fd515a3ce7b 111
+src/session/discovery.zig
+  s_09181b50159fe6::t_622ffcfb6f8fb6 539,580,588-591,691-694,1002-1008
+src/session/engine.zig
+  s_09181b50159fe6::t_557b2d165dc45d 10,1433-1436,1445
+src/session/hybrid_magnet.zig
+  s_09181b50159fe6::t_6ac9fc98c45115 4,169,177-178,182-183,260,263,275
+src/session/incoming_seed.zig
+  s_09181b50159fe6::t_46e769dd8da95b 329
+src/session/magnet.zig
+  s_09181b50159fe6::t_579c938df305f3 6,600,602,611,770,850,1017,1024,1051-1054,1072
+src/session/peer_inbox.zig
+  s_09181b50159fe6::t_cac26006690cc6 17,40-56
+src/session/seed.zig
+  s_09181b50159fe6::t_f124531c9e0116 242
+src/session/seed_core.zig
+  s_09181b50159fe6::t_d6787115a8d988 346,457
+src/session/v2_discovery_work.zig
+  s_09181b50159fe6::t_8f5587a761af18 5,66-74,137-138,145,149-161,165-168,170,203,209,231-237,253
+src/session/v2_download.zig
+  s_09181b50159fe6::t_0ddd7e09acd9da 256,458
+src/session/v2_magnet.zig
+  s_09181b50159fe6::t_6f4f5da93c959f 15,233,238-239,241,393,396,412
+src/session/v2_seed.zig
+  s_09181b50159fe6::t_12f75d0af38bb1 140,186
+src/tracker/announcer.zig
+  s_09181b50159fe6::t_905658e3cd267c 25,37-39,59-85,148,282-284,292-300,339-342,350,363,368,379-381,386,389-390,400,405,600-601,658,666,671-703,757-768,819,828,832,841,843,863,869,874,877,879,1110,1115-1117,1157,1162,1166,1181-1182,1189,1575,1577,1607-1612,1653-1732
+src/tracker/download_accounting.zig
+  s_09181b50159fe6::t_a080c18f35de7e 2,4,32-72
+src/tracker/download_lifecycle.zig
+  s_09181b50159fe6::t_4aee6d588bc31b 67-68,79-83,367,518-535,547,549,568,572-573,720-721,726,742,748-761,930-935,981,1052,1061,1074,1140,2156,2192-2194,2236-2237,2259,2263,2266-2269,2276,2279,2322,2400
+src/tracker/download_race.zig
+  s_09181b50159fe6::t_a8ba7c673d8a89 121-122,155,173,177
+src/tracker/download_race_test.zig
+  s_09181b50159fe6::t_dc3f19a75e05ed 432,436,529-555
+src/tracker/farewell.zig
+  s_09181b50159fe6::t_287af709cc7aaa 138-143
+src/tracker/farewell_test.zig
+  s_09181b50159fe6::t_cf34713d105a09 78
+src/tracker/race.zig
+  s_09181b50159fe6::t_2085c8ab8d680d 10,18,66,69-70,73-79,83,86,217-232
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2ee282a8a42dffb7957c3c96817038e2de332126",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
