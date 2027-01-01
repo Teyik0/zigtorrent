@@ -80,6 +80,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   if another tracker has answered
 - A download that changes to seeding on the same port keeps its place on its trackers. Each of them
   got `stopped` and then `started` again, and could give the torrent no peer in between
+- An optimized macOS build can no longer erase data in use when it gives back the unused part of a
+  thread stack. It happened only if the compiler merged that function into a large caller. The
+  published packages 0.1.0 to 0.1.6 are not affected; a program built from source can be
 - A busy uTP connection on a shared port no longer loses a packet because acknowledgements wait to
   be read. Each took one of its 64 places, so the next packet of the peer was dropped, even a
   request or the end of the connection. Past half of the places, a newer one replaces the last
