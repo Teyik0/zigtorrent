@@ -14467,6 +14467,7 @@ test {
     _ = @import("tuning_settings.zig");
     _ = @import("engine_dht_test.zig");
     _ = @import("engine_redial_test.zig");
+    _ = @import("engine_many_files_test.zig");
     _ = @import("engine_parity_test.zig");
     _ = @import("engine_storage_test.zig");
     _ = @import("engine_foreign_file_test.zig");
