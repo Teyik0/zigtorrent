@@ -69,6 +69,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A v2 or hybrid download gives the torrent's metadata to the peers it connects to, as v1 already
   did. A peer that only had the magnet link got nothing from us before our download ended. Private
   torrents still offer nothing, and each peer can ask for the metadata four times at most
+- `peer_info` lists the peers of a v2 download started with a magnet link, and the alerts
+  about its peers and its pieces are sent. The list was always empty and those alerts never came,
+  although the download worked. Present since 0.1.0
 - `seed`, `seed-trackers`, `seed-dht`, `seed-v2` and `seed-v2-trackers` with a limit of several
   connections no longer stop when one peer fails. They print `peer <address> left: <error>` on
   stderr and serve the next ones, and `seed-utp` now prints that line too. The exit code is 0 once

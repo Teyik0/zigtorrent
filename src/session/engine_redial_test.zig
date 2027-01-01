@@ -2,6 +2,7 @@ const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
 const engine_module = @import("engine.zig");
 const network_settings = @import("network_settings.zig");
+const alerts = @import("alerts.zig");
 const dht_fixture = @import("../dht/node_fixture.zig");
 const dht_node = @import("../dht/node.zig");
 const IgnoringPeer = @import("testing/ignoring_peer.zig").Peer;
@@ -136,6 +137,17 @@ const Fixture = struct {
         }
         return error.Timeout;
     }
+
+    fn expect_peer_listed(self: *Fixture, handle: u32) !void {
+        var output: [64]alerts.Alert = undefined;
+        while (true) {
+            const popped = try self.engine.pop_alerts(&output);
+            for (popped.alerts) |alert| {
+                if (alert.handle == handle and alert.kind == .peer_connect) return;
+            }
+            if (popped.pending == 0) return error.NoPeers;
+        }
+    }
 };
 
 test "engine redial: a v2 peer lost between two distant announces is dialed again" {
@@ -193,10 +205,14 @@ test "engine redial: a v2 peer added by hand is dialed again when it stays silen
     var fixture: Fixture = undefined;
     try fixture.init();
     defer fixture.deinit();
+    var settings = fixture.engine.network;
+    settings.alert_mask = alerts.mask_all;
+    try fixture.engine.apply_settings(settings);
     const handle = try fixture.start(null);
     _ = try fixture.engine.connect_peer(handle, fixture.peer.address);
     try fixture.peer.ignore(io, 3);
     try fixture.finish(handle);
+    try fixture.expect_peer_listed(handle);
 }
 
 test "engine redial: a v2 magnet dials nobody until connection_speed allows it" {
