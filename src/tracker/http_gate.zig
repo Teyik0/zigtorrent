@@ -351,9 +351,34 @@ test "HTTP gate: a UDP tracker that has not answered has a few turns and takes n
     try std.testing.expectError(error.TrackerDeferred, gate.enter_udp(io, 1, 10));
 }
 
-fn shared_waiter(gate: *Gate, io: Io, ready: *Io.Event) !Place {
+fn shared_waiter(gate: *Gate, io: Io, tracker: Tracker, ready: *Io.Event) !Place {
     ready.set(io);
-    return gate.enter_shared(io, 1, 5000);
+    return gate.enter_shared(io, tracker, 5000);
+}
+
+test "HTTP gate: a free place goes past the waiter of a tracker with a full share" {
+    const io = testing_io;
+    var gate: Gate = .{};
+    gate.configure(io, 8);
+    var held: [4]Place = undefined;
+    for (&held, [_]Tracker{ 1, 1, 2, 2 }) |*place, tracker|
+        place.* = try gate.enter_shared(io, tracker, 10);
+    var ready: [2]Io.Event = @splat(.unset);
+    var full = try io.concurrent(shared_waiter, .{ &gate, io, 1, &ready[0] });
+    defer _ = full.cancel(io) catch {};
+    try ready[0].wait(io);
+    try io.sleep(.fromMilliseconds(50), .awake);
+    var other = try io.concurrent(shared_waiter, .{ &gate, io, 3, &ready[1] });
+    defer _ = other.cancel(io) catch {};
+    try ready[1].wait(io);
+    try io.sleep(.fromMilliseconds(50), .awake);
+    const start_ms = now_ms(io);
+    gate.leave(io, held[3], .unclear);
+    const place = try other.await(io);
+    try std.testing.expect(now_ms(io) - start_ms < 2000);
+    for ([_]Place{ held[2], held[1], held[0], place }) |taken| gate.leave(io, taken, .unclear);
+    gate.leave(io, try full.await(io), .unclear);
+    try std.testing.expectEqual(@as(u32, 0), gate.active);
 }
 
 test "HTTP gate: a gate that closes gives no place back and still lets stopped through" {
@@ -395,7 +420,7 @@ test "HTTP gate: a place given back within the share goes to a waiter of that tr
     const first = try gate.enter_shared(io, 1, 10);
     const second = try gate.enter_shared(io, 1, 10);
     var ready: Io.Event = .unset;
-    var waiter = try io.concurrent(shared_waiter, .{ &gate, io, &ready });
+    var waiter = try io.concurrent(shared_waiter, .{ &gate, io, 1, &ready });
     defer _ = waiter.cancel(io) catch {};
     try ready.wait(io);
     try io.sleep(.fromMilliseconds(50), .awake);
