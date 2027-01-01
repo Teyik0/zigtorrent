@@ -1,0 +1,92 @@
+
+const SilentServer = struct {
+    server: Io.net.Server,
+    delay_ms: ?i64,
+    started: std.atomic.Value(u32) = .init(0),
+    first_ms: std.atomic.Value(i64) = .init(0),
+    group: Io.Group = .init,
+
+    fn serve(self: *SilentServer, io: Io) anyerror!void {
+        while (true) {
+            const stream = try @import("../net/tcp_deadline.zig").accept(io, &self.server, .{
+                .duration = .{ .clock = .awake, .raw = .fromSeconds(30) },
+            });
+            try self.group.concurrent(io, handle, .{ self, io, stream });
+        }
+    }
+
+    fn handle(self: *SilentServer, io: Io, stream: Io.net.Stream) void {
+        defer stream.close(io);
+        var bytes: [2048]u8 = undefined;
+        const length = script.read_head(io, stream, &bytes) catch return;
+        if (script.contains(bytes[0..length], "event=started")) {
+            _ = self.started.fetchAdd(1, .acq_rel);
+            _ = self.first_ms.cmpxchgStrong(0, now_ms(), .acq_rel, .acquire);
+        }
+        io.sleep(.fromMilliseconds(self.delay_ms orelse 60_000), .awake) catch return;
+        const reply = std.fmt.comptimePrint(
+            "HTTP/1.1 200 OK\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}",
+            .{ announce_plain.len, announce_plain },
+        );
+        script.write_all(io, stream, reply) catch {};
+    }
+};
+
+fn count_started(comptime count: usize, live_delay_ms: ?i64) !void {
+    const io = testing_io;
+    var servers: [count]SilentServer = undefined;
+    var serving: [count]Io.Future(anyerror!void) = undefined;
+    var url_bytes: [count][64]u8 = undefined;
+    var urls: [count][]const u8 = undefined;
+    for (&servers, &serving, &url_bytes, &urls, 0..) |*server, *future, *bytes, *url, index| {
+        const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+        server.* = .{
+            .server = try loopback.listen(io, .{ .kernel_backlog = 64 }),
+            .delay_ms = if (index == count - 1) live_delay_ms else null,
+        };
+        url.* = try std.fmt.bufPrint(bytes, "http://{f}/announce", .{server.server.socket.address});
+        future.* = try io.concurrent(SilentServer.serve, .{ server, io });
+    }
+    defer for (&servers, &serving) |*server, *future| {
+        _ = future.cancel(io) catch {};
+        server.group.cancel(io);
+        server.server.deinit(io);
+    };
+    var directory = std.testing.tmpDir(.{});
+    defer directory.cleanup();
+    const fixture = try Fixture.open(&.{}, &directory);
+    defer fixture.close();
+    var announced: Announced = .{};
+    try announced.build(&urls, false);
+    var root: [engine_module.path_bytes_max]u8 = undefined;
+    const root_len = try directory.dir.realPath(io, &root);
+    var path: [engine_module.path_bytes_max]u8 = undefined;
+    const start_ms = now_ms();
+    fixture.started = try fixture.engine.start(.{
+        .magnet = announced.uri[0..announced.uri_len],
+        .torrent = announced.source[0..announced.source_len],
+        .output_path = try std.fmt.bufPrint(&path, "{s}/twice", .{root[0..root_len]}),
+        .keep_discovering = true,
+    });
+    var working_ms: i64 = -1;
+    while (now_ms() - start_ms < 14_000) {
+        if (working_ms < 0 and live_delay_ms != null) {
+            if (try fixture.listed(urls[count - 1])) |entry| {
+                if (working(entry)) working_ms = now_ms() - start_ms;
+            }
+        }
+        try io.sleep(.fromMilliseconds(20), .awake);
+    }
+    std.debug.print("RESULT_TWICE trackers {d} answer after {?d} ms:", .{ count, live_delay_ms });
+    for (&servers) |*server| std.debug.print(" {d}@{d}", .{
+        server.started.load(.acquire), server.first_ms.load(.acquire) - start_ms,
+    });
+    std.debug.print(" working at {d} ms\n", .{working_ms});
+}
+
+test "twice: count started" {
+    try count_started(3, null);
+    try count_started(4, 0);
+    try count_started(4, 1500);
+    try count_started(4, 2500);
+}

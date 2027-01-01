@@ -1,0 +1,71 @@
+name: Tracker share
+on:
+  push:
+    branches: ["ci/share-close"]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - uses: actions/checkout@v4
+        with: { ref: b1fbef19d42a377056ca461e496b93844a73285e, path: base }
+      - uses: actions/checkout@v4
+        with: { ref: aa3443d3b63096324d9637c78ff1195ef8eeb8bb, path: race_old }
+      - uses: actions/checkout@v4
+        with: { ref: 5b0271ae34816c5dde8e2567346b567131b7ee79, path: share_old }
+      - uses: actions/checkout@v4
+        with: { ref: 3b8dadbed572e8444a2608ab055b7f200d697d77, path: race_new }
+      - uses: actions/checkout@v4
+        with: { ref: 23c67e26d1d0a3f73f08eaafc71ec776cddbe804, path: share_new }
+      - name: Count
+        run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          for name in base race_old share_old race_new share_new; do
+            (cd $name; cat $GITHUB_WORKSPACE/temporary/twice.zig.txt >> src/session/engine_tracker_test.zig
+            zig build test-unit --summary all -Dunit-filter="twice: count started" > build.log 2>&1; echo "RESULT $name exit $?"
+            for candidate in $(ls -t .zig-cache/o/*/test); do
+              LC_ALL=C grep -aq "RESULT_TWICE" "$candidate" && { timeout 120 $candidate > run.log 2>&1; break; }
+            done
+            grep -ah "RESULT_TWICE" run.log || grep -a "error" build.log | head)
+            rm -rf $name/.zig-cache
+          done
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          show() { grep -aE "Build Summary|failed:$|leaked|expected |\.zig:[0-9]+:[0-9]+: error" "$1" | head -60; }
+          zig build test-unit --summary all -Dunit-filter="tracker" -Dunit-filter="HTTP gate" -Dunit-filter="discovery" -Dunit-filter="magnet" -Dunit-filter="incomplete seed" > green.log 2>&1; echo "RESULT green exit $?"; show green.log
+          rm -rf .zig-cache
+          zig build test-unit --summary all -Dunit-filter="HTTP gate" -Dunit-filter="tracker places" -Dunit-filter="tracker race: a download" -Dunit-filter="while a silent one is waited for" > small.log 2>&1; echo "RESULT small exit $?"; show small.log
+          for candidate in $(ls -t .zig-cache/o/*/test); do
+            LC_ALL=C grep -aq "asks a failed tracker again only after" "$candidate" && cp "$candidate" ./share.test && break
+          done
+          passed=0; tried=0; began=$SECONDS
+          while [ $tried -lt 100 ] && [ $((SECONDS - began)) -lt 300 ]; do
+            tried=$((tried + 1))
+            if timeout 300 ./share.test --seed=$tried > round.log 2>&1; then passed=$((passed + 1)); else echo "=== red $tried"; show round.log; fi
+          done
+          echo "RESULT loop $passed of $tried in $((SECONDS - began)) s, lists the test $(grep -ac 'asks a failed tracker again only after' round.log)"
+          red() {
+            git checkout -q -- src; rm -rf .zig-cache
+            python3 - "$2" "$3" "$4" <<'P' || { echo "RESULT $1 edit failed"; return; }
+          import sys
+          path, old, new = sys.argv[1:]
+          text = open(path).read()
+          assert text.count(old) == 1, text.count(old)
+          open(path, "w").write(text.replace(old, new))
+          P
+            zig build test-unit --summary all -Dunit-filter="HTTP gate" -Dunit-filter="tracker places:" -Dunit-filter="ends the wait of an incomplete seed" -Dunit-filter="tracker race: a download" > red.log 2>&1; echo "RESULT $1 exit $?"; show red.log
+          }
+          red "failed asked at once" src/session/discovery.zig "if (self.failed_trackers & tracker_bit(index) != 0) {" "if (self.failed_trackers == 65535 and self.trackers_len == 0) {"
+          red "no schedule" src/session/discovery.zig "if (!self.wait_for_peers) return false;" "if (self.trackers_len != 0) return false;"
+          red "asked beside open requests" src/session/discovery.zig $'                if (self.flying_trackers != 0) {\n                    try await_flight' $'                if (self.trackers_len == 0) {\n                    try await_flight'
+          git checkout -q -- src
