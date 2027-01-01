@@ -56,6 +56,7 @@ pub const CountTracker = struct {
     stopped: std.atomic.Value(u32) = .init(0),
     arrival_order: std.atomic.Value(u32) = .init(0),
     started_ms: std.atomic.Value(i64) = .init(0),
+    started_gap_ms: std.atomic.Value(i64) = .init(0),
     arrival_ms: std.atomic.Value(i64) = .init(0),
 
     fn init(io: Io) !CountTracker {
@@ -105,8 +106,10 @@ pub const CountTracker = struct {
         if (stopped) {
             _ = self.stopped.fetchAdd(1, .acq_rel);
         } else if (script.contains(head, "event=started")) {
+            const current_ms = now_ms(io);
+            const before_ms = self.started_ms.swap(current_ms, .acq_rel);
+            self.started_gap_ms.store(current_ms - before_ms, .release);
             _ = self.started.fetchAdd(1, .acq_rel);
-            self.started_ms.store(now_ms(io), .release);
         }
         if (self.silent.load(.acquire) and !stopped) {
             io.sleep(.fromMilliseconds(counted_ms), .awake) catch return;

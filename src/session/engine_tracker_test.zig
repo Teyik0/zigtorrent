@@ -718,7 +718,10 @@ fn expect_raced(fixture: *Fixture, farm: *race_test.Farm, load: *race_test.Load)
     const open_max = load.open_max.load(.acquire);
     try std.testing.expect(open_max >= 2);
     try std.testing.expect(open_max <= 3);
-    for (farm.trackers[0..farm.opened]) |*tracker| {
+    for (farm.trackers[0..farm.opened], 0..) |*tracker, index| {
+        errdefer std.debug.print("tracker {d}, silent {}, last two started {d} ms apart\n", .{
+            index, tracker.silent.load(.acquire), tracker.started_gap_ms.load(.acquire),
+        });
         try std.testing.expectEqual(@as(u32, 1), tracker.started.load(.acquire));
     }
 }
