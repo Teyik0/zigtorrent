@@ -1103,6 +1103,7 @@ fn fetch_prepared(
     const replaying = work.source.trackers_len != 0;
     const starved = if (result) |_| false else |err| replaying and err == error.NoPeers;
     const prepared = if (starved) preparation.await(io) else preparation.cancel(io);
+    if (starved) if (prepared) |_| {} else |err| if (err == error.Canceled) return err;
     return cached_result(result, prepared);
 }
 
