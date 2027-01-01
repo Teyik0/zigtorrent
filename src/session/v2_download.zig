@@ -51,6 +51,7 @@ const wire = @import("../peer/message.zig");
 const handshake = @import("../peer/handshake.zig");
 const hash_wire = @import("../peer/hash.zig");
 const hash_service = @import("../peer/hash_service.zig");
+const metadata_service = @import("../peer/metadata_service.zig");
 const state = @import("../peer/state.zig");
 const peer_failure = @import("../net/peer_failure.zig");
 const dial_control = @import("dial_control.zig");
@@ -96,6 +97,8 @@ pub const utp_transports_max = 8;
 pub const haves_per_turn_max = 8;
 pub const local_dont_have_id: u8 = 3;
 pub const local_tex_id: u8 = 5;
+const extended_header_bytes = 6;
+const metadata_nodes_max = 32;
 pub const tex_urls_per_send_max = 8;
 const useful_timeout_ms_min = 3000;
 pub const packets_max = 8388608;
@@ -2078,8 +2081,10 @@ const Connection = struct {
 };
 
 fn connection_hello(self: Connection, output: []u8) ![]const u8 {
+    const source = metadata_source(self.torrent);
     return extension_module.encode_handshake(.{
-        .metadata_id = 0,
+        .metadata_id = if (source == null) 0 else metadata_service.local_id,
+        .metadata_size = if (source) |bytes| @intCast(bytes.len) else null,
         .listen_port = if (self.options.incoming_seed) |incoming|
             incoming.tcp_listen_port()
         else
@@ -2092,6 +2097,14 @@ fn connection_hello(self: Connection, output: []u8) ![]const u8 {
         .upload_only = if (self.options.upload_mode) |flag| flag.load(.acquire) else false,
         .client_version = self.options.client_version.text(),
     }, output);
+}
+
+fn metadata_source(torrent: torrent_module.Torrent) ?[]const u8 {
+    if (torrent.private_torrent) return null;
+    const info = torrent.info;
+    if (info.start >= info.end or info.end > torrent.source.len) return null;
+    const source = torrent.source[info.start..info.end];
+    return if (source.len > metadata_service.metadata_bytes_limit) null else source;
 }
 
 const Queued = enum { taken, limited, empty };
@@ -2593,6 +2606,7 @@ const Transfer = struct {
     packet_limit: u32 = packets_max,
     hash_requests: u32 = 0,
     hash_window_start_ms: i64 = 0,
+    metadata_requests_remaining: ?u32 = null,
     upload_requests: u16 = 0,
     upload_window_start_ms: i64 = 0,
     advertised_generation: ?u64 = null,
@@ -3753,6 +3767,7 @@ const Transfer = struct {
         }
         if (message.id == local_dont_have_id) return self.receive_dont_have(message.payload);
         if (message.id == local_tex_id) return self.receive_tex(message.payload);
+        if (message.id == metadata_service.local_id) return self.serve_metadata(message.payload);
         if (message.id != 0 and !self.pex_enabled) return;
         const nodes = self.pex_nodes orelse return error.InvalidBuffers;
         const time_ms = now_ms(self.io);
@@ -3775,6 +3790,27 @@ const Transfer = struct {
         try self.pex_state.commit(time_ms);
         try self.reserve_pending_candidates(time_ms);
         self.update_channel_timeout();
+    }
+
+    fn serve_metadata(self: *Transfer, payload: []const u8) !void {
+        comptime std.debug.assert(hash_wire.frame_bytes_max >=
+            extended_header_bytes + metadata_service.output_bytes_max);
+        const source = metadata_source(self.torrent) orelse return;
+        var remaining = self.metadata_requests_remaining orelse
+            metadata_service.requests_budget(source.len);
+        var nodes: [metadata_nodes_max]bencode.Node = undefined;
+        const output = &self.space.outgoing;
+        const response = try metadata_service.answer(.{
+            .source = source,
+            .remote_id = self.pex_state.remote.metadata_id,
+            .payload = payload,
+            .requests_remaining = &remaining,
+        }, .{ .nodes = &nodes, .output = output[extended_header_bytes..] }) orelse return;
+        self.metadata_requests_remaining = remaining;
+        std.mem.writeInt(u32, output[0..4], @intCast(2 + response.payload.len), .big);
+        output[4] = 20;
+        output[5] = response.id;
+        try write_raw(self.channel, output[0 .. extended_header_bytes + response.payload.len]);
     }
 
     fn hash_response(self: *Transfer, request: hash_wire.Request) ![]const u8 {
@@ -6191,6 +6227,8 @@ fn check_pex_handshake(options: PexHandshakeTest) !void {
     var torrent: torrent_module.Torrent = undefined;
     torrent.private_torrent = options.private_torrent;
     torrent.info_hash = @splat(1);
+    torrent.source = "de";
+    torrent.info = .{ .start = 0, .end = 2 };
     const layout: wire.Layout = .{
         .piece_count = 1,
         .piece_length_bytes = 16384,
@@ -6238,6 +6276,8 @@ fn check_sent_pex_handshake(bytes: []const u8, private_torrent: bool, port: ?u16
     try remote.apply(message.extended.payload, &nodes);
     try std.testing.expectEqual(port, remote.listen_port);
     try std.testing.expectEqual(pex_module.local_id, remote.pex_id);
+    try std.testing.expectEqual(metadata_service.local_id, remote.metadata_id);
+    try std.testing.expectEqual(@as(?u32, 2), remote.metadata_size);
 }
 
 test "v2 download: typed PEX handshake is public only and private sends no extension offer" {
@@ -6313,6 +6353,102 @@ const PexRelayPeer = struct {
         }
     }
 };
+
+const MetadataPeer = struct {
+    server: *Io.net.Server,
+    torrent: torrent_module.Torrent,
+    offered_bytes: ?u32 = null,
+    received_bytes: usize = 0,
+
+    fn run(self: *MetadataPeer, io: Io) anyerror!void {
+        const extension = @import("../peer/extension.zig");
+        const socket = try connect.accept(io, self.server, timeout_ms(3000));
+        defer socket.close(io);
+        var frame: [1024]u8 = undefined;
+        const channel: tcp.Channel = .{
+            .network = .{ .io = io, .stream = socket, .timeout = timeout_ms(1000) },
+            .frame = &frame,
+            .layout = try layout_module.layout_for_native(self.torrent),
+        };
+        const hash = self.torrent.info_hash[0..20].*;
+        _ = try fallback_handshake(channel, hash);
+        var bytes: [68]u8 = undefined;
+        try channel.write_all(try handshake.encode_handshake(.{
+            .info_hash = hash,
+            .peer_id = @splat(7),
+            .reserved = .{ 0, 0, 0, 0, 0, 0x10, 0, 0 },
+        }, &bytes));
+        const hello = try channel.receive();
+        try std.testing.expect(hello == .extended and hello.extended.id == 0);
+        var nodes: [32]bencode.Node = undefined;
+        var remote: extension.State = .{};
+        try remote.apply(hello.extended.payload, &nodes);
+        self.offered_bytes = remote.metadata_size;
+        if (remote.metadata_id == 0) return;
+        try channel.send(.{ .extended = .{ .id = 0, .payload = "d1:md11:ut_metadatai3eee" } });
+        const request = "d8:msg_typei0e5:piecei0ee";
+        const info = self.torrent.source[self.torrent.info.start..self.torrent.info.end];
+        for (0..metadata_service.responses_factor) |_| {
+            try channel.send(.{ .extended = .{ .id = remote.metadata_id, .payload = request } });
+            const answer = try receive_metadata(channel);
+            try std.testing.expect(std.mem.startsWith(u8, answer, "d8:msg_typei1e"));
+            try std.testing.expect(std.mem.endsWith(u8, answer, info));
+            self.received_bytes += info.len;
+        }
+        try channel.send(.{ .extended = .{ .id = remote.metadata_id, .payload = request } });
+        const refusal = try receive_metadata(channel);
+        try std.testing.expectEqualStrings("d8:msg_typei2e5:piecei0ee", refusal);
+    }
+
+    fn receive_metadata(channel: tcp.Channel) ![]const u8 {
+        for (0..8) |_| {
+            const message = try channel.receive();
+            if (message == .extended and message.extended.id == 3) return message.extended.payload;
+        }
+        return error.TestUnexpectedResult;
+    }
+};
+
+fn expect_metadata_served(scenario: FallbackCase) !void {
+    const io = testing_io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const scratch = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(scratch);
+    var source: [1024]u8 = undefined;
+    var nodes: [2048]bencode.Node = undefined;
+    var entries: [4]torrent_module.File = undefined;
+    var paths: [8]bencode.Span = undefined;
+    const torrent = try fallback_torrent(&source, .{
+        .nodes = &nodes,
+        .files = &entries,
+        .path_components = &paths,
+    }, scenario);
+    var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer server.deinit(io);
+    var peer: MetadataPeer = .{ .server = &server, .torrent = torrent };
+    var task = try io.concurrent(MetadataPeer.run, .{ &peer, io });
+    defer _ = task.cancel(io) catch {};
+    var parent: [4096]u8 = undefined;
+    const length = try temporary.dir.realPath(io, &parent);
+    var path: [4096]u8 = undefined;
+    if (fetch(io, torrent, .{
+        .address = server.socket.address,
+        .output_path = try std.fmt.bufPrint(&path, "{s}/out", .{parent[0..length]}),
+        .pex_nodes = &nodes,
+        .peer_id = @splat(0x71),
+        .timeout_ms = 4000,
+    }, scratch)) |_| return error.TestUnexpectedResult else |_| {}
+    try task.await(io);
+    const info = torrent.source[torrent.info.start..torrent.info.end];
+    try std.testing.expectEqual(@as(?u32, @intCast(info.len)), peer.offered_bytes);
+    try std.testing.expectEqual(metadata_service.responses_factor * info.len, peer.received_bytes);
+}
+
+test "v2 download: a peer that only has the magnet gets the metadata during our download" {
+    try expect_metadata_served(.pure_v2);
+    try expect_metadata_served(.hybrid);
+}
 
 test "v2 download: a data relay supplies the sole useful PEX peer then disconnects" {
     const io = testing_io;

@@ -7,7 +7,7 @@ compliance is claimed. No implementation source was copied.
 
 ## Negotiation and input validation
 
-The local BEP 10 mapping is lt_donthave=3, ut_pex=2, ut_metadata=0 during public
+The local BEP 10 mapping is ut_metadata=1, ut_pex=2, lt_donthave=3 during public
 data transfer. Extension mappings are directional: the remote peer can send a
 withdrawal using our ID 3 even if it never advertises its own receive mapping.
 Its advertised ID, if any, describes the opposite direction. The shared extension

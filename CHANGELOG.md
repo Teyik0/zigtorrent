@@ -66,6 +66,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A v2 or hybrid download gives the torrent's metadata to the peers it connects to, as v1 already
+  did. A peer that only had the magnet link got nothing from us before our download ended. Private
+  torrents still offer nothing, and each peer can ask for the metadata four times at most
 - `pause`, `remove` and `close` no longer hang when they come before the first tracker has answered
   and no peer is known. The stop was lost, and the call waited for a peer or for `timeout_ms`, while
   every other call to the engine waited behind it. One tracker that answers after a second was
