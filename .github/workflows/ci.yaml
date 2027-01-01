@@ -1,0 +1,26 @@
+name: CI
+on:
+  workflow_dispatch:
+    inputs:
+      seconds: { type: string, default: "2400" }
+jobs:
+  loss:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: { copy: [1, 2] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: 19e852e2866d139da39acd53352ec1bc212aa782, path: base }
+      - uses: actions/checkout@v4
+        with: { ref: a9a46fed229d3136d67c6fec1cb1b4842f640729, path: fixed }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - name: Build both
+        run: |
+          sudo apt-get update -q; sudo apt-get install -y -q python3-libtorrent ethtool; /usr/bin/python3 -c "import libtorrent; print(libtorrent.version)"
+          for v in base fixed; do ( cd $v; git log -1 --format='%H %s'; python3 ../loop/instrument.py $v; zig build -Doptimize=ReleaseFast --summary none; cp zig-out/bin/zigtorrent ../$v.bin ); done; ls -l *.bin
+      - name: Measure
+        run: uname -r; nproc; sudo modprobe sch_netem || sudo apt-get install -y linux-modules-extra-$(uname -r); sudo -E env PATH="$PATH" ROOT="$PWD" /usr/bin/python3 loop/bench.py ${{ inputs.seconds }}
