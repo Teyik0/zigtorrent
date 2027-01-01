@@ -1,0 +1,14 @@
+.github/workflows/private.yaml
+  h_a2cbd1b0e3ae6e 1-50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "39d77bc694e3e4b7f116bcfc60084afc7880baa6",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
