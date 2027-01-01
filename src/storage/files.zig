@@ -1650,9 +1650,9 @@ fn open_entry_mode(
 fn read_multi(io: Io, workspace: *Workspace, output: []u8, offset_bytes: u64) !usize {
     if (offset_bytes > workspace.total_bytes) return error.InvalidStorageRange;
     const wanted: usize = @intCast(@min(output.len, workspace.total_bytes - offset_bytes));
-    try validate_selected_range(workspace, offset_bytes, wanted);
     const guard = lock_pool(io, workspace);
     defer unlock_pool(io, workspace, guard);
+    try validate_selected_range(workspace, offset_bytes, wanted);
     const entries = workspace.active_entries();
     var copied: usize = 0;
     var index = first_entry_at(entries, offset_bytes);
@@ -1697,9 +1697,9 @@ fn write_multi(
     const total = file_parts.total_len(parts);
     if (offset_bytes > workspace.total_bytes or
         total > workspace.total_bytes - offset_bytes) return error.InvalidStorageRange;
-    try validate_selected_range(workspace, offset_bytes, total);
     const guard = lock_pool(io, workspace);
     defer unlock_pool(io, workspace, guard);
+    try validate_selected_range(workspace, offset_bytes, total);
     const entries = workspace.active_entries();
     var cursor: file_parts.Cursor = .{ .parts = parts };
     var index = first_entry_at(entries, offset_bytes);
@@ -1781,12 +1781,14 @@ fn write_part(io: Io, part: *part_file.PartFile, chunk: []const u8, position: u6
 pub fn begin_transaction(io: Io, source: *Workspace, target: *Workspace) !void {
     std.debug.assert(source != target);
     target.pool_lock = .init;
+    const guard = lock_pool(io, source);
+    defer unlock_pool(io, source, guard);
     copy_unlocked_fields(target, source);
     if (!source.large) return;
     if (source.staged_entries.len < source.count) return error.BufferTooSmall;
     if (source.pooled() and source.staged_pool_slots.len < source.pool_limit)
         return error.BufferTooSmall;
-    if (source.pooled()) close_pool(io, source);
+    if (source.pooled()) close_pool_locked(io, source);
     @memcpy(source.staged_entries[0..source.count], source.external_entries[0..source.count]);
     copy_unlocked_fields(target, source);
     target.external_entries = source.staged_entries;
@@ -1795,9 +1797,7 @@ pub fn begin_transaction(io: Io, source: *Workspace, target: *Workspace) !void {
     source.pool_owner = target;
 }
 
-fn close_pool(io: Io, workspace: *Workspace) void {
-    const guard = lock_pool(io, workspace);
-    defer unlock_pool(io, workspace, guard);
+fn close_pool_locked(io: Io, workspace: *Workspace) void {
     const entries = workspace.active_entries();
     for (workspace.pool_slots[0..workspace.pool_count]) |index| {
         entries[index].file.close(io);
@@ -1813,8 +1813,10 @@ fn copy_unlocked_fields(target: *Workspace, source: *const Workspace) void {
     }
 }
 
-pub fn commit_transaction(source: *Workspace, target: *const Workspace) void {
+pub fn commit_transaction(io: Io, source: *Workspace, target: *const Workspace) void {
     std.debug.assert(source != target);
+    const guard = lock_pool(io, source);
+    defer unlock_pool(io, source, guard);
     if (!source.large) {
         copy_unlocked_fields(source, target);
         return;
@@ -1834,6 +1836,8 @@ pub fn commit_transaction(source: *Workspace, target: *const Workspace) void {
 }
 
 pub fn abort_transaction(io: Io, source: *Workspace, target: *Workspace) void {
+    const guard = lock_pool(io, source);
+    defer unlock_pool(io, source, guard);
     if (target.part) |part| source.part = part;
     const staged = target.active_entries();
     if (target.pooled()) {
@@ -3879,7 +3883,7 @@ test "storage files: transactions never copy or overwrite the pool lock" {
     try std.testing.expectEqual(@as(usize, 3), target.count);
     try std.testing.expect(target.pool_lock.tryLock());
     target.count = 5;
-    commit_transaction(&source, &target);
+    commit_transaction(testing_io, &source, &target);
     try std.testing.expectEqual(@as(usize, 5), source.count);
     try std.testing.expect(!source.pool_lock.tryLock());
     source.pool_lock.unlock(testing_io);
