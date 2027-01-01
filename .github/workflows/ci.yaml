@@ -1,0 +1,47 @@
+name: CI
+on:
+  workflow_dispatch:
+    inputs:
+      head: { type: string, default: 7cec8abefa1c87ed52e47efc70b8fa102cd898b9 }
+      follow: { type: string, default: verify/keep-trackers }
+      workers: { type: string, default: "16" }
+      seconds: { type: string, default: "1800" }
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { copy: [1, 2, 3, 4] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.head }}", path: head }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.follow }}", path: follow }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Build both
+        run: |
+          for v in head follow; do
+            ( cd $v; git log -1 --format='%H %s'; ( cd sdk && bun install --frozen-lockfile )
+              zig build sdk -Doptimize=ReleaseSafe --summary none
+              cp "$(find zig-out -name 'zigtorrent.node' | head -1)" ../$v.node )
+            python3 loop/patch.py $v
+          done; ls -la *.node
+      - name: Loop under load
+        run: |
+          nproc; export ROOT=$PWD; mkdir -p out; end=$(( $(date +%s) + ${{ inputs.seconds }} ))
+          for w in $(seq ${{ inputs.workers }}); do bash loop/worker.sh $w $end $PWD/out & done
+          sleep 60; uptime; wait
+          cat out/results-*.txt | awk '{k=$1" "$2; n[k]++; if ($5!=0) b[k]++; split($6,a,"="); s[k]+=a[2]} END {for (k in n) print k, "rounds", n[k], "red", b[k]+0, "stray", s[k]+0}'
+      - name: Failures
+        if: always()
+        run: for l in out/*.log; do [ -e "$l" ] || continue; echo "=== $l"; tail -c 5000 $l; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "logs-${{ matrix.copy }}", path: out }
