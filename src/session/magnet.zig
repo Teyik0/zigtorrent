@@ -594,12 +594,18 @@ fn transfer_v1(io: Io, resolved: ResolvedV1, options: Options, workspace: *Works
         .cached = options.cached_torrent != null,
     });
     download.complete(io, torrent, storage) catch |err| return swarm.local_failure(err);
-    if (options.seed_after_download != null) {
+    if (options.seed_after_download) |config| {
         const retired = try retire_incoming(io, options);
         options.done_after_flush.?.store(true, .release);
         var completion: accounting.Completion = .{};
+        const known = options.tracker_override orelse options.cached_catalog;
+        const catalog = try known_catalog(resolved.magnet, known);
         if (source.tracking) |tracking| {
-            tracking.leave_to_seed(&completion);
+            const address = seed_address(config, retired.address);
+            tracking.leave_to_seed(.{
+                .catalog = &catalog,
+                .port = address.getPort(),
+            }, &completion);
             source.tracking = null;
         }
         source.deinit(io);
@@ -611,6 +617,14 @@ fn transfer_v1(io: Io, resolved: ResolvedV1, options: Options, workspace: *Works
             .completion = &completion,
         }, false);
     }
+}
+
+fn seed_address(
+    config: auto_seed.SeedAfterDownload,
+    retired: ?Io.net.IpAddress,
+) Io.net.IpAddress {
+    if (config.incoming_listener != null or config.address.getPort() != 0) return config.address;
+    return retired orelse config.address;
 }
 
 fn retire_incoming(io: Io, options: Options) !incoming_seed.Retired {
@@ -792,10 +806,7 @@ fn seed_existing(
         options.seed_after_download orelse return error.InvalidSeedOptions,
         options.peer_filter,
     );
-    if (identity.listen_address) |address| {
-        if (config.incoming_listener == null and config.address.getPort() == 0)
-            config.address = address;
-    }
+    config.address = seed_address(config, identity.listen_address);
     const workspace = (options.seed_workspace orelse return error.InvalidSeedOptions).prepare_v1();
     const live = options.live orelse return error.InvalidSeedOptions;
     const available = if (live.selected_files.load(.acquire) != all_files(torrent.files.len))

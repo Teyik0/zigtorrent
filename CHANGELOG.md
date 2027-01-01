@@ -76,6 +76,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   reports `completed` to it too. Each tracker gets it once, after `started`, and only after a real
   download: never for a selection of files, a check, an import or a finished torrent that starts
   again. A tracker that refuses it gets it again; one whose answer is lost does not
+- A download that changes to seeding on the same port keeps its place on its trackers. Each of them
+  got `stopped` and then `started` again, and could give the torrent no peer in between
 - `pause`, `remove` and `close` no longer hang when they come before the first tracker has answered
   and no peer is known. The stop was lost, and the call waited for a peer or for `timeout_ms`, while
   every other call to the engine waited behind it. One tracker that answers after a second was

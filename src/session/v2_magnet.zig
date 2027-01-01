@@ -236,7 +236,10 @@ pub fn get(io: Io, magnet: magnet_module.Magnet, options: Options, scratch: *Wor
     if (options.seed_after_download) |auto| {
         work.stop(io);
         var completion: accounting.Completion = .{};
-        mirrored.leave_to_seed(io, &completion);
+        mirrored.leave_to_seed(io, .{
+            .catalog = &catalog,
+            .port = auto.config.address.getPort(),
+        }, &completion);
         const seeding = try auto_seed_v2.inherit_peer_filter(auto, options.peer_filter);
         try seed_completed(io, options, &source, context, catalog, seeding, &completion);
     }
@@ -393,7 +396,10 @@ fn seed_completed(
     completion: *accounting.Completion,
 ) !void {
     if (source.tracking) |tracking| {
-        tracking.leave_to_seed(completion);
+        tracking.leave_to_seed(.{
+            .catalog = &catalog,
+            .port = auto.config.address.getPort(),
+        }, completion);
         source.tracking = null;
     }
     source.deinit(io);

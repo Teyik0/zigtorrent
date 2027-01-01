@@ -343,7 +343,8 @@ pub fn Seeder(comptime Format: type) type {
             @memset(workspace.available[available.len..], 0);
             try begin_startup(io, options, layout, available, workspace);
             workspace.tracker.catalog = existing.catalog;
-            workspace.tracker.completion = if (existing.completion) |value| value.* else .{};
+            workspace.tracker.completion.reset();
+            if (existing.completion) |value| workspace.tracker.completion.copy(value);
             const service = try startup_service(torrent, options, workspace);
             if (existing.verify_existing) {
                 const storage_lock = live_storage_lock(options);
@@ -454,7 +455,7 @@ pub fn Seeder(comptime Format: type) type {
                 try Format.untrusted_available(torrent, &workspace.available);
             try begin_startup(io, options, layout, trusted, workspace);
             const nodes = seed.startup_buffer(options, workspace.startup_nodes());
-            workspace.tracker.completion = .{};
+            workspace.tracker.completion.reset();
             workspace.tracker.catalog = if (options.announce_trackers)
                 try Format.tracker_catalog(torrent, nodes)
             else
@@ -589,7 +590,10 @@ pub fn Seeder(comptime Format: type) type {
         pub fn serve_bound(session: Session) !void {
             var hosted: Hosted = undefined;
             hosted.session = session;
-            try hosted.open();
+            hosted.open() catch |err| {
+                hosted.abandon();
+                return err;
+            };
             return hosted.close(hosted.run());
         }
 
@@ -623,26 +627,25 @@ pub fn Seeder(comptime Format: type) type {
             fn start_all_announces(self: *Hosted, address: Io.net.IpAddress) !void {
                 const session = self.session;
                 const monitor = session.options.monitor orelse return error.InvalidSeedOptions;
-                const hashes = announce_hashes(session);
-                const secondary_target = if (hashes.secondary) |hash|
-                    Format.secondary_target(session, hash, address)
-                else
-                    null;
-                self.primary = try start_announces(session, .{
-                    .tracker = &session.workspace.tracker,
-                    .tracker_monitor = &monitor.tracker,
-                    .dht = &session.workspace.dht,
-                    .dht_monitor = &monitor.dht,
-                    .info_hash = hashes.primary,
-                    .address = address,
-                });
+                const targets = announce_targets(session, monitor, address);
+                self.primary = try start_announces(session, targets.primary);
                 errdefer self.primary.cancel(session.io);
-                self.secondary = if (secondary_target) |target|
+                self.secondary = if (targets.secondary) |target|
                     try start_announces(session, target)
                 else
                     .{};
-                const target = secondary_target orelse return;
+                const target = targets.secondary orelse return;
                 monitor.tracker.mirror.store(target.tracker_monitor, .release);
+            }
+
+            pub fn abandon(self: *const Hosted) void {
+                const session = self.session;
+                const monitor = session.options.monitor orelse return;
+                if (session.workspace.tracker.completion.records_used == 0) return;
+                const address = seed.listen_address(session.options);
+                const targets = announce_targets(session, monitor, address);
+                if (targets.secondary) |target| announce_task(session, target, monitor).stop();
+                announce_task(session, targets.primary, monitor).stop();
             }
 
             fn stop_announces(self: *Hosted) void {
@@ -686,6 +689,30 @@ pub fn Seeder(comptime Format: type) type {
             return .{ .primary = primary, .secondary = secondary };
         }
 
+        const AnnounceTargets = struct { primary: AnnounceTarget, secondary: ?AnnounceTarget };
+
+        fn announce_targets(
+            session: Session,
+            monitor: *monitor_module.Monitor,
+            address: Io.net.IpAddress,
+        ) AnnounceTargets {
+            const hashes = announce_hashes(session);
+            return .{
+                .secondary = if (hashes.secondary) |hash|
+                    Format.secondary_target(session, hash, address)
+                else
+                    null,
+                .primary = .{
+                    .tracker = &session.workspace.tracker,
+                    .tracker_monitor = &monitor.tracker,
+                    .dht = &session.workspace.dht,
+                    .dht_monitor = &monitor.dht,
+                    .info_hash = hashes.primary,
+                    .address = address,
+                },
+            };
+        }
+
         pub const AnnounceTarget = struct {
             tracker: *announcer.Workspace,
             tracker_monitor: *tracker_monitor.Monitor,
@@ -710,8 +737,17 @@ pub fn Seeder(comptime Format: type) type {
             const options = session.options;
             if (!options.announce_trackers) return null;
             const monitor = options.monitor orelse return error.InvalidSeedOptions;
+            return announce_task(session, target, monitor).start();
+        }
+
+        fn announce_task(
+            session: Session,
+            target: AnnounceTarget,
+            monitor: *monitor_module.Monitor,
+        ) announcer.Task {
+            const options = session.options;
             const policy = options.tracker_policy;
-            return (announcer.Task{
+            return .{
                 .io = session.io,
                 .workspace = target.tracker,
                 .tls_root_der = options.tls_root_der,
@@ -733,7 +769,7 @@ pub fn Seeder(comptime Format: type) type {
                 .ip_filter = seed.tracker_filter(options),
                 .private = session.torrent.private_torrent,
                 .jobs = policy.jobs,
-            }).start();
+            };
         }
 
         fn start_dht(session: Session, target: AnnounceTarget) !?Io.Future(void) {

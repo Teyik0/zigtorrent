@@ -515,22 +515,45 @@ pub const Service = struct {
         return error.ScrapeTorrentMissing;
     }
 
-    pub fn leave_to_seed(self: Service, completion: *accounting.Completion) void {
+    pub fn leave_to_seed(
+        self: Service,
+        seed: accounting.Seed,
+        completion: *accounting.Completion,
+    ) void {
         self.workspace.mutex.lockUncancelable(self.io);
         download_race.abandon(self);
         completion.owed = self.finished();
-        if (completion.owed) for (self.workspace.live_records()) |*record| {
-            const query_options = record.query orelse continue;
-            if (!record.started_attempted) continue;
-            if (!record.started and record.start_refused) continue;
-            completion.hear(self.info_hash, query_options.url, .{
-                .last = if (record.started) .completed else .started,
-                .address = query_options.address,
-            });
-            record.started_attempted = record.started;
-        };
+        for ([_]bool{ true, false }) |answered| {
+            for (self.workspace.live_records()) |*record| {
+                if (record.started == answered) self.leave_record(record, seed, completion);
+            }
+        }
         self.workspace.mutex.unlock(self.io);
         self.stop();
+    }
+
+    fn leave_record(
+        self: Service,
+        record: *Record,
+        seed: accounting.Seed,
+        completion: *accounting.Completion,
+    ) void {
+        const query_options = record.query orelse return;
+        if (!record.started_attempted) return;
+        if (!record.started and record.start_refused) return;
+        const url = query_options.url;
+        if (completion.of(self.info_hash, url) != null) return;
+        const same_port = query_options.port == seed.port;
+        const kept = seed.catalog.contains(url) and (same_port or !record.started);
+        completion.hear(self.info_hash, url, .{
+            .last = if (!kept) .closed else if (record.started) .answered else .started,
+            .completed = !kept or record.completed_sent,
+            .address = query_options.address,
+            .tracker_id = record.status.tracker_id_bytes(),
+        });
+        if (!kept) return;
+        record.started = false;
+        record.started_attempted = false;
     }
 
     pub fn stop(self: Service) void {

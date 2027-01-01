@@ -183,7 +183,7 @@ fn legacy_target(
 ) Core.AnnounceTarget {
     const legacy = &session.workspace.legacy;
     legacy.tracker.catalog = session.workspace.tracker.catalog;
-    legacy.tracker.completion = session.workspace.tracker.completion;
+    legacy.tracker.completion.copy(&session.workspace.tracker.completion);
     legacy.tracker.reset_records();
     legacy.tracker_monitor = .{ .board = session.options.mirror_board };
     legacy.dht_monitor = .{};

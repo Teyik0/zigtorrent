@@ -9,7 +9,17 @@ import { bounded } from "./v2_peer_fixture.ts";
 
 export type Kind = "http" | "udp";
 export type Event = "none" | "completed" | "started" | "stopped";
-export type Announce = { at_ms: number; event: Event; hash: string; left: bigint };
+export type Announce = Readonly<{
+    at_ms: number;
+    downloaded: bigint;
+    event: Event;
+    hash: string;
+    key: number;
+    left: bigint;
+    peer_id: string;
+    port: number;
+    uploaded: bigint;
+}>;
 export type Answer = Readonly<{
     delay_ms?: number;
     peer_port?: number;
@@ -20,6 +30,7 @@ export type Answer = Readonly<{
 const events = ["none", "completed", "started", "stopped"] as const;
 const connection_id = 77n;
 const hash_pattern = /[?&]info_hash=(?<hash>[^&]+)/u;
+const peer_id_pattern = /[?&]peer_id=(?<peer_id>[^&]+)/u;
 const escape_pattern = /%(?<hex>[\da-f]{2})|./giu;
 
 export function magnet_topics(torrent: Uint8Array, version: TorrentVersion): string {
@@ -109,8 +120,8 @@ export class LogTracker {
         return this.log.filter((entry) => entry.event === event).length;
     }
 
-    #record(event: Event, hash: Buffer, left: bigint): void {
-        this.log.push({ at_ms: performance.now(), event, hash: hash.toString("hex"), left });
+    #record(announce: Omit<Announce, "at_ms">): void {
+        this.log.push({ at_ms: performance.now(), ...announce });
     }
 
     async #receive(bytes: Buffer, remote: RemoteInfo): Promise<void> {
@@ -127,7 +138,16 @@ export class LogTracker {
         }
         const event = events[bytes.readUInt32BE(80)];
         assert(event);
-        this.#record(event, bytes.subarray(16, 36), bytes.readBigUInt64BE(64));
+        this.#record({
+            downloaded: bytes.readBigUInt64BE(56),
+            event,
+            hash: bytes.subarray(16, 36).toString("hex"),
+            key: bytes.readUInt32BE(88),
+            left: bytes.readBigUInt64BE(64),
+            peer_id: bytes.subarray(36, 56).toString("hex"),
+            port: bytes.readUInt16BE(96),
+            uploaded: bytes.readBigUInt64BE(72),
+        });
         await delay(this.answer.delay_ms ?? 0);
         const peers = this.#peers();
         const head = Buffer.alloc(20);
@@ -147,12 +167,18 @@ export class LogTracker {
         const url = request.url ?? "";
         const query = new URL(url, "http://localhost").searchParams;
         const hash = hash_pattern.exec(url)?.groups?.hash;
-        assert(hash);
-        this.#record(
-            (query.get("event") ?? "none") as Event,
-            raw_bytes(hash),
-            BigInt(query.get("left") ?? "-1")
-        );
+        const peer_id = peer_id_pattern.exec(url)?.groups?.peer_id;
+        assert(hash && peer_id);
+        this.#record({
+            downloaded: BigInt(query.get("downloaded") ?? "-1"),
+            event: (query.get("event") ?? "none") as Event,
+            hash: raw_bytes(hash).toString("hex"),
+            key: Number.parseInt(query.get("key") ?? "", 16),
+            left: BigInt(query.get("left") ?? "-1"),
+            peer_id: raw_bytes(peer_id).toString("hex"),
+            port: Number(query.get("port")),
+            uploaded: BigInt(query.get("uploaded") ?? "-1"),
+        });
         if (this.answer.silent) {
             return;
         }
