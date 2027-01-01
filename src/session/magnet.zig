@@ -915,6 +915,19 @@ fn get_hybrid(
     try hybrid_magnet.get(io, info.bytes, source, context, forwarded, hybrid_workspace(workspace));
 }
 
+fn hybrid_swarm(tuning: download.SwarmTuning) @import("v2_magnet.zig").Swarm {
+    return .{
+        .peers_max = tuning.peers_max,
+        .choking = tuning.choking,
+        .request_queue_time_ms = tuning.request_queue_time_ms,
+        .max_out_request_queue = tuning.max_out_request_queue,
+        .send_redundant_have = tuning.send_redundant_have,
+        .settings_live = tuning.settings_live,
+        .pex = tuning.pex,
+        .client_version = tuning.client_version,
+    };
+}
+
 fn hybrid_options(
     io: Io,
     magnet: magnet_module.Magnet,
@@ -968,8 +981,10 @@ fn hybrid_options(
         .inbound = options.inbound,
         .upload_mode = options.upload_mode,
         .allow_multiple_connections_per_ip = options.allow_multiple_connections_per_ip,
-        .peers_max = options.swarm_tuning.peers_max,
-        .pex = options.swarm_tuning.pex,
+        .swarm = hybrid_swarm(options.swarm_tuning),
+        .jobs = options.tracker_policy.jobs,
+        .utp_tuning = options.utp_tuning,
+        .share_mode = options.swarm_tuning.share_mode,
         .peer_memory = options.peer_memory,
         .bans = options.bans,
         .dialing = if (options.swarm_tuning.dialing) |dialing|

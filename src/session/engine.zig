@@ -29,6 +29,7 @@ const seed_utp_relay = @import("seed_utp_relay.zig");
 const v2_seed = @import("v2_seed.zig");
 const seed_monitor_module = @import("seed_monitor.zig");
 const v2_magnet = @import("v2_magnet.zig");
+const v2_forward = @import("v2_forward.zig");
 const discovery = @import("discovery.zig");
 const v2_download = @import("v2_download.zig");
 const v2_metainfo = @import("../torrent/metainfo_v2.zig");
@@ -357,6 +358,14 @@ const v1_selection = @import("../torrent/selection.zig");
 const v2_selection_mask_files_max = v1_selection.files_max;
 pub const v2_selection_files_max = v2_metainfo.files_max;
 pub const v2_selection_words_max = (v2_selection_files_max + 63) / 64;
+
+const v2_fields_own = [_]v2_forward.Field{
+    .file_paths,       .pex_nodes,        .discovery_info_hash, .policy_timeout_ms, .work,
+    .address,          .output_path,      .timeout_ms,          .peer_timeout_ms,   .progress,
+    .network,          .live,             .peer_id,             .selected_files,    .selected_set,
+    .verified_pieces,  .class_limiter,    .peer_pieces_max,     .storage,           .share_mode,
+    .tracker_exchange, .priority_address, .upload_mode,         .handoff,
+};
 
 const V2Magnet = struct {
     info_hash: [32]u8,
@@ -1248,31 +1257,7 @@ const Slot = struct {
         if (self.v2_magnet) |*source| {
             const magnet = self.cached_magnet orelse return error.InvalidMetadata;
             var magnet_options: v2_magnet.Options = .{
-                .swarm = .{
-                    .peers_max = self.v2_options.peers_max,
-                    .choking = self.v2_options.choking,
-                    .request_queue_time_ms = self.v2_options.request_queue_time_ms,
-                    .max_out_request_queue = self.v2_options.max_out_request_queue,
-                    .send_redundant_have = self.v2_options.send_redundant_have,
-                    .settings_live = self.v2_options.settings_live,
-                    .pex = self.v2_options.pex,
-                },
-                .peer_filter = self.v2_options.peer_filter,
-                .peer_memory = self.v2_options.peer_memory,
-                .jobs = self.v2_options.jobs,
-                .alert_sink = self.v2_options.alert_sink,
-                .peer_stats = self.v2_options.peer_stats,
-                .bans = self.v2_options.bans,
-                .dialing = self.v2_options.dialing,
-                .encryption = self.v2_options.encryption,
-                .proxy = self.v2_options.proxy,
                 .announce = self.announce,
-                .webseeds = self.v2_options.webseeds,
-                .policy = self.v2_options.policy,
-                .incoming_seed = self.v2_options.incoming_seed,
-                .global_progress = self.v2_options.global_progress,
-                .transport = self.v2_options.transport,
-                .transport_fallback = self.v2_options.transport_fallback,
                 .info_hash = source.info_hash,
                 .info_hash_v1 = magnet.info_hash_v1,
                 .catalogue = &self.v2_torrent,
@@ -1288,7 +1273,6 @@ const Slot = struct {
                 .timeout_ms = try self.transfer_remaining_ms(io),
                 .source_timeout_ms = source.source_timeout_ms,
                 .peer_timeout_ms = self.v2_options.peer_timeout_ms orelse 3000,
-                .resume_existing = self.v2_options.resume_existing,
                 .dht_bootstrap = source.dht_bootstrap,
                 .tracker_policy = self.tracker_policy,
                 .tls_root_der = self.tls_roots,
@@ -1301,9 +1285,6 @@ const Slot = struct {
                 else
                     null,
                 .storage = self.storage_tuning,
-                .holepunch = self.v2_options.holepunch,
-                .utp_relay = self.v2_options.utp_relay,
-                .ssl_route = self.v2_options.ssl_route,
                 .ssl_service = self.options.ssl_service,
                 .tracker_tuning = self.tracker_tuning,
                 .peer_fingerprint = self.peer_fingerprint,
@@ -1319,9 +1300,8 @@ const Slot = struct {
                 .share_mode = self.options.swarm_tuning.share_mode,
                 .upload_mode = &self.upload_mode,
                 .apply_ip_filter_to_trackers = self.apply_ip_filter_to_trackers,
-                .sequential = self.v2_options.sequential,
-                .piece_deadlines = self.v2_options.piece_deadlines,
             };
+            v2_forward.spread(&magnet_options, self.v2_options, &v2_fields_own);
             self.apply_magnet_policy(&magnet_options);
             const resumes_seeding = magnet_options.seed_after_download != null and
                 self.auto_seed_done();
@@ -1332,10 +1312,6 @@ const Slot = struct {
     }
 
     fn apply_magnet_policy(self: *const Slot, magnet_options: *v2_magnet.Options) void {
-        const multiple = self.v2_options.allow_multiple_connections_per_ip;
-        magnet_options.allow_multiple_connections_per_ip = multiple;
-        if (@hasField(v2_magnet.Options, "inbound"))
-            magnet_options.inbound = self.v2_options.inbound;
         magnet_options.allow_local_web_seeds = self.options.allow_local_web_seeds;
     }
 
@@ -14500,6 +14476,7 @@ test {
     _ = @import("engine_dht_test.zig");
     _ = @import("engine_redial_test.zig");
     _ = @import("engine_many_files_test.zig");
+    _ = @import("engine_magnet_options_test.zig");
     _ = @import("engine_parity_test.zig");
     _ = @import("engine_storage_test.zig");
     _ = @import("engine_foreign_file_test.zig");

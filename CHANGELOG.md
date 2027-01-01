@@ -72,6 +72,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `peer_info` lists the peers of a v2 download started with a magnet link, and the alerts
   about its peers and its pieces are sent. The list was always empty and those alerts never came,
   although the download worked. Present since 0.1.0
+- A v2 download started with a magnet link tells its peers the `handshake_client_version`
+  of the session and uses its `utp_*` settings. It announced the default name and dialed with the
+  default uTP values. A v1 magnet link whose torrent is hybrid had the same fault, and also
+  ignored the choking, request queue, `send_redundant_have` and share mode settings
 - `seed`, `seed-trackers`, `seed-dht`, `seed-v2` and `seed-v2-trackers` with a limit of several
   connections no longer stop when one peer fails. They print `peer <address> left: <error>` on
   stderr and serve the next ones, and `seed-utp` now prints that line too. The exit code is 0 once

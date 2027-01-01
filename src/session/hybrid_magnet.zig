@@ -14,6 +14,7 @@ const bundle = @import("../torrent/v2_bundle.zig");
 const hash_wire = @import("../peer/hash.zig");
 const resolve = @import("v2_resolve.zig");
 const download = @import("v2_download.zig");
+const v2_forward = @import("v2_forward.zig");
 const discovery = @import("discovery.zig");
 const peer_failure = @import("../net/peer_failure.zig");
 const progress_module = @import("progress.zig");
@@ -91,8 +92,9 @@ pub const Options = struct {
     allow_multiple_connections_per_ip: bool = true,
     ssl_route: ?@import("ssl_torrents.zig").PeerRoute = null,
     ssl_service: ?*@import("ssl_torrents.zig").Service = null,
-    peers_max: u8 = download.peers_default,
-    pex: bool = true,
+    swarm: @import("v2_magnet.zig").Swarm = .{},
+    jobs: ?*@import("../io/job_pool.zig").Pool = null,
+    utp_tuning: ?*@import("../net/utp/multiplexer.zig").TuningSource = null,
     peer_memory: ?@import("download_peers.zig").Arena = null,
     bans: ?*@import("resume_controls.zig").Bans = null,
     dialing: ?@import("dial_control.zig").Dialing = null,
@@ -187,6 +189,12 @@ pub fn get(
     }
 }
 
+const fields_set = [_]v2_forward.Field{
+    .pex_nodes,  .discovery_info_hash, .work,           .address,          .output_path,
+    .timeout_ms, .peer_id,             .selected_files, .tracker_exchange, .handoff,
+};
+const fields_unused = [_]v2_forward.Field{ .selected_set, .verified_pieces, .peer_pieces_max };
+
 fn fetch_data(
     io: Io,
     torrent: metainfo.Torrent,
@@ -197,53 +205,20 @@ fn fetch_data(
     work: *discovery_work.Work,
 ) !void {
     const options = try ssl_upgrade(io, torrent, requested);
-    const result = download.fetch(io, torrent, .{
-        .ssl_route = options.ssl_route,
-        .peer_filter = options.peer_filter,
-        .encryption = options.encryption,
-        .proxy = options.proxy,
-        .webseeds = options.webseeds,
+    var forwarded: download.Options = .{
         .pex_nodes = if (options.nodes.len == 0) null else options.nodes,
-        .policy = options.policy,
-        .incoming_seed = options.incoming_seed,
         .discovery_info_hash = context.info_hash,
-        .global_progress = options.global_progress,
-        .policy_timeout_ms = options.policy_timeout_ms,
         .work = work,
-        .transport = options.transport,
-        .transport_fallback = options.transport_fallback,
         .address = transfer.address,
         .output_path = options.output_path,
-        .file_paths = options.file_paths,
         .timeout_ms = try remaining_ms(io, context.deadline_ms),
-        .peer_timeout_ms = options.peer_timeout_ms,
         .peer_id = context.peer_id,
-        .resume_existing = options.resume_existing,
         .selected_files = transfer.plan.files,
-        .progress = options.progress,
-        .live = options.live,
-        .network = options.network,
-        .alert_sink = options.alert_sink,
-        .peer_stats = options.peer_stats,
-        .storage = options.storage,
-        .holepunch = options.holepunch,
-        .utp_relay = options.utp_relay,
-        .class_limiter = options.class_limiter,
-        .share_mode = options.share_mode,
-        .upload_mode = options.upload_mode,
-        .sequential = options.sequential,
-        .piece_deadlines = options.piece_deadlines,
-        .inbound = options.inbound,
-        .allow_multiple_connections_per_ip = options.allow_multiple_connections_per_ip,
         .tracker_exchange = if (torrent.private_torrent) null else work.source.tracker_exchange,
         .handoff = handoff_stash(options),
-        .priority_address = options.priority_address,
-        .peers_max = options.peers_max,
-        .pex = options.pex,
-        .peer_memory = options.peer_memory,
-        .bans = options.bans,
-        .dialing = options.dialing,
-    }, &scratch.transfer);
+    };
+    v2_forward.gather(&forwarded, options, &(fields_set ++ fields_unused));
+    const result = download.fetch(io, torrent, forwarded, &scratch.transfer);
     try work.finish_cached(io, result);
 }
 

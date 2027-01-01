@@ -10,6 +10,7 @@ const magnet_module = @import("../torrent/magnet.zig");
 const metainfo = @import("../torrent/metainfo_v2.zig");
 const resolve = @import("v2_resolve.zig");
 const download = @import("v2_download.zig");
+const v2_forward = @import("v2_forward.zig");
 const discovery = @import("discovery.zig");
 const peer_failure = @import("../net/peer_failure.zig");
 const accounting = @import("../tracker/download_accounting.zig");
@@ -70,6 +71,7 @@ pub const Swarm = struct {
     send_redundant_have: bool = true,
     settings_live: ?@import("swarm_settings.zig").Subscription = null,
     pex: bool = true,
+    client_version: @import("../peer/extension.zig").ClientVersion = .{},
 };
 
 pub const Options = struct {
@@ -112,6 +114,7 @@ pub const Options = struct {
     storage: @import("../storage/files.zig").Tuning = .{},
     holepunch: ?@import("swarm.zig").Holepunch = null,
     utp_relay: ?*@import("../net/utp/multiplexer.zig").Multiplexer = null,
+    utp_tuning: ?*@import("../net/utp/multiplexer.zig").TuningSource = null,
     tracker_tuning: @import("download.zig").TrackerTuning = .{},
     peer_fingerprint: @import("../peer/peer_id.zig").Fingerprint = .{},
     metadata_memory: ?@import("../peer/metadata.zig").Memory = null,
@@ -312,6 +315,13 @@ fn validate_magnet(magnet: magnet_module.Magnet, options: Options) !void {
         options.dht_bootstrap != null) return error.PrivateTorrentDhtForbidden;
 }
 
+const fields_set = [_]v2_forward.Field{
+    .pex_nodes,        .discovery_info_hash, .work,             .policy_timeout_ms,
+    .address,          .timeout_ms,          .selected_files,   .peer_id,
+    .tracker_exchange, .handoff,             .priority_address,
+};
+const fields_unused = [_]v2_forward.Field{ .selected_set, .verified_pieces, .peer_pieces_max };
+
 fn fetch_data(
     io: Io,
     context: discovery.Context,
@@ -321,62 +331,25 @@ fn fetch_data(
     work: *discovery_work.Work,
 ) !void {
     const options = try ssl_upgrade(io, requested);
-    const result = download.fetch(io, options.catalogue.*, .{
-        .ssl_route = options.ssl_route,
-        .peer_filter = options.peer_filter,
-        .encryption = options.encryption,
-        .proxy = options.proxy,
-        .webseeds = options.webseeds,
+    var transfer: download.Options = .{
         .pex_nodes = &scratch.resolver.metadata.nodes,
-        .policy = options.policy,
-        .incoming_seed = options.incoming_seed,
         .discovery_info_hash = context.info_hash,
-        .global_progress = options.global_progress,
         .work = work,
         .policy_timeout_ms = options.timeout_ms,
-        .transport = options.transport,
-        .transport_fallback = options.transport_fallback,
         .address = options.address.*,
         .output_path = options.output_path,
-        .file_paths = options.file_paths,
         .timeout_ms = try remaining_ms(io, context.deadline_ms),
-        .resume_existing = options.resume_existing,
         .selected_files = plan.files,
-        .peer_timeout_ms = options.peer_timeout_ms,
         .peer_id = context.peer_id,
-        .progress = options.progress,
-        .live = options.live,
-        .network = options.network,
-        .alert_sink = options.alert_sink,
-        .peer_stats = options.peer_stats,
-        .storage = options.storage,
-        .holepunch = options.holepunch,
-        .utp_relay = options.utp_relay,
-        .class_limiter = options.class_limiter,
-        .share_mode = options.share_mode,
-        .upload_mode = options.upload_mode,
-        .sequential = options.sequential,
-        .piece_deadlines = options.piece_deadlines,
-        .inbound = options.inbound,
-        .allow_multiple_connections_per_ip = options.allow_multiple_connections_per_ip,
-        .peers_max = options.swarm.peers_max,
-        .choking = options.swarm.choking,
-        .request_queue_time_ms = options.swarm.request_queue_time_ms,
-        .max_out_request_queue = options.swarm.max_out_request_queue,
-        .send_redundant_have = options.swarm.send_redundant_have,
-        .settings_live = options.swarm.settings_live,
-        .pex = options.swarm.pex,
-        .peer_memory = options.peer_memory,
-        .jobs = options.jobs,
-        .bans = options.bans,
-        .dialing = options.dialing,
         .tracker_exchange = if (options.catalogue.private_torrent) null else &scratch.trackers,
         .handoff = handoff_stash(options),
         .priority_address = try @import("download.zig").priority_address(io, .{
             .external = options.tracker_policy.external_address,
             .listen = context.listening_address,
         }),
-    }, &scratch.transfer);
+    };
+    v2_forward.gather(&transfer, options, &(fields_set ++ fields_unused));
+    const result = download.fetch(io, options.catalogue.*, transfer, &scratch.transfer);
     return work.finish_cached(io, result);
 }
 

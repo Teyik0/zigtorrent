@@ -35,6 +35,23 @@ pub const Peer = struct {
         return error.TestUnexpectedPacket;
     }
 
+    pub fn repeat_gap_ms(self: *Peer, io: Io) !i64 {
+        const socket = self.socket orelse return error.SocketNotListening;
+        var bytes: [2048]u8 = undefined;
+        var first: ?struct { id: u16, time_ms: i64 } = null;
+        while (true) {
+            const message = try socket.receiveTimeout(io, &bytes, .{ .duration = .{
+                .clock = .awake,
+                .raw = .fromMilliseconds(wait_ms_max),
+            } });
+            if (message.data.len < 4 or message.data[0] >> 4 != syn_type) continue;
+            const id = std.mem.readInt(u16, message.data[2..4], .big);
+            const time_ms = Io.Clock.awake.now(io).toMilliseconds();
+            if (first) |sent| if (sent.id == id) return time_ms - sent.time_ms;
+            first = .{ .id = id, .time_ms = time_ms };
+        }
+    }
+
     pub fn ignore(self: *Peer, io: Io, connections: usize) !void {
         const socket = self.socket orelse return error.SocketNotListening;
         const target = self.ids_len + connections;
