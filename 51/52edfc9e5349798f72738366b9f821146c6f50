@@ -1,0 +1,27 @@
+CHANGELOG.md
+  s_09181b50159fe6::t_80e708e9e49039 69-73
+src/session/dynamic_handover_test.zig
+  s_09181b50159fe6::t_b1a825344de106 74,94,124,511-515,517,570,583,647,656-683
+src/session/engine.zig
+  s_09181b50159fe6::t_7c6fd612432b72 726,1038,4130,4276,4401,4439-4458,4669-4670,4672
+src/session/engine_storage_test.zig
+  s_09181b50159fe6::t_2ddcbe65ade91a 1187-1226
+src/session/file_policy.zig
+  s_09181b50159fe6::t_42c8909d852f20 1028
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5152edfc9e5349798f72738366b9f821146c6f50",
+  "prompts": {},
+  "sessions": {
+    "s_09181b50159fe6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "47e18cba-4656-481c-ad84-559ff7a9325e",
+        "model": "unknown"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
