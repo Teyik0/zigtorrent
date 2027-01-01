@@ -586,8 +586,9 @@ pub const Source = struct {
     fn race_batch(self: *Source, io: Io, context: Context) !?Batch {
         const service = self.tracking.?.*;
         const inbox = self.peer_inbox.?;
-        inbox.watch(io, &service.workspace.crowd.changes);
-        defer inbox.watch(io, null);
+        const changes = &service.workspace.crowd.changes;
+        inbox.watch(io, changes);
+        defer inbox.unwatch(io, changes);
         while (true) {
             if (self.address_next < self.addresses_len) {
                 const address = self.workspace.addresses[self.address_next];

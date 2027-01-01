@@ -42,10 +42,18 @@ pub const Inbox = struct {
         io.futexWake(u32, &watcher.raw, std.math.maxInt(u32));
     }
 
-    pub fn watch(self: *Inbox, io: Io, watcher: ?*std.atomic.Value(u32)) void {
+    pub fn watch(self: *Inbox, io: Io, watcher: *std.atomic.Value(u32)) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
+        std.debug.assert(self.watcher == null);
         self.watcher = watcher;
+    }
+
+    pub fn unwatch(self: *Inbox, io: Io, watcher: *std.atomic.Value(u32)) void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        std.debug.assert(self.watcher == watcher);
+        self.watcher = null;
     }
 
     fn slot_for(self: *const Inbox, records: *const Records, address: Io.net.IpAddress) usize {
