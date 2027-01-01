@@ -1043,17 +1043,20 @@ pub const Source = struct {
     }
 
     fn next_tracker_index(self: *Source, io: Io) ?usize {
+        const failed = if (self.races()) self.failed_trackers else 0;
         while (self.tracker_next < self.trackers_len) {
             const index = self.tracker_next;
             self.tracker_next += 1;
             const asked = self.replayed_trackers | self.flying_trackers;
             self.delayed_trackers &= ~tracker_bit(index);
             if (asked & tracker_bit(index) != 0) continue;
-            if (!self.network.silent(io, self.workspace.tracker_urls[index])) return index;
+            const silent = self.network.silent(io, self.workspace.tracker_urls[index]);
+            if (!silent and failed & tracker_bit(index) == 0) return index;
             self.delayed_trackers |= tracker_bit(index);
         }
         if (self.delayed_trackers == 0) return null;
-        const index = @ctz(self.delayed_trackers);
+        const never_failed = self.delayed_trackers & ~failed;
+        const index = @ctz(if (never_failed != 0) never_failed else self.delayed_trackers);
         self.delayed_trackers &= ~tracker_bit(index);
         return index;
     }
