@@ -1,0 +1,23 @@
+bench/peers/README.md
+  s_7be80827c127fe::t_bd1211ead70b37 46-67
+bench/peers/pair.py
+  s_7be80827c127fe::t_0a6f741ba155f1 1-199
+bench/peers/pair_client.ts
+  s_7be80827c127fe::t_b2fb228bde17c7 1-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6145f0135f295de033906e5cc6653703f5a2cd75",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
