@@ -56,7 +56,7 @@ async function until(
     const finish_ms = Date.now() + deadline_ms;
     for (;;) {
         const value = unwrap(await client.snapshot(handle));
-        assert.notEqual(value.state, "failed", value.error?.code);
+        assert.notEqual(value.state, "failed", value.error?.code ?? "no code");
         if (accepts(value)) {
             return value;
         }
