@@ -315,6 +315,119 @@ test "engine check: a seed stopped just after its check found damage is paused" 
     }
 }
 
+fn expect_left_alone(engine: *Engine, handle: u32) !void {
+    for (0..50) |_| {
+        engine.tick();
+        const status = try engine.torrent_status(handle);
+        try std.testing.expect(status.paused and status.auto_managed and !status.finished);
+        try std.testing.expectEqual(alerts.TorrentState.downloading, status.state);
+        try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+}
+
+fn wait_left_alone(engine: *Engine, handle: u32) !void {
+    for (0..polls_max) |_| {
+        engine.tick();
+        if ((try engine.snapshot(handle)).state == .paused) break;
+        try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+    } else return error.Timeout;
+    try expect_left_alone(engine, handle);
+}
+
+fn wait_ticked_seeding(engine: *Engine, handle: u32) !void {
+    for (0..polls_max) |_| {
+        engine.tick();
+        const snapshot = try engine.snapshot(handle);
+        if (snapshot.state == .running and snapshot.progress.phase == .seeding) return;
+        try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
+test "engine check: the queue leaves an incomplete seed alone until a resume or a recheck" {
+    var fixture: Fixture = undefined;
+    try fixture.open(.{ .transfers_limit = 3, .active_transfers_max = 3 });
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    for (formats, 0..) |format, index| for ([_]bool{ false, true }) |rechecked| {
+        const handle = try fixture.add_seed(.{
+            .index = index,
+            .format = format,
+            .intact = false,
+            .check_full = true,
+        });
+        _ = try engine.queue_control(handle, .{ .set_auto_managed = true });
+        try wait_left_alone(engine, handle);
+        _ = try engine.request_resume(handle);
+        try wait_left_alone(engine, handle);
+        var path: [engine_module.path_bytes_max]u8 = undefined;
+        _ = try fixture.write_content(.{ .index = index, .format = format }, &path);
+        if (rechecked)
+            _ = try engine.force_recheck(handle, 0)
+        else
+            _ = try engine.request_resume(handle);
+        try wait_ticked_seeding(engine, handle);
+        try std.testing.expect((try engine.torrent_status(handle)).finished);
+        try engine.remove(handle);
+    };
+}
+
+test "engine check: an incomplete seed resumed without a free place is checked when one opens" {
+    var fixture: Fixture = undefined;
+    try fixture.open(.{ .transfers_limit = 2, .active_transfers_max = 1 });
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    const handle = try fixture.add_seed(.{
+        .index = 0,
+        .format = .v1,
+        .intact = false,
+        .check_full = true,
+    });
+    _ = try engine.queue_control(handle, .{ .set_auto_managed = true });
+    try wait_left_alone(engine, handle);
+    const holder = try fixture.add_seed(.{ .index = 1, .format = .v1 });
+    try wait_seeding(engine, holder);
+    var path: [engine_module.path_bytes_max]u8 = undefined;
+    _ = try fixture.write_content(.{ .index = 0, .format = .v1 }, &path);
+    try std.testing.expect((try engine.request_resume(handle)).state == .paused);
+    for (0..50) |_| {
+        engine.tick();
+        const status = try engine.torrent_status(handle);
+        try std.testing.expect(status.paused and !status.finished);
+        try std.testing.expectEqual(alerts.TorrentState.checking_files, status.state);
+    }
+    _ = try engine.pause(holder);
+    try wait_ticked_seeding(engine, handle);
+}
+
+test "engine check: a parked incomplete seed stays parked while queued torrents use its place" {
+    var fixture: Fixture = undefined;
+    try fixture.open(.{ .transfers_limit = 4, .active_transfers_max = 1 });
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    const parked = try fixture.add_seed(.{
+        .index = 0,
+        .format = .v1,
+        .intact = false,
+        .check_full = true,
+    });
+    _ = try engine.queue_control(parked, .{ .set_auto_managed = true });
+    try wait_left_alone(engine, parked);
+    var queued: [3]u32 = undefined;
+    for (&queued, formats, 1..) |*handle, format, index| {
+        handle.* = try fixture.add_seed(.{ .index = index, .format = format, .check_full = true });
+        _ = try engine.queue_control(handle.*, .{ .set_auto_managed = true });
+    }
+    for (queued) |handle| {
+        try wait_ticked_seeding(engine, handle);
+        try expect_left_alone(engine, parked);
+        try engine.remove(handle);
+        try expect_left_alone(engine, parked);
+    }
+    _ = try engine.request_resume(parked);
+    try wait_left_alone(engine, parked);
+}
+
 fn wait_failed(engine: *Engine, handle: u32) !void {
     for (0..polls_max) |_| {
         const snapshot = try engine.snapshot(handle);
