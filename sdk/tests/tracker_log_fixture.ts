@@ -4,7 +4,7 @@ import { createSocket, type RemoteInfo } from "node:dgram";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import type { TorrentVersion } from "../src/index.ts";
-import { report_socket_errors } from "./udp_errors.ts";
+import { report_socket_errors, send_answer } from "./udp_errors.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
 export type Kind = "http" | "udp";
@@ -133,7 +133,7 @@ export class LogTracker {
             const connected = Buffer.alloc(16);
             transaction.copy(connected, 4);
             connected.writeBigUInt64BE(connection_id, 8);
-            this.#udp.send(connected, remote.port, remote.address);
+            send_answer(this.#udp, connected, remote);
             return;
         }
         const event = events[bytes.readUInt32BE(80)];
@@ -154,12 +154,12 @@ export class LogTracker {
         head.writeUInt32BE(this.answer.refuse ? 3 : 1);
         transaction.copy(head, 4);
         head.writeUInt32BE(1800, 8);
-        this.#udp.send(
+        send_answer(
+            this.#udp,
             this.answer.refuse
                 ? Buffer.concat([head.subarray(0, 8), Buffer.from("refused")])
                 : Buffer.concat([head, peers]),
-            remote.port,
-            remote.address
+            remote
         );
     }
 

@@ -1861,7 +1861,15 @@ pub fn write_entry(
     const guard = lock_pool(io, workspace);
     defer unlock_pool(io, workspace, guard);
     const file = try writable_file(io, workspace, index);
+    if (try holds_bytes(io, file, bytes, local_offset_bytes)) return;
     try file.writePositionalAll(io, bytes, local_offset_bytes);
+}
+
+fn holds_bytes(io: Io, file: Io.File, bytes: []const u8, offset_bytes: u64) !bool {
+    return same_bytes(io, file, &.{bytes}, offset_bytes) catch |err| {
+        if (err == error.Canceled) return err;
+        return false;
+    };
 }
 
 pub fn first_entry_at(entries: []const Entry, offset_bytes: u64) usize {
