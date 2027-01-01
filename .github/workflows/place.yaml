@@ -1,0 +1,80 @@
+name: Clear in place
+on:
+  push:
+    branches: ["ci/clear-in-place"]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          cat > change.py <<'Q'
+          import sys
+          kind = sys.argv[1]
+          E = "src/session/engine.zig"; S = "src/session/resume_session.zig"; R = "src/storage/reselection.zig"
+          path, old, new = {
+            "resume claims all": (S, "        drop_in_place(capture.live, result.file_priority", "        if (result.pieces.len == 0) drop_in_place(capture.live, result.file_priority"),
+            "no new check on resume": (E, "        if (slot.files_in_place) {\n            forget", "        if (slot.files_in_place and slot.handle == 0) {\n            forget"),
+            "shared piece not copied": (R, "    try transaction.prepare(selected);\n    try transaction.migrate();\n    try (files.Storage{ .multi = &transaction.target }).sync(io);\n    return true;", "    try transaction.prepare(selected);\n    return true;"),
+            "copies everything": (R, "        .shared_only = true,\n", "        .shared_only = false,\n"),
+          }[kind]
+          text = open(path).read()
+          assert text.count(old) == 1, (kind, text.count(old))
+          open(path, "w").write(text.replace(old, new))
+          Q
+          tests() {
+            rm -rf .zig-cache
+            timeout 600 zig build test-unit --summary all -Dunit-filter="dynamic handover" $2 > build.log 2>&1
+            echo "RESULT $1: exit $? $(grep -a 'Build Summary' build.log)"; grep -a "error:\|_test.zig:.*in test" build.log | sort | uniq | cut -c1-220 | head -30
+          }
+          cp temporary/layout.py /tmp/layout.py; python3 /tmp/layout.py
+          for target in x86_64-windows aarch64-macos x86_64-linux; do
+            timeout 900 zig build test-unit -Dtarget=$target > layout.log 2>&1
+            echo "RESULT layout $target: $(grep -a -o 'LAYOUT verified.*' layout.log | head -1)"
+          done
+          git checkout -q src
+          tests repaired '-Dunit-filter=slot: -Dunit-filter=resel -Dunit-filter=storage: -Dunit-filter=resume'
+          for kind in "resume claims all" "no new check on resume" "shared piece not copied" "copies everything"; do
+            python3 change.py "$kind" || echo "RESULT $kind: NOT APPLIED"; tests "$kind"; git checkout -q src
+          done
+          exit 0
+  source_returns:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          cp src/session/engine_source_return_test.zig /tmp/
+          tests() {
+            rm -rf .zig-cache
+            for round in 1 2 3; do
+              timeout 900 zig build test-unit --summary all -Dunit-filter="engine source return" > build.log 2>&1
+              echo "RESULT source return $1 round $round: exit $? $(grep -a 'Build Summary' build.log)"; grep -a "error:\|pieces$\|_test.zig:.*in test" build.log | sort | uniq | cut -c1-220 | head -20
+              touch src/root.zig; rm -rf .zig-cache/o/*/test.id .zig-cache/h
+            done
+          }
+          tests branch
+          rm -rf src; git checkout -q v0.1.5 -- src build.zig build.zig.zon
+          cp /tmp/engine_source_return_test.zig src/session/
+          sed -i '/^    _ = @import("engine_storage_test.zig");/a\    _ = @import("engine_source_return_test.zig");' src/session/engine.zig
+          grep -c engine_source_return src/session/engine.zig
+          tests v0.1.5
+          exit 0
