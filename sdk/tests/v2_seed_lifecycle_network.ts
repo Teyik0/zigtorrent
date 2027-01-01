@@ -233,7 +233,8 @@ async function paused_auto_seed_releases(engine: Engine, root: string) {
 }
 
 async function running_set(engine: Engine, handles: readonly number[]): Promise<number[]> {
-    unwrap(await engine.session_stats());
+    const stats = unwrap(await engine.session_stats());
+    assert(stats["ses.num_seeding_torrents"] <= 2n);
     const running: number[] = [];
     for (const handle of handles) {
         const snapshot = unwrap(await engine.snapshot(handle));
@@ -272,9 +273,7 @@ async function idle_rotation(engine: Engine, root: string) {
     const seen = new Set<number>();
     const deadline = Date.now() + deadline_ms;
     while (seen.size < handles.length && Date.now() < deadline) {
-        const running = await running_set(engine, handles);
-        assert(running.length <= 2);
-        for (const handle of running) {
+        for (const handle of await running_set(engine, handles)) {
             seen.add(handle);
         }
         await delay(50);
