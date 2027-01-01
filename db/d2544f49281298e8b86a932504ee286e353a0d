@@ -1,0 +1,14 @@
+.github/workflows/close.yaml
+  h_a2cbd1b0e3ae6e 1-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dbd2544f49281298e8b86a932504ee286e353a0d",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
