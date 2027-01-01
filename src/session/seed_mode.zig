@@ -1,6 +1,7 @@
 const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
+const file_look = @import("../storage/file_look.zig");
 
 pub const pieces_max = 65536;
 
@@ -98,29 +99,35 @@ pub const Shared = struct {
 
 pub const source_change_margin_ns = 2 * std.time.ns_per_s;
 
+pub const PieceRange = struct { start: u32, end: u32 };
+
 pub const Verified = struct {
     bits: [pieces_max / 8]std.atomic.Value(u8),
-    epoch: Io.Timestamp,
+    mutex: Io.Mutex,
+    revision: std.atomic.Value(u32),
+    single: file_look.Look,
 
-    pub fn reset(self: *Verified, piece_count: u32, epoch: Io.Timestamp) Error!void {
+    pub fn reset(self: *Verified, piece_count: u32) Error!void {
         if (piece_count > pieces_max) return error.TooManyPieces;
         for (self.bits[0 .. (@as(usize, piece_count) + 7) / 8]) |*byte| byte.store(0, .release);
-        self.epoch = epoch;
+        self.mutex = .init;
+        self.revision = .init(0);
+        self.single = .{};
     }
 
-    pub fn reset_now(self: *Verified, io: Io, piece_count: u32) Error!void {
-        const now = Io.Clock.real.now(io);
-        try self.reset(piece_count, .fromNanoseconds(now.nanoseconds - source_change_margin_ns));
-    }
-
-    pub fn unchanged(self: *const Verified, stat: Io.File.Stat) bool {
-        return stat.mtime.nanoseconds < self.epoch.nanoseconds and
-            stat.ctime.nanoseconds < self.epoch.nanoseconds;
-    }
-
-    pub fn mark(self: *Verified, index: u32) void {
+    pub fn mark(self: *Verified, io: Io, index: u32, revision: u32) void {
         std.debug.assert(index < pieces_max);
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        if (self.revision.load(.acquire) != revision) return;
         _ = self.bits[index / 8].fetchOr(bit_mask(index), .acq_rel);
+    }
+
+    pub fn forget(self: *Verified, pieces: PieceRange) void {
+        std.debug.assert(pieces.end <= pieces_max);
+        for (pieces.start..pieces.end) |index|
+            _ = self.bits[index / 8].fetchAnd(~bit_mask(@intCast(index)), .acq_rel);
+        _ = self.revision.fetchAdd(1, .acq_rel);
     }
 
     pub fn has(self: *const Verified, index: u32) bool {
@@ -176,31 +183,34 @@ test "seed mode: shared ledger drops a piece whose later read no longer verifies
 }
 
 test "seed mode: verified pieces stay known until a reset clears only the used bytes" {
+    const io = testing_io;
     const verified = try std.testing.allocator.create(Verified);
     defer std.testing.allocator.destroy(verified);
     for (&verified.bits) |*byte| byte.raw = 0xff;
-    try verified.reset(9, .fromNanoseconds(100));
+    try verified.reset(9);
     try std.testing.expect(!verified.has(0) and !verified.has(8));
     try std.testing.expect(verified.has(16));
-    verified.mark(8);
+    verified.mark(io, 8, 0);
     try std.testing.expect(verified.has(8) and !verified.has(7));
     try std.testing.expect(!verified.has(pieces_max));
-    try std.testing.expectError(error.TooManyPieces, verified.reset(pieces_max + 1, .zero));
+    try std.testing.expectError(error.TooManyPieces, verified.reset(pieces_max + 1));
 }
 
-test "seed mode: a source written or changed at or after the epoch is not trusted" {
+test "seed mode: a changed file forgets its own pieces and refuses a check begun before" {
+    const io = testing_io;
     const verified = try std.testing.allocator.create(Verified);
     defer std.testing.allocator.destroy(verified);
-    try verified.reset(1, .fromNanoseconds(100));
-    var stat: Io.File.Stat = undefined;
-    stat.mtime = .fromNanoseconds(99);
-    stat.ctime = .fromNanoseconds(99);
-    try std.testing.expect(verified.unchanged(stat));
-    stat.mtime = .fromNanoseconds(100);
-    try std.testing.expect(!verified.unchanged(stat));
-    stat.mtime = .fromNanoseconds(99);
-    stat.ctime = .fromNanoseconds(150);
-    try std.testing.expect(!verified.unchanged(stat));
+    try verified.reset(20);
+    for (0..20) |index| verified.mark(io, @intCast(index), 0);
+    verified.forget(.{ .start = 3, .end = 17 });
+    for (0..20) |index| {
+        const kept = index < 3 or index >= 17;
+        try std.testing.expectEqual(kept, verified.has(@intCast(index)));
+    }
+    verified.mark(io, 5, 0);
+    try std.testing.expect(!verified.has(5));
+    verified.mark(io, 5, verified.revision.load(.acquire));
+    try std.testing.expect(verified.has(5));
 }
 
 test "seed mode: reset clears only the bitmap bytes its pieces use" {
