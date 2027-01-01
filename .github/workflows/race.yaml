@@ -16,9 +16,9 @@ jobs:
       - uses: actions/checkout@v4
         with: { ref: b1fbef19d42a377056ca461e496b93844a73285e, path: before }
       - uses: actions/checkout@v4
-        with: { ref: 9d6ed92e6530f07886ec23dccaee8d71a121864c, path: race }
+        with: { ref: e4186b85c09ba0b53422eee0a2ab446579c27bda, path: race }
       - uses: actions/checkout@v4
-        with: { ref: 51036eaa82282bae2f4ce7d1c395760e3027be20, path: share }
+        with: { ref: d6ef739796e714ed1d96de4d11d804ff88603a48, path: share }
       - uses: mlugg/setup-zig@v2
         with: { version: 0.17.0 }
       - uses: oven-sh/setup-bun@v2
