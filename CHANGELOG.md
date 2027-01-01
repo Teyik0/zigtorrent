@@ -80,6 +80,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   if another tracker has answered
 - A download that changes to seeding on the same port keeps its place on its trackers. Each of them
   got `stopped` and then `started` again, and could give the torrent no peer in between
+- A busy uTP connection on a shared port no longer loses a packet because acknowledgements wait to
+  be read. Each took one of its 64 places, so the next packet of the peer was dropped, even a
+  request or the end of the connection. Past half of the places, a newer one replaces the last
+- Selecting a complete file again in a v1 torrent no longer writes it again. The bytes kept in the
+  parts file are compared with the file first, and only the ranges that differ are written. The
+  file keeps its date, so a program that watches it sees no change. A short or damaged file
+  is still repaired from the parts file. v2 and hybrid torrents never wrote these bytes.
+  Present in 0.1.5 and 0.1.6
 - `pause`, `remove` and `close` no longer hang when they come before the first tracker has answered
   and no peer is known. The stop was lost, and the call waited for a peer or for `timeout_ms`, while
   every other call to the engine waited behind it. One tracker that answers after a second was
