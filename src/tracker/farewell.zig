@@ -135,7 +135,12 @@ const Entry = struct {
 
     fn deliver(self: *Entry, io: Io, workspace: *Workspace) !void {
         const finish_ms = now_ms(io) + self.message.budget_ms;
-        if (self.message.completed_first) try self.announce(io, workspace, .completed, finish_ms);
+        if (self.message.completed_first) {
+            const half_ms = finish_ms - self.message.budget_ms / 2;
+            self.announce(io, workspace, .completed, half_ms) catch |err| {
+                if (err == error.Canceled) return err;
+            };
+        }
         try self.announce(io, workspace, .stopped, finish_ms);
     }
 
