@@ -82,6 +82,11 @@ const Record = struct {
         return self.completed_owed and (self.started or !self.start_refused);
     }
 
+    fn owed_retry_ms(self: *const Record) ?i64 {
+        if (self.retired or !self.handed_over or !self.ends_completed()) return null;
+        return if (self.retry_after_ms == 0) null else self.retry_after_ms;
+    }
+
     fn scrape_candidate(self: *const Record) bool {
         return self.url.len != 0 and self.started and !self.retired and
             !self.scrape_unsupported and (self.session != null or self.http_address != null);
@@ -278,6 +283,9 @@ pub const Task = struct {
         if (listed and admitted and now_ms(self.io) >= schedule.next_ms) {
             self.monitor.phase.store(.announcing, .release);
             try self.complete_round(resolver, schedule);
+        } else if (listed and admitted and now_ms(self.io) >= self.owed_wake_ms()) {
+            self.monitor.phase.store(.announcing, .release);
+            _ = try self.round_of(resolver, .owed);
         }
         try self.scrape_due();
         if (self.monitor.take_scrape()) |request| try self.scrape_requested(request);
@@ -285,7 +293,15 @@ pub const Task = struct {
         self.monitor.phase.store(.waiting, .release);
         if (!admitted) return now_ms(self.io) + admission_poll_ms;
         if (!listed) return now_ms(self.io) + unlisted_wait_ms;
-        return @min(schedule.next_ms, self.scrape_wake_ms());
+        return @min(schedule.next_ms, self.scrape_wake_ms(), self.owed_wake_ms());
+    }
+
+    fn owed_wake_ms(self: Task) i64 {
+        var earliest_ms: i64 = std.math.maxInt(i64);
+        for (self.workspace.live_records()) |*value| {
+            earliest_ms = @min(earliest_ms, value.owed_retry_ms() orelse continue);
+        }
+        return earliest_ms;
     }
 
     fn clear_retry_backoff(self: Task) void {
@@ -324,6 +340,10 @@ pub const Task = struct {
     }
 
     fn round(self: Task, resolver: *discovery.Source) !?u32 {
+        return self.round_of(resolver, .all);
+    }
+
+    fn round_of(self: Task, resolver: *discovery.Source, asked: Asked) !?u32 {
         try self.order_by_policy();
         for (self.workspace.live_records()) |*value| {
             value.postponed = false;
@@ -331,7 +351,7 @@ pub const Task = struct {
             value.answered = false;
         }
         defer self.workspace.silence_ignored = false;
-        var contest: Contest = .{ .walk = .{ .fanout = self.fanout } };
+        var contest: Contest = .{ .walk = .{ .fanout = self.fanout }, .asked = asked };
         defer self.abandon(&contest);
         for ([_]Pass{ .listed, .postponed }) |pass| {
             contest.pass = pass;
@@ -344,10 +364,12 @@ pub const Task = struct {
         return contest.interval;
     }
 
+    const Asked = enum { all, owed };
     const Pass = enum { listed, postponed };
 
     const Contest = struct {
         walk: tiers.Walk,
+        asked: Asked,
         pass: Pass = .listed,
         interval: ?u32 = null,
         crowd: race.Crowd = .{},
@@ -359,7 +381,8 @@ pub const Task = struct {
         for (0..catalog.len) |index| {
             const entry = catalog.entries[index];
             const due = self.completed_due(entry.url);
-            if (!due and contest.walk.step(entry.tier) == .stop) continue;
+            if (!due and (contest.asked == .owed or contest.walk.step(entry.tier) == .stop))
+                continue;
             const value = try self.record(entry.url);
             if (pass == .postponed and !value.postponed and !value.delayed) continue;
             if (value.retired or now_ms(self.io) < value.retry_after_ms) continue;
@@ -578,7 +601,8 @@ pub const Task = struct {
                 .tier = entry.tier,
                 .tracker_index = if (found) |existing| self.slot_of(existing) else 0xff,
                 .address = address orelse zero,
-                .next_announce_ms = @max(next_ms, value.retry_after_ms),
+                .next_announce_ms = value.owed_retry_ms() orelse
+                    @max(next_ms, value.retry_after_ms),
                 .min_announce_ms = 0,
                 .failed_rounds = value.failed_rounds,
                 .retired = value.retired,
@@ -1573,6 +1597,7 @@ const FakeUdpTracker = struct {
     announces: std.atomic.Value(u32) = .init(0),
     events: [4]std.atomic.Value(u32) = @splat(.init(0)),
     scrapes: std.atomic.Value(u32) = .init(0),
+    unanswered: u32 = 0,
 
     fn init(io: Io) !FakeUdpTracker {
         const local: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
@@ -1606,6 +1631,7 @@ const FakeUdpTracker = struct {
                 const index = self.announces.fetchAdd(1, .acq_rel);
                 const event = std.mem.readInt(u32, message.data[80..84], .big);
                 if (index < self.events.len) self.events[index].store(event, .release);
+                if (index < self.unanswered) continue;
             }
             if (action == 2) _ = self.scrapes.fetchAdd(1, .acq_rel);
             const length: usize = if (action == 0) 16 else 20;
@@ -1722,6 +1748,51 @@ test "tracker announcer: a tracker that answered the download gets completed wit
     for (workspace.live_records()) |*value| {
         try std.testing.expectEqualStrings("kept", value.status.tracker_id_bytes());
     }
+}
+
+test "tracker announcer: a lost answer delays completed to one tracker by seconds only" {
+    const io = testing_io;
+    var trackers = [_]FakeUdpTracker{ try .init(io), try .init(io) };
+    defer for (&trackers) |*tracker| tracker.socket.close(io);
+    trackers[0].unanswered = 1;
+    var urls: [2][64]u8 = undefined;
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    defer release_sessions(&workspace);
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    task.timeout_ms = 300;
+    workspace.completion.owed = true;
+    workspace.catalog.len = 2;
+    for (&trackers, 0..) |*tracker, index| {
+        const url = try tracker.url(&urls[index]);
+        workspace.catalog.entries[index] = .{ .tier = @intCast(index), .url = url };
+    }
+    workspace.completion.hear(task.info_hash, workspace.catalog.entries[0].url, .{
+        .last = .started,
+        .address = trackers[0].socket.address,
+    });
+    var lossy = try io.concurrent(FakeUdpTracker.serve, .{ &trackers[0], io, 5 });
+    defer lossy.cancel(io) catch {};
+    var steady = try io.concurrent(FakeUdpTracker.serve, .{ &trackers[1], io, 3 });
+    defer steady.cancel(io) catch {};
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    var schedule: schedule_module.Schedule = .{};
+    const start_ms = now_ms(io);
+    const wake_ms = try task.iterate(&resolver, &schedule);
+    try steady.await(io);
+    try std.testing.expect(wake_ms >= start_ms + schedule_module.backoff_ms_min);
+    try std.testing.expect(wake_ms < start_ms + 2 * schedule_module.backoff_ms_min);
+    const regular_ms = schedule.next_ms;
+    try std.testing.expect(regular_ms >= start_ms + 1_800_000);
+    (try task.record(workspace.catalog.entries[0].url)).retry_after_ms = now_ms(io);
+    try std.testing.expectEqual(regular_ms, try task.iterate(&resolver, &schedule));
+    try lossy.await(io);
+    try std.testing.expectEqual(regular_ms, schedule.next_ms);
+    const sent = [_]udp.Event{ .started, .started, .completed };
+    for (sent, trackers[0].events[0..3]) |expected, *event|
+        try std.testing.expectEqual(@as(u32, @backingInt(expected)), event.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 2), trackers[1].announces.load(.acquire));
 }
 
 test "tracker announcer: a silent tracker is announced last and keeps its place in the list" {
