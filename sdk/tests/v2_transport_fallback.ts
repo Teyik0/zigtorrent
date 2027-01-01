@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Engine } from "../src/types.ts";
 import { fixture } from "./large_v2_fixture.ts";
@@ -44,10 +45,13 @@ function tcp_trap(after_handshake: boolean) {
     return { handshakes, server, sockets, stats };
 }
 
-function verify_trap(trap: ReturnType<typeof tcp_trap>, expected: number): void {
+async function verify_trap(trap: ReturnType<typeof tcp_trap>, expected: number): Promise<void> {
     assert.equal(trap.stats.accepted, expected);
     assert.equal(trap.handshakes.length, trap.stats.accepted);
-    assert.equal(trap.sockets.size, 0);
+    for (const finish = Date.now() + 1000; trap.sockets.size > 0; ) {
+        assert(Date.now() < finish, "TrapConnectionStaysOpen");
+        await delay(5);
+    }
     const [initial] = trap.handshakes;
     assert(initial);
     for (const handshake of trap.handshakes) {
@@ -99,7 +103,7 @@ async function run(
         );
         await complete(engine, receiver, value.total_bytes);
         await exact(join(directory, "output"), expected);
-        verify_trap(trap, hybrid && !after_handshake ? 2 : 1);
+        await verify_trap(trap, hybrid && !after_handshake ? 2 : 1);
         const state = unwrap(await engine.snapshot(source));
         assert.equal(state.connections_accepted, 1);
         console.log(

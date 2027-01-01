@@ -98,6 +98,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   be read. Each took one of its 64 places, so the next packet of the peer was dropped, even a
   request or the end of the connection. Past half of the places, a newer one replaces the last
   one that waits
+- `file_priorities` given to `start` or `start_v2` is no longer replaced by the selection saved in
+  `resume_data`. The torrent opens with the saved selection, where its bytes are, then the new one
+  is applied as with `set_file_priorities`. Before, the new selection was lost, and a v1 torrent
+  with an unticked file dropped the proof of its finished pieces and downloaded them again.
+  Present in 0.1.5 and 0.1.6
 - Selecting a complete file again in a v1 torrent no longer writes it again. The bytes kept in the
   parts file are compared with the file first, and only the ranges that differ are written. The
   file keeps its date, so a program that watches it sees no change. A short or damaged file
