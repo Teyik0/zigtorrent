@@ -722,6 +722,7 @@ const Slot = struct {
     resume_priorities_len: u32 align(slot_head_alignment) = 0,
     start_selection: ?file_policy_module.Initial align(slot_head_alignment) = null,
     resume_priorities_pending: bool align(slot_head_alignment) = false,
+    requested_priorities_len: u32 align(slot_head_alignment) = 0,
     resume_trackers: bool align(slot_head_alignment) = false,
     observed_uploaded_bytes: u64 align(slot_head_alignment) = 0,
     observed_received_bytes: u64 align(slot_head_alignment) = 0,
@@ -1033,6 +1034,7 @@ const Slot = struct {
 
     fn copy_selection(self: *Slot, file_priorities: []const u8, selected_set: ?[]const u64) !void {
         self.start_selection = null;
+        self.requested_priorities_len = 0;
         if (file_priorities.len != 0 and selected_set != null)
             return error.InvalidFilePriority;
         if (file_priorities.len != 0) {
@@ -4124,6 +4126,7 @@ pub const Engine = struct {
         slot.uri_length = options.magnet.len;
         slot.path_length = options.output_path.len;
         try slot.copy_start_selection(options);
+        self.open_resumed_selection(slot, options.resume_data);
         slot.adopt_select_only();
         const dynamic = options.dynamic_selection or slot.start_selection != null;
         slot.reset_download(.{
@@ -4269,6 +4272,7 @@ pub const Engine = struct {
         slot.path_length = options.output_path.len;
         slot.uri_length = options.magnet.len;
         try slot.copy_start_selection(options);
+        self.open_resumed_selection(slot, options.resume_data);
         const v1_indices = slot.start_selection == null and slot.select_only_v1_indices == true;
         slot.adopt_select_only();
         const initial = slot.start_selection;
@@ -4393,6 +4397,7 @@ pub const Engine = struct {
         options: StartV2,
     ) !v2_selection.Plan {
         try slot.copy_direct_selection(torrent, options);
+        self.open_resumed_selection(slot, options.resume_data);
         if (slot.start_selection == null) try self.resume_selection(slot, torrent, options);
         if (slot.start_selection != null) return v2_selection.Plan.init_native(torrent, .{});
         return v2_selection.Plan.init_native(torrent, .{
@@ -4428,6 +4433,26 @@ pub const Engine = struct {
         if (priorities.len != torrent.files.len) return;
         if (std.mem.indexOfScalar(u8, priorities, 0) == null) return;
         try slot.copy_selection(priorities, null);
+    }
+
+    fn open_resumed_selection(self: *Engine, slot: *Slot, bytes: []const u8) void {
+        const requested = slot.start_selection orelse return;
+        if (bytes.len == 0 or bytes.len > slot.memory.resume_bytes.len or self.owns(bytes)) return;
+        const data = self.resume_workspace.decode_bytes(bytes) catch return;
+        const stored = data.file_priority;
+        const memory = slot.memory;
+        if (stored.len == 0 or stored.len > memory.resume_priorities.len or
+            stored.len > memory.start_priorities.len) return;
+        switch (requested) {
+            .mask => {},
+            .words => |words| if (words.len < file_policy_module.word_count(stored.len)) return,
+            .priorities => |priorities| if (priorities.len != stored.len) return,
+        }
+        for (memory.resume_priorities[0..stored.len], 0..) |*priority, index|
+            priority.* = file_policy_module.initial_priority(requested, index);
+        @memcpy(memory.start_priorities[0..stored.len], stored);
+        slot.start_selection = .{ .priorities = memory.start_priorities[0..stored.len] };
+        slot.requested_priorities_len = @intCast(stored.len);
     }
 
     fn direct_v2_options(self: *Engine, slot: *Slot, options: StartV2) !v2_download.Options {
@@ -4639,9 +4664,10 @@ pub const Engine = struct {
 
     fn stash_priorities(self: *Engine, slot: *Slot, data: resume_data.ResumeData) void {
         _ = self;
-        const count = data.file_priority.len;
+        const requested = slot.mode == .download and slot.requested_priorities_len != 0;
+        const count = if (requested) slot.requested_priorities_len else data.file_priority.len;
         if (count == 0 or count > slot.memory.resume_priorities.len) return;
-        @memcpy(slot.memory.resume_priorities[0..count], data.file_priority);
+        if (!requested) @memcpy(slot.memory.resume_priorities[0..count], data.file_priority);
         slot.resume_priorities_len = @intCast(count);
         slot.resume_priorities_pending = slot.mode == .download and slot.dynamic_selection;
     }
