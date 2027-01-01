@@ -1,0 +1,16 @@
+src/net/utp/multiplexer.zig
+  h_a2cbd1b0e3ae6e 430,462,551,554-559,580-587,1852-1888
+src/net/utp/stream.zig
+  h_a2cbd1b0e3ae6e 1660-1693
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "99087a8d5fe6b4dd56f34746ba7deae84553aebc",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
