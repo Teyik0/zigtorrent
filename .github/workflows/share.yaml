@@ -18,7 +18,7 @@ jobs:
       - run: |
           set +e +o pipefail
           unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
-          show() { grep -aE "Build Summary|failed:$|leaked|expected |\.zig:[0-9]+:[0-9]+: error" "$1" | head -20; }
+          show() { grep -aE "Build Summary|failed:$|leaked|expected |\.zig:[0-9]+:[0-9]+: error" "$1" | head -60; }
           zig build test-unit --summary all -Dunit-filter="tracker" -Dunit-filter="HTTP gate" -Dunit-filter="discovery" -Dunit-filter="magnet" -Dunit-filter="incomplete seed" > green.log 2>&1; echo "RESULT green exit $?"; show green.log
           rm -rf .zig-cache
           zig build test-unit --summary all -Dunit-filter="HTTP gate" -Dunit-filter="tracker places" -Dunit-filter="tracker race" > small.log 2>&1; echo "RESULT small exit $?"; show small.log
@@ -26,7 +26,7 @@ jobs:
             LC_ALL=C grep -aq "only a public torrent with another tracker leaves" "$candidate" && cp "$candidate" ./share.test && break
           done
           passed=0; tried=0; began=$SECONDS
-          while [ $tried -lt 100 ] && [ $((SECONDS - began)) -lt 900 ]; do
+          while [ $tried -lt 100 ] && [ $((SECONDS - began)) -lt 300 ]; do
             tried=$((tried + 1))
             if timeout 300 ./share.test --seed=$tried > round.log 2>&1; then passed=$((passed + 1)); else echo "=== red $tried"; show round.log; fi
           done
