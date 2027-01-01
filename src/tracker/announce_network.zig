@@ -36,6 +36,17 @@ pub const Network = struct {
         return board.wait_answered(io, key);
     }
 
+    pub fn enter_udp(self: Network, io: Io, url: []const u8, wait_ms: ?i64) !?http_gate.Place {
+        const gate = self.limits.gate orelse return null;
+        const tracker = reputation.of_text(url) orelse return null;
+        return try gate.enter_udp(io, tracker, wait_ms orelse return null);
+    }
+
+    pub fn leave_udp(self: Network, io: Io, place: ?http_gate.Place) void {
+        const taken = place orelse return;
+        self.limits.gate.?.leave(io, taken, .unclear);
+    }
+
     pub fn silent(self: Network, io: Io, url: []const u8) bool {
         const gate = self.limits.gate orelse return false;
         return gate.silent(io, reputation.of_text(url) orelse return false);

@@ -83,3 +83,38 @@ pub const LiveTracker = struct {
 pub fn serve_live(tracker: *LiveTracker, io: Io) anyerror!void {
     return tracker.serve(io);
 }
+
+pub const LiveUdpTracker = struct {
+    socket: Io.net.Socket,
+    announces: std.atomic.Value(u32) = .init(0),
+
+    pub fn init(io: Io) !LiveUdpTracker {
+        const loopback: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+        return .{ .socket = try loopback.bind(io, .{ .mode = .dgram, .protocol = .udp }) };
+    }
+
+    pub fn deinit(self: *LiveUdpTracker, io: Io) void {
+        self.socket.close(io);
+    }
+
+    pub fn url(self: *const LiveUdpTracker, output: []u8) ![]const u8 {
+        return std.fmt.bufPrint(output, "udp://{f}/announce", .{self.socket.address});
+    }
+
+    pub fn serve(self: *LiveUdpTracker, io: Io) anyerror!void {
+        while (true) {
+            var bytes: [512]u8 = undefined;
+            const received = try self.socket.receiveTimeout(io, &bytes, .none);
+            if (received.data.len < 16) continue;
+            const announced = received.data[11] == 1;
+            if (announced) _ = self.announces.fetchAdd(1, .acq_rel);
+            var answer: [26]u8 = @splat(0);
+            answer[0..4].* = received.data[8..12].*;
+            answer[4..8].* = received.data[12..16].*;
+            if (announced) std.mem.writeInt(u32, answer[8..12], 1800, .big);
+            answer[20..26].* = .{ 127, 0, 0, 1, 27, 189 };
+            const length: usize = if (announced) answer.len else 16;
+            try self.socket.send(io, &received.from, answer[0..length]);
+        }
+    }
+};

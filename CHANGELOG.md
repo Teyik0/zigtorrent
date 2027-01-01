@@ -103,6 +103,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   of `max_concurrent_http_announces`, 4 by default, instead of half. A torrent that finds no place
   there within 1 second asks its next tracker. Private torrents and torrents with one tracker wait
   as before
+- A UDP tracker that has not answered yet is asked by as many torrents at a time, 4 by default. The
+  others ask their next tracker after 1 second. UDP requests still take no place of
+  `max_concurrent_http_announces`
 - A v1 torrent with two padding files of the same path starts with `dynamic_selection`. It
   stayed in `verifying` for ever
 - A download whose files cannot be opened, such as a path taken by a folder or two files

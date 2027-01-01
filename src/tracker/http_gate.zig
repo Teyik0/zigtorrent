@@ -27,7 +27,23 @@ pub const Sent = struct {
     }
 };
 
-pub const Place = struct { tracker: Tracker, answering: bool, start_ms: i64, waited_ms: i64 };
+pub const Place = struct {
+    tracker: Tracker,
+    answering: bool,
+    counted: bool,
+    start_ms: i64,
+    waited_ms: i64,
+};
+
+const Entry = struct {
+    timeout: Io.Timeout,
+    share: u32 = std.math.maxInt(u32),
+    counted: bool = true,
+};
+
+fn duration(ms: i64) Io.Timeout {
+    return .{ .duration = .{ .raw = .fromMilliseconds(ms), .clock = .awake } };
+}
 
 pub const Gate = struct {
     mutex: Io.Mutex = .init,
@@ -50,25 +66,27 @@ pub const Gate = struct {
     }
 
     pub fn enter(self: *Gate, io: Io, tracker: Tracker, timeout: Io.Timeout) !Place {
-        return self.enter_within(io, tracker, timeout, std.math.maxInt(u32));
+        return self.enter_within(io, tracker, .{ .timeout = timeout });
     }
 
     pub fn enter_shared(self: *Gate, io: Io, tracker: Tracker, wait_ms: i64) !Place {
-        const timeout: Io.Timeout = .{
-            .duration = .{ .raw = .fromMilliseconds(wait_ms), .clock = .awake },
-        };
-        return self.enter_within(io, tracker, timeout, self.tracker_share());
+        return self.enter_within(io, tracker, .{
+            .timeout = duration(wait_ms),
+            .share = self.tracker_share(),
+        });
     }
 
-    fn enter_within(
-        self: *Gate,
-        io: Io,
-        tracker: Tracker,
-        timeout: Io.Timeout,
-        share: u32,
-    ) !Place {
+    pub fn enter_udp(self: *Gate, io: Io, tracker: Tracker, wait_ms: i64) !Place {
+        return self.enter_within(io, tracker, .{
+            .timeout = duration(wait_ms),
+            .share = self.tracker_share(),
+            .counted = false,
+        });
+    }
+
+    fn enter_within(self: *Gate, io: Io, tracker: Tracker, entry: Entry) !Place {
         const start_ms = now_ms(io);
-        const finish = timeout.toDeadline(io);
+        const finish = entry.timeout.toDeadline(io);
         try self.mutex.lock(io);
         defer self.mutex.unlock(io);
         errdefer self.wake(io);
@@ -81,16 +99,17 @@ pub const Gate = struct {
             }
             const answering = self.trackers.answering(tracker, current_ms);
             const allowed = answering or
-                self.trackers.unproven_active(tracker) < share;
-            if (allowed and self.has_room(answering)) {
-                self.active += 1;
+                self.trackers.unproven_active(tracker) < entry.share;
+            if (allowed and self.has_room_for(entry, answering)) {
+                if (entry.counted) self.active += 1;
                 if (!answering) {
-                    self.unproven_active += 1;
+                    if (entry.counted) self.unproven_active += 1;
                     self.trackers.asked(tracker, current_ms);
                 }
                 return .{
                     .tracker = tracker,
                     .answering = answering,
+                    .counted = entry.counted,
                     .start_ms = current_ms,
                     .waited_ms = current_ms - start_ms,
                 };
@@ -108,19 +127,21 @@ pub const Gate = struct {
     pub fn leave(self: *Gate, io: Io, place: Place, outcome: Outcome) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
-        std.debug.assert(self.active > 0);
-        self.active -= 1;
-        if (!place.answering) {
-            std.debug.assert(self.unproven_active > 0);
-            self.unproven_active -= 1;
-            self.trackers.left(place.tracker);
+        if (place.counted) {
+            std.debug.assert(self.active > 0);
+            self.active -= 1;
+            if (!place.answering) {
+                std.debug.assert(self.unproven_active > 0);
+                self.unproven_active -= 1;
+            }
         }
+        if (!place.answering) self.trackers.left(place.tracker);
         self.record(io, .{
             .tracker = place.tracker,
             .start_ms = place.start_ms,
             .outcome = outcome,
         });
-        self.wake(io);
+        if (place.counted) self.wake(io) else self.unproven_released.broadcast(io);
     }
 
     pub const Settled = struct { tracker: Tracker, start_ms: i64, outcome: Outcome };
@@ -147,6 +168,11 @@ pub const Gate = struct {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         self.trackers.forget_silence(now_ms(io));
+    }
+
+    fn has_room_for(self: *const Gate, entry: Entry, answering: bool) bool {
+        if (entry.counted) return self.has_room(answering);
+        return !self.closing.load(.acquire);
     }
 
     fn has_room(self: *const Gate, answering: bool) bool {
@@ -191,7 +217,7 @@ fn now_ms(io: Io) i64 {
 }
 
 fn gate_timeout(ms: i64) Io.Timeout {
-    return .{ .duration = .{ .raw = .fromMilliseconds(ms), .clock = .awake } };
+    return duration(ms);
 }
 
 fn gate_waiter(gate: *Gate, io: Io, tracker: Tracker, ready: *Io.Event) !Place {
@@ -304,6 +330,25 @@ test "HTTP gate: a tracker that has not answered leaves places for another one" 
     try std.testing.expectEqual(@as(u32, 0), gate.active);
     try std.testing.expectEqual(@as(u32, 0), gate.unproven_active);
     try std.testing.expectEqual(@as(u32, 0), gate.trackers.unproven_active(1));
+}
+
+test "HTTP gate: a UDP tracker that has not answered has a few turns and takes no HTTP place" {
+    const io = testing_io;
+    var gate: Gate = .{};
+    gate.configure(io, 8);
+    const first = try gate.enter_udp(io, 1, 10);
+    const second = try gate.enter_udp(io, 1, 10);
+    try std.testing.expectError(error.TrackerDeferred, gate.enter_udp(io, 1, 10));
+    const other = try gate.enter_udp(io, 2, 10);
+    try std.testing.expectEqual(@as(u32, 0), gate.active);
+    gate.leave(io, other, .unclear);
+    const sent: Gate.Settled = .{ .tracker = 1, .start_ms = first.start_ms, .outcome = .answered };
+    gate.settle(io, sent);
+    for (0..20) |_| _ = try gate.enter_udp(io, 1, 10);
+    for ([_]Place{ first, second }) |place| gate.leave(io, place, .unclear);
+    try std.testing.expectEqual(@as(u32, 0), gate.trackers.unproven_active(1));
+    gate.closing.store(true, .release);
+    try std.testing.expectError(error.TrackerDeferred, gate.enter_udp(io, 1, 10));
 }
 
 fn shared_waiter(gate: *Gate, io: Io, ready: *Io.Event) !Place {

@@ -676,6 +676,8 @@ pub const Task = struct {
         const parsed = try tracker_url.parse_udp(url);
         const value = try self.record(url);
         const port = try self.policy_port(try policy_target(url));
+        const place = try self.network.enter_udp(self.io, url, self.place_wait_ms);
+        defer self.network.leave_udp(self.io, place);
         const finish_ms = now_ms(self.io) + self.timeout_ms;
         if (value.session) |*session| {
             if (session.relay_lost(self.io) or session.address.getPort() != port) {
@@ -1872,6 +1874,53 @@ test "tracker places: only a public torrent with another tracker leaves a full s
     try std.testing.expectEqual([2]bool{ false, true }, try asked_with_a_full_share(.several));
     try std.testing.expectEqual([2]bool{ true, false }, try asked_with_a_full_share(.private));
     try std.testing.expectEqual([2]bool{ true, false }, try asked_with_a_full_share(.single));
+}
+
+fn asked_over_udp_with_a_full_share(sharing: Sharing) ![2]bool {
+    const io = testing_io;
+    var trackers: [2]places_test.LiveUdpTracker = undefined;
+    trackers[0] = try .init(io);
+    defer trackers[0].deinit(io);
+    trackers[1] = try .init(io);
+    defer trackers[1].deinit(io);
+    var first = try io.concurrent(places_test.LiveUdpTracker.serve, .{ &trackers[0], io });
+    defer _ = first.cancel(io) catch {};
+    var second = try io.concurrent(places_test.LiveUdpTracker.serve, .{ &trackers[1], io });
+    defer _ = second.cancel(io) catch {};
+    var url_bytes: [2][128]u8 = undefined;
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    defer release_sessions(&workspace);
+    const entries = workspace.catalog.entries[0..2];
+    for (&trackers, &url_bytes, entries, 0..) |*tracker, *bytes, *entry, tier|
+        entry.* = .{ .tier = @intCast(tier), .url = try tracker.url(bytes) };
+    workspace.catalog.len = if (sharing == .single) 1 else 2;
+    var monitor: monitor_module.Monitor = .{};
+    var task = test_task(&workspace, &monitor);
+    task.private = sharing == .private;
+    var gate: http_gate.Gate = .{};
+    gate.configure(io, 8);
+    task.network.limits.gate = &gate;
+    const tracker = reputation.of_text(workspace.catalog.entries[0].url).?;
+    var held: [2]http_gate.Place = undefined;
+    for (&held) |*place| place.* = try gate.enter_udp(io, tracker, 10);
+    defer for (held) |place| gate.leave(io, place, .unclear);
+    var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
+    try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    try std.testing.expectEqual(@as(u32, 0), gate.active);
+    return .{
+        trackers[0].announces.load(.acquire) != 0,
+        trackers[1].announces.load(.acquire) != 0,
+    };
+}
+
+test "tracker places: a public torrent with another tracker leaves a busy UDP tracker" {
+    const several = try asked_over_udp_with_a_full_share(.several);
+    try std.testing.expectEqual([2]bool{ false, true }, several);
+    const private = try asked_over_udp_with_a_full_share(.private);
+    try std.testing.expectEqual([2]bool{ true, false }, private);
+    const single = try asked_over_udp_with_a_full_share(.single);
+    try std.testing.expectEqual([2]bool{ true, false }, single);
 }
 
 test "silent tracker: a torrent with one silent tracker asks it at once" {

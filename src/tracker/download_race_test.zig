@@ -12,6 +12,7 @@ const http_url = @import("http_url.zig");
 const tiers = @import("tiers.zig");
 const race = @import("race.zig");
 const reputation = @import("reputation.zig");
+const places_test = @import("http_gate_test.zig");
 const helpers = @import("race_test.zig");
 
 const head_start_ms: i64 = 100;
@@ -554,4 +555,62 @@ test "tracker places: a download does not ask again while another tracker may st
     const shared = try asked_with_a_full_share(.{ .first_silent = true, .second_delay_ms = 1300 });
     try std.testing.expectEqual([2]bool{ false, true }, shared.asked);
     try std.testing.expect(shared.elapsed_ms < 2500);
+}
+
+fn asked_over_udp_with_a_full_share(options: SharedOptions) ![2]bool {
+    const io = testing_io;
+    var trackers: [2]places_test.LiveUdpTracker = undefined;
+    trackers[0] = try .init(io);
+    defer trackers[0].deinit(io);
+    trackers[1] = try .init(io);
+    defer trackers[1].deinit(io);
+    var first = try io.concurrent(places_test.LiveUdpTracker.serve, .{ &trackers[0], io });
+    defer _ = first.cancel(io) catch {};
+    var second = try io.concurrent(places_test.LiveUdpTracker.serve, .{ &trackers[1], io });
+    defer _ = second.cancel(io) catch {};
+    var url_bytes: [2][128]u8 = undefined;
+    var urls: [2][]const u8 = undefined;
+    for (&trackers, &url_bytes, &urls) |*tracker, *bytes, *url| url.* = try tracker.url(bytes);
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    harness.gate.configure(io, 8);
+    if (!options.raced) harness.gate.race = null;
+    const tracker = reputation.of_text(urls[0]).?;
+    var held: [2]http_gate.Place = undefined;
+    for (&held) |*place| place.* = try harness.gate.enter_udp(io, tracker, 10);
+    defer for (held) |place| harness.gate.leave(io, place, .unclear);
+    const catalog = try catalog_of(urls[0..if (options.sharing == .single) 1 else 2]);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    attach_source(&source, harness);
+    source.private_torrent = options.sharing == .private;
+    harness.service.private = source.private_torrent;
+    var context = create_context(io);
+    context.operation_timeout_ms = 3000;
+    const batch = (try source.next_batch(io, context)) orelse return error.TestUnexpectedResult;
+    const peer: Io.net.IpAddress = .{ .ip4 = .loopback(7101) };
+    try std.testing.expect(source.peers()[batch.start].eql(&peer));
+    const asked: [2]bool = .{
+        trackers[0].announces.load(.acquire) != 0,
+        trackers[1].announces.load(.acquire) != 0,
+    };
+    harness.service.stop();
+    return asked;
+}
+
+test "tracker places: a public download with another tracker leaves a busy UDP tracker" {
+    for ([_]bool{ true, false }) |raced| {
+        const several = try asked_over_udp_with_a_full_share(.{ .raced = raced });
+        try std.testing.expectEqual([2]bool{ false, true }, several);
+        const private = try asked_over_udp_with_a_full_share(.{
+            .raced = raced,
+            .sharing = .private,
+        });
+        try std.testing.expectEqual([2]bool{ true, false }, private);
+        const single = try asked_over_udp_with_a_full_share(.{
+            .raced = raced,
+            .sharing = .single,
+        });
+        try std.testing.expectEqual([2]bool{ true, false }, single);
+    }
 }

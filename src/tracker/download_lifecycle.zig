@@ -980,6 +980,20 @@ pub const Service = struct {
         if (query_options.http_url) |url| {
             return self.exchange_http(record, query_options, url, event, finish_ms);
         }
+        const wait_ms = if (event == .started) query_options.place_wait_ms else null;
+        const place = try self.network.enter_udp(self.io, query_options.url, wait_ms);
+        defer self.network.leave_udp(self.io, place);
+        const waited_ms = if (place) |taken| taken.waited_ms else 0;
+        return self.exchange_udp(record, query_options, event, finish_ms + waited_ms);
+    }
+
+    fn exchange_udp(
+        self: Service,
+        record: *Record,
+        query_options: Query,
+        event: udp.Event,
+        finish_ms: i64,
+    ) !udp.AnnounceResponse {
         if (record.session) |*stale| if (stale.relay_lost(self.io)) {
             stale.deinit(self.io);
             record.session = null;
