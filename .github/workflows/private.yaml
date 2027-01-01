@@ -1,0 +1,44 @@
+name: Private trackers
+on:
+  push:
+    branches: ["ci/private-trackers"]
+permissions:
+  contents: read
+jobs:
+  loop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          nproc; ulimit -n; free -m | head -2
+          take() {
+            for candidate in $(ls -t .zig-cache/o/*/test); do
+              LC_ALL=C grep -aq "$1" "$candidate" && cp "$candidate" "$2" && return
+            done
+          }
+          zig build test-unit --summary all -Dunit-filter="private" -Dunit-filter="plain URL stays unasked" > build.log 2>&1; echo "RESULT build all exit $?"
+          take "private tracker: a download leaves" ./all.test; rm -rf .zig-cache
+          zig build test-unit --summary all -Dunit-filter="private tracker:" -Dunit-filter="tracker race: a private" -Dunit-filter="plain URL stays unasked" > build.log 2>&1; echo "RESULT build mine exit $?"
+          take "private tracker: a download leaves" ./mine.test
+          for name in all mine; do for load in 4 12; do
+            passed=0; failed=0; began=$SECONDS; : > names.log
+            while [ $((SECONDS - began)) -lt 200 ]; do
+              pids=""; for lane in $(seq $load); do ./$name.test --seed=$((RANDOM + lane)) > round$lane.log 2>&1 & pids="$pids $!"; done
+              lane=0; for pid in $pids; do lane=$((lane + 1)); wait $pid; code=$?
+                if [ $code = 0 ]; then passed=$((passed + 1)); else
+                  failed=$((failed + 1)); echo "exit $code" >> names.log
+                  grep -aE "FAIL|panic|leaked|started [0-9]+ times" round$lane.log | cut -c1-200 >> names.log
+                  [ $failed -le 2 ] && { echo "=== red $name load $load lane $lane"; grep -avE "\.\.\.OK$" round$lane.log | cut -c1-220 | head -40; }
+                fi
+              done
+            done
+            echo "RESULT $name load $load: passed $passed failed $failed"; sed -E 's/^[0-9]+\/[0-9]+ //' names.log | sort | uniq -c | sort -rn | head -15
+          done; done
