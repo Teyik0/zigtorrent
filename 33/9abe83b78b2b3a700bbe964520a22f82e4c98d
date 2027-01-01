@@ -1,0 +1,22 @@
+CHANGELOG.md
+  s_7be80827c127fe::t_149a06e1cbeb0c 71-72
+  s_7be80827c127fe::t_bc2b94e52edf7b 69-70,73-77
+docs/download-trackers.md
+  s_7be80827c127fe::t_149a06e1cbeb0c 63-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "339abe83b78b2b3a700bbe964520a22f82e4c98d",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
