@@ -137,6 +137,7 @@ pub const ExistingOptions = struct {
     dynamic_live: ?*const stream_module.Live = null,
     key: ?u32 = null,
     handoff: ?*seed_handoff.Stash = null,
+    completion: ?*const @import("../tracker/download_accounting.zig").Completion = null,
 };
 
 fn validate_discovery_hash(torrent: torrent_module.Torrent, hash: [20]u8) !void {
@@ -182,6 +183,7 @@ fn legacy_target(
 ) Core.AnnounceTarget {
     const legacy = &session.workspace.legacy;
     legacy.tracker.catalog = session.workspace.tracker.catalog;
+    legacy.tracker.completion = session.workspace.tracker.completion;
     legacy.tracker.reset_records();
     legacy.tracker_monitor = .{ .board = session.options.mirror_board };
     legacy.dht_monitor = .{};

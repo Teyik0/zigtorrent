@@ -429,11 +429,11 @@ test "tracker race: a download with a full table asks the live tracker one at a 
         if (held_live) for (held[0..claimed]) |attempt| harness.table.release(io, attempt);
     }
     for (&held) |*attempt| {
-        attempt.* = harness.table.claim_download(io) orelse
+        attempt.* = harness.table.claim_download(io, false) orelse
             return error.TestUnexpectedResult;
         claimed += 1;
     }
-    try std.testing.expectEqual(@as(?*race.Attempt, null), harness.table.claim_download(io));
+    try std.testing.expectEqual(@as(?*race.Attempt, null), harness.table.claim_download(io, false));
     const catalog = try catalog_of(farm.urls);
     var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
     defer source.deinit(io);
@@ -524,6 +524,33 @@ fn expect_answer_first(waiting: bool) !void {
 
 test "tracker race: a walk takes the answer at once and asks no failed tracker again" {
     for ([_]bool{ true, false }) |waiting| try expect_answer_first(waiting);
+}
+
+fn push_late(io: Io, inbox: *peer_inbox.Inbox, address: Io.net.IpAddress) !void {
+    try io.sleep(.fromMilliseconds(head_start_ms / 2), .awake);
+    try inbox.push(io, address);
+}
+
+test "tracker race: a peer from elsewhere ends the wait for one silent tracker" {
+    const io = testing_io;
+    const peer: Io.net.IpAddress = .{ .ip4 = .loopback(7004) };
+    var farm = try helpers.Farm.init(1);
+    defer farm.destroy(io);
+    try farm.add(io, null, true, 0);
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    const catalog = try catalog_of(farm.urls);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    attach_source(&source, harness);
+    var pushing = try io.concurrent(push_late, .{ io, &harness.inbox, peer });
+    defer pushing.cancel(io) catch {};
+    const start_ms = now_ms(io);
+    const batch = (try source.next_batch(io, create_context(io))) orelse
+        return error.TestUnexpectedResult;
+    try std.testing.expect(now_ms(io) - start_ms < time_limit_ms / 2);
+    try std.testing.expect(source.peers()[batch.start].eql(&peer));
+    try std.testing.expectEqual(null, harness.inbox.watcher);
 }
 
 fn expect_private_walk(waiting: bool) !void {

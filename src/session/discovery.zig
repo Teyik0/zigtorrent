@@ -536,12 +536,7 @@ pub const Source = struct {
             };
             const start = self.peers_len;
             for (addresses) |address| self.admit_discovered(address);
-            while (self.endpoint_next < self.endpoints_len) {
-                const next = self.workspace.endpoints[self.endpoint_next];
-                const literal = next.literal orelse break;
-                self.admit_discovered(literal);
-                self.endpoint_next += 1;
-            }
+            self.admit_literals();
             if (self.peers_len != start) return .{ .start = start, .end = self.peers_len };
         }
         if (self.races()) {
@@ -582,7 +577,7 @@ pub const Source = struct {
 
     fn races(self: *const Source) bool {
         const service = self.tracking orelse return false;
-        if (self.private_torrent or self.trackers_len < 2) return false;
+        if (self.private_torrent or self.trackers_len == 0) return false;
         if (self.network.obfuscated_urls.len != 0) return false;
         if (self.peer_inbox == null or service.peer_inbox != self.peer_inbox) return false;
         return download_race.table_of(service.*) != null;
@@ -590,6 +585,10 @@ pub const Source = struct {
 
     fn race_batch(self: *Source, io: Io, context: Context) !?Batch {
         const service = self.tracking.?.*;
+        const inbox = self.peer_inbox.?;
+        const changes = &service.workspace.crowd.changes;
+        inbox.watch(io, changes);
+        defer inbox.unwatch(io, changes);
         while (true) {
             if (self.address_next < self.addresses_len) {
                 const address = self.workspace.addresses[self.address_next];
@@ -689,6 +688,10 @@ pub const Source = struct {
                 return false;
             };
         }
+        if (announced.listening_port) |port|
+            self.tracking.?.listen_port = port
+        else if (announced.listening_address) |listener|
+            self.tracking.?.listen_port = listener.getPort();
         if (!try download_race.launch_first(self.tracking.?.*, .{
             .source = self,
             .context = announced,
@@ -994,6 +997,13 @@ pub const Source = struct {
             adopted += 1;
         }
         return adopted;
+    }
+
+    pub fn admit_literals(self: *Source) void {
+        while (self.endpoint_next < self.endpoints_len) : (self.endpoint_next += 1) {
+            const next = self.workspace.endpoints[self.endpoint_next];
+            self.admit_discovered(next.literal orelse return);
+        }
     }
 
     fn admit_discovered(self: *Source, address: Io.net.IpAddress) void {

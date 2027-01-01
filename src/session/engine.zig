@@ -7,6 +7,7 @@ const trust_bundle = @import("../crypto/trust_bundle.zig");
 const utp_address = @import("../net/utp/address.zig");
 const endpoint_module = @import("../net/endpoint.zig");
 const Io = std.Io;
+const accounting = @import("../tracker/download_accounting.zig");
 const incoming_module = @import("incoming_seed.zig");
 const incoming_listener = @import("incoming_listener.zig");
 const runtime_module = @import("../io/runtime.zig");
@@ -1432,6 +1433,10 @@ const Slot = struct {
         if (auto) |prepared| {
             var transition = prepared;
             transition.handoff = options.handoff;
+            const completion: accounting.Completion = .{ .owed = accounting.completed(
+                .{ .known = self.v2_torrent.length_bytes },
+                self.progress.snapshot(),
+            ) };
             try auto_seed_v2.serve(io, .{
                 .torrent = self.v2_torrent,
                 .identity = .{
@@ -1440,6 +1445,7 @@ const Slot = struct {
                     .key = std.mem.readInt(u32, identity[20..24], .big),
                 },
                 .catalog = catalog,
+                .completion = &completion,
             }, transition);
         }
     }

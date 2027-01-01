@@ -1,5 +1,7 @@
 const std = @import("std");
+const Io = std.Io;
 const progress = @import("../session/progress.zig");
+const tiers = @import("tiers.zig");
 
 pub const Scope = union(enum) { progress, unknown, known: u64 };
 
@@ -26,6 +28,47 @@ pub fn completed(scope: Scope, snapshot: progress.Snapshot) bool {
         .known => |total_bytes| selected_complete and snapshot.total_bytes == total_bytes,
     };
 }
+
+pub const Completion = struct {
+    owed: bool = false,
+    records: [swarms_max * tiers.trackers_max]Record = undefined,
+    records_used: usize = 0,
+
+    const swarms_max = 2;
+    pub const Heard = struct { last: enum { started, completed }, address: Io.net.IpAddress };
+    const Record = struct { key: u64, heard: Heard };
+
+    pub fn hear(self: *Completion, info_hash: [20]u8, url: []const u8, heard: Heard) void {
+        const key = key_of(info_hash, url);
+        for (self.records[0..self.records_used]) |*record| {
+            if (record.key != key) continue;
+            if (heard.last == .completed) record.heard = heard;
+            return;
+        }
+        if (self.records_used == self.records.len) return;
+        self.records[self.records_used] = .{ .key = key, .heard = heard };
+        self.records_used += 1;
+    }
+
+    pub fn unanswered(self: *const Completion, info_hash: [20]u8, url: []const u8) ?Heard {
+        const heard = self.of(info_hash, url) orelse return null;
+        return if (self.owed and heard.last == .started) heard else null;
+    }
+
+    pub fn of(self: *const Completion, info_hash: [20]u8, url: []const u8) ?Heard {
+        const key = key_of(info_hash, url);
+        return for (self.records[0..self.records_used]) |record| {
+            if (record.key == key) break record.heard;
+        } else null;
+    }
+
+    fn key_of(info_hash: [20]u8, url: []const u8) u64 {
+        var hasher: std.hash.Wyhash = .init(0);
+        hasher.update(&info_hash);
+        hasher.update(url);
+        return hasher.final();
+    }
+};
 
 fn test_snapshot() progress.Snapshot {
     return .{

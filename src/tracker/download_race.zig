@@ -118,7 +118,8 @@ pub fn launch_first(service: lifecycle.Service, request: FirstRequest) !bool {
     if (workspace.first[request.index] == .flying) return false;
     if (workspace.records_used + workspace.crowd.flying() >= lifecycle.records_max) return false;
     if (find_record(workspace, url) != null) return false;
-    const attempt = claim(service, url) orelse return false;
+    const lone = request.source.trackers_len == 1;
+    const attempt = claim(service, url, lone) orelse return false;
     const flight = table_of(service).?.flight(attempt);
     flight.reset(request.context.deadline_ms);
     flight.first = .{
@@ -151,7 +152,7 @@ pub fn launch(
 ) bool {
     const alone = service.workspace.records_used == 1 and service.workspace.crowd.flying() == 0;
     if (alone) return false;
-    const attempt = claim(service, query.url) orelse return false;
+    const attempt = claim(service, query.url, false) orelse return false;
     const flight = table_of(service).?.flight(attempt);
     attempt.slot = service.workspace.slot_of(record);
     flight.reset(finish_ms);
@@ -169,11 +170,11 @@ pub fn launch(
     return true;
 }
 
-fn claim(service: lifecycle.Service, url: []const u8) ?*race.Attempt {
+fn claim(service: lifecycle.Service, url: []const u8, lone: bool) ?*race.Attempt {
     const table = table_of(service) orelse return null;
     const tracker = reputation.of_text(url) orelse return null;
     if (service.network.limits.gate.?.proven(service.io, tracker)) return null;
-    const attempt = table.claim_download(service.io) orelse return null;
+    const attempt = table.claim_download(service.io, lone) orelse return null;
     attempt.tracker = tracker;
     return attempt;
 }
