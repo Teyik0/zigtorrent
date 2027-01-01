@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.7] - 2027-01-01
+
+Faster v2 downloads and piece checks, quick starts and stops when trackers do not answer, and
+fixes for torrents that stopped or waited for good. The SDK adds one optional alert field and
+removes nothing.
+
 ### Changed
 
 - A download starts or resumes when a selected file has a second hard link. The file is opened
@@ -166,9 +172,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   same rule holds for torrents that ask one tracker at a time, such as private ones, and their
   order is unchanged
 - With many torrents on the same trackers, an HTTP tracker that has not answered yet gets a twelfth
-  of `max_concurrent_http_announces`, 4 by default, instead of half. A torrent that finds no place
-  there within 1 second asks its next tracker. Private torrents and torrents with one tracker wait
-  as before
+  of `max_concurrent_http_announces` at most, 4 by default. A torrent that finds no place there
+  within 1 second asks its next tracker. Private torrents and torrents with one tracker wait as
+  before
 - A v1 torrent with two padding files of the same path starts with `dynamic_selection`. It
   stayed in `verifying` for ever
 - A download whose files cannot be opened, such as a path taken by a folder or two files
@@ -205,6 +211,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Closing the engine no longer sends `started`, and `stopped` right after it, for torrents that
   were still waiting for their turn to announce. Each torrent closed before them gave its HTTP
   place to the next one
+
+### Known limitations
+
+- On Linux and macOS, a download fails with `WouldBlock` when another program locks one of its
+  files at the moment the file is created. `resume` continues it. Not new in 0.1.7
+- For a torrent added with a v2 magnet link, `peer_info` stays empty, no alert about its peers or
+  pieces is sent, and `handshake_client_version` and the `utp_*` settings are not applied. The
+  download itself works. Not new in 0.1.7
+- In upload mode, a v2 or hybrid torrent still downloads from its web seeds. Not new in 0.1.7
+- The known limitations of 0.1.6 still apply
 
 ## [0.1.6] - 2026-12-31
 
@@ -613,7 +629,8 @@ TypeScript SDK for Bun, Node and the browser.
 - Peer sockets disable Nagle coalescing, so small protocol messages are sent immediately
 - The DHT routing cache is synced to disk on Linux through a readable directory handle
 
-[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/Teyik0/zigtorrent/compare/v0.1.7...HEAD
+[0.1.7]: https://github.com/Teyik0/zigtorrent/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/Teyik0/zigtorrent/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/Teyik0/zigtorrent/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/Teyik0/zigtorrent/compare/v0.1.3...v0.1.4
