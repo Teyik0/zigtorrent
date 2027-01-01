@@ -507,6 +507,7 @@ fn asked_with_a_full_share(options: SharedOptions) !Shared {
     const harness = try Harness.create(io);
     defer harness.destroy();
     harness.gate.configure(io, 8);
+    harness.service.timeout_ms = 3000;
     if (!options.raced) harness.gate.race = null;
     const tracker = reputation.of_text(farm.urls[0]).?;
     var held: [2]http_gate.Place = undefined;
