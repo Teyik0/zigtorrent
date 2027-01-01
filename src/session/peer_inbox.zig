@@ -14,6 +14,7 @@ pub const Inbox = struct {
     revision: u64 = 0,
     signal: ?Signal = null,
     wake_queued: bool = false,
+    watcher: ?*std.atomic.Value(u32) = null,
 
     pub fn bind(self: *Inbox, records: *Records) void {
         std.debug.assert(self.records == null or self.records == records);
@@ -36,6 +37,15 @@ pub const Inbox = struct {
         self.revision += 1;
         records[index] = .{ .address = address, .revision = self.revision };
         self.notify(io);
+        const watcher = self.watcher orelse return;
+        _ = watcher.fetchAdd(1, .release);
+        io.futexWake(u32, &watcher.raw, std.math.maxInt(u32));
+    }
+
+    pub fn watch(self: *Inbox, io: Io, watcher: ?*std.atomic.Value(u32)) void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        self.watcher = watcher;
     }
 
     fn slot_for(self: *const Inbox, records: *const Records, address: Io.net.IpAddress) usize {

@@ -29,7 +29,6 @@ const tracker_tiers = @import("../tracker/tiers.zig");
 
 pub const peers_max = 64;
 pub const trackers_max = tracker_tiers.trackers_max;
-const inbox_poll_ms = 25;
 pub const TrackerMask = u64;
 
 comptime {
@@ -475,7 +474,7 @@ pub const Source = struct {
             if (self.known_retry_batch(Io.Clock.awake.now(io).toMilliseconds())) |batch|
                 return batch;
             const time = try operation_time(io, context);
-            try io.sleep(.fromMilliseconds(@min(time.timeout_ms, inbox_poll_ms)), .awake);
+            try io.sleep(.fromMilliseconds(@min(time.timeout_ms, 25)), .awake);
         }
     }
 
@@ -586,6 +585,9 @@ pub const Source = struct {
 
     fn race_batch(self: *Source, io: Io, context: Context) !?Batch {
         const service = self.tracking.?.*;
+        const inbox = self.peer_inbox.?;
+        inbox.watch(io, &service.workspace.crowd.changes);
+        defer inbox.watch(io, null);
         while (true) {
             if (self.address_next < self.addresses_len) {
                 const address = self.workspace.addresses[self.address_next];
@@ -640,11 +642,7 @@ pub const Source = struct {
         context: Context,
     ) !void {
         _ = try operation_time(service.io, context);
-        const finish_ms = @min(
-            open_ms orelse context.deadline_ms,
-            context.deadline_ms,
-            lifecycle.now_ms(service.io) + inbox_poll_ms,
-        );
+        const finish_ms = @min(open_ms orelse context.deadline_ms, context.deadline_ms);
         try service.workspace.crowd.wait_change(service.io, observed, .{ .deadline = .{
             .clock = .awake,
             .raw = .fromNanoseconds(@as(i96, finish_ms) * std.time.ns_per_ms),
