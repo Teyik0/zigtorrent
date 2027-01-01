@@ -7,6 +7,7 @@ const Io = std.Io;
 const torrent_module = @import("../torrent/metainfo.zig");
 const torrent_v2_module = @import("../torrent/metainfo_v2.zig");
 const files_module = @import("../storage/files.zig");
+const file_records = @import("../storage/file_records.zig");
 const transfer_rates = @import("transfer_rates.zig");
 const alerts = @import("alerts.zig");
 pub const piece_controls = @import("piece_controls.zig");
@@ -57,6 +58,7 @@ pub const Live = struct {
     pieces_checked: std.atomic.Value(u32) = .init(0),
     files_alerted_bytes_used: std.atomic.Value(u32) = .init(0),
     limits: @import("torrent_limits.zig").Limits = .{},
+    file_records: file_records.Records = .{},
 
     pub fn bind_inboxes(self: *Live, records: *InboxRecords) void {
         self.peers.bind(&records.peers);
@@ -288,7 +290,17 @@ pub const Live = struct {
         _ = self.files_alerted_bytes_used.fetchMax(@intCast(file_index / 8 + 1), .acq_rel);
         const previous = self.files_alerted[file_index / 8].fetchOr(mask, .acq_rel);
         if (previous & mask != 0) return;
+        self.record_file(io, file_index);
         sink.post(io, .file_completed, .{ .file = @intCast(file_index) });
+    }
+
+    fn record_file(self: *Live, io: Io, index: usize) void {
+        if (!self.storage_ready.load(.acquire)) return;
+        if (self.format == .v1 and self.torrent.files[index].attributes.padding) return;
+        const protection = io.swapCancelProtection(.blocked);
+        defer _ = io.swapCancelProtection(protection);
+        const stat = files_module.file_stat(io, self.storage, index) catch return;
+        self.file_records.add(index, stat);
     }
 
     pub fn metadata(self: *const Live) !torrent_module.Torrent {

@@ -120,6 +120,7 @@ pub const Options = struct {
     swarm_tuning: download.SwarmTuning = .{},
     class_limiter: ?*@import("class_rates.zig").Limiter = null,
     verified_pieces: ?[]const u8 = null,
+    files_unchanged: bool = false,
     holepunch: ?swarm.Holepunch = null,
     utp_tuning: ?*@import("../net/utp/multiplexer.zig").TuningSource = null,
     utp_relay: ?*@import("../net/utp/multiplexer.zig").Multiplexer = null,
@@ -777,7 +778,7 @@ fn resume_seed(
         .key = std.mem.readInt(u32, identity[20..24], .big),
         .handoff = retired.stash,
         .listen_address = retired.address,
-    }, true);
+    }, !options.files_unchanged);
 }
 
 const SeedIdentity = struct {

@@ -726,6 +726,13 @@ fn release_handle(io: Io, workspace: *Workspace, index: usize) void {
     }
 }
 
+pub fn file_stat(io: Io, storage: Storage, index: usize) !Io.File.Stat {
+    return switch (storage) {
+        .single => |file| file.stat(io),
+        .multi => |workspace| entry_stat(io, workspace, index),
+    };
+}
+
 pub fn entry_stat(io: Io, workspace: *Workspace, index: usize) !Io.File.Stat {
     if (index >= workspace.count) return error.InvalidFileIndex;
     const guard = lock_pool(io, workspace);

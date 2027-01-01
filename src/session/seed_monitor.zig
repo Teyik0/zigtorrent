@@ -58,6 +58,7 @@ pub const Monitor = struct {
     connections_accepted: std.atomic.Value(u32) = .init(0),
     peer_errors: std.atomic.Value(u32) = .init(0),
     active_connections: std.atomic.Value(u32) = .init(0),
+    damage_served: std.atomic.Value(bool) = .init(false),
     connection_limit: u32 = active_connections_max,
     session: ?*SessionBudget = null,
 

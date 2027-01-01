@@ -7,6 +7,7 @@ const torrent_module = @import("../torrent/metainfo.zig");
 const piece_module = @import("../torrent/piece.zig");
 const file_paths = @import("file_paths.zig");
 const files_module = @import("files.zig");
+const file_records = @import("file_records.zig");
 const torrent_v2 = @import("../torrent/metainfo_v2.zig");
 const merkle = @import("../torrent/merkle.zig");
 const bencode = @import("../bencode.zig");
@@ -192,7 +193,7 @@ fn attach_sha1(torrent: torrent_v2.Torrent, hybrid: torrent_v2.Hybrid, piece: *P
 
 const zero_block: [block_bytes_max]u8 = @splat(0);
 
-pub const Identity = [Sha256.digest_length]u8;
+pub const Identity = file_records.Identity;
 
 pub const IdentityRequest = struct {
     torrent: torrent_module.Torrent,
@@ -201,7 +202,14 @@ pub const IdentityRequest = struct {
     unchanged_since: Io.Timestamp,
 };
 
+pub const Found = struct { identity: Identity, settled: bool };
+
 pub fn identity(io: Io, request: IdentityRequest) !?Identity {
+    const found = try find_identity(io, request) orelse return null;
+    return if (found.settled) found.identity else null;
+}
+
+pub fn find_identity(io: Io, request: IdentityRequest) !?Found {
     const torrent = request.torrent;
     if (request.root_path.len == 0 or request.root_path.len > files_module.path_bytes_max)
         return error.InvalidOutputPath;
@@ -214,7 +222,8 @@ pub fn identity(io: Io, request: IdentityRequest) !?Identity {
     } };
     defer reader.close();
     try reader.open_root();
-    var digest = Sha256.init(.{});
+    var records: file_records.Records = .{};
+    var settled = true;
     const files_count = if (torrent.multi_file) torrent.files.len else 1;
     for (0..files_count) |index| {
         try io.checkCancel();
@@ -225,21 +234,16 @@ pub fn identity(io: Io, request: IdentityRequest) !?Identity {
         }
         const file = try reader.file_for(index) orelse return null;
         const stat = try file.stat(io);
-        if (!identifiable(stat, request.unchanged_since)) return null;
-        const record = [_]i128{
-            stat.inode,
-            stat.size,
-            stat.mtime.nanoseconds,
-            stat.ctime.nanoseconds,
-        };
-        digest.update(std.mem.asBytes(&record));
+        if (stat.inode == 0) return null;
+        settled = settled and unchanged(stat, request.unchanged_since);
+        records.add(index, stat);
     }
-    return digest.finalResult();
+    return .{ .identity = records.identity() orelse return null, .settled = settled };
 }
 
-fn identifiable(stat: Io.File.Stat, unchanged_since: Io.Timestamp) bool {
-    return stat.inode != 0 and stat.mtime.nanoseconds < unchanged_since.nanoseconds and
-        stat.ctime.nanoseconds < unchanged_since.nanoseconds;
+fn unchanged(stat: Io.File.Stat, since: Io.Timestamp) bool {
+    return stat.mtime.nanoseconds < since.nanoseconds and
+        stat.ctime.nanoseconds < since.nanoseconds;
 }
 
 const Reader = struct {

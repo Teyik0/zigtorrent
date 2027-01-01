@@ -30,6 +30,7 @@ pub const Options = struct {
     pex: bool = true,
     mirror_board: ?*@import("../tracker/tracker_status.zig").Board = null,
     host: ?*@import("seed_host.zig").Host = null,
+    files_unchanged: bool = false,
 };
 
 pub fn inherit_peer_filter(
@@ -128,6 +129,6 @@ pub fn resume_seeding(io: Io, hash: [20]u8, catalog: tiers.Catalog, options: Opt
             .key = std.mem.readInt(u32, bytes[20..24], .big),
         },
         .catalog = catalog,
-        .verify_existing = true,
+        .verify_existing = !options.files_unchanged,
     }, options);
 }

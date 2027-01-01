@@ -1229,6 +1229,62 @@ const Slot = struct {
     }
 
     fn run_download(self: *Slot, io: Io) !void {
+        const found = try self.compare_kept_files(io);
+        try self.transfer(io);
+        if (found) |identity| self.live.file_records.set(identity);
+    }
+
+    fn compare_kept_files(self: *Slot, io: Io) !?full_check.Identity {
+        const kept = self.files_checked;
+        self.files_checked = null;
+        self.files_unchanged = false;
+        self.live.file_records.set(null);
+        const seeds = self.auto_seed_done();
+        if (!seeds and !self.reads_existing()) return null;
+        const torrent = self.files_torrent(kept != null) orelse return null;
+        const found = try self.find_files(io, torrent) orelse return null;
+        self.files_unchanged = same_files(kept, found.identity);
+        if (self.files_unchanged) {
+            self.live.file_records.set(found.identity);
+            if (!seeds) self.trust_all_pieces(torrent.piece_count());
+            return null;
+        }
+        if (!found.settled) return null;
+        if (seeds) return found.identity;
+        self.live.file_records.set(found.identity);
+        return null;
+    }
+
+    fn reads_existing(self: *const Slot) bool {
+        if (self.v2)
+            return self.v2_options.resume_existing and self.v2_options.verified_pieces == null;
+        return self.options.resume_existing and self.options.verified_pieces == null;
+    }
+
+    fn files_torrent(self: *Slot, kept: bool) ?torrent_module.Torrent {
+        if (!self.v2) return self.live.metadata() catch self.options.cached_torrent;
+        const known = kept or self.v2_magnet == null or self.live.metadata_ready.load(.acquire);
+        if (!known) return null;
+        return v2_storage.file_view(self.v2_torrent, self.storage_memory.translated) catch null;
+    }
+
+    fn trust_all_pieces(self: *Slot, piece_count: u32) void {
+        const bits = self.cold.verified_bits[0 .. (piece_count + 7) / 8];
+        @memset(bits, 0xff);
+        const spare: u3 = @intCast((8 - piece_count % 8) % 8);
+        if (spare != 0) bits[bits.len - 1] = @as(u8, 0xff) << spare;
+        if (self.v2) {
+            self.v2_options.verified_pieces = bits;
+        } else self.options.verified_pieces = bits;
+    }
+
+    fn keep_files(self: *Slot) void {
+        const damaged = self.seed_monitor.damage_served.swap(false, .acq_rel);
+        const whole = !damaged and self.live.verified_complete();
+        self.files_checked = if (whole) self.live.file_records.identity() else null;
+    }
+
+    fn transfer(self: *Slot, io: Io) !void {
         defer self.incoming.stop_publication(io);
         if (self.dynamic_selection and self.options.seed_after_download != null and
             !self.done_after_flush.load(.acquire))
@@ -1241,6 +1297,7 @@ const Slot = struct {
         var options = self.options;
         options.policy_timeout_ms = options.policy_timeout_ms orelse options.timeout_ms;
         options.timeout_ms = try self.transfer_remaining_ms(io);
+        options.files_unchanged = self.files_unchanged;
         try download.get(io, magnet, options, workspace.download_workspace());
     }
 
@@ -1287,6 +1344,10 @@ const Slot = struct {
                 .source_timeout_ms = source.source_timeout_ms,
                 .peer_timeout_ms = self.v2_options.peer_timeout_ms orelse 3000,
                 .resume_existing = self.v2_options.resume_existing,
+                .verified_pieces = if (self.files_unchanged)
+                    self.v2_options.verified_pieces
+                else
+                    null,
                 .dht_bootstrap = source.dht_bootstrap,
                 .tracker_policy = self.tracker_policy,
                 .tls_root_der = self.tls_roots,
@@ -1344,6 +1405,7 @@ const Slot = struct {
             .config = config,
             .workspace = self.auto_seed_workspace(),
             .host = self.host(),
+            .files_unchanged = self.files_unchanged,
             .live = &self.live,
             .progress = &self.progress,
             .network = &self.seed_monitor,
@@ -1472,8 +1534,13 @@ const Slot = struct {
             try v2_storage.file_view(self.v2_torrent, self.storage_memory.translated)
         else
             self.seed_torrent;
+        const found = try self.find_files(io, torrent) orelse return null;
+        return if (found.settled) found.identity else null;
+    }
+
+    fn find_files(self: *Slot, io: Io, torrent: torrent_module.Torrent) !?full_check.Found {
         const now = Io.Clock.real.now(io);
-        return full_check.identity(io, .{
+        return full_check.find_identity(io, .{
             .torrent = torrent,
             .root_path = self.path[0..self.path_length],
             .file_paths = self.file_mapping(),
@@ -1487,7 +1554,7 @@ const Slot = struct {
     }
 
     fn served_damage(self: *Slot) bool {
-        if (!self.files_unchanged or self.active == null) return false;
+        if (self.mode != .seed or !self.files_unchanged or self.active == null) return false;
         if (self.v2) return self.work().v2_seed_workspace().server.lazy.recheck_required();
         return self.work().seed_workspace().server.lazy.recheck_required();
     }
@@ -1975,6 +2042,7 @@ const Slot = struct {
         self.join_host(io);
         self.future = null;
         if (self.served_damage()) self.files_checked = null;
+        if (self.mode == .download) self.keep_files();
         self.release_route(io);
         if (self.failure) |err| {
             self.state = if (err == error.Canceled) .paused else .failed;
@@ -5923,6 +5991,7 @@ pub const Engine = struct {
         slot.route_handle = self.generation + 1;
         try self.prepare_incoming(slot);
         slot.done_after_flush.store(false, .release);
+        if (slot.mode == .download) slot.files_checked = null;
         lazy_memory.reset_defaults(hybrid_magnet.Cache, &slot.hybrid_cache);
         self.prepare_observers(slot, self.generation + 1);
         try self.replay_resume_trackers(slot);
@@ -6716,6 +6785,7 @@ pub const Engine = struct {
         slot.seed_verified = null;
         slot.seed_mode = false;
         slot.files_checked = null;
+        slot.live.file_records.set(null);
     }
 
     pub fn rename_file(self: *Engine, handle: u32, index: u32, name: []const u8) !void {
@@ -8636,9 +8706,7 @@ fn torrent_state(slot: *const Slot, value: Snapshot, context: StateContext) aler
 
 fn awaits_first_check(slot: *const Slot) bool {
     if (!slot.queued_at_add or slot.mode != .download) return false;
-    if (slot.v2)
-        return slot.v2_options.resume_existing and slot.v2_options.verified_pieces == null;
-    return slot.options.resume_existing and slot.options.verified_pieces == null;
+    return slot.reads_existing();
 }
 
 fn account_time(slot: *Slot, finished: bool, now_ms: i64) void {

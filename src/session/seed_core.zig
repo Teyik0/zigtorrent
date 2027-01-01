@@ -1461,6 +1461,7 @@ pub fn Seeder(comptime Format: type) type {
             if (!try lazy_servable(source, index)) return error.UploadPieceUnavailable;
             const block = read_upload_block(source, info, request) catch |err| {
                 if (err != error.HashMismatch) return err;
+                if (source.monitor) |monitor| monitor.damage_served.store(true, .release);
                 const lazy = source.lazy orelse return err;
                 _ = try lazy.record(source.io, index, false);
                 return error.UploadPieceUnavailable;
