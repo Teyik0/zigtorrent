@@ -1201,6 +1201,7 @@ pub fn build(b: *std.Build) void {
             "auto_seed_network.ts",
             "v2_auto_seed_network.ts",
             "auto_seed_tracker_network.ts",
+            "stop_while_announcing_network.ts",
             "long_timeout_network.ts",
             "progress_deadline_network.ts",
             "large_piece_network.ts",
