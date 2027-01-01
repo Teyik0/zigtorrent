@@ -1,0 +1,22 @@
+sdk/tests/v2_transport_fallback.ts
+  s_7be80827c127fe::t_92d2333947c765 48
+  s_7be80827c127fe::t_9365083c759d80 6,51-54,106
+sdk/tests/family_fallback.ts
+  s_7be80827c127fe::t_9365083c759d80 258-261
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3aeedb271033111c2444ae68677d15db94a97a43",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
