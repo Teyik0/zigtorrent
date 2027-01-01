@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [v0.1.5, v0.1.6, 0d40fd5a0c14fb1cf57f06a9e88798c50e02769b]
+        ref: [v0.1.5, v0.1.6, c8547e05912df74b2ea66392a6a2188854db113c]
     defaults:
       run:
         shell: bash
@@ -29,7 +29,7 @@ jobs:
           set +e +o pipefail
           export SDK="$PWD/engine/sdk/src/index.ts" ADDON="$PWD/engine/zig-out/lib/zigtorrent.node" ENGINE="${{ matrix.ref }}"
           ENGINE="${ENGINE:0:8}"
-          for part in change pause; do for kind in v1 v2 hybrid; do
+          for part in pause; do for kind in v1 v2 hybrid; do
             echo "== $ENGINE $part $kind"
             env WORK="$PWD/work" KIND=$kind PART=$part timeout 500 bun run kit/temporary/sel.ts > last.log 2>&1
             code=$?; grep -a '^OUT' last.log; [ $code = 0 ] || { echo "FAILED exit $code"; grep -a '^error' last.log; grep -av '^OUT' last.log | tail -6 | cut -c1-300; }

@@ -66,7 +66,10 @@ if (env.ROLE) {
     for (;;) {
         if (env.ROLE === "pull") {
             const s = await status(handle);
-            if (Number(s.num_peers) === 0) await engine.connect_peer(handle, env.ADDRESS);
+            if (Number(s.num_peers) === 0) {
+                const dialed = await engine.connect_peer(handle, env.ADDRESS);
+                console.log(`DIAL ${s.state} ${s.error ?? ""} ${dialed.error?.code ?? "ok"}`);
+            }
             console.log(`BYTES ${Number(s.total_download_bytes)}`);
         }
         await sleep(50);
@@ -143,42 +146,54 @@ async function pause(): Promise<void> {
     const root = join(WORK, "source");
     let handle = await start(torrent, root, [4, 4]);
     let bytes = 0;
-    const seeding = (s: any) => s.is_finished && s.state === "seeding";
+    const seeding = (s: any) => s.is_finished && ["seeding", "finished"].includes(s.state) && s.pieces_verified === s.num_pieces;
+    let dials = 0; let dial = "";
+    const stop_now = async () => {
+        await ok("leave the queue", engine.set_auto_managed(handle, false));
+        await ok("pause", engine.pause(handle));
+    };
+    const go = async () => {
+        await ok("resume", engine.resume(handle));
+        await ok("queue", engine.set_auto_managed(handle, true));
+    };
     await settle(handle, 60_000, 120_000, seeding);
     await sleep(3000);
-    const peer = child("pull", (text) => { if (text.startsWith("BYTES ")) bytes = Number(text.slice(6)); });
+    const peer = child("pull", (text) => { if (text.startsWith("BYTES ")) bytes = Number(text.slice(6)); else if (text.startsWith("DIAL ")) { dials += 1; dial = text; } });
     await peer.ready;
     while (bytes < 8 * MIB) await sleep(20);
     const measure = async (label: string, again: () => Promise<void>) => {
         await sleep(1500);
-        const had = bytes; const from = io(); const at = performance.now();
+        const had = bytes; dials = 0; const from = io(); const at = performance.now();
         await again();
         const call = performance.now() - at;
         let served = 0; let ready = 0;
-        while ((served === 0 || ready === 0) && performance.now() - at < 90_000) {
+        while ((served === 0 || ready === 0) && performance.now() - at < 45_000) {
             if (served === 0 && bytes > had) served = performance.now() - at;
-            if (ready === 0) { const s = await status(handle); if (seeding(s) && Number(s.pieces_verified) === Number(s.num_pieces)) ready = performance.now() - at; }
+            if (ready === 0) { const s = await status(handle); if (seeding(s)) ready = performance.now() - at; }
             await sleep(5);
         }
         await sleep(300);
         const to = io();
-        out(`${label}: call ${Math.round(call)} ms, whole and seeding after ${Math.round(ready)} ms, peer served after ${Math.round(served)} ms, read ${mib(to.read - from.read)} MiB (peer got ${mib(bytes - had)})`);
+        out(`${label}: call ${Math.round(call)} ms, whole and seeding after ${Math.round(ready)} ms, peer served after ${Math.round(served)} ms, read ${mib(to.read - from.read)} MiB (peer got ${mib(bytes - had)}), state ${(await status(handle)).state}${served === 0 ? `, ${dials} dials, last ${dial}` : ""}`);
     };
     for (const round of [1, 2]) {
-        await ok("pause", engine.pause(handle));
-        await measure(`pause and resume ${round}, ${big} MiB`, async () => { await ok("resume", engine.resume(handle)); });
+        await stop_now();
+        await measure(`pause and resume ${round}, ${big} MiB`, go);
     }
     const resume_data = await ok("save", engine.save_resume_data(handle));
-    await ok("remove", engine.remove(handle));
-    await measure("restart with start, Tofu options", async () => { handle = await start(torrent, root, [4, 4]); });
-    await ok("remove", engine.remove(handle));
-    await measure("restart with start and resume data", async () => { handle = await start(torrent, root, [4, 4], { resume_data }); });
-    await ok("pause", engine.pause(handle));
-    await measure("   then pause and resume", async () => { await ok("resume", engine.resume(handle)); });
-    await ok("remove", engine.remove(handle));
-    await measure("restart with start_seed and resume data", async () => { handle = await ok("seed", engine.start_seed({ source_path: root, torrent, resume_data })); });
-    await ok("pause", engine.pause(handle));
-    await measure("   then pause and resume", async () => { await ok("resume", engine.resume(handle)); });
+    const restarts: [string, () => Promise<number>][] = [
+        ["start, Tofu options", () => start(torrent, root, [4, 4])],
+        ["start with resume data", () => start(torrent, root, [4, 4], { resume_data })],
+        ["start_seed, Tofu, files not recorded", () => ok("seed", engine.start_seed({ source_path: root, torrent }))],
+        ["start_seed seed_mode, Tofu, files recorded", () => ok("seed", engine.start_seed({ source_path: root, torrent, seed_mode: true }))],
+        ["start_seed with resume data", () => ok("seed", engine.start_seed({ source_path: root, torrent, resume_data }))],
+    ];
+    for (const [label, begin] of restarts) {
+        await ok("remove", engine.remove(handle));
+        await measure(`removed, then ${label}`, async () => { handle = await begin(); });
+        await stop_now();
+        await measure("   then pause and resume", go);
+    }
     peer.stop();
 }
 if (env.PART === "pause") await pause();
