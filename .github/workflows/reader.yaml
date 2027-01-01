@@ -1,0 +1,47 @@
+name: Pool reader
+on:
+  push:
+    branches: ["ci/pool-reader"]
+permissions:
+  contents: read
+jobs:
+  reader:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          tests() {
+            rm -rf .zig-cache
+            zig build test-unit --summary all -Dunit-filter="$2" -Dunit-filter="storage files" -Dunit-filter="reselection" --test-timeout 300s > build.log 2>&1
+            echo "RESULT $1: exit $? $(grep -a 'Build Summary' build.log)"
+            grep -a "files, .*step\|error: '\|: error:\|panic" build.log | sort | uniq -c | cut -c1-260 | head -40
+            bin=$(find .zig-cache/o -type f \( -name test -o -name test.exe \) -size +3M | head -1)
+            echo "RESULT $1 binary $bin"
+          }
+          loop() {
+            fail=0
+            for n in $(seq 1 20); do
+              rm -rf .zig-cache/tmp
+              zig build test-unit --seed $n -Dunit-filter="runs beside a reader" --test-timeout 120s > loop.log 2>&1 || { fail=$((fail+1)); grep -a "error: \|panic" loop.log | head -3 | cut -c1-200; }
+            done
+            echo "RESULT $1 loop: $fail of 20 rounds failed"
+          }
+          tests repaired "file capacity"
+          loop repaired
+          git checkout -q HEAD~2 -- src/storage/files.zig src/storage/reselection.zig src/storage/v2_reselection.zig
+          tests unguarded "runs beside a reader"
+          loop unguarded
+          exit 0
