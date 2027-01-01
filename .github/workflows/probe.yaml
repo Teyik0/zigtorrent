@@ -1,0 +1,32 @@
+name: Probe narrowed start
+on:
+  push:
+    branches: ["ci/probe-narrowed"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [v0.1.5, v0.1.6, 0d40fd5a0c14fb1cf57f06a9e88798c50e02769b]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: kit }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}", path: engine }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          cat kit/temporary/probe.zig >> engine/src/session/dynamic_handover_test.zig
+          cd engine; echo "ENGINE $(git log --oneline -1)"
+          timeout 900 zig build test-unit --summary all -Dunit-filter="probe selection" > build.log 2>&1
+          echo "RESULT exit $? $(grep -a 'Build Summary' build.log)"; grep -a "PROBE\|error:\|panic" build.log | cut -c1-320 | head -80
+          exit 0
