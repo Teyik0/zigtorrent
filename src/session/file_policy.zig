@@ -1025,7 +1025,7 @@ fn valid_word(file_count: usize, word_index: usize) u64 {
     return (@as(u64, 1) << @as(u6, @intCast(file_count - base))) - 1;
 }
 
-fn initial_priority(initial: Initial, index: usize) u8 {
+pub fn initial_priority(initial: Initial, index: usize) u8 {
     return switch (initial) {
         .mask => |mask| if (index >= files_max or mask & bit(index) != 0) 4 else 0,
         .words => |words| if (has_word_bit(words, index)) 4 else 0,
