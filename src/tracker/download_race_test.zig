@@ -453,6 +453,82 @@ test "tracker race: a download with a full table asks the live tracker one at a 
     try std.testing.expectEqual(@as(u32, 0), harness.table.active);
 }
 
+fn walk_again(io: Io, harness: *Harness, source: *discovery.Source) !?discovery.Batch {
+    var context = create_context(io);
+    context.operation_timeout_ms = harness.service.timeout_ms;
+    context.deadline_ms = harness.service.deadline_ms;
+    attach_source(source, harness);
+    try source.replay_trackers(io, context, discovery.trackers_below(source.trackers_len));
+    return source.next_batch(io, context);
+}
+
+fn expect_waiting(io: Io, harness: *Harness, farm: *const helpers.Farm, failed: usize) !void {
+    const records = harness.service.workspace.live_records();
+    for (farm.trackers[0..failed], farm.urls[0..failed]) |*tracker, url| {
+        try std.testing.expectEqual(@as(u32, 1), tracker.started.load(.acquire));
+        for (records) |*record| {
+            if (!std.mem.eql(u8, record.query.?.url, url)) continue;
+            try std.testing.expect(record.schedule.next_ms > now_ms(io) + 5000);
+            break;
+        } else return error.TestUnexpectedResult;
+    }
+}
+
+fn expect_answer_first(waiting: bool) !void {
+    const io = testing_io;
+    const peer: Io.net.IpAddress = .{ .ip4 = .loopback(7002) };
+    var body_buffer: [64]u8 = undefined;
+    const body = try peer_body(&body_buffer, peer);
+    var farm = try helpers.Farm.init(4);
+    defer farm.destroy(io);
+    for (0..3) |_| try farm.add(io, null, true, 0);
+    try farm.add_options(io, null, false, 5 * head_start_ms, .{ .body = body });
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    harness.service.timeout_ms = 3000;
+    harness.service.deadline_ms = now_ms(io) + 60_000;
+    const catalog = try catalog_of(farm.urls);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    source.wait_for_peers = waiting;
+    const batch = (try walk_again(io, harness, &source)) orelse
+        return error.TestUnexpectedResult;
+    try std.testing.expect(source.peers()[batch.start].eql(&peer));
+    const live = &farm.trackers[3];
+    try std.testing.expect(now_ms(io) - live.started_ms.load(.acquire) < 2000);
+    try std.testing.expectEqual(@as(u32, 1), live.started.load(.acquire));
+    try expect_waiting(io, harness, &farm, 1);
+    for (farm.trackers) |*tracker| {
+        try std.testing.expectEqual(@as(u32, 1), tracker.started.load(.acquire));
+    }
+    harness.service.stop();
+}
+
+test "tracker race: a walk takes the answer at once and asks no failed tracker again" {
+    for ([_]bool{ true, false }) |waiting| try expect_answer_first(waiting);
+}
+
+test "tracker race: a download leaves trackers that all failed to their schedule" {
+    const io = testing_io;
+    var farm = try helpers.Farm.init(4);
+    defer farm.destroy(io);
+    for (0..4) |_| try farm.add(io, null, true, 0);
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    harness.service.deadline_ms = now_ms(io) + 60_000;
+    const catalog = try catalog_of(farm.urls);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    source.wait_for_peers = true;
+    try std.testing.expectEqual(
+        @as(?discovery.Batch, null),
+        try walk_again(io, harness, &source),
+    );
+    try harness.service.refresh_waiting(harness.service.deadline_ms);
+    try expect_waiting(io, harness, &farm, 4);
+    harness.service.stop();
+}
+
 test "tracker race: a download replay with three silent trackers and one live is fast" {
     const io = testing_io;
     const peer: Io.net.IpAddress = .{ .ip4 = .loopback(7001) };
