@@ -64,7 +64,8 @@ pub const Record = struct {
     proxy_failed: bool = false,
     started: bool = false,
     started_attempted: bool = false,
-    completed_confirmed: bool = false,
+    completed_sent: bool = false,
+    start_refused: bool = false,
     working: bool = false,
     idle: bool = false,
     updating: bool = false,
@@ -74,6 +75,11 @@ pub const Record = struct {
     flying: bool = false,
     schedule: schedule_module.Schedule = .{},
     status: tracker_status.Entry = .{},
+
+    fn attempted(self: *Record, event: udp.Event) void {
+        if (event == .started) self.started_attempted = true;
+        if (event == .completed) self.completed_sent = true;
+    }
 
     fn scrape_candidate(self: *const Record) bool {
         if (self.flying) return false;
@@ -358,7 +364,7 @@ pub const Service = struct {
                 .failed_rounds = record.schedule.failed_rounds,
                 .retired = record.schedule.retired,
                 .started = record.started,
-                .completed_sent = record.completed_confirmed,
+                .completed_sent = record.completed_sent,
                 .working = record.working,
                 .updating = record.updating,
                 .entry = record.status,
@@ -509,6 +515,24 @@ pub const Service = struct {
         return error.ScrapeTorrentMissing;
     }
 
+    pub fn leave_to_seed(self: Service, completion: *accounting.Completion) void {
+        self.workspace.mutex.lockUncancelable(self.io);
+        download_race.abandon(self);
+        completion.owed = self.finished();
+        if (completion.owed) for (self.workspace.live_records()) |*record| {
+            const query_options = record.query orelse continue;
+            if (!record.started_attempted) continue;
+            if (!record.started and record.start_refused) continue;
+            completion.hear(self.info_hash, query_options.url, .{
+                .last = if (record.started) .completed else .started,
+                .address = query_options.address,
+            });
+            record.started_attempted = record.started;
+        };
+        self.workspace.mutex.unlock(self.io);
+        self.stop();
+    }
+
     pub fn stop(self: Service) void {
         defer self.workspace.service_active.store(false, .release);
         const protection = self.io.swapCancelProtection(.blocked);
@@ -520,9 +544,9 @@ pub const Service = struct {
         self.monitor.take_landing();
         self.hand_over();
         const finish_ms = now_ms(self.io) + self.stop_timeout_ms;
-        if (accounting.completed(self.accounting, self.progress.snapshot())) {
+        if (self.finished()) {
             for (self.workspace.live_records()) |*record| {
-                if (record.started and !record.completed_confirmed)
+                if (record.started and !record.completed_sent)
                     self.final_event(record, .completed, finish_ms);
             }
         }
@@ -541,11 +565,12 @@ pub const Service = struct {
     fn hand_over(self: Service) void {
         const board = self.network.farewells() orelse return;
         if (self.stop_timeout_ms == 0) return;
-        const completed = accounting.completed(self.accounting, self.progress.snapshot());
+        const completed = self.finished();
         for (self.workspace.live_records()) |*record| {
             if (!record.started_attempted) continue;
             var message = self.farewell_message(record) orelse continue;
-            message.completed_first = completed and record.started and !record.completed_confirmed;
+            const heard = record.started or !record.start_refused;
+            message.completed_first = completed and heard and !record.completed_sent;
             if (!board.send(self.io, message)) return;
             record.started = false;
             record.started_attempted = false;
@@ -692,12 +717,13 @@ pub const Service = struct {
             if (record.flying) continue;
             if (now_ms(self.io) >= finish_ms) break;
             const walk = &walks[@intFromBool(query_options.address == .ip6)];
-            if (self.fanout != null and walk.step(query_options.tier) != .attempt) {
+            const owed = self.completed_due(record);
+            if (self.fanout != null and !owed and walk.step(query_options.tier) != .attempt) {
                 record.idle = !record.schedule.retired;
                 continue;
             }
             const idle = record.idle and !record.schedule.retired;
-            if (idle or record.schedule.next_ms <= now_ms(self.io)) {
+            if (idle or self.due_ms(record) <= now_ms(self.io)) {
                 if (pass == .listed and self.delay_silent(record)) continue;
                 const open_ms = download_race.open_ms(self, query_options.url) orelse break;
                 if (now_ms(self.io) < open_ms) {
@@ -713,10 +739,24 @@ pub const Service = struct {
                 };
             }
             if (record.working) walk.succeeded(query_options.tier);
-            next_ms = @min(next_ms, record.schedule.next_ms);
+            next_ms = @min(next_ms, self.due_ms(record));
         };
         try self.scrape_due(finish_ms);
         return @min(next_ms, self.scrape_wake_ms());
+    }
+
+    fn due_ms(self: Service, record: *const Record) i64 {
+        return if (self.completed_due(record)) std.math.minInt(i64) else record.schedule.next_ms;
+    }
+
+    fn completed_due(self: Service, record: *const Record) bool {
+        const untried = record.started and !record.completed_sent and
+            record.schedule.failed_rounds == 0 and !record.schedule.retired;
+        return untried and self.finished();
+    }
+
+    fn finished(self: Service) bool {
+        return accounting.completed(self.accounting, self.progress.snapshot());
     }
 
     fn delay_silent(self: Service, record: *Record) bool {
@@ -887,8 +927,12 @@ pub const Service = struct {
             return;
         };
         if (response == .success)
-            return self.announced(record, landing.query, landing.begun.event, response.success);
-        if (!record.started) record.started_attempted = landing.begun.attempted_before;
+            return self.announced(record, landing.query, response.success);
+        if (!record.started) {
+            record.started_attempted = landing.begun.attempted_before;
+            record.start_refused = true;
+        }
+        if (landing.begun.event == .completed) record.completed_sent = false;
         record.status.record_failure(error.TrackerFailure, response.failure);
         try self.failed_with_hint(record, error.TrackerFailure, landing.hint);
     }
@@ -907,12 +951,10 @@ pub const Service = struct {
         self: Service,
         record: *Record,
         query_options: Query,
-        event: udp.Event,
         response: udp.Announce,
     ) !void {
         record.started = true;
         record.working = true;
-        if (event == .completed) record.completed_confirmed = true;
         record.status.record_success(response);
         if (self.scrape_interval_ms != 0) {
             const next_ms = now_ms(self.io) +| @as(i64, self.scrape_interval_ms);
@@ -936,8 +978,7 @@ pub const Service = struct {
 
     fn announce_event(self: Service, record: *const Record, left_bytes: u64) udp.Event {
         if (!record.started) return .started;
-        if (!record.completed_confirmed and left_bytes == 0 and
-            accounting.completed(self.accounting, self.progress.snapshot())) return .completed;
+        if (!record.completed_sent and left_bytes == 0 and self.finished()) return .completed;
         return .none;
     }
 
@@ -1008,7 +1049,7 @@ pub const Service = struct {
             .peers = &self.workspace.peers,
         }) catch |err| {
             self.network.settle(self.io, query_options.url, sent, err);
-            if (event == .started and session.announce_attempted) record.started_attempted = true;
+            if (session.announce_attempted) record.attempted(event);
             const relay_doubtful = session.relay != null and err != error.Canceled;
             if (relay_doubtful or !record.started_attempted) {
                 session.deinit(self.io);
@@ -1017,7 +1058,7 @@ pub const Service = struct {
             return err;
         };
         self.network.settle(self.io, query_options.url, sent, null);
-        if (event == .started and session.announce_attempted) record.started_attempted = true;
+        if (session.announce_attempted) record.attempted(event);
         return response;
     }
 
@@ -1030,9 +1071,7 @@ pub const Service = struct {
         finish_ms: i64,
     ) !udp.AnnounceResponse {
         self.workspace.http.announce_attempted = false;
-        defer if (event == .started and self.workspace.http.announce_attempted) {
-            record.started_attempted = true;
-        };
+        defer if (self.workspace.http.announce_attempted) record.attempted(event);
         var options_http = self.http_options(query_options, url, event, finish_ms);
         options_http.tracker_id = record.status.tracker_id_bytes();
         return http_client.announce(self.io, options_http, &self.workspace.http);
@@ -1098,7 +1137,7 @@ pub const Service = struct {
 
     fn final_event(self: Service, record: *Record, event: udp.Event, finish_ms: i64) void {
         if (now_ms(self.io) >= finish_ms) return;
-        if (event == .completed and record.completed_confirmed) return;
+        if (event == .completed and record.completed_sent) return;
         var query_options = record.query orelse return;
         if (query_options.http_url == null and record.session == null) return;
         query_options.left_bytes = self.announce_left(query_options.left_bytes);
@@ -1110,7 +1149,6 @@ pub const Service = struct {
         if (response == .failure) {
             self.monitor.failed(error.TrackerFailure) catch {};
         } else {
-            if (event == .completed) record.completed_confirmed = true;
             self.monitor.success() catch {};
         }
     }
@@ -2115,7 +2153,7 @@ test "download tracker: virtual UDP idle refresh preserves global bytes and expi
 }
 
 const completion_events = [_]udp.Event{
-    .started, .none, .completed, .completed, .completed, .none, .stopped,
+    .started, .none, .completed, .completed, .none, .stopped,
 };
 
 const CompletionUdpTracker = struct {
@@ -2151,9 +2189,9 @@ const CompletionUdpTracker = struct {
                 );
                 try std.testing.expect(std.mem.allEqual(u8, packet[16..36], 1));
                 try std.testing.expect(std.mem.allEqual(u8, packet[36..56], 2));
-                if (index == 2) continue;
-                std.mem.writeInt(u32, response[0..4], if (index == 3) 3 else 1, .big);
-                if (index == 3) {
+                if (index == 3) continue;
+                std.mem.writeInt(u32, response[0..4], if (index == 2) 3 else 1, .big);
+                if (index == 2) {
                     @memcpy(response[8..16], "rejected");
                 } else {
                     std.mem.writeInt(u32, response[8..12], 1, .big);
@@ -2195,8 +2233,8 @@ const CompletionHttpTracker = struct {
             const left = if (index == 0) "&left=6" else "&left=0";
             try std.testing.expect(std.mem.indexOf(u8, bytes, left) != null);
             self.announces += 1;
-            if (index == 2) continue;
-            const body = if (index == 3)
+            if (index == 3) continue;
+            const body = if (index == 2)
                 "d14:failure reason8:rejectede"
             else
                 "d8:intervali1e12:min intervali120e5:peers0:e";
@@ -2218,31 +2256,27 @@ fn exercise_completion(service: Service, query_options: Query, lost_error: anyer
     if (query_options.http_url != null) {
         try std.testing.expect(record.schedule.next_ms >= before_ms + 120000);
     }
-    try std.testing.expect(!record.completed_confirmed);
+    try std.testing.expect(!record.completed_sent);
     service.progress.set_verified_bytes(10);
     service.progress.flushing();
     try service.refresh(record, service.query_deadline());
-    try std.testing.expect(!record.completed_confirmed);
+    try std.testing.expect(!record.completed_sent);
     service.progress.completed();
-    try std.testing.expectError(lost_error, service.refresh(record, service.query_deadline()));
-    try std.testing.expect(!record.completed_confirmed);
-    try std.testing.expectEqual(@as(u8, 1), record.schedule.failed_rounds);
     try service.refresh(record, service.query_deadline());
-    try std.testing.expect(!record.completed_confirmed);
+    try std.testing.expect(!record.completed_sent);
+    try std.testing.expectEqual(@as(u8, 1), record.schedule.failed_rounds);
+    try std.testing.expectError(lost_error, service.refresh(record, service.query_deadline()));
+    try std.testing.expect(record.completed_sent);
     try std.testing.expectEqual(@as(u8, 2), record.schedule.failed_rounds);
     try service.refresh(record, service.query_deadline());
-    try std.testing.expect(record.completed_confirmed);
     try std.testing.expectEqual(@as(u8, 0), record.schedule.failed_rounds);
     try std.testing.expectEqual(@as(u32, 3), service.monitor.snapshot().announces);
-    try service.refresh(record, service.query_deadline());
-    try std.testing.expect(record.completed_confirmed);
-    try std.testing.expectEqual(@as(u32, 4), service.monitor.snapshot().announces);
     try std.testing.expectEqual(@as(u32, 2), service.monitor.snapshot().failures);
     service.stop();
-    try std.testing.expectEqual(@as(u32, 5), service.monitor.snapshot().announces);
+    try std.testing.expectEqual(@as(u32, 4), service.monitor.snapshot().announces);
 }
 
-test "download tracker: UDP completion is acknowledged before stop and retries lost or failed ACK" {
+test "download tracker: UDP completion is resent after a refusal, not after a lost answer" {
     const io = testing_io;
     var remote = CompletionUdpTracker{
         .socket = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).bind(io, .{
@@ -2285,7 +2319,7 @@ test "download tracker: UDP completion is acknowledged before stop and retries l
     try std.testing.expectEqual(completion_events.len, remote.announces);
 }
 
-test "download tracker: HTTP acknowledges completion before stop and retries lost or failed ACK" {
+test "download tracker: HTTP completion is resent after a refusal, not after a lost answer" {
     const io = testing_io;
     var server = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{ .kernel_backlog = 1 });
     defer server.deinit(io);
@@ -2363,7 +2397,7 @@ test "download tracker: completion event requires global proof flush and newly w
     var unknown = service;
     unknown.accounting = .unknown;
     try std.testing.expectEqual(udp.Event.none, unknown.announce_event(&record, 0));
-    record.completed_confirmed = true;
+    record.completed_sent = true;
     try std.testing.expectEqual(udp.Event.none, service.announce_event(&record, 0));
     record = .{};
     try std.testing.expectEqual(udp.Event.started, service.announce_event(&record, 0));

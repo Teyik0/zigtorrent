@@ -1,6 +1,7 @@
 const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
+const accounting = @import("../tracker/download_accounting.zig");
 const incoming_seed = @import("incoming_seed.zig");
 const file_policy = @import("file_policy.zig");
 const v2_policy = @import("v2_policy.zig");
@@ -165,7 +166,7 @@ pub fn get(
     };
     defer work.stop(io);
     if (replay_required and options.incoming_seed != null)
-        try work.start_cached(io, context.deadline_ms);
+        try work.start(io, context.deadline_ms);
     try fetch_data(io, torrent, context, options, scratch, .{
         .plan = plan,
         .address = address,
@@ -173,11 +174,13 @@ pub fn get(
     errdefer if (handoff_stash(options)) |stash| stash.close_stored(io);
     if (options.seed_after_download) |auto| {
         work.stop(io);
-        mirrored.stop(io);
+        var completion: accounting.Completion = .{};
+        mirrored.leave_to_seed(io, &completion);
         var seeding = try auto_seed_v2.inherit_peer_filter(auto, options.peer_filter);
         seeding.handoff = handoff_stash(options);
         seeding.ssl_route = (try ssl_upgrade(io, torrent, options)).ssl_route;
-        try seed_completed(io, source, context, torrent, options.seed_catalog, seeding);
+        const catalog = options.seed_catalog;
+        try seed_completed(io, source, context, torrent, catalog, seeding, &completion);
     }
 }
 
@@ -254,9 +257,10 @@ fn seed_completed(
     torrent: metainfo.Torrent,
     catalog: tracker_tiers.Catalog,
     auto: auto_seed_v2.Options,
+    completion: *accounting.Completion,
 ) !void {
     if (source.tracking) |tracking| {
-        tracking.stop();
+        tracking.leave_to_seed(completion);
         source.tracking = null;
     }
     source.deinit(io);
@@ -268,6 +272,7 @@ fn seed_completed(
             .key = context.key,
         },
         .catalog = catalog,
+        .completion = completion,
     }, auto);
 }
 

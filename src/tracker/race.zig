@@ -7,6 +7,7 @@ const download_race = @import("download_race.zig");
 
 pub const attempts_max = 32;
 pub const crowd_max = 3;
+pub const lone_max = attempts_max / 4;
 pub const head_start_ms_default: i64 = 1000;
 
 const Kind = enum { seed, download };
@@ -14,6 +15,7 @@ const Kind = enum { seed, download };
 pub const Attempt = struct {
     busy: bool = false,
     kind: Kind = .seed,
+    lone: bool = false,
     finished: std.atomic.Value(bool) = .init(false),
     future: ?Io.Future(void) = null,
     crowd: *Crowd = undefined,
@@ -61,20 +63,27 @@ pub const Table = struct {
     }
 
     pub fn claim(self: *Table, io: Io) ?*Attempt {
-        return self.claim_kind(io, .seed);
+        return self.claim_kind(io, .seed, false);
     }
 
-    pub fn claim_download(self: *Table, io: Io) ?*Attempt {
-        return self.claim_kind(io, .download);
+    pub fn claim_download(self: *Table, io: Io, lone: bool) ?*Attempt {
+        return self.claim_kind(io, .download, lone);
     }
 
-    fn claim_kind(self: *Table, io: Io, kind: Kind) ?*Attempt {
+    fn lone_count(self: *const Table) usize {
+        var count: usize = 0;
+        for (&self.attempts) |*attempt| count += @intFromBool(attempt.busy and attempt.lone);
+        return count;
+    }
+
+    fn claim_kind(self: *Table, io: Io, kind: Kind, lone: bool) ?*Attempt {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
         if (self.seeds.len == 0) return null;
+        if (lone and self.lone_count() >= lone_max) return null;
         for (&self.attempts) |*attempt| {
             if (attempt.busy) continue;
-            attempt.* = .{ .kind = kind };
+            attempt.* = .{ .kind = kind, .lone = lone };
             lazy_memory.commit(self.memory(attempt)) catch return null;
             attempt.busy = true;
             self.active += 1;
@@ -203,6 +212,22 @@ test "tracker race: the table lends 32 attempts and takes them back" {
     for (taken) |attempt| table.release(io, attempt);
     try std.testing.expectEqual(@as(u32, 0), table.active);
     try std.testing.expectEqual(@as(u32, attempts_max), table.active_max);
+}
+
+test "tracker race: downloads with one tracker take a quarter of the table" {
+    const io = @import("../io/testing.zig").io();
+    const allocator = std.heap.page_allocator;
+    var table: Table = try .init(allocator);
+    defer table.deinit(allocator);
+    var taken: [attempts_max]*Attempt = undefined;
+    for (taken[0..lone_max]) |*attempt|
+        attempt.* = table.claim_download(io, true) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(?*Attempt, null), table.claim_download(io, true));
+    for (taken[lone_max..]) |*attempt|
+        attempt.* = table.claim_download(io, false) orelse return error.TestUnexpectedResult;
+    table.release(io, taken[0]);
+    try std.testing.expectEqual(@as(?*Attempt, taken[0]), table.claim_download(io, true));
+    for (taken) |attempt| table.release(io, attempt);
 }
 
 test {

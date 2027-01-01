@@ -343,6 +343,7 @@ pub fn Seeder(comptime Format: type) type {
             @memset(workspace.available[available.len..], 0);
             try begin_startup(io, options, layout, available, workspace);
             workspace.tracker.catalog = existing.catalog;
+            workspace.tracker.completion = if (existing.completion) |value| value.* else .{};
             const service = try startup_service(torrent, options, workspace);
             if (existing.verify_existing) {
                 const storage_lock = live_storage_lock(options);
@@ -453,6 +454,7 @@ pub fn Seeder(comptime Format: type) type {
                 try Format.untrusted_available(torrent, &workspace.available);
             try begin_startup(io, options, layout, trusted, workspace);
             const nodes = seed.startup_buffer(options, workspace.startup_nodes());
+            workspace.tracker.completion = .{};
             workspace.tracker.catalog = if (options.announce_trackers)
                 try Format.tracker_catalog(torrent, nodes)
             else

@@ -108,7 +108,7 @@ pub fn run(
     effective.global_progress = config.global_progress;
     config.global_progress.metadata(torrent.length_bytes, torrent.piece_count);
     config.global_progress.verifying();
-    try download.fetch(io, torrent, effective, buffers.transfer);
+    return work.finish_cached(io, download.fetch(io, torrent, effective, buffers.transfer));
 }
 
 fn mirror_swarm(

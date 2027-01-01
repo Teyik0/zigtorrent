@@ -239,6 +239,7 @@ pub const ExistingOptions = struct {
     verify_existing: bool = false,
     key: ?u32 = null,
     handoff: ?*seed_handoff.Stash = null,
+    completion: ?*const @import("../tracker/download_accounting.zig").Completion = null,
 };
 
 pub fn relayed_utp(options: Options) bool {
