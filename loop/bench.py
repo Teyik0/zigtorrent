@@ -22,7 +22,7 @@ def one(v, mb):
     m = re.search(r'queue_full=(\d+) replaced=(\d+)', e)
     return sum(times), (int(m[1]), int(m[2]), e.strip().split('\n')[-1] if p.returncode else '') if m else e[-200:]
 res = {}; end = time.time() + int(sys.argv[1]); n = 0
-cases = [(d, load, loss) for d, load in ((10, 0), (0, 0), (0, 1)) for loss in (0, 1, 3)]
+cases = [(d, load, loss) for d, load in ((0, 0),) for loss in (1, 3)]
 while time.time() < end:
     for case in cases:
         d, load, loss = case; mb = 64 if loss == 0 else 8

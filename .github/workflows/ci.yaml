@@ -9,7 +9,7 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      matrix: { copy: [1, 2] }
+      matrix: { copy: [1, 2, 3, 4] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
