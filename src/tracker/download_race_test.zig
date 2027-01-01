@@ -11,6 +11,7 @@ const http_gate = @import("http_gate.zig");
 const http_url = @import("http_url.zig");
 const tiers = @import("tiers.zig");
 const race = @import("race.zig");
+const reputation = @import("reputation.zig");
 const helpers = @import("race_test.zig");
 
 const head_start_ms: i64 = 100;
@@ -480,4 +481,77 @@ test "tracker race: a download replay with three silent trackers and one live is
     }
     harness.service.stop();
     try std.testing.expectEqual(@as(u32, 0), harness.table.active);
+}
+
+const Sharing = enum { several, private, single };
+const Shared = struct { asked: [2]bool, elapsed_ms: i64 };
+const SharedOptions = struct {
+    sharing: Sharing = .several,
+    raced: bool = true,
+    first_silent: bool = false,
+    second_body: ?[]const u8 = null,
+    second_delay_ms: i64 = 0,
+};
+
+fn asked_with_a_full_share(options: SharedOptions) !Shared {
+    const io = testing_io;
+    const peer: Io.net.IpAddress = .{ .ip4 = .loopback(7101) };
+    var body_buffer: [64]u8 = undefined;
+    const body = try peer_body(&body_buffer, peer);
+    var farm = try helpers.Farm.init(2);
+    defer farm.destroy(io);
+    try farm.add_options(io, null, options.first_silent, 0, .{ .body = body });
+    const second_body = options.second_body orelse body;
+    try farm.add_options(io, null, false, options.second_delay_ms, .{ .body = second_body });
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    harness.gate.configure(io, 8);
+    if (!options.raced) harness.gate.race = null;
+    const tracker = reputation.of_text(farm.urls[0]).?;
+    var held: [2]http_gate.Place = undefined;
+    for (&held) |*place| place.* = try harness.gate.enter_shared(io, tracker, 10);
+    defer for (held) |place| harness.gate.leave(io, place, .unclear);
+    const count: usize = if (options.sharing == .single) 1 else 2;
+    const catalog = try catalog_of(farm.urls[0..count]);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    attach_source(&source, harness);
+    source.private_torrent = options.sharing == .private;
+    harness.service.private = source.private_torrent;
+    var context = create_context(io);
+    context.operation_timeout_ms = 3000;
+    const start_ms = now_ms(io);
+    const batch = (try source.next_batch(io, context)) orelse return error.TestUnexpectedResult;
+    const elapsed_ms = now_ms(io) - start_ms;
+    try std.testing.expect(source.peers()[batch.start].eql(&peer));
+    harness.service.stop();
+    return .{ .elapsed_ms = elapsed_ms, .asked = .{
+        farm.trackers[0].started.load(.acquire) != 0,
+        farm.trackers[1].started.load(.acquire) != 0,
+    } };
+}
+
+test "tracker places: only a public download with another tracker leaves a full share" {
+    for ([_]bool{ true, false }) |raced| {
+        const several = try asked_with_a_full_share(.{ .raced = raced });
+        try std.testing.expectEqual([2]bool{ false, true }, several.asked);
+        const private = try asked_with_a_full_share(.{ .raced = raced, .sharing = .private });
+        try std.testing.expectEqual([2]bool{ true, false }, private.asked);
+        const single = try asked_with_a_full_share(.{ .raced = raced, .sharing = .single });
+        try std.testing.expectEqual([2]bool{ true, false }, single.asked);
+    }
+}
+
+test "tracker places: a download asks a tracker without a free place again after the others" {
+    for ([_]bool{ true, false }) |raced| {
+        const refusal = "d14:failure reason2:noe";
+        const shared = try asked_with_a_full_share(.{ .raced = raced, .second_body = refusal });
+        try std.testing.expectEqual([2]bool{ true, true }, shared.asked);
+    }
+}
+
+test "tracker places: a download does not ask again while another tracker may still answer" {
+    const shared = try asked_with_a_full_share(.{ .first_silent = true, .second_delay_ms = 1300 });
+    try std.testing.expectEqual([2]bool{ false, true }, shared.asked);
+    try std.testing.expect(shared.elapsed_ms < 2500);
 }

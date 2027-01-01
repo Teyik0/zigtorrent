@@ -15,6 +15,7 @@ const tracker = @import("../tracker/udp_client.zig");
 const udp = @import("../tracker/udp.zig");
 const lifecycle = @import("../tracker/download_lifecycle.zig");
 const download_race = @import("../tracker/download_race.zig");
+const race = @import("../tracker/race.zig");
 const announce_network = @import("../tracker/announce_network.zig");
 const obfuscation = @import("../tracker/obfuscation.zig");
 const dht_lookup = @import("../dht/lookup.zig");
@@ -168,6 +169,7 @@ pub const Source = struct {
     active_tracker: ?usize = null,
     queried_trackers: TrackerMask = 0,
     flying_trackers: TrackerMask = 0,
+    waited_trackers: TrackerMask = 0,
     raced_tracker: ?usize = null,
     addresses_len: usize = 0,
     address_next: usize = 0,
@@ -600,6 +602,10 @@ pub const Source = struct {
                 try await_flight(service, observed, null, context);
                 continue;
             };
+            if (self.flying_trackers != 0 and self.waited_trackers & tracker_bit(index) != 0) {
+                try await_flight(service, observed, null, context);
+                continue;
+            }
             const open_ms = try download_race.first_open_ms(
                 service,
                 self.workspace.tracker_urls[index],
@@ -1013,6 +1019,7 @@ pub const Source = struct {
             const index = self.tracker_next;
             self.tracker_next += 1;
             const asked = self.replayed_trackers | self.flying_trackers;
+            self.delayed_trackers &= ~tracker_bit(index);
             if (asked & tracker_bit(index) != 0) continue;
             if (!self.network.silent(io, self.workspace.tracker_urls[index])) return index;
             self.delayed_trackers |= tracker_bit(index);
@@ -1067,8 +1074,25 @@ pub const Source = struct {
 
     fn tracker_failed(self: *Source, index: usize, err: anyerror) void {
         self.last_error = err;
-        if (err == error.TrackerDeferred or !self.tracker_obfuscated(index)) return;
+        if (err == error.TrackerDeferred) return self.delay_deferred(index);
+        if (!self.tracker_obfuscated(index)) return;
         self.obfuscated_failures |= tracker_bit(index);
+    }
+
+    fn delay_deferred(self: *Source, index: usize) void {
+        if (!self.leaves_place(index)) return;
+        self.waited_trackers |= tracker_bit(index);
+        self.delayed_trackers |= tracker_bit(index);
+    }
+
+    fn place_wait_ms(self: *const Source, index: usize) ?i64 {
+        if (!self.leaves_place(index) or self.unasked_trackers() == 0) return null;
+        return race.head_start_ms_default;
+    }
+
+    fn leaves_place(self: *const Source, index: usize) bool {
+        if (self.private_torrent or self.trackers_len < 2) return false;
+        return self.waited_trackers & tracker_bit(index) == 0;
     }
 
     fn legacy_deferred(self: *const Source, index: usize) bool {
@@ -1263,6 +1287,7 @@ pub const Source = struct {
             .url = self.workspace.tracker_urls[index],
             .tier = self.workspace.tracker_tiers[index],
             .tracker_index = @intCast(index),
+            .place_wait_ms = self.place_wait_ms(index),
         };
     }
 
