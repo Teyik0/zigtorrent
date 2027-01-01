@@ -60,7 +60,13 @@ remain eligible after a lost reply, even if a later attempt is rejected. A mere
 failed connection handshake is not treated as an attempted announce. Every socket
 is closed before the workspace is reused.
 
-A lost completion response can consume the cleanup budget before stopped is
+Completed is due as soon as the transfer ends; it does not wait for the next
+periodic announce. It is sent again after a tracker refuses it, not after a lost
+answer. When the transfer changes to seeding, `download_accounting.Completion`
+tells the seed which trackers were sent started without an answer: the seed sends
+them started again, then completed. The next interval counts from that announce.
+
+Completed takes at most half of the cleanup budget, so that stopped is always
 sent. Lost datagrams, deadline exhaustion and abrupt process termination can
 leave a stale tracker registration until remote expiry. No delivery guarantee,
 indefinite shutdown wait or durable registration after process death is claimed.

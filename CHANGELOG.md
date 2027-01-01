@@ -66,6 +66,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A download that knows a peer, from the magnet or `connect_peer`, starts with it at once and asks
+  its trackers beside. A magnet without metadata, and every v2 or hybrid download, waited for the
+  first series of announces: 9 s with three trackers that do not answer, 18 s for a hybrid. The
+  announces go on until their end, also when the download ends first
+- A v2 or hybrid download reports `completed` at once; it waited for the next announce (often 30
+  minutes) or the stop. A v1, v2 or hybrid download that ends before a tracker has answered now
+  reports `completed` to it too. Each tracker gets it once, after `started`, and only after a real
+  download: never for a selection of files, a check, an import or a finished torrent that starts
+  again. A tracker that refuses it gets it again; one whose answer is lost does not
 - `pause`, `remove` and `close` no longer hang when they come before the first tracker has answered
   and no peer is known. The stop was lost, and the call waited for a peer or for `timeout_ms`, while
   every other call to the engine waited behind it. One tracker that answers after a second was

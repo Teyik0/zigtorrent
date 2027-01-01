@@ -2,6 +2,7 @@ const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const Io = std.Io;
+const accounting = @import("../tracker/download_accounting.zig");
 const discovery = @import("discovery.zig");
 const lifecycle = @import("../tracker/download_lifecycle.zig");
 const tracker_monitor = @import("../tracker/monitor.zig");
@@ -60,6 +61,15 @@ pub const Swarm = struct {
         self.peer_cursor = 0;
         self.future = null;
         self.active = true;
+    }
+
+    pub fn leave_to_seed(self: *Swarm, io: Io, completion: *accounting.Completion) void {
+        if (!self.active) return;
+        if (self.future) |*future| future.cancel(io);
+        self.future = null;
+        self.tracking.leave_to_seed(completion);
+        self.source.deinit(io);
+        self.active = false;
     }
 
     pub fn stop(self: *Swarm, io: Io) void {

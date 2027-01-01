@@ -22,6 +22,7 @@ const http_gate = @import("http_gate.zig");
 const race = @import("race.zig");
 const reputation = @import("reputation.zig");
 const farewell = @import("farewell.zig");
+const accounting = @import("download_accounting.zig");
 const tracker_status = @import("tracker_status.zig");
 const alerts = @import("../session/alerts.zig");
 
@@ -33,6 +34,8 @@ pub const announce_interval_s_min_default = schedule_module.announce_interval_s_
 pub const scrape_files_max = 8;
 
 const Record = struct {
+    completed_owed: bool = false,
+    heard_started: bool = false,
     url: []const u8 = &.{},
     session: ?client.Session = null,
     http_address: ?Io.net.IpAddress = null,
@@ -51,6 +54,21 @@ const Record = struct {
     scrape_failed_rounds: u8 = 0,
     scrape_unsupported: bool = false,
     status: tracker_status.Entry = .{},
+
+    fn next_event(self: *const Record) udp.Event {
+        if (!self.started) return .started;
+        return if (self.completed_owed) .completed else .none;
+    }
+
+    fn attempted(self: *Record, event: udp.Event) void {
+        self.started_attempted = true;
+        if (event == .completed) self.completed_owed = false;
+    }
+
+    fn refused(self: *Record, event: udp.Event, attempted_before: bool) void {
+        if (event == .started) self.started_attempted = attempted_before;
+        if (event == .completed) self.completed_owed = true;
+    }
 
     fn scrape_candidate(self: *const Record) bool {
         return self.url.len != 0 and self.started and !self.retired and
@@ -114,6 +132,7 @@ pub const Workspace = struct {
     root_cache: trust_bundle.Cache = .{},
     catalog: tiers.Catalog = .{},
     records: [tiers.trackers_max]Record = undefined,
+    completion: accounting.Completion = .{},
     records_used: u8 align(head_alignment) = 0,
     silence_ignored: bool align(head_alignment) = false,
     resolver: discovery.Workspace = undefined,
@@ -327,16 +346,17 @@ pub const Task = struct {
         const pass = contest.pass;
         for (0..catalog.len) |index| {
             const entry = catalog.entries[index];
-            if (contest.walk.step(entry.tier) == .stop) break;
+            const due = self.completed_due(entry.url);
+            if (!due and contest.walk.step(entry.tier) == .stop) continue;
             const value = try self.record(entry.url);
             if (pass == .postponed and !value.postponed and !value.delayed) continue;
             if (value.retired or now_ms(self.io) < value.retry_after_ms) continue;
             if (pass == .listed and self.delay_silent(value)) continue;
-            if (!try self.await_turn(contest, entry)) continue;
+            if (!try self.await_turn(contest, entry, due)) continue;
             if (!try self.farewell_sent(value, pass)) continue;
             value.rank = @intCast(index);
-            const event: udp.Event = if (value.started) .none else .started;
-            self.alerting().announcing(self.io, self.slot_of(value), @backingInt(event));
+            const event = @backingInt(value.next_event());
+            self.alerting().announcing(self.io, self.slot_of(value), event);
             var asking = self;
             if (pass == .listed and !self.private and catalog.len > 1)
                 asking.place_wait_ms = race.head_start_ms_default;
@@ -346,12 +366,12 @@ pub const Task = struct {
         }
     }
 
-    fn await_turn(self: Task, contest: *Contest, entry: tiers.Entry) !bool {
+    fn await_turn(self: Task, contest: *Contest, entry: tiers.Entry, due: bool) !bool {
         const crowd = &contest.crowd;
         const tracker = reputation.of_text(entry.url);
         while (true) {
             try self.land_finished(contest);
-            if (contest.walk.step(entry.tier) != .attempt) return false;
+            if (!due and contest.walk.step(entry.tier) != .attempt) return false;
             const flying = crowd.flying();
             if (flying == 0) return true;
             const open = flying < race.crowd_max and !crowd.holds(tracker);
@@ -603,6 +623,7 @@ pub const Task = struct {
         for (self.workspace.live_records()) |*value| {
             if (value.url.len == 0) {
                 value.url = url;
+                self.adopt_completion(value);
                 return value;
             }
         }
@@ -610,8 +631,42 @@ pub const Task = struct {
         if (workspace.records_used == workspace.records.len) return error.TooManyTrackers;
         const value = &workspace.records[workspace.records_used];
         value.* = .{ .url = url };
+        self.adopt_completion(value);
         workspace.records_used += 1;
         return value;
+    }
+
+    fn adopt_completion(self: Task, value: *Record) void {
+        const completion = &self.workspace.completion;
+        const heard = completion.of(self.info_hash, value.url);
+        value.completed_owed = completion.owed and (heard == null or heard.?.last == .started);
+        const unanswered = completion.unanswered(self.info_hash, value.url) orelse return;
+        value.heard_started = true;
+        value.started_attempted = true;
+        if (is_http(value.url))
+            value.http_address = unanswered.address
+        else
+            value.udp_address = unanswered.address;
+    }
+
+    fn adopt_unanswered(self: Task) void {
+        const catalog = &self.workspace.catalog;
+        for (catalog.entries[0..catalog.len]) |entry| {
+            if (!self.completed_due(entry.url)) continue;
+            const value = self.record(entry.url) catch return;
+            if (is_http(value.url) or value.session != null) continue;
+            if (self.network.udp_trackers_relayed()) continue;
+            value.session = client.Session.open_host(self.io, .{
+                .address = value.udp_address orelse continue,
+                .config = self.network.proxy,
+                .finish = timestamp_ms(now_ms(self.io) + stop_budget_ms),
+            }) catch null;
+        }
+    }
+
+    fn completed_due(self: Task, url: []const u8) bool {
+        if (self.find_record(url)) |value| return value.completed_owed and value.heard_started;
+        return self.workspace.completion.unanswered(self.info_hash, url) != null;
     }
 
     fn order_by_policy(self: Task) !void {
@@ -667,6 +722,18 @@ pub const Task = struct {
     }
 
     fn announce(self: Task, resolver: *discovery.Source, url: []const u8) !u32 {
+        const interval_seconds = try self.announce_once(resolver, url);
+        const value = try self.record(url);
+        if (value.next_event() != .completed) return interval_seconds;
+        var patient = self;
+        patient.place_wait_ms = null;
+        return patient.announce_once(resolver, url) catch |err| {
+            if (err == error.Canceled) return err;
+            return interval_seconds;
+        };
+    }
+
+    fn announce_once(self: Task, resolver: *discovery.Source, url: []const u8) !u32 {
         self.workspace.resolver.http.retry_hint = .unspecified;
         const secure = std.ascii.startsWithIgnoreCase(url, "https://");
         if (secure and self.tls_root_der.len == 0) return error.UnsupportedTrackerScheme;
@@ -717,6 +784,7 @@ pub const Task = struct {
 
     fn announce_udp(self: Task, value: *Record, parsed: tracker_url.Udp, finish_ms: i64) !u32 {
         const attempted_before = value.started_attempted;
+        const event = value.next_event();
         const sent: http_gate.Sent = .{
             .start_ms = now_ms(self.io),
             .timeout_ms = self.timeout_ms,
@@ -725,11 +793,11 @@ pub const Task = struct {
         const response = value.session.?.announce(self.io, self.options(
             value.session.?.address,
             parsed,
-            if (value.started) .none else .started,
+            event,
             finish_ms,
         ), self.buffers()) catch |err| {
             self.network.settle(self.io, value.url, sent, err);
-            value.started_attempted = attempted_before or value.session.?.announce_attempted;
+            if (value.session.?.announce_attempted) value.attempted(event);
             const relay_doubtful = value.session.?.relay != null and err != error.Canceled;
             if (relay_doubtful or !value.started_attempted) {
                 value.session.?.deinit(self.io);
@@ -738,9 +806,9 @@ pub const Task = struct {
             return err;
         };
         self.network.settle(self.io, value.url, sent, null);
-        value.started_attempted = attempted_before or value.session.?.announce_attempted;
+        if (value.session.?.announce_attempted) value.attempted(event);
         if (response == .failure) {
-            if (!value.started) value.started_attempted = attempted_before;
+            value.refused(event, attempted_before);
             value.status.record_failure(error.TrackerFailure, response.failure);
             return error.TrackerFailure;
         }
@@ -760,22 +828,23 @@ pub const Task = struct {
         }
         try self.admit_tracker(value.http_address.?);
         const attempted_before = value.started_attempted;
+        const event = value.next_event();
         const workspace = &self.workspace.resolver.http;
         workspace.announce_attempted = false;
         var request = self.http_options(
             value.http_address.?,
             parsed,
-            if (value.started) .none else .started,
+            event,
             finish_ms,
         );
         request.tracker_id = value.status.tracker_id_bytes();
         const response = http_client.announce(self.io, request, workspace) catch |err| {
-            value.started_attempted = attempted_before or workspace.announce_attempted;
+            if (workspace.announce_attempted) value.attempted(event);
             return err;
         };
-        value.started_attempted = attempted_before or workspace.announce_attempted;
+        if (workspace.announce_attempted) value.attempted(event);
         if (response == .failure) {
-            if (!value.started) value.started_attempted = attempted_before;
+            value.refused(event, attempted_before);
             value.status.record_failure(error.TrackerFailure, response.failure);
             return error.TrackerFailure;
         }
@@ -1006,13 +1075,14 @@ pub const Task = struct {
         defer for (self.workspace.live_records()) |*value| {
             if (value.session) |*session| session.deinit(self.io);
         };
+        self.adopt_unanswered();
         self.hand_over();
         const finish_ms = now_ms(self.io) + stop_budget_ms;
         for ([_]bool{ true, false }) |confirmed| {
             for (self.workspace.live_records()) |*value| {
-                if (value.started == confirmed and value.started_attempted) {
-                    self.stop_record(value, finish_ms);
-                }
+                if (value.started != confirmed or !value.started_attempted) continue;
+                if (value.completed_owed) self.stop_record(value, .completed, finish_ms);
+                self.stop_record(value, .stopped, finish_ms);
             }
         }
         self.monitor.phase.store(.stopped, .release);
@@ -1052,15 +1122,16 @@ pub const Task = struct {
             .request = request,
             .tracker = farewell.Key.of(self.info_hash, value.url).tracker,
             .budget_ms = stop_budget_ms,
+            .completed_first = value.completed_owed,
             .likely = value.started and value.failed_rounds == 0,
         };
     }
 
-    fn stop_http(self: Task, value: *Record, finish_ms: i64) void {
+    fn stop_http(self: Task, value: *Record, event: udp.Event, finish_ms: i64) void {
         if (now_ms(self.io) >= finish_ms) return;
         const address = value.http_address orelse return;
         const parsed = http_url.parse(value.url) catch return;
-        var request = self.http_options(address, parsed, .stopped, finish_ms);
+        var request = self.http_options(address, parsed, event, finish_ms);
         request.tracker_id = value.status.tracker_id_bytes();
         const response = http_client.announce(
             self.io,
@@ -1075,15 +1146,15 @@ pub const Task = struct {
         } else self.monitor.success() catch {};
     }
 
-    fn stop_record(self: Task, value: *Record, finish_ms: i64) void {
-        if (value.http_address != null) return self.stop_http(value, finish_ms);
+    fn stop_record(self: Task, value: *Record, event: udp.Event, finish_ms: i64) void {
+        if (value.http_address != null) return self.stop_http(value, event, finish_ms);
         const session = if (value.session) |*session| session else return;
         if (now_ms(self.io) >= finish_ms) return;
         const parsed = tracker_url.parse_udp(value.url) catch return;
         const response = session.announce(self.io, self.options(
             session.address,
             parsed,
-            .stopped,
+            event,
             finish_ms,
         ), self.buffers()) catch |err| {
             self.monitor.failed(err) catch {};
@@ -1469,6 +1540,7 @@ test "tracker announcer: BEP 24 votes reach the shared external address ballot" 
 const FakeUdpTracker = struct {
     socket: Io.net.Socket,
     announces: std.atomic.Value(u32) = .init(0),
+    events: [4]std.atomic.Value(u32) = @splat(.init(0)),
     scrapes: std.atomic.Value(u32) = .init(0),
 
     fn init(io: Io) !FakeUdpTracker {
@@ -1499,7 +1571,11 @@ const FakeUdpTracker = struct {
             for (words, 0..) |word, index| {
                 std.mem.writeInt(u32, reply[8 + index * 4 ..][0..4], word, .big);
             }
-            if (action == 1) _ = self.announces.fetchAdd(1, .acq_rel);
+            if (action == 1) {
+                const index = self.announces.fetchAdd(1, .acq_rel);
+                const event = std.mem.readInt(u32, message.data[80..84], .big);
+                if (index < self.events.len) self.events[index].store(event, .release);
+            }
             if (action == 2) _ = self.scrapes.fetchAdd(1, .acq_rel);
             const length: usize = if (action == 0) 16 else 20;
             try self.socket.sendTimeout(io, &message.from, reply[0..length], timeout);
@@ -1538,6 +1614,41 @@ fn fanout_round(fanout: tiers.Fanout) ![2]u32 {
     var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
     try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
     return .{ trackers[0].announces.load(.acquire), trackers[1].announces.load(.acquire) };
+}
+
+test "tracker announcer: a seed stopped before its first round ends the started of the download" {
+    const io = testing_io;
+    const SlowHttpTracker = @import("farewell_test.zig").SlowHttpTracker;
+    var datagram: FakeUdpTracker = try .init(io);
+    defer datagram.socket.close(io);
+    var http: SlowHttpTracker = try .init(io, 0);
+    defer http.deinit(io);
+    var urls: [2][64]u8 = undefined;
+    var workspace: Workspace = undefined;
+    in_place.assign_defaults(Workspace, &workspace);
+    workspace.catalog.len = 2;
+    workspace.catalog.entries[0] = .{ .tier = 0, .url = try datagram.url(&urls[0]) };
+    workspace.catalog.entries[1] = .{ .tier = 1, .url = try http.url_text(&urls[1]) };
+    var monitor: monitor_module.Monitor = .{};
+    const task = test_task(&workspace, &monitor);
+    workspace.completion.owed = true;
+    const addresses = [_]Io.net.IpAddress{ datagram.socket.address, http.server.socket.address };
+    for (addresses, workspace.catalog.entries[0..2]) |address, entry| {
+        const heard: accounting.Completion.Heard = .{ .last = .started, .address = address };
+        workspace.completion.hear(task.info_hash, entry.url, heard);
+    }
+    var serving = try io.concurrent(FakeUdpTracker.serve, .{ &datagram, io, 3 });
+    defer serving.cancel(io) catch {};
+    var serving_http = try io.concurrent(SlowHttpTracker.serve, .{ &http, io });
+    defer serving_http.cancel(io) catch {};
+    task.stop();
+    try serving.await(io);
+    try std.testing.expectEqual(@as(u32, 2), datagram.announces.load(.acquire));
+    for ([_]udp.Event{ .completed, .stopped }, datagram.events[0..2]) |expected, *event| {
+        try std.testing.expectEqual(@as(u32, @backingInt(expected)), event.load(.acquire));
+    }
+    var noted: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("*-", http.noted(&noted));
 }
 
 test "tracker announcer: a silent tracker is announced last and keeps its place in the list" {

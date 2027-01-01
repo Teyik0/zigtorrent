@@ -514,6 +514,23 @@ pub const Service = struct {
         return error.ScrapeTorrentMissing;
     }
 
+    pub fn leave_to_seed(self: Service, completion: *accounting.Completion) void {
+        self.workspace.mutex.lockUncancelable(self.io);
+        download_race.abandon(self);
+        completion.owed = self.finished();
+        if (completion.owed) for (self.workspace.live_records()) |*record| {
+            const query_options = record.query orelse continue;
+            if (!record.started_attempted) continue;
+            completion.hear(self.info_hash, query_options.url, .{
+                .last = if (record.started) .completed else .started,
+                .address = query_options.address,
+            });
+            record.started_attempted = record.started;
+        };
+        self.workspace.mutex.unlock(self.io);
+        self.stop();
+    }
+
     pub fn stop(self: Service) void {
         defer self.workspace.service_active.store(false, .release);
         const protection = self.io.swapCancelProtection(.blocked);
