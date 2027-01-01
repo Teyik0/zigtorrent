@@ -66,6 +66,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `pause`, `remove` and `close` no longer hang when they come before the first tracker has answered
+  and no peer is known. The stop was lost, and the call waited for a peer or for `timeout_ms`, while
+  every other call to the engine waited behind it. One tracker that answers after a second was
+  enough. It touched v2 and hybrid downloads, and v1 downloads without a shared listener, as with a
+  proxy. Present in 0.1.5 and 0.1.6
+- Stopping a magnet while it reads its `xs` or `as` link stops the transfer at once
 - Seeding right after a download no longer hashes the whole piece again for every 16 KiB block
   until the next restart. Once a file has kept the same number, size and dates for 2 s, each of
   its pieces is checked once and then read directly. A file that changes is checked again. With

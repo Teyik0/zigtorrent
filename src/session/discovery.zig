@@ -131,7 +131,7 @@ pub const SharedDht = struct {
 
     fn deliver(context: *anyopaque, io: Io, address: Io.net.IpAddress) void {
         const inbox: *peer_inbox_module.Inbox = @ptrCast(@alignCast(context));
-        inbox.push(io, address) catch {};
+        inbox.push(io, address) catch |err| if (err == error.Canceled) io.recancel();
     }
 };
 
