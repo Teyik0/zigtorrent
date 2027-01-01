@@ -445,3 +445,42 @@ test "dynamic handover: resume data restores the wanted size of a v1 download" {
     try swarm.start(&.{}, saved);
     try swarm.wait_wanted(second_file_bytes_len, shared_bytes_len);
 }
+
+fn restart_changed(before: []const u8, after: []const u8) !void {
+    const swarm = try std.testing.allocator.create(Swarm);
+    defer std.testing.allocator.destroy(swarm);
+    in_place.assign_defaults(Swarm, swarm);
+    try swarm.init(&.{ 1, 1 });
+    defer swarm.deinit();
+    try swarm.wait_selection_complete();
+    try swarm.wait_handed_over();
+    _ = try swarm.seeder.pause(swarm.seed_handle);
+    _ = try swarm.leecher.set_file_priorities(swarm.handle, before, false);
+    try expect_settled(swarm.leecher, swarm.handle);
+    const output = try std.testing.allocator.alloc(u8, engine_module.resume_bytes_max);
+    defer std.testing.allocator.free(output);
+    const saved = try swarm.leecher.save_resume_data(swarm.handle, output);
+    try swarm.leecher.remove(swarm.handle);
+    try swarm.start(after, saved);
+    const first_bytes: u64 = if (after[0] != 0) first_file_bytes_len else 0;
+    const second_bytes: u64 = if (after[1] != 0) second_file_bytes_len else 0;
+    try swarm.wait_wanted(first_bytes + second_bytes, first_bytes + second_bytes);
+    var applied: [2]u8 = undefined;
+    var requested: [2]u8 = undefined;
+    _ = try swarm.leecher.file_policy_tables(swarm.handle, &requested, &applied);
+    try std.testing.expectEqualSlices(u8, after, &applied);
+    const status = try swarm.leecher.torrent_status(swarm.handle);
+    try std.testing.expectEqual(status.piece_count, status.pieces_verified);
+    _ = try swarm.leecher.set_file_priorities(swarm.handle, &.{ 1, 1 }, false);
+    try swarm.wait_wanted(content_bytes_len, content_bytes_len);
+    try expect_output_file(swarm, "a", swarm.setup.content[0..first_file_bytes_len]);
+    try expect_output_file(swarm, "b", swarm.setup.content[first_file_bytes_len..]);
+}
+
+test "dynamic handover: a start keeps its own selection and every finished piece" {
+    try restart_changed(&.{ 1, 1 }, &.{ 0, 1 });
+    try restart_changed(&.{ 1, 1 }, &.{ 7, 0 });
+    try restart_changed(&.{ 0, 1 }, &.{ 1, 1 });
+    try restart_changed(&.{ 0, 1 }, &.{ 1, 0 });
+    try restart_changed(&.{ 1, 7 }, &.{ 7, 1 });
+}
