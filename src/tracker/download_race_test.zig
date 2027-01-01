@@ -467,6 +467,19 @@ fn walk_again(
     return source.next_batch(io, context);
 }
 
+fn walk_every_tier(
+    io: Io,
+    harness: *Harness,
+    source: *discovery.Source,
+) !?discovery.Batch {
+    attach_source(source, harness);
+    source.fanout = null;
+    var context = create_context(io);
+    context.deadline_ms = harness.service.deadline_ms;
+    try source.replay_trackers(io, context, 7);
+    return source.next_batch(io, context);
+}
+
 fn expect_waiting(io: Io, harness: *Harness, farm: *const helpers.Farm, failed: usize) !void {
     const records = harness.service.workspace.live_records();
     for (farm.trackers[0..failed], farm.urls[0..failed]) |*tracker, url| {
@@ -532,7 +545,7 @@ fn expect_private_walk(waiting: bool) !void {
     source.wait_for_peers = waiting;
     try std.testing.expectEqual(
         @as(?discovery.Batch, null),
-        try walk_again(io, harness, &source, 7),
+        try walk_every_tier(io, harness, &source),
     );
     if (waiting) try expect_waiting(io, harness, &farm, 2);
     for (farm.trackers, [3]u32{ 2, 2, 1 }) |*tracker, count| {
@@ -607,7 +620,7 @@ test "tracker race: a failed obfuscated tracker is not repeated and its plain UR
     source.wait_for_peers = true;
     try std.testing.expectEqual(
         @as(?discovery.Batch, null),
-        try walk_again(io, harness, &source, 7),
+        try walk_every_tier(io, harness, &source),
     );
     try std.testing.expectEqual(@as(usize, 3), source.trackers_len);
     try std.testing.expectEqual(@as(discovery.TrackerMask, 1), source.obfuscated_failures);
