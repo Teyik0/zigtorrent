@@ -1,0 +1,37 @@
+name: Start selection
+on:
+  push:
+    branches: ["ci/start-selection"]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          cp temporary/layout.py /tmp/layout.py
+          head=$(git rev-parse HEAD)
+          for ref in c8547e05912df74b2ea66392a6a2188854db113c bb816e2a1ff7d9d13fd6d50c2c88c31aa44f9fc8 $head; do
+            git checkout -q $ref -- src; python3 /tmp/layout.py
+            for target in x86_64-windows aarch64-macos x86_64-linux; do
+              timeout 900 zig build test-unit -Dtarget=$target > layout.log 2>&1
+              echo "RESULT layout ${ref:0:8} $target: $(grep -a -o 'LAYOUT verified.*' layout.log | head -1)"
+              grep -aq 'LAYOUT verified' layout.log || tail -5 layout.log | cut -c1-200
+            done
+            git checkout -q $head -- src
+          done
+          git status --short | head -3
+          rm -rf .zig-cache
+          timeout 1500 zig build test-unit --summary all -Dunit-filter=dynamic -Dunit-filter=resume -Dunit-filter=selection -Dunit-filter=priorit -Dunit-filter="engine slot" > build.log 2>&1
+          echo "RESULT repaired: exit $? $(grep -a 'Build Summary' build.log)"; grep -a "error:\|_test.zig:.*in " build.log | sort | uniq | cut -c1-220 | head -30
+          exit 0
