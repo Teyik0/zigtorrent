@@ -66,6 +66,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `seed`, `seed-trackers`, `seed-dht`, `seed-v2` and `seed-v2-trackers` with a limit of several
+  connections no longer stop when one peer fails. They print `peer <address> left: <error>` on
+  stderr and serve the next ones, and `seed-utp` now prints that line too. The exit code is 0 once
+  all the connections were used. A local error still stops the command, and a limit of one
+  connection still fails when its peer does
 - A peer that connects to a v2 download no longer waits while the engine asks a tracker that does
   not answer. When every other peer slot was busy or not started yet, it waited for the whole
   time limit of the tracker. It now waits at most about 0.3 s, unless `peers_max` leaves no slot

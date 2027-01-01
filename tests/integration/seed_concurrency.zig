@@ -33,15 +33,25 @@ const Session = struct {
     }
 
     fn finish(self: *Session, expected: ?[]const u8) !void {
-        const result = try process.finish(
+        const result = try self.collect();
+        try context.expect_result(result, expected);
+        try self.test_context.expect_file("source", &self.test_context.data.data);
+    }
+
+    fn finish_reported(self: *Session) ![]const u8 {
+        const result = try self.collect();
+        try context.expect_result(result, null);
+        return result.stderr;
+    }
+
+    fn collect(self: *Session) !process.Result {
+        return process.finish(
             testing_io,
             &self.child,
             7000,
             &self.test_context.stdout,
             &self.test_context.stderr,
         );
-        try context.expect_result(result, expected);
-        try self.test_context.expect_file("source", &self.test_context.data.data);
     }
 };
 
@@ -250,6 +260,46 @@ test "integration seed concurrency: overlapping pipelined uploads keep independe
     first.close();
     second.close();
     try session.finish(null);
+}
+
+test "integration seed concurrency: a peer that resets is reported and the next one is served" {
+    var session: Session = undefined;
+    try session.start("2");
+    defer session.deinit();
+    var first = try Client.open(&session, null);
+    defer first.close();
+    for (0..first_unread_requests) |_| {
+        try first.connection.write_all(&seed.request(0, 0, 16384));
+    }
+    var byte: [1]u8 = undefined;
+    try first.connection.read_exact(&byte);
+    first.close();
+    var second = try Client.open(&session, null);
+    defer second.close();
+    const block = [3]u32{ 1, 0, 17 };
+    try second.connection.write_all(&seed.request(1, 0, 17));
+    try expect_block(second.connection, &session.test_context.data, block);
+    second.close();
+    const stderr = try session.finish_reported();
+    try std.testing.expect(std.mem.startsWith(u8, stderr, "peer 127.0.0.1:"));
+    try std.testing.expect(std.mem.indexOf(u8, stderr, " left: ") != null);
+}
+
+const first_unread_requests = 64;
+
+test "integration seed concurrency: a peer that resets fails a seed limited to one connection" {
+    var session: Session = undefined;
+    try session.start("1");
+    defer session.deinit();
+    var first = try Client.open(&session, null);
+    defer first.close();
+    for (0..first_unread_requests) |_| {
+        try first.connection.write_all(&seed.request(0, 0, 16384));
+    }
+    var byte: [1]u8 = undefined;
+    try first.connection.read_exact(&byte);
+    first.close();
+    try session.finish("error: ");
 }
 
 test "integration seed concurrency: successful peer cannot mask fatal source corruption" {

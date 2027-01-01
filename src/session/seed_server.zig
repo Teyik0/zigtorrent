@@ -109,6 +109,14 @@ pub const Connection = union(enum) {
     outgoing: Io.net.IpAddress,
     handoff: *seed_handoff.Peer,
 
+    pub fn remote_address(self: Connection, io: Io) ?Io.net.IpAddress {
+        return switch (self) {
+            .utp => |handle| handle.owner.remote_address(io, handle),
+            .outgoing => |address| address,
+            else => admission_address(self),
+        };
+    }
+
     pub fn close(self: Connection, io: Io) void {
         switch (self) {
             .tcp => |value| {

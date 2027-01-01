@@ -1,5 +1,6 @@
 const std = @import("std");
 const zigtorrent = @import("zigtorrent");
+const peer_report = @import("peer_report.zig");
 const Io = std.Io;
 
 const Metadata = struct {
@@ -76,6 +77,7 @@ pub fn run_seed(
         .status = writer,
         .timeout_ms = timeout_ms,
         .connections_limit = connections_limit,
+        .peer_failed = peer_report.peer_failed,
         .announce_trackers = std.mem.eql(u8, args[1], "seed-v2-trackers"),
     }, workspace);
 }

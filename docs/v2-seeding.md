@@ -24,6 +24,11 @@ remove or close. Existing SDK options enable UDP/HTTP trackers, restricted HTTPS
 with an explicit DER root, and DHT publication through an explicit bootstrap.
 No OS trust-store or automatic public bootstrap support is implied.
 
+With a limit of one connection, a peer error ends the command with exit code 1. With several, it
+ends that connection only, and the command prints `peer <address> left: <error>` on stderr. The
+exit code is then 0 when every connection of the limit was used, and 1 when the time runs out first
+or on a local error (`HashMismatch`, a file that cannot be read).
+
 ## Network and storage behavior
 
 All files, including lengths and empty entries, are checked before listening.

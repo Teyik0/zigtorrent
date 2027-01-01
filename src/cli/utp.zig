@@ -1,5 +1,6 @@
 const std = @import("std");
 const zigtorrent = @import("zigtorrent");
+const peer_report = @import("peer_report.zig");
 const Io = std.Io;
 
 pub fn run(
@@ -43,6 +44,7 @@ pub fn run(
             .timeout_ms = timeout_ms,
             .status = writer,
             .connections_limit = connections_limit,
+            .peer_failed = peer_report.peer_failed,
         }, .{ .workspace = workspace, .metadata_nodes = nodes });
     }
     const workspace = try allocator.create(zigtorrent.utp_download.Workspace);

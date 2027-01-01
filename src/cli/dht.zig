@@ -1,5 +1,6 @@
 const std = @import("std");
 const zigtorrent = @import("zigtorrent");
+const peer_report = @import("peer_report.zig");
 const magnet_cli = @import("magnet.zig");
 const Io = std.Io;
 
@@ -130,6 +131,7 @@ pub fn run_seed(
         .dht_bootstrap = try Io.net.IpAddress.parseLiteral(args[5]),
         .status = writer,
         .monitor = &monitor,
+        .peer_failed = peer_report.peer_failed,
         .timeout_ms = if (args.len >= 7) try std.fmt.parseInt(u32, args[6], 10) else 30000,
         .connections_limit = if (args.len == 8) try std.fmt.parseInt(u16, args[7], 10) else 1,
     }, workspace);

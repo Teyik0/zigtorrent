@@ -832,15 +832,25 @@ pub fn Seeder(comptime Format: type) type {
             const claimed = seed.incoming_admitted(session.options, connection) and
                 session.workspace.claim_peer(claim);
             defer if (claimed) session.workspace.release_peer(claim);
+            const report = session.options.peer_failed;
+            const address = if (report != null) connection.remote_address(session.io) else null;
             const result = if (claimed)
                 serve_claimed(session, connection, index, timeout)
             else
                 connection.close(session.io);
             if (monitor) |value| value.disconnected();
             result catch |err| {
-                if (!session.options.persistent or serve_scope(err) == .transfer) return err;
+                if (!isolates_peers(session) or serve_scope(err) == .transfer) return err;
                 if (monitor) |value| try value.peer_failed(session.io);
+                if (report) |peer_failed| peer_failed(address, err);
             };
+        }
+
+        fn isolates_peers(session: Session) bool {
+            if (session.options.persistent) return true;
+            if (session.options.connections_limit == 1) return false;
+            const remaining = session.timeout.toDurationFromNow(session.io) orelse return true;
+            return remaining.raw.nanoseconds > 0;
         }
 
         fn serve_claimed(

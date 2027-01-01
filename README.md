@@ -94,7 +94,16 @@ zig-out/bin/zigtorrent create source.bin source.torrent 262144
 
 # Seed to a single peer
 zig-out/bin/zigtorrent seed file.torrent IP:port source-file
+
+# Seed to three peers in all, for at most 30 seconds
+zig-out/bin/zigtorrent seed file.torrent IP:port source-file 30000 3
 ```
+
+Every `seed` command takes the time and the number of connections last. The default is one
+connection, and the exit code then tells whether that peer was served without an error. With
+several connections, a peer that fails leaves alone: `peer 192.0.2.1:6881 left: <error>` goes to
+stderr and the others are served. The exit code is 0 once all the connections have been used. It is
+1 when the time runs out first, or on a local error such as damaged data.
 
 ## Build
 
