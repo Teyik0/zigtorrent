@@ -46,9 +46,7 @@ pub const Entry = struct {
         self.error_code = 0;
         self.tracker_id_received = response.tracker_id.len != 0;
         if (response.tracker_id.len != 0) {
-            const length = @min(response.tracker_id.len, tracker_id_bytes_max);
-            @memcpy(self.tracker_id[0..length], response.tracker_id[0..length]);
-            self.tracker_id_len = @intCast(length);
+            self.keep_tracker_id(response.tracker_id);
         }
         if (response.warning_message.len == 0) {
             self.set_message(.none, &.{});
@@ -65,6 +63,12 @@ pub const Entry = struct {
         self.scrape = swarm;
         self.scrapes +|= 1;
         self.scrape_failed_rounds = 0;
+    }
+
+    pub fn keep_tracker_id(self: *Entry, tracker_id: []const u8) void {
+        const length = @min(tracker_id.len, tracker_id_bytes_max);
+        @memcpy(self.tracker_id[0..length], tracker_id[0..length]);
+        self.tracker_id_len = @intCast(length);
     }
 
     pub fn tracker_id_bytes(self: *const Entry) []const u8 {

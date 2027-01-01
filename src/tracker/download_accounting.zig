@@ -2,6 +2,7 @@ const std = @import("std");
 const Io = std.Io;
 const progress = @import("../session/progress.zig");
 const tiers = @import("tiers.zig");
+const tracker_id_bytes_max = @import("http_response.zig").tracker_id_bytes_max;
 
 pub const Scope = union(enum) { progress, unknown, known: u64 };
 
@@ -29,36 +30,57 @@ pub fn completed(scope: Scope, snapshot: progress.Snapshot) bool {
     };
 }
 
+pub const Seed = struct { catalog: *const tiers.Catalog, port: u16 };
+
 pub const Completion = struct {
     owed: bool = false,
     records: [swarms_max * tiers.trackers_max]Record = undefined,
     records_used: usize = 0,
 
     const swarms_max = 2;
-    pub const Heard = struct { last: enum { started, completed }, address: Io.net.IpAddress };
-    const Record = struct { key: u64, heard: Heard };
+    pub const Heard = struct {
+        last: enum { started, answered, closed },
+        completed: bool = false,
+        address: Io.net.IpAddress,
+        tracker_id: []const u8 = &.{},
+    };
+    const Record = struct {
+        key: u64,
+        heard: Heard,
+        tracker_id: [tracker_id_bytes_max]u8,
+    };
+
+    pub fn reset(self: *Completion) void {
+        self.owed = false;
+        self.records_used = 0;
+    }
+
+    pub fn copy(self: *Completion, other: *const Completion) void {
+        self.owed = other.owed;
+        self.records_used = other.records_used;
+        @memcpy(self.records[0..self.records_used], other.records[0..self.records_used]);
+    }
 
     pub fn hear(self: *Completion, info_hash: [20]u8, url: []const u8, heard: Heard) void {
         const key = key_of(info_hash, url);
-        for (self.records[0..self.records_used]) |*record| {
-            if (record.key != key) continue;
-            if (heard.last == .completed) record.heard = heard;
-            return;
-        }
-        if (self.records_used == self.records.len) return;
-        self.records[self.records_used] = .{ .key = key, .heard = heard };
+        if (self.find(key) != null or self.records_used == self.records.len) return;
+        const record = &self.records[self.records_used];
+        record.key = key;
+        record.heard = heard;
+        @memcpy(record.tracker_id[0..heard.tracker_id.len], heard.tracker_id);
         self.records_used += 1;
     }
 
-    pub fn unanswered(self: *const Completion, info_hash: [20]u8, url: []const u8) ?Heard {
-        const heard = self.of(info_hash, url) orelse return null;
-        return if (self.owed and heard.last == .started) heard else null;
+    pub fn of(self: *const Completion, info_hash: [20]u8, url: []const u8) ?Heard {
+        const record = self.find(key_of(info_hash, url)) orelse return null;
+        var heard = record.heard;
+        heard.tracker_id = record.tracker_id[0..heard.tracker_id.len];
+        return heard;
     }
 
-    pub fn of(self: *const Completion, info_hash: [20]u8, url: []const u8) ?Heard {
-        const key = key_of(info_hash, url);
-        return for (self.records[0..self.records_used]) |record| {
-            if (record.key == key) break record.heard;
+    fn find(self: *const Completion, key: u64) ?*const Record {
+        return for (self.records[0..self.records_used]) |*record| {
+            if (record.key == key) break record;
         } else null;
     }
 

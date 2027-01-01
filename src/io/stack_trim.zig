@@ -11,7 +11,7 @@ extern "c" fn pthread_get_stacksize_np(thread: std.c.pthread_t) usize;
 
 const Range = struct { start: usize, end: usize };
 
-pub fn release_unused() void {
+pub noinline fn release_unused() void {
     if (comptime !supported) return;
     const range = unused_range(@frameAddress()) orelse return;
     if (!any_resident(range)) return;

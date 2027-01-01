@@ -63,11 +63,16 @@ pub const Swarm = struct {
         self.active = true;
     }
 
-    pub fn leave_to_seed(self: *Swarm, io: Io, completion: *accounting.Completion) void {
+    pub fn leave_to_seed(
+        self: *Swarm,
+        io: Io,
+        seed: accounting.Seed,
+        completion: *accounting.Completion,
+    ) void {
         if (!self.active) return;
         if (self.future) |*future| future.cancel(io);
         self.future = null;
-        self.tracking.leave_to_seed(completion);
+        self.tracking.leave_to_seed(seed, completion);
         self.source.deinit(io);
         self.active = false;
     }
