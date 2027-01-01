@@ -54,6 +54,10 @@ pub const Host = struct {
 
     pub fn abandon(self: *Host, io: Io) void {
         if (self.phase != .adopted) return;
+        switch (self.version) {
+            .v1 => self.v1.abandon(),
+            .v2 => self.v2.abandon(),
+        }
         self.close_handoff(io);
         self.phase = .empty;
     }

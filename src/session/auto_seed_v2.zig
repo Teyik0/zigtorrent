@@ -47,6 +47,7 @@ pub const Context = struct {
     identity: Identity,
     catalog: tiers.Catalog,
     verify_existing: bool = false,
+    completion: ?*const @import("../tracker/download_accounting.zig").Completion = null,
 };
 
 fn all_files(torrent: metainfo.Torrent) u64 {
@@ -111,6 +112,7 @@ pub fn serve(io: Io, context: Context, options: Options) !void {
         .verify_existing = context.verify_existing,
         .available = available,
         .handoff = if (context.verify_existing) null else options.handoff,
+        .completion = context.completion,
     }, workspace);
 }
 

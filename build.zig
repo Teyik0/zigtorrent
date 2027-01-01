@@ -1202,6 +1202,7 @@ pub fn build(b: *std.Build) void {
             "v2_auto_seed_network.ts",
             "auto_seed_tracker_network.ts",
             "stop_while_announcing_network.ts",
+            "tracker_completed_network.ts",
             "long_timeout_network.ts",
             "progress_deadline_network.ts",
             "large_piece_network.ts",
@@ -1711,6 +1712,10 @@ fn add_sdk_cross_step(b: *std.Build, package_sdk: *std.Build.Step) void {
             b.fmt("lib/sdk/{s}/zigtorrent.node", .{platform.directory}),
         );
         step.dependOn(&install.step);
+        if (!std.mem.startsWith(u8, platform.directory, "darwin-")) continue;
+        const check = b.addSystemCommand(&.{ "bun", "sdk/scripts/check_darwin_addon.ts" });
+        check.addFileArg(addon.getEmittedBin());
+        step.dependOn(&check.step);
     }
     step.dependOn(&update_sources.step);
 }

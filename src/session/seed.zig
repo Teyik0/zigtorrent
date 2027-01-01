@@ -174,7 +174,10 @@ pub const Options = struct {
     ssl_route: ?@import("ssl_torrents.zig").PeerRoute = null,
     bans: ?*const @import("resume_controls.zig").Bans = null,
     host: ?*@import("seed_host.zig").Host = null,
+    peer_failed: ?PeerFailed = null,
 };
+
+pub const PeerFailed = *const fn (address: ?Io.net.IpAddress, err: anyerror) void;
 
 pub fn refuse_banned(
     options: Options,
@@ -239,6 +242,7 @@ pub const ExistingOptions = struct {
     verify_existing: bool = false,
     key: ?u32 = null,
     handoff: ?*seed_handoff.Stash = null,
+    completion: ?*const @import("../tracker/download_accounting.zig").Completion = null,
 };
 
 pub fn relayed_utp(options: Options) bool {
@@ -923,6 +927,7 @@ test "seed: peer isolation never hides storage integrity cancellation or exhaust
         error.MetadataNotNegotiated,
         error.DuplicateKey,
         error.ConnectionResetByPeer,
+        error.SocketUnconnected,
         error.InvalidRequestQueue,
         error.InvalidListenPort,
         error.UploadRequestsFull,

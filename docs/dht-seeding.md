@@ -18,7 +18,8 @@ The last two arguments are the global timeout in milliseconds and total accepted
 TCP connections, defaulting to 30000 and 1. The legacy seed/seed-trackers contracts
 are preserved. The bootstrap must be a literal UDP endpoint of the same address
 family as the TCP listener. IPv4 and IPv6 are tested separately. The CLI prints
-final DHT phase, lookup attempts, acknowledged announcements and failures.
+final DHT phase, lookup attempts, acknowledged announcements and failures. The exit code follows
+the rule of [`seed-v2`](v2-seeding.md): with several connections, a peer error ends that peer only.
 
 The SDK adds dht_bootstrap and dht_timeout_ms to start_seed options. The latter
 defaults to 3000, with an admitted range of 1–60000 milliseconds. With no bootstrap,

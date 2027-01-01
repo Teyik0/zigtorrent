@@ -952,6 +952,17 @@ pub fn ensure_unselected_store(
     }
 }
 
+pub fn unselected_store_bytes(io: Io, workspace: *const Workspace) !u64 {
+    const sidecar = workspace.sidecar orelse return 0;
+    return sidecar.length(io);
+}
+
+pub fn trim_unselected_store(io: Io, workspace: *const Workspace, length_bytes: u64) !void {
+    const sidecar = workspace.sidecar orelse return;
+    if (length_bytes < sidecar_header_bytes) return;
+    if (try sidecar.length(io) > length_bytes) try sidecar.setLength(io, length_bytes);
+}
+
 pub fn release_unselected_store(
     io: Io,
     torrent: torrent_module.Torrent,
@@ -984,7 +995,7 @@ fn remove_unselected_store(
     torrent: torrent_module.Torrent,
     workspace: *Workspace,
 ) !void {
-    if (!torrent.multi_file) return;
+    if (!torrent.multi_file) return trim_unselected_store(io, workspace, sidecar_header_bytes);
     if (workspace.sidecar == null and workspace.part == null) return;
     var bytes: [store_name_bytes_max]u8 = undefined;
     const name = try store_name(torrent, workspace, &bytes);
@@ -1861,7 +1872,15 @@ pub fn write_entry(
     const guard = lock_pool(io, workspace);
     defer unlock_pool(io, workspace, guard);
     const file = try writable_file(io, workspace, index);
+    if (try holds_bytes(io, file, bytes, local_offset_bytes)) return;
     try file.writePositionalAll(io, bytes, local_offset_bytes);
+}
+
+fn holds_bytes(io: Io, file: Io.File, bytes: []const u8, offset_bytes: u64) !bool {
+    return same_bytes(io, file, &.{bytes}, offset_bytes) catch |err| {
+        if (err == error.Canceled) return err;
+        return false;
+    };
 }
 
 pub fn first_entry_at(entries: []const Entry, offset_bytes: u64) usize {

@@ -69,6 +69,46 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A v2 or hybrid download gives the torrent's metadata to the peers it connects to, as v1 already
   did. A peer that only had the magnet link got nothing from us before our download ended. Private
   torrents still offer nothing, and each peer can ask for the metadata four times at most
+- `seed`, `seed-trackers`, `seed-dht`, `seed-v2` and `seed-v2-trackers` with a limit of several
+  connections no longer stop when one peer fails. They print `peer <address> left: <error>` on
+  stderr and serve the next ones, and `seed-utp` now prints that line too. The exit code is 0 once
+  all the connections were used. A local error still stops the command, and a limit of one
+  connection still fails when its peer does
+- A peer that connects to a v2 download no longer waits while the engine asks a tracker that does
+  not answer. When every other peer slot was busy or not started yet, it waited for the whole
+  time limit of the tracker. It now waits at most about 0.3 s, unless `peers_max` leaves no slot
+- A download that knows a peer, from the magnet or `connect_peer`, starts with it at once and asks
+  its trackers beside. A magnet without metadata, and every v2 or hybrid download, waited for the
+  first series of announces: 9 s with three trackers that do not answer, 18 s for a hybrid. The
+  announces go on until their end, also when the download ends first. A torrent with one tracker
+  does the same. All of these together take at most 8 of the 32 requests that run at the same time
+- A v2 or hybrid download reports `completed` at once; it waited for the next announce (often 30
+  minutes) or the stop. A v1, v2 or hybrid download that ends before a tracker has answered now
+  reports `completed` to it too. Each tracker gets it once, after `started`, and only after a real
+  download: never for a selection of files, a check, an import or a finished torrent that starts
+  again. A tracker that refuses it gets it again; one whose answer is lost does not. When the
+  answer to `started` is lost, the tracker is asked again after 15 s, then later each time, even
+  if another tracker has answered
+- A download that changes to seeding on the same port keeps its place on its trackers. Each of them
+  got `stopped` and then `started` again, and could give the torrent no peer in between
+- An optimized macOS build can no longer erase data in use when it gives back the unused part of a
+  thread stack. It happened only if the compiler merged that function into a large caller. The
+  published packages 0.1.0 to 0.1.6 are not affected; a program built from source can be
+- A busy uTP connection on a shared port no longer loses a packet because acknowledgements wait to
+  be read. Each took one of its 64 places, so the next packet of the peer was dropped, even a
+  request or the end of the connection. Past half of the places, a newer one replaces the last
+  one that waits
+- Selecting a complete file again in a v1 torrent no longer writes it again. The bytes kept in the
+  parts file are compared with the file first, and only the ranges that differ are written. The
+  file keeps its date, so a program that watches it sees no change. A short or damaged file
+  is still repaired from the parts file. v2 and hybrid torrents never wrote these bytes.
+  Present in 0.1.5 and 0.1.6
+- Clearing a file of a v1 torrent when the disk has too little room for its copy no longer leaves
+  the disk full. The bytes copied so far are given back, the selection stays as it was, and the
+  error is still shown. The same holds for a timeout or a stop during the copy. When another
+  file listed after it was already cleared, or with `use_part_file` while another file is
+  cleared, the room is kept for later copies and returned once every file is selected. A torrent
+  with a single file also gives back the room of its parts file when the file is selected again
 - `pause`, `remove` and `close` no longer hang when they come before the first tracker has answered
   and no peer is known. The stop was lost, and the call waited for a peer or for `timeout_ms`, while
   every other call to the engine waited behind it. One tracker that answers after a second was

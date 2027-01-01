@@ -137,6 +137,7 @@ pub const ExistingOptions = struct {
     dynamic_live: ?*const stream_module.Live = null,
     key: ?u32 = null,
     handoff: ?*seed_handoff.Stash = null,
+    completion: ?*const @import("../tracker/download_accounting.zig").Completion = null,
 };
 
 fn validate_discovery_hash(torrent: torrent_module.Torrent, hash: [20]u8) !void {
@@ -182,6 +183,7 @@ fn legacy_target(
 ) Core.AnnounceTarget {
     const legacy = &session.workspace.legacy;
     legacy.tracker.catalog = session.workspace.tracker.catalog;
+    legacy.tracker.completion.copy(&session.workspace.tracker.completion);
     legacy.tracker.reset_records();
     legacy.tracker_monitor = .{ .board = session.options.mirror_board };
     legacy.dht_monitor = .{};
@@ -2488,6 +2490,45 @@ fn cut_client(peer: *UtpSeedPeer, cut: ClientCut) !void {
     }
 }
 
+var reported_peers: std.atomic.Value(u32) = .init(0);
+
+fn count_reported(address: ?Io.net.IpAddress, err: anyerror) void {
+    if (address == null or err != error.ConnectionReset) return;
+    _ = reported_peers.fetchAdd(1, .monotonic);
+}
+
+fn test_cut_then_served(
+    workspace: *Workspace,
+    root: []const u8,
+    torrent: torrent_module.Torrent,
+) !void {
+    const io = testing_io;
+    const transport = try std.testing.allocator.create(utp.Workspace);
+    defer std.testing.allocator.destroy(transport);
+    var monitor: monitor_module.Monitor = .{};
+    reported_peers.store(0, .monotonic);
+    var seeding = try io.concurrent(serve_with_workspace, .{ io, torrent, Options{
+        .transport = .utp,
+        .address = .{ .ip4 = .loopback(0) },
+        .source_path = root,
+        .timeout_ms = 10000,
+        .connections_limit = 2,
+        .monitor = &monitor,
+        .peer_failed = count_reported,
+    }, workspace });
+    defer _ = seeding.cancel(io) catch {};
+    const address = try await_seed(&monitor);
+    for ([_]ClientCut{ .before_end, .after_goodbye }) |cut| {
+        var peer: UtpSeedPeer = .{};
+        try peer.connect(address, transport, torrent);
+        defer peer.stream.deinit();
+        try peer.hello(torrent, false);
+        try cut_client(&peer, cut);
+    }
+    try seeding.await(io);
+    try std.testing.expectEqual(@as(u32, 1), reported_peers.load(.monotonic));
+}
+
 fn test_client_cut(cut: ClientCut) !void {
     const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
@@ -2530,6 +2571,22 @@ const client_cut_rounds = 16;
 
 test "v2 seed: a uTP client that closes with no time left leaves a clean seed" {
     try test_client_cut(.after_goodbye);
+}
+
+test "v2 seed: a seed for several connections reports a cut uTP client and serves the next" {
+    const io = testing_io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var fixture: Fixture = .{};
+    const torrent = try fixture.init();
+    const workspace = try std.testing.allocator.create(Workspace);
+    defer std.testing.allocator.destroy(workspace);
+    var path: [files_module.path_bytes_max]u8 = undefined;
+    const root = try fixture_path(temporary.dir, &path);
+    const storage = try storage_module.open(io, torrent, .{ .path = root }, &workspace.storage);
+    try storage.write(io, "abcde", 0);
+    storage.close(io);
+    for (0..client_cut_rounds) |_| try test_cut_then_served(workspace, root, torrent);
 }
 
 test "v2 seed: a uTP client cut before its goodbye fails a seed limited to one connection" {

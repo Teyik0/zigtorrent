@@ -3,6 +3,7 @@ const testing_io = @import("../io/testing.zig").io();
 const in_place = @import("../io/in_place.zig");
 const utp_address = @import("../net/utp/address.zig");
 const Io = std.Io;
+const accounting = @import("../tracker/download_accounting.zig");
 const incoming_seed = @import("incoming_seed.zig");
 const transfer_deadline = @import("transfer_deadline.zig");
 const selection = @import("../torrent/selection.zig");
@@ -593,11 +594,18 @@ fn transfer_v1(io: Io, resolved: ResolvedV1, options: Options, workspace: *Works
         .cached = options.cached_torrent != null,
     });
     download.complete(io, torrent, storage) catch |err| return swarm.local_failure(err);
-    if (options.seed_after_download != null) {
+    if (options.seed_after_download) |config| {
         const retired = try retire_incoming(io, options);
         options.done_after_flush.?.store(true, .release);
+        var completion: accounting.Completion = .{};
+        const known = options.tracker_override orelse options.cached_catalog;
+        const catalog = try known_catalog(resolved.magnet, known);
         if (source.tracking) |tracking| {
-            tracking.stop();
+            const address = seed_address(config, retired.address);
+            tracking.leave_to_seed(.{
+                .catalog = &catalog,
+                .port = address.getPort(),
+            }, &completion);
             source.tracking = null;
         }
         source.deinit(io);
@@ -606,8 +614,17 @@ fn transfer_v1(io: Io, resolved: ResolvedV1, options: Options, workspace: *Works
             .key = context.key,
             .handoff = retired.stash orelse attempts.handoff,
             .listen_address = retired.address,
+            .completion = &completion,
         }, false);
     }
+}
+
+fn seed_address(
+    config: auto_seed.SeedAfterDownload,
+    retired: ?Io.net.IpAddress,
+) Io.net.IpAddress {
+    if (config.incoming_listener != null or config.address.getPort() != 0) return config.address;
+    return retired orelse config.address;
 }
 
 fn retire_incoming(io: Io, options: Options) !incoming_seed.Retired {
@@ -764,6 +781,7 @@ const SeedIdentity = struct {
     key: u32,
     handoff: ?*@import("seed_handoff.zig").Stash = null,
     listen_address: ?Io.net.IpAddress = null,
+    completion: ?*const accounting.Completion = null,
 };
 
 fn handoff_stash(options: Options) ?*@import("seed_handoff.zig").Stash {
@@ -788,10 +806,7 @@ fn seed_existing(
         options.seed_after_download orelse return error.InvalidSeedOptions,
         options.peer_filter,
     );
-    if (identity.listen_address) |address| {
-        if (config.incoming_listener == null and config.address.getPort() == 0)
-            config.address = address;
-    }
+    config.address = seed_address(config, identity.listen_address);
     const workspace = (options.seed_workspace orelse return error.InvalidSeedOptions).prepare_v1();
     const live = options.live orelse return error.InvalidSeedOptions;
     const available = if (live.selected_files.load(.acquire) != all_files(torrent.files.len))
@@ -843,6 +858,7 @@ fn seed_existing(
         .verify_existing = verify_existing,
         .available = available,
         .handoff = identity.handoff,
+        .completion = identity.completion,
     }, workspace);
 }
 
@@ -1009,14 +1025,14 @@ fn transfer_sources(
     torrent: torrent_module.Torrent,
     mode: TransferMode,
 ) !void {
-    const cached = mode.cached;
+    const beside = announces_beside(source, mode);
     var attempts = initial;
     var context_next = context;
     var last_error: anyerror = error.NoPeers;
     if (source.admit_addresses()) attempts.peers = source.peers();
     while (true) {
         transfer_batch(io, source, context_next, torrent, attempts, mode) catch |err| {
-            const exhausted = err == error.NoPeers and !cached;
+            const exhausted = err == error.NoPeers and !beside;
             if (exhausted or download.scope(err) == .transfer) return err;
             if (attempts.policy) |policy|
                 if (policy.external_error(io)) |failure| return failure;
@@ -1043,6 +1059,10 @@ fn transfer_sources(
     }
 }
 
+fn announces_beside(source: *const discovery.Source, mode: TransferMode) bool {
+    return mode.cached or source.peer_inbox != null;
+}
+
 fn transfer_batch(
     io: Io,
     source: *discovery.Source,
@@ -1060,7 +1080,7 @@ fn transfer_batch(
     };
     defer work.stop(io);
     if (attempts.incoming_seed != null) {
-        if (mode.cached) return fetch_cached(io, torrent, attempts, &work);
+        if (announces_beside(source, mode)) return fetch_cached(io, torrent, attempts, &work);
         try work.prepare(io, attempts.deadline_ms);
         return fetch_peers(io, torrent, attempts);
     }

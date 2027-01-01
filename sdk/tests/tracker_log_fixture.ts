@@ -4,12 +4,22 @@ import { createSocket, type RemoteInfo } from "node:dgram";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import type { TorrentVersion } from "../src/index.ts";
-import { report_socket_errors } from "./udp_errors.ts";
+import { report_socket_errors, send_answer } from "./udp_errors.ts";
 import { bounded } from "./v2_peer_fixture.ts";
 
 export type Kind = "http" | "udp";
 export type Event = "none" | "completed" | "started" | "stopped";
-export type Announce = { at_ms: number; event: Event; hash: string; left: bigint };
+export type Announce = Readonly<{
+    at_ms: number;
+    downloaded: bigint;
+    event: Event;
+    hash: string;
+    key: number;
+    left: bigint;
+    peer_id: string;
+    port: number;
+    uploaded: bigint;
+}>;
 export type Answer = Readonly<{
     delay_ms?: number;
     peer_port?: number;
@@ -20,6 +30,7 @@ export type Answer = Readonly<{
 const events = ["none", "completed", "started", "stopped"] as const;
 const connection_id = 77n;
 const hash_pattern = /[?&]info_hash=(?<hash>[^&]+)/u;
+const peer_id_pattern = /[?&]peer_id=(?<peer_id>[^&]+)/u;
 const escape_pattern = /%(?<hex>[\da-f]{2})|./giu;
 
 export function magnet_topics(torrent: Uint8Array, version: TorrentVersion): string {
@@ -109,8 +120,8 @@ export class LogTracker {
         return this.log.filter((entry) => entry.event === event).length;
     }
 
-    #record(event: Event, hash: Buffer, left: bigint): void {
-        this.log.push({ at_ms: performance.now(), event, hash: hash.toString("hex"), left });
+    #record(announce: Omit<Announce, "at_ms">): void {
+        this.log.push({ at_ms: performance.now(), ...announce });
     }
 
     async #receive(bytes: Buffer, remote: RemoteInfo): Promise<void> {
@@ -122,24 +133,33 @@ export class LogTracker {
             const connected = Buffer.alloc(16);
             transaction.copy(connected, 4);
             connected.writeBigUInt64BE(connection_id, 8);
-            this.#udp.send(connected, remote.port, remote.address);
+            send_answer(this.#udp, connected, remote);
             return;
         }
         const event = events[bytes.readUInt32BE(80)];
         assert(event);
-        this.#record(event, bytes.subarray(16, 36), bytes.readBigUInt64BE(64));
+        this.#record({
+            downloaded: bytes.readBigUInt64BE(56),
+            event,
+            hash: bytes.subarray(16, 36).toString("hex"),
+            key: bytes.readUInt32BE(88),
+            left: bytes.readBigUInt64BE(64),
+            peer_id: bytes.subarray(36, 56).toString("hex"),
+            port: bytes.readUInt16BE(96),
+            uploaded: bytes.readBigUInt64BE(72),
+        });
         await delay(this.answer.delay_ms ?? 0);
         const peers = this.#peers();
         const head = Buffer.alloc(20);
         head.writeUInt32BE(this.answer.refuse ? 3 : 1);
         transaction.copy(head, 4);
         head.writeUInt32BE(1800, 8);
-        this.#udp.send(
+        send_answer(
+            this.#udp,
             this.answer.refuse
                 ? Buffer.concat([head.subarray(0, 8), Buffer.from("refused")])
                 : Buffer.concat([head, peers]),
-            remote.port,
-            remote.address
+            remote
         );
     }
 
@@ -147,12 +167,18 @@ export class LogTracker {
         const url = request.url ?? "";
         const query = new URL(url, "http://localhost").searchParams;
         const hash = hash_pattern.exec(url)?.groups?.hash;
-        assert(hash);
-        this.#record(
-            (query.get("event") ?? "none") as Event,
-            raw_bytes(hash),
-            BigInt(query.get("left") ?? "-1")
-        );
+        const peer_id = peer_id_pattern.exec(url)?.groups?.peer_id;
+        assert(hash && peer_id);
+        this.#record({
+            downloaded: BigInt(query.get("downloaded") ?? "-1"),
+            event: (query.get("event") ?? "none") as Event,
+            hash: raw_bytes(hash).toString("hex"),
+            key: Number.parseInt(query.get("key") ?? "", 16),
+            left: BigInt(query.get("left") ?? "-1"),
+            peer_id: raw_bytes(peer_id).toString("hex"),
+            port: Number(query.get("port")),
+            uploaded: BigInt(query.get("uploaded") ?? "-1"),
+        });
         if (this.answer.silent) {
             return;
         }

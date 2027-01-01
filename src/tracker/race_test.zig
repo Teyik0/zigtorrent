@@ -125,6 +125,8 @@ pub const CountTracker = struct {
             "HTTP/1.1 200 OK\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}",
             .{ self.body.len, self.body },
         ) catch return;
+        self.leave();
+        counted = false;
         script.write_all(io, stream, reply) catch {};
     }
 
