@@ -73,6 +73,10 @@ const Swarm = struct {
     seed_handle: u32 = 0,
 
     fn init(self: *Swarm, priorities: []const u8) !void {
+        return self.init_beside(priorities, null);
+    }
+
+    fn init_beside(self: *Swarm, priorities: []const u8, foreign: ?[]const u8) !void {
         const io = testing_io;
         try self.setup.encode();
         self.temporary = std.testing.tmpDir(.{});
@@ -85,6 +89,10 @@ const Swarm = struct {
             .sub_path = "source/b",
             .data = self.setup.content[first_file_bytes_len..],
         });
+        if (foreign) |bytes| {
+            try self.temporary.dir.createDirPath(io, "output");
+            try self.temporary.dir.writeFile(io, .{ .sub_path = "output/a", .data = bytes });
+        }
         self.root_len = try self.temporary.dir.realPath(io, &self.root);
         self.leecher = try open_engine();
         self.listening = (try self.leecher.listen_tcp(.{ .ip4 = .loopback(0) })).address.?;
@@ -444,4 +452,204 @@ test "dynamic handover: resume data restores the wanted size of a v1 download" {
     try swarm.leecher.remove(swarm.handle);
     try swarm.start(&.{}, saved);
     try swarm.wait_wanted(second_file_bytes_len, shared_bytes_len);
+}
+
+const shared_offset = piece_bytes_len;
+const foreign_bytes: [first_file_bytes_len]u8 = @splat(0xa7);
+
+fn clear_first_file(swarm: *Swarm) !void {
+    try swarm.init(&.{ 1, 1 });
+    errdefer swarm.deinit();
+    try swarm.wait_selection_complete();
+    try swarm.wait_handed_over();
+    _ = try swarm.seeder.pause(swarm.seed_handle);
+    _ = try swarm.leecher.set_file_priorities(swarm.handle, &.{ 0, 1 }, false);
+    try expect_settled(swarm.leecher, swarm.handle);
+}
+
+fn expect_only_shared_bytes_stored(swarm: *Swarm) !void {
+    var bytes: [files_module.sidecar_header_bytes + content_bytes_len]u8 = undefined;
+    const path = "output/" ++ files_module.sidecar_name;
+    const stored = try swarm.temporary.dir.readFile(testing_io, path, &bytes);
+    const end = files_module.sidecar_header_bytes + first_file_bytes_len;
+    try std.testing.expectEqual(@as(usize, end), stored.len);
+    const start = files_module.sidecar_header_bytes + shared_offset;
+    const untouched = stored[files_module.sidecar_header_bytes..start];
+    try std.testing.expect(std.mem.allEqual(u8, untouched, 0));
+    const shared = swarm.setup.content[shared_offset..first_file_bytes_len];
+    try std.testing.expectEqualSlices(u8, shared, stored[start..end]);
+}
+
+fn restart(swarm: *Swarm, priorities: []const u8) !void {
+    const output = try std.testing.allocator.alloc(u8, engine_module.resume_bytes_max);
+    defer std.testing.allocator.free(output);
+    const saved = try swarm.leecher.save_resume_data(swarm.handle, output);
+    try swarm.leecher.remove(swarm.handle);
+    try swarm.start(priorities, saved);
+}
+
+fn expect_second_file_whole(swarm: *Swarm) !void {
+    const second = swarm.setup.content[first_file_bytes_len..];
+    try swarm.wait_wanted(second_file_bytes_len, second_file_bytes_len);
+    try swarm.expect_reserved_read(1, second);
+    try expect_output_file(swarm, "b", second);
+    try std.testing.expect((try swarm.leecher.snapshot(swarm.handle)).state != .failed);
+}
+
+fn select_all_from_disk(swarm: *Swarm) !void {
+    _ = try swarm.leecher.set_file_priorities(swarm.handle, &.{ 1, 1 }, false);
+    try swarm.wait_wanted(content_bytes_len, content_bytes_len);
+    try expect_output_file(swarm, "a", swarm.setup.content[0..first_file_bytes_len]);
+    try swarm.wait_handed_over();
+    try expect_settled(swarm.leecher, swarm.handle);
+    try expect_parts_file_gone(swarm);
+}
+
+fn serve_second_file(swarm: *Swarm) !void {
+    const receiver = try open_engine();
+    defer close_engine(receiver);
+    var output: [engine_module.path_bytes_max]u8 = undefined;
+    const handle = try receiver.start(.{
+        .magnet = swarm.setup.uri[0..swarm.setup.uri_len],
+        .torrent = swarm.setup.envelope[0..swarm.setup.envelope_len],
+        .output_path = try swarm.path("receiver", &output),
+        .keep_discovering = true,
+        .dynamic_selection = true,
+        .file_priorities = &.{ 0, 1 },
+        .timeout_ms = 30000,
+    });
+    defer receiver.remove(handle) catch {};
+    for (0..poll_rounds_max) |_| {
+        if (receiver.completion(handle)) |_| break else |err| {
+            if (err != error.TransferNotFinished) return err;
+        }
+        _ = receiver.connect_peer(handle, swarm.listening) catch {};
+        try testing_io.sleep(.fromMilliseconds(2), .awake);
+    } else return error.Timeout;
+    var bytes: [second_file_bytes_len + 1]u8 = undefined;
+    const written = try swarm.temporary.dir.readFile(testing_io, "receiver/b", &bytes);
+    try std.testing.expectEqualSlices(u8, swarm.setup.content[first_file_bytes_len..], written);
+}
+
+test "dynamic handover: clearing a file of a whole torrent copies only its shared piece" {
+    const swarm = try std.testing.allocator.create(Swarm);
+    defer std.testing.allocator.destroy(swarm);
+    in_place.assign_defaults(Swarm, swarm);
+    try clear_first_file(swarm);
+    defer swarm.deinit();
+    try expect_only_shared_bytes_stored(swarm);
+    try std.testing.expect((try swarm.slot()).host_entry != null);
+    try swarm.expect_reserved_read(0, swarm.setup.content[0..first_file_bytes_len]);
+    try download_from_handed_over_seed(swarm);
+    try select_all_from_disk(swarm);
+}
+
+test "dynamic handover: a cleared file survives pause resume and restart without its bytes" {
+    const swarm = try std.testing.allocator.create(Swarm);
+    defer std.testing.allocator.destroy(swarm);
+    in_place.assign_defaults(Swarm, swarm);
+    try clear_first_file(swarm);
+    defer swarm.deinit();
+    _ = try swarm.leecher.pause(swarm.handle);
+    _ = try swarm.leecher.resume_transfer(swarm.handle);
+    try expect_second_file_whole(swarm);
+    try serve_second_file(swarm);
+    try select_all_from_disk(swarm);
+    _ = try swarm.leecher.set_file_priorities(swarm.handle, &.{ 0, 1 }, false);
+    try restart(swarm, &.{ 0, 1 });
+    try expect_second_file_whole(swarm);
+    try serve_second_file(swarm);
+    try select_all_from_disk(swarm);
+}
+
+test "dynamic handover: a cleared file is restored from resume data alone" {
+    const swarm = try std.testing.allocator.create(Swarm);
+    defer std.testing.allocator.destroy(swarm);
+    in_place.assign_defaults(Swarm, swarm);
+    try clear_first_file(swarm);
+    defer swarm.deinit();
+    try restart(swarm, &.{});
+    try expect_second_file_whole(swarm);
+    try serve_second_file(swarm);
+    try select_all_from_disk(swarm);
+}
+
+test "dynamic handover: a cleared file replaced or deleted by hand is left alone" {
+    for ([_]bool{ true, false }) |replaced| {
+        const swarm = try std.testing.allocator.create(Swarm);
+        defer std.testing.allocator.destroy(swarm);
+        in_place.assign_defaults(Swarm, swarm);
+        try clear_first_file(swarm);
+        defer swarm.deinit();
+        const output = try std.testing.allocator.alloc(u8, engine_module.resume_bytes_max);
+        defer std.testing.allocator.free(output);
+        const saved = try swarm.leecher.save_resume_data(swarm.handle, output);
+        try swarm.leecher.remove(swarm.handle);
+        const directory = swarm.temporary.dir;
+        if (replaced)
+            try directory.writeFile(testing_io, .{ .sub_path = "output/a", .data = &foreign_bytes })
+        else
+            try directory.deleteFile(testing_io, "output/a");
+        try swarm.start(&.{ 0, 1 }, saved);
+        try expect_second_file_whole(swarm);
+        try serve_second_file(swarm);
+        if (replaced) try expect_output_file(swarm, "a", &foreign_bytes) else {
+            const found = directory.statFile(testing_io, "output/a", .{});
+            try std.testing.expectError(error.FileNotFound, found);
+        }
+    }
+}
+
+test "dynamic handover: a foreign file beside an unselected name is never written" {
+    const swarm = try std.testing.allocator.create(Swarm);
+    defer std.testing.allocator.destroy(swarm);
+    in_place.assign_defaults(Swarm, swarm);
+    try swarm.init_beside(&.{ 0, 1 }, &foreign_bytes);
+    defer swarm.deinit();
+    try expect_second_file_whole(swarm);
+    try expect_output_file(swarm, "a", &foreign_bytes);
+    _ = try swarm.seeder.pause(swarm.seed_handle);
+    try restart(swarm, &.{ 0, 1 });
+    try expect_second_file_whole(swarm);
+    try serve_second_file(swarm);
+    try expect_output_file(swarm, "a", &foreign_bytes);
+}
+
+test "dynamic handover: clearing one file while another comes back from the store" {
+    const swarm = try std.testing.allocator.create(Swarm);
+    defer std.testing.allocator.destroy(swarm);
+    in_place.assign_defaults(Swarm, swarm);
+    try swarm.init(&.{ 1, 0 });
+    defer swarm.deinit();
+    try swarm.wait_selection_complete();
+    try fetch_ignored_file(swarm, 1, second_file_bytes_len);
+    _ = try swarm.seeder.pause(swarm.seed_handle);
+    _ = try swarm.leecher.set_file_priorities(swarm.handle, &.{ 0, 1 }, false);
+    try expect_settled(swarm.leecher, swarm.handle);
+    try expect_second_file_whole(swarm);
+    try restart(swarm, &.{ 0, 1 });
+    try expect_second_file_whole(swarm);
+    try serve_second_file(swarm);
+    try select_all_from_disk(swarm);
+}
+
+test "dynamic handover: resume data older than the selection is checked again" {
+    const swarm = try std.testing.allocator.create(Swarm);
+    defer std.testing.allocator.destroy(swarm);
+    in_place.assign_defaults(Swarm, swarm);
+    try swarm.init(&.{ 1, 1 });
+    defer swarm.deinit();
+    try swarm.wait_selection_complete();
+    try swarm.wait_handed_over();
+    try restart(swarm, &.{ 0, 1 });
+    const second = swarm.setup.content[first_file_bytes_len..];
+    for (0..poll_rounds_max) |_| {
+        const status = try swarm.leecher.torrent_status(swarm.handle);
+        if (status.finished and status.total_wanted_bytes == second.len) break;
+        _ = swarm.seeder.connect_peer(swarm.seed_handle, swarm.listening) catch {};
+        try testing_io.sleep(.fromMilliseconds(20), .awake);
+    } else return error.Timeout;
+    try expect_second_file_whole(swarm);
+    _ = try swarm.seeder.pause(swarm.seed_handle);
+    try serve_second_file(swarm);
 }

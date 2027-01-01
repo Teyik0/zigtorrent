@@ -4,6 +4,8 @@ const lazy_memory = @import("../io/lazy_memory.zig");
 const Io = std.Io;
 const resume_data = @import("../storage/resume_data.zig");
 const files_module = @import("../storage/files.zig");
+const reselection = @import("../storage/reselection.zig");
+const file_policy = @import("file_policy.zig");
 const stream_module = @import("stream.zig");
 const local_availability = @import("local_availability.zig");
 const tracker_tiers = @import("../tracker/tiers.zig");
@@ -43,6 +45,7 @@ pub const Capture = struct {
     auto_managed: bool = false,
     share_mode: bool = false,
     file_priorities: ?[]const u8 = null,
+    files_in_place: bool = false,
     selected_files: u64 = std.math.maxInt(u64),
     url_seeds: []const []const u8 = &.{},
     http_seeds: []const []const u8 = &.{},
@@ -174,8 +177,30 @@ pub fn build(io: Io, capture: Capture, workspace: *Workspace) !resume_data.Resum
             capture.live.storage,
             workspace.stamps_buffer(),
         );
-    }
+        drop_in_place(capture.live, result.file_priority, workspace.pieces[0..result.pieces.len]);
+    } else if (capture.files_in_place) result.file_stamps = &.{};
     return result;
+}
+
+fn drop_in_place(live: *stream_module.Live, file_priority: []const u8, pieces: []u8) void {
+    const torrent = live.metadata() catch return;
+    switch (live.storage) {
+        .single => {},
+        .multi => |files| reselection.drop_in_place(files, torrent, file_priority, pieces),
+    }
+}
+
+pub fn selection_kept(data: resume_data.ResumeData, initial: file_policy.Initial) bool {
+    for (data.file_priority, 0..) |priority, index| {
+        const wanted = switch (initial) {
+            .mask => |bits| index >= 64 or bits >> @intCast(index) & 1 != 0,
+            .words => |words| index / 64 < words.len and
+                words[index / 64] >> @intCast(index % 64) & 1 != 0,
+            .priorities => |values| index >= values.len or values[index] != 0,
+        };
+        if (wanted != (priority != 0)) return false;
+    }
+    return true;
 }
 
 fn retained(previous: ?resume_data.ResumeData) resume_data.ResumeData {

@@ -699,6 +699,7 @@ const Slot = struct {
     scratch_trimmed: bool align(slot_head_alignment) = false,
     queued_at_add: bool align(slot_head_alignment) = false,
     first_check_due: bool align(slot_head_alignment) = false,
+    files_in_place: bool align(slot_head_alignment) = false,
     incoming: incoming_module.Manager align(slot_head_alignment) = .{},
     tls_roots: []const u8 align(slot_head_alignment) = &.{},
     uri_length: usize align(slot_head_alignment) = 0,
@@ -4577,6 +4578,8 @@ pub const Engine = struct {
         data: resume_data.ResumeData,
     ) !?[]const u8 {
         if (slot.v2 and slot.v2_magnet != null) return null;
+        if (!slot.v2) if (slot.start_selection) |initial|
+            if (!resume_session.selection_kept(data, initial)) return null;
         const torrent = if (slot.v2)
             try v2_storage.file_view(slot.v2_torrent, self.stamp_memory.translated)
         else
@@ -4610,6 +4613,7 @@ pub const Engine = struct {
         slot.upload_mode.store(false, .release);
         slot.options.tracker_override = null;
         slot.seed_verified = null;
+        slot.files_in_place = false;
         slot.options.verified_pieces = null;
         if (slot.v2) slot.v2_options.verified_pieces = null;
         if (bytes.len == 0) return null;
@@ -4822,6 +4826,7 @@ pub const Engine = struct {
             .auto_managed = slot.auto_managed,
             .share_mode = slot.mode == .download and slot.options.swarm_tuning.share_mode != null,
             .file_priorities = self.saved_priorities(slot, previous),
+            .files_in_place = slot.files_in_place,
             .selected_files = slot.live.selected_files.load(.acquire),
             .url_seeds = self.saved_url_seeds(slot, previous, .url_list),
             .http_seeds = self.saved_url_seeds(slot, previous, .http_seed),
@@ -6393,6 +6398,11 @@ pub const Engine = struct {
         }
         slot.waiting_active = false;
         if (slot.queued_at_add) return self.start_queued(slot);
+        if (slot.files_in_place) {
+            forget_verified(slot);
+            slot.options.resume_existing = true;
+            slot.done_after_flush.store(false, .release);
+        }
         if (slot.mode == .download and !slot.v2) {
             const format = slot.live.metadata_format() catch null;
             if (format == .v1) slot.options.cached_torrent = try slot.live.metadata();
@@ -6680,6 +6690,7 @@ pub const Engine = struct {
         slot.seed_verified = null;
         slot.seed_mode = false;
         slot.files_checked = null;
+        slot.files_in_place = false;
     }
 
     pub fn rename_file(self: *Engine, handle: u32, index: u32, name: []const u8) !void {
@@ -7249,22 +7260,41 @@ pub const Engine = struct {
         if (!holds_unselected_data(slot.live.storage)) return true;
         if (!slot.live.storage_mutex.tryLock()) return false;
         defer slot.live.storage_mutex.unlock(io);
-        const requested = try slot.file_policy.copy_requested(io, slot.file_policy.scratch_set());
         const deadline_ms = try transfer_deadline.finish_ms(.{
             .now_ms = Io.Clock.awake.now(io).toMilliseconds(),
             .timeout_ms = slot.options.policy_timeout_ms orelse slot.options.timeout_ms,
         });
-        _ = reselection.reselect_set(io, slot.live.storage, torrent, requested, .{
-            .verified = verified,
-            .piece = &self.read_piece_bytes,
-            .stage = &self.reselect_stage,
-        }, .{ .deadline_ms = deadline_ms }) catch |err| {
+        self.move_requested_files(slot, torrent, verified, deadline_ms) catch |err| {
             const update = try slot.file_policy.take_update(io) orelse return err;
             const failure = swarm_module.local_failure(err);
             try slot.file_policy.finalize_failure(io, update.generation, failure);
             return true;
         };
         return true;
+    }
+
+    fn move_requested_files(
+        self: *Engine,
+        slot: *Slot,
+        torrent: torrent_module.Torrent,
+        verified: []u8,
+        deadline_ms: i64,
+    ) !void {
+        const io = self.runtime.io();
+        const storage = slot.live.storage;
+        const words = slot.file_policy.scratch_set();
+        const buffers: reselection.Buffers = .{
+            .verified = verified,
+            .piece = &self.read_piece_bytes,
+            .stage = &self.reselect_stage,
+        };
+        const options: reselection.Options = .{ .deadline_ms = deadline_ms };
+        _ = try slot.file_policy.copy_requested(io, words);
+        reselection.keep_selected(storage, words);
+        _ = try reselection.reselect_set(io, storage, torrent, words, buffers, options);
+        const requested = try slot.file_policy.copy_requested(io, words);
+        slot.files_in_place =
+            try reselection.save_shared(io, storage, torrent, requested, buffers, options);
     }
 
     pub fn reserve_range(

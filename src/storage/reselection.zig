@@ -32,6 +32,7 @@ const Transaction = struct {
     buffers: Buffers,
     options: Options,
     report: Report,
+    shared_only: bool = false,
     verified: [pieces_max / 8]u8 = undefined,
 
     fn changed(self: *Transaction, index: usize) bool {
@@ -72,6 +73,7 @@ const Transaction = struct {
         for (0..self.torrent.piece_count()) |index| {
             const info = try piece.info(self.torrent, @intCast(index));
             if (!self.touches(info)) continue;
+            if (self.shared_only and !holds_selected(self.torrent, &self.target, info)) continue;
             try check(self.io, self.options.deadline_ms);
             const existing = resume_module.has_piece(self.buffers.verified, info.index);
             const storage: files.Storage = .{
@@ -246,6 +248,101 @@ pub fn reselect_set(
     transaction.report.selected_files = legacy_mask(workspace.active_entries());
     release_store(io, torrent, workspace);
     return transaction.report;
+}
+
+pub fn keep_selected(storage: files.Storage, selected: []u64) void {
+    const workspace = switch (storage) {
+        .single => return,
+        .multi => |workspace| workspace,
+    };
+    for (workspace.active_entries(), 0..) |entry, index| {
+        if (entry.selected and !entry.virtual) selected[index / 64] |= bit(index % 64);
+    }
+}
+
+pub fn save_shared(
+    io: Io,
+    storage: files.Storage,
+    torrent: metainfo.Torrent,
+    selected: []const u64,
+    buffers: Buffers,
+    options: Options,
+) !bool {
+    const workspace = switch (storage) {
+        .single => return error.DynamicSelectionUnsupported,
+        .multi => |workspace| workspace,
+    };
+    try validate(workspace, torrent, selected, buffers);
+    if (!differs(workspace.active_entries(), selected)) {
+        release_store(io, torrent, workspace);
+        return false;
+    }
+    const opened = workspace.sidecar == null and workspace.part == null;
+    try files.ensure_unselected_store(io, torrent, workspace);
+    errdefer if (opened) release_store(io, torrent, workspace);
+    var transaction: Transaction = .{
+        .io = io,
+        .torrent = torrent,
+        .source = workspace,
+        .target = undefined,
+        .buffers = buffers,
+        .options = options,
+        .report = .{},
+        .shared_only = true,
+    };
+    try files.begin_transaction(io, workspace, &transaction.target);
+    defer files.abort_transaction(io, workspace, &transaction.target);
+    try transaction.prepare(selected);
+    try transaction.migrate();
+    try (files.Storage{ .multi = &transaction.target }).sync(io);
+    return true;
+}
+
+pub fn drop_in_place(
+    workspace: *files.Workspace,
+    torrent: metainfo.Torrent,
+    priorities: []const u8,
+    pieces: []u8,
+) void {
+    if (workspace.unselected_store == .omit or priorities.len != workspace.count) return;
+    for (workspace.active_entries(), priorities) |entry, priority| {
+        if (priority != 0 or !entry.selected or entry.virtual or entry.length_bytes == 0) continue;
+        const piece_bytes: u64 = torrent.piece_length_bytes;
+        const last = (entry.offset_bytes + entry.length_bytes - 1) / piece_bytes;
+        var index = entry.offset_bytes / piece_bytes;
+        while (index <= last and index < pieces.len) : (index += 1) {
+            const start = index * piece_bytes;
+            if (!wants_bytes(workspace, priorities, start, start + piece_bytes)) pieces[index] = 0;
+        }
+    }
+}
+
+fn wants_bytes(
+    workspace: *files.Workspace,
+    priorities: []const u8,
+    start: u64,
+    end: u64,
+) bool {
+    const entries = workspace.active_entries();
+    var index = files.first_entry_at(entries, start);
+    while (index < entries.len and entries[index].offset_bytes < end) : (index += 1) {
+        const entry = entries[index];
+        if (entry.virtual or entry.length_bytes == 0) continue;
+        if (priorities[index] != 0) return true;
+    }
+    return false;
+}
+
+fn holds_selected(torrent: metainfo.Torrent, workspace: *files.Workspace, info: piece.Info) bool {
+    const start = @as(u64, info.index) * torrent.piece_length_bytes;
+    const end = start + info.length_bytes;
+    const entries = workspace.active_entries();
+    var index = files.first_entry_at(entries, start);
+    while (index < entries.len and entries[index].offset_bytes < end) : (index += 1) {
+        const entry = entries[index];
+        if (entry.selected and !entry.virtual and entry.length_bytes != 0) return true;
+    }
+    return false;
 }
 
 fn undo_store(
