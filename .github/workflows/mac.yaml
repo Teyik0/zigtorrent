@@ -1,0 +1,62 @@
+name: Asked twice
+on:
+  push:
+    branches: ["ci/mac-twice"]
+permissions:
+  contents: read
+jobs:
+  loop:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: d6ef739796e714ed1d96de4d11d804ff88603a48, path: share }
+      - uses: actions/checkout@v4
+        with: { ref: e4186b85c09ba0b53422eee0a2ab446579c27bda, path: race }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          root=$PWD; sysctl -n hw.ncpu
+          for name in share race; do
+            cd $root/$name; git log -1 --format=%H
+            zig build test-unit --summary all -Dunit-filter="while a silent one is waited for" -Dunit-filter="asks no failed tracker again" -Dunit-filter="all failed to their schedule" -Dunit-filter="never asked does not wait behind a failed one" > build.log 2>&1
+            echo "RESULT build $name exit $? $(grep -a 'Build Summary' build.log)"
+            for candidate in $(ls -t .zig-cache/o/*/test); do
+              LC_ALL=C grep -aq "a torrent download asks the next tracker" "$candidate" && cp "$candidate" $root/$name.test && break
+            done
+          done
+          cd $root; mkdir -p logs
+          ./share.test > quiet.log 2>&1; echo "RESULT quiet exit $?"; grep -a "tracker race" quiet.log | cut -c1-160 | head -70
+          cd $root/share; rm -rf .zig-cache
+          sed -i '' 's/const failed = if (self.races()) self.failed_trackers else 0;/const failed: TrackerMask = 0;/' src/session/discovery.zig
+          git diff --stat
+          zig build test-unit --summary all -Dunit-filter="never asked does not wait behind a failed one" > broken.log 2>&1
+          echo "RESULT broken must be red: exit $? $(grep -a 'Build Summary' broken.log)"; grep -a "error\|expected\|fail" broken.log | cut -c1-170 | head -20
+          cd $root
+          for load in 1 12 40; do
+            for name in share race; do
+              burners=""; [ $load != 1 ] && for n in $(seq 12); do (while :; do :; done) & burners="$burners $!"; done
+              passed=0; failed=0; listed=0; began=$SECONDS
+              while [ $((SECONDS - began)) -lt 200 ]; do
+                pids=""
+                for lane in $(seq $load); do ./$name.test --seed=$((RANDOM + lane)) > logs/$lane.log 2>&1 & pids="$pids $!"; done
+                lane=0
+                for pid in $pids; do
+                  lane=$((lane + 1)); wait $pid; code=$?
+                  grep -aq "a torrent download asks the next" logs/$lane.log && listed=$((listed + 1))
+                  if [ $code = 0 ]; then passed=$((passed + 1)); else
+                    failed=$((failed + 1)); echo "=== red $name load $load"
+                    [ $failed -le 3 ] && grep -a "TRACE\|tracker [0-9]\|expected\|failed:\|error" logs/$lane.log | cut -c1-170 | head -90
+                    [ $failed -gt 3 ] && grep -a "last two" logs/$lane.log
+                  fi
+                done
+              done
+              [ -n "$burners" ] && kill $burners 2>/dev/null
+              echo "RESULT $name load $load: passed $passed failed $failed lists the test $listed"
+            done
+          done
