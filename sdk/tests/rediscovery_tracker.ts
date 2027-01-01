@@ -77,11 +77,15 @@ export class Tracker {
     }
 
     get events(): readonly number[] {
-        return this.announced.values().next().value ?? [];
+        return this.swarms()[0] ?? [];
     }
 
     mirrored(): readonly (readonly number[])[] {
-        return [...this.announced.values()].slice(1);
+        return this.swarms().slice(1);
+    }
+
+    private swarms(): readonly (readonly number[])[] {
+        return [...this.announced.values()].sort((left, right) => right.length - left.length);
     }
 
     private contacts(hash: string, event: number, wanted: number): Buffer {
