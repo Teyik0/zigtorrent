@@ -207,7 +207,7 @@ const Case = struct {
     fn store_handle(self: *Case) !Io.File.Handle {
         if (self.workspace.part) |part| return part.file.handle;
         if (self.workspace.sidecar) |sidecar| return sidecar.handle;
-        return error.StoreMissing;
+        return error.TestUnexpectedResult;
     }
 
     fn write_all(self: *Case, storage: files.Storage) !void {
