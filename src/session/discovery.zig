@@ -16,6 +16,7 @@ const udp = @import("../tracker/udp.zig");
 const lifecycle = @import("../tracker/download_lifecycle.zig");
 const download_race = @import("../tracker/download_race.zig");
 const race = @import("../tracker/race.zig");
+const schedule = @import("../tracker/schedule.zig");
 const announce_network = @import("../tracker/announce_network.zig");
 const obfuscation = @import("../tracker/obfuscation.zig");
 const dht_lookup = @import("../dht/lookup.zig");
@@ -170,6 +171,7 @@ pub const Source = struct {
     active_tracker: ?usize = null,
     queried_trackers: TrackerMask = 0,
     flying_trackers: TrackerMask = 0,
+    failed_trackers: TrackerMask = 0,
     waited_trackers: TrackerMask = 0,
     raced_tracker: ?usize = null,
     addresses_len: usize = 0,
@@ -598,9 +600,15 @@ pub const Source = struct {
                 try await_flight(service, observed, null, context);
                 continue;
             };
-            if (self.flying_trackers != 0 and self.waited_trackers & tracker_bit(index) != 0) {
-                try await_flight(service, observed, null, context);
-                continue;
+            if (self.failed_trackers & tracker_bit(index) != 0) {
+                if (self.flying_trackers != 0) {
+                    try await_flight(service, observed, null, context);
+                    continue;
+                }
+                if (try self.left_to_schedule(index)) {
+                    self.raced_tracker = null;
+                    continue;
+                }
             }
             const open_ms = try download_race.first_open_ms(
                 service,
@@ -614,6 +622,15 @@ pub const Source = struct {
             if (try self.launch_flight(io, context, index, self.unasked_trackers())) continue;
             try self.open_addresses(io, index, context);
         }
+    }
+
+    fn left_to_schedule(self: *const Source, index: usize) !bool {
+        if (!self.wait_for_peers) return false;
+        const url = self.workspace.tracker_urls[index];
+        const service = self.tracking.?.*;
+        const next_ms = try download_race.scheduled_ms(service, url) orelse return false;
+        if (self.waited_trackers & tracker_bit(index) == 0) return true;
+        return next_ms > lifecycle.now_ms(service.io) + schedule.manual_delay_ms_min;
     }
 
     fn await_flight(
@@ -1085,6 +1102,7 @@ pub const Source = struct {
 
     fn tracker_failed(self: *Source, index: usize, err: anyerror) void {
         self.last_error = err;
+        self.failed_trackers |= tracker_bit(index);
         if (err == error.TrackerDeferred) return self.delay_deferred(index);
         if (!self.tracker_obfuscated(index)) return;
         self.obfuscated_failures |= tracker_bit(index);
