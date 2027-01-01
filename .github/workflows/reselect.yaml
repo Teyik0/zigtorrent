@@ -1,0 +1,52 @@
+name: Reselect
+on:
+  push:
+    branches: ["ci/reselect-tests"]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: 7ccf1078cbabb5d8e8e376bd9e18c8b8376dc432 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          cat > change.py <<'P'
+          import sys
+          kind = sys.argv[1]
+          path = "src/storage/files.zig"
+          text = open(path).read()
+          line = "    if (try holds_bytes(io, file, bytes, local_offset_bytes)) return;\n"
+          swaps = {
+            "no repair": (line, "    _ = &holds_bytes;\n"),
+            "always the same": (line, "    if (try holds_bytes(io, file, bytes, local_offset_bytes) or true) return;\n"),
+            "read failure stops": ("        if (err == error.Canceled) return err;\n        return false;\n    };\n}\n", "        return err;\n    };\n}\n"),
+            "cancel ignored": ("        if (err == error.Canceled) return err;\n        return false;\n    };\n}\n", "        err catch {};\n        return false;\n    };\n}\n"),
+          }
+          if kind == "count":
+            path = "src/storage/reselect_write_test.zig"; text = open(path).read()
+            old = "        _ = try case.reselect(observed, storage, 4);\n"
+            new = old + "        std.debug.print(\"COUNT {t}: clearing the selection wrote {d} bytes to the store, {d} to files\n\", .{ store, WriteSpy.store_bytes, WriteSpy.file_bytes });\n"
+          else:
+            old, new = swaps[kind]
+          assert text.count(old) == 1, (kind, text.count(old))
+          open(path, "w").write(text.replace(old, new.replace("        err catch {};\n", "        if (err == error.Canceled) return false;\n")))
+          P
+          tests() {
+            rm -rf .zig-cache
+            zig build test-unit --summary all -Dunit-filter="reselect" -Dunit-filter="v1 padding" -Dunit-filter="storage:" > build.log 2>&1
+            echo "RESULT $1: exit $? $(grep -a 'Build Summary' build.log)"; grep -a "error:\|COUNT" build.log | sort | uniq | cut -c1-220 | head -20
+          }
+          tests repaired
+          for kind in "count" "no repair" "always the same" "read failure stops" "cancel ignored"; do
+            python3 change.py "$kind" || echo "RESULT $kind: NOT APPLIED"; tests "$kind"; git checkout -q src
+          done
+          exit 0
