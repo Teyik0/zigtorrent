@@ -255,6 +255,9 @@ if (CLOSE_AT_MS > 0) {
     console.log(`RESULT_CLOSE ${JSON.stringify({
         label: env.LABEL, kind: KIND, protocol: PROTOCOL, private: PRIVATE, tofu: TOFU, proxy: PROXY, proxy_open_max: proxy.open_max, proxy_accepted: proxy.accepted, answer_ms: ANSWER_MS, count: COUNT, all: env.ALL !== "0", open, asked, close_ms,
         stopped: all.map((tracker) => tracker.stopped.size),
+        started_during_close: all.map((tracker, index) => tracker.started.size - asked[index]!),
+        never_stopped: all.map((tracker) =>
+            [...tracker.started.keys()].filter((hash) => !tracker.stopped.has(hash)).length),
         stopped_twice: all.map((tracker) => [...tracker.stopped.values()].filter((n) => n > 1).length),
         never_started: all.map((tracker) =>
             [...tracker.stopped.keys()].filter((hash) => !tracker.started.has(hash)).length),

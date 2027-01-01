@@ -49,5 +49,8 @@ jobs:
             each COUNT=40 SILENT=3 ALL=1 CLOSE_AT_MS=$at HTTP_MAX=100
             each KIND=seed COUNT=40 SILENT=3 ALL=0 CLOSE_AT_MS=$at
           done
+          each KIND=seed COUNT=300 SILENT=0 ALL=0 CLOSE_AT_MS=4000 HTTP_MAX=4
+          each KIND=seed COUNT=300 SILENT=0 ALL=0 ANSWER_MS=100 CLOSE_AT_MS=12000 HTTP_MAX=4
+          each KIND=download COUNT=300 SILENT=0 ALL=0 CLOSE_AT_MS=4000 HTTP_MAX=4
           echo "== check"
           for all in 0 1; do each COUNT=300 SILENT=3 ALL=$all; done
