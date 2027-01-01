@@ -75,6 +75,7 @@ pub const SlowHttpTracker = struct {
                 self.started_ms.store(now_ms(io), .release);
                 io.sleep(.fromMilliseconds(self.started_delay_ms), .awake) catch return;
             }
+            if (script.contains(bytes[0..length], "event=completed")) self.note('*');
             script.write_all(io, stream, reply_plain) catch {};
             return;
         }
