@@ -111,6 +111,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   or when `announce_to_all_tiers` and `announce_to_all_trackers` are both on. At most 32 of these
   requests run in the whole engine; beyond that, trackers are asked one at a time as before. A
   private torrent always asks one tracker at a time, in tier order
+- A download of a `.torrent` that waits for peers no longer asks a tracker a second time right after
+  it failed to answer. The tracker waits for its retry time, 15 seconds after the first failure, and
+  the answer of another tracker no longer waits behind that second request
 - A v1 torrent with two padding files of the same path starts with `dynamic_selection`. It
   stayed in `verifying` for ever
 - A download whose files cannot be opened, such as a path taken by a folder or two files
