@@ -356,6 +356,30 @@ fn shared_waiter(gate: *Gate, io: Io, tracker: Tracker, ready: *Io.Event) !Place
     return gate.enter_shared(io, tracker, 5000);
 }
 
+fn udp_waiter(gate: *Gate, io: Io, tracker: Tracker, ready: *Io.Event) !Place {
+    ready.set(io);
+    return gate.enter_udp(io, tracker, 5000);
+}
+
+test "HTTP gate: a UDP waiter that is canceled leaves at once and takes no turn" {
+    const io = testing_io;
+    var gate: Gate = .{};
+    gate.configure(io, 8);
+    var held: [2]Place = undefined;
+    for (&held) |*place| place.* = try gate.enter_udp(io, 1, 10);
+    var ready: Io.Event = .unset;
+    var waiting = try io.concurrent(udp_waiter, .{ &gate, io, 1, &ready });
+    defer _ = waiting.cancel(io) catch {};
+    try ready.wait(io);
+    try io.sleep(.fromMilliseconds(50), .awake);
+    const start_ms = now_ms(io);
+    try std.testing.expectError(error.Canceled, waiting.cancel(io));
+    try std.testing.expect(now_ms(io) - start_ms < 2000);
+    try std.testing.expectEqual(@as(u32, 2), gate.trackers.unproven_active(1));
+    for (held) |place| gate.leave(io, place, .unclear);
+    try std.testing.expectEqual(@as(u32, 0), gate.trackers.unproven_active(1));
+}
+
 test "HTTP gate: a free place goes past the waiter of a tracker with a full share" {
     const io = testing_io;
     var gate: Gate = .{};

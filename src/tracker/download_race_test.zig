@@ -725,3 +725,41 @@ test "tracker places: a public download with another tracker leaves a busy UDP t
         try std.testing.expectEqual([2]bool{ true, false }, single);
     }
 }
+
+test "tracker race: a download asks no UDP tracker twice" {
+    const io = testing_io;
+    var trackers: [4]places_test.LiveUdpTracker = undefined;
+    var serving: [4]Io.Future(anyerror!void) = undefined;
+    var opened: usize = 0;
+    defer for (trackers[0..opened], serving[0..opened]) |*tracker, *future| {
+        _ = future.cancel(io) catch {};
+        tracker.deinit(io);
+    };
+    var url_bytes: [4][128]u8 = undefined;
+    var urls: [4][]const u8 = undefined;
+    for (&trackers, &serving, &url_bytes, &urls, 0..) |*tracker, *future, *bytes, *url, index| {
+        tracker.* = try .init(io);
+        errdefer tracker.deinit(io);
+        tracker.silent = index < 3;
+        tracker.delay_ms = 5 * head_start_ms;
+        url.* = try tracker.url(bytes);
+        future.* = try io.concurrent(places_test.LiveUdpTracker.serve, .{ tracker, io });
+        opened += 1;
+    }
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    harness.service.timeout_ms = 3000;
+    harness.service.deadline_ms = now_ms(io) + 60_000;
+    const catalog = try catalog_of(&urls);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    source.wait_for_peers = true;
+    const batch = (try walk_again(io, harness, &source, 15)) orelse
+        return error.TestUnexpectedResult;
+    const peer: Io.net.IpAddress = .{ .ip4 = .loopback(7101) };
+    try std.testing.expect(source.peers()[batch.start].eql(&peer));
+    for (&trackers) |*tracker|
+        try std.testing.expectEqual(@as(u32, 1), tracker.connects.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), trackers[3].announces.load(.acquire));
+    harness.service.stop();
+}

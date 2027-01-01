@@ -6,7 +6,9 @@ const alerts = @import("alerts.zig");
 const network_settings = @import("network_settings.zig");
 const script = @import("../tracker/download_lifecycle_test.zig");
 const http_gate = @import("../tracker/http_gate.zig");
+const places_test = @import("../tracker/http_gate_test.zig");
 const race_test = @import("../tracker/race_test.zig");
+const reputation = @import("../tracker/reputation.zig");
 const SlowHttpTracker = @import("../tracker/farewell_test.zig").SlowHttpTracker;
 
 const Engine = engine_module.Engine;
@@ -417,6 +419,39 @@ test "engine trackers: an engine opened again announces to UDP trackers" {
         _ = try fixture.add(pair, digit);
         try wait_announced(&remotes[0], before + 1);
     }
+}
+
+test "engine trackers: a pause ends the wait for a busy UDP tracker" {
+    const io = testing_io;
+    var remotes = [_]places_test.LiveUdpTracker{ try .init(io), try .init(io) };
+    defer for (&remotes) |*remote| remote.deinit(io);
+    for (&remotes) |*remote| remote.silent = true;
+    var first = try io.concurrent(places_test.LiveUdpTracker.serve, .{ &remotes[0], io });
+    defer _ = first.cancel(io) catch {};
+    var second = try io.concurrent(places_test.LiveUdpTracker.serve, .{ &remotes[1], io });
+    defer _ = second.cancel(io) catch {};
+    var url_bytes: [2][128]u8 = undefined;
+    var urls: [2][]const u8 = undefined;
+    for (&remotes, &url_bytes, &urls) |*remote, *bytes, *url| url.* = try remote.url(bytes);
+    var pair_bytes: [256]u8 = undefined;
+    const pair = try std.fmt.bufPrint(&pair_bytes, "{s}&tr={s}", .{ urls[0], urls[1] });
+    var directory = std.testing.tmpDir(.{});
+    defer directory.cleanup();
+    const fixture = try Fixture.open_tuned(&.{}, &directory, .{ .transfers_limit = 6 });
+    defer fixture.close();
+    const gate = &fixture.engine.http_gate;
+    const tracker = reputation.of_text(urls[0]).?;
+    for (0..http_gate.limit_default / 12) |_| _ = try gate.enter_udp(io, tracker, 10);
+    try std.testing.expectError(error.TrackerDeferred, gate.enter_udp(io, tracker, 10));
+    const handle = try fixture.add(pair, '2');
+    try io.sleep(.fromMilliseconds(200), .awake);
+    _ = try fixture.engine.pause(handle);
+    const asked = remotes[1].connects.load(.acquire);
+    try io.sleep(.fromMilliseconds(1500), .awake);
+    try std.testing.expectEqual(@as(u32, 0), remotes[0].connects.load(.acquire));
+    try std.testing.expectEqual(asked, remotes[1].connects.load(.acquire));
+    _ = try fixture.add(pair, '3');
+    try io.sleep(.fromMilliseconds(200), .awake);
 }
 
 test "engine trackers: closing one engine leaves the announces of another one" {

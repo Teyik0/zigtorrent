@@ -86,6 +86,9 @@ pub fn serve_live(tracker: *LiveTracker, io: Io) anyerror!void {
 
 pub const LiveUdpTracker = struct {
     socket: Io.net.Socket,
+    silent: bool = false,
+    delay_ms: i64 = 0,
+    connects: std.atomic.Value(u32) = .init(0),
     announces: std.atomic.Value(u32) = .init(0),
 
     pub fn init(io: Io) !LiveUdpTracker {
@@ -107,7 +110,11 @@ pub const LiveUdpTracker = struct {
             const received = try self.socket.receiveTimeout(io, &bytes, .none);
             if (received.data.len < 16) continue;
             const announced = received.data[11] == 1;
-            if (announced) _ = self.announces.fetchAdd(1, .acq_rel);
+            const counter = if (announced) &self.announces else &self.connects;
+            _ = counter.fetchAdd(1, .acq_rel);
+            if (self.silent) continue;
+            if (announced and self.delay_ms > 0)
+                try io.sleep(.fromMilliseconds(self.delay_ms), .awake);
             var answer: [26]u8 = @splat(0);
             answer[0..4].* = received.data[8..12].*;
             answer[4..8].* = received.data[12..16].*;
