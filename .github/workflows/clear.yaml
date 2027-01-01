@@ -1,0 +1,35 @@
+name: Clear a complete file
+on:
+  push:
+    branches: ["ci/clear-file"]
+permissions:
+  contents: read
+jobs:
+  clear:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: zig build sdk -Doptimize=ReleaseSafe && cd sdk && bun install --frozen-lockfile
+      - run: |
+          set +e +o pipefail
+          df -h / /mnt; export SDK="$PWD/sdk/src/index.ts" ADDON="$PWD/zig-out/lib/zigtorrent.node"
+          one() {
+            sudo umount "$PWD/room" 2>/dev/null; rm -rf room work disk.img; mkdir -p room work
+            truncate -s 7G disk.img; mkfs.ext4 -q -m 0 disk.img; sudo mount -o loop disk.img room; sudo chown "$USER" room; rm -rf room/lost+found
+            echo "== $*"; env ROOM="$PWD/room" WORK="$PWD/work" "$@" timeout 420 bun run temporary/clear.ts > last.log 2>&1
+            code=$?; grep -a '^OUT' last.log; [ $code = 0 ] || { echo "FAILED exit $code"; tail -8 last.log | cut -c1-400; }
+          }
+          one NAME=complete BIG=3000
+          one NAME=complete-full-disk BIG=3000 LEFT=1000
+          one NAME=complete-2s-limit BIG=3000 TIMEOUT=2000
+          one NAME=downloading BIG=3000 COMPLETE=0
+          one NAME=downloading-full-disk BIG=3000 LEFT=1000 COMPLETE=0
+          exit 0
