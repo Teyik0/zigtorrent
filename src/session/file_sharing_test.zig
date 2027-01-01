@@ -3,6 +3,8 @@ const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 const file_lock = @import("../storage/file_lock.zig");
+const global_scope = @import("transfer_rates.zig").global_scope;
+const creation_rival = @import("../storage/testing/creation_rival.zig");
 const Engine = engine_module.Engine;
 
 const piece_bytes = 16384;
@@ -126,6 +128,15 @@ const Fixture = struct {
         self.seed_address = ready.network.bound_address.?;
     }
 
+    fn hold_downloads(self: *Fixture) !void {
+        const rates = &self.engine.rates;
+        try rates.configure(testing_io, global_scope, .{ .download_limit_bytes_s = 0 });
+    }
+
+    fn release_downloads(self: *Fixture) !void {
+        try self.engine.rates.configure(testing_io, global_scope, .{});
+    }
+
     fn start(self: *Fixture, resume_existing: bool) !u32 {
         var bytes: [engine_module.path_bytes_max]u8 = undefined;
         const output_path = try self.path("out", &bytes);
@@ -221,15 +232,40 @@ const Fixture = struct {
     }
 };
 
+fn exercise_creation_reader(setup: Setup) !void {
+    var fixture: Fixture = undefined;
+    try fixture.init(setup);
+    defer fixture.deinit();
+    creation_rival.attach(&fixture.engine.runtime.vtable, .locks_ours);
+    const handle = blk: {
+        defer creation_rival.leave();
+        const handle = try fixture.start(false);
+        try wait_phase(&fixture, handle, .transferring);
+        try std.testing.expectEqual(files_count, creation_rival.met.load(.acquire));
+        for (0..reader_polls) |_| {
+            const snapshot = try fixture.engine.snapshot(handle);
+            try std.testing.expectEqual(.transferring, snapshot.progress.phase);
+            try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+        }
+        break :blk handle;
+    };
+    try fixture.expect_downloaded(handle);
+}
+
+test "file sharing: a download waits for a reader that locks a file as it is created" {
+    if (!file_lock.convertible) return error.SkipZigTest;
+    for (setups) |setup| try exercise_creation_reader(setup);
+}
+
 fn exercise_download(setup: Setup) !void {
     var fixture: Fixture = undefined;
     try fixture.init(setup);
     defer fixture.deinit();
+    try fixture.hold_downloads();
     const handle = try fixture.start(false);
-    _ = try fixture.engine.set_rate_limits(handle, .{ .download_limit_bytes_s = piece_bytes });
     try fixture.wait_locked(files_count - 1);
     try std.testing.expectError(error.TransferNotFinished, fixture.engine.completion(handle));
-    _ = try fixture.engine.set_rate_limits(handle, .{});
+    try fixture.release_downloads();
     try fixture.expect_downloaded(handle);
 }
 

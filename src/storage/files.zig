@@ -827,19 +827,19 @@ fn open_single(
     const file = if (options.resume_existing or options.read_only)
         try open_existing(io, .cwd(), options.path, effective)
     else
-        try create_file(io, .cwd(), options.path, options.output_opened);
+        try create_file(io, .cwd(), options.path, effective);
     errdefer file.close(io);
-    if (access == .waiting) return error.WouldBlock;
     if (options.output_opened) |opened| opened.store(true, .release);
     try check_file(io, file, torrent.length_bytes, effective);
-    if (access == .linked) return linked_single(torrent, file, workspace);
+    if (access != .exclusive) return contended_single(torrent, file, access, workspace);
     if (options.allocation == .allocate) try allocate_file(io, file, torrent.length_bytes);
     return .{ .single = file };
 }
 
-fn linked_single(
+fn contended_single(
     torrent: torrent_module.Torrent,
     file: Io.File,
+    access: Access,
     workspace: *Workspace,
 ) Storage {
     workspace.reset(.{ .total_bytes = torrent.length_bytes });
@@ -847,8 +847,8 @@ fn linked_single(
         .file = file,
         .offset_bytes = 0,
         .length_bytes = torrent.length_bytes,
-        .access = .linked,
-        .writable = false,
+        .access = access,
+        .writable = access != .linked,
     };
     workspace.count = 1;
     return .{ .multi = workspace };
@@ -1509,11 +1509,11 @@ fn open_named_sidecar(
         open_existing(io, root, name, options) catch |err| recover: {
             if (err != error.FileNotFound or options.read_only) return err;
             created = true;
-            break :recover try create_file(io, root, name, options.output_opened);
+            break :recover try create_file(io, root, name, options);
         }
     else create: {
         created = true;
-        break :create try create_file(io, root, name, options.output_opened);
+        break :create try create_file(io, root, name, options);
     };
     errdefer file.close(io);
     try check_file(io, file, torrent.length_bytes + sidecar_header_bytes, .{ .path = "" });
@@ -1536,12 +1536,12 @@ fn open_file(io: Io, dir: Io.Dir, name: []const u8, options: Options) !Io.File {
     if (options.resume_existing) {
         return open_existing(io, dir, name, options) catch |err| {
             if (err != error.FileNotFound) return err;
-            const file = try create_file(io, dir, name, options.output_opened);
+            const file = try create_file(io, dir, name, options);
             if (options.created) |created| created.* = true;
             return file;
         };
     }
-    const file = try create_file(io, dir, name, options.output_opened);
+    const file = try create_file(io, dir, name, options);
     if (options.created) |created| created.* = true;
     return file;
 }
@@ -1571,20 +1571,21 @@ fn open_existing(io: Io, dir: Io.Dir, name: []const u8, options: Options) !Io.Fi
     };
 }
 
-fn create_file(
-    io: Io,
-    dir: Io.Dir,
-    name: []const u8,
-    opened: ?*std.atomic.Value(bool),
-) !Io.File {
+fn create_file(io: Io, dir: Io.Dir, name: []const u8, options: Options) !Io.File {
     const protection = io.swapCancelProtection(.blocked);
     defer _ = io.swapCancelProtection(protection);
-    const file = try file_lock.create(io, dir, name, .{
+    const created = try file_lock.create_contended(io, dir, name, .{
         .read = true,
         .exclusive = true,
     });
-    if (opened) |flag| flag.store(true, .release);
-    return file;
+    errdefer created.file.close(io);
+    if (!created.granted) {
+        const access = options.access orelse return error.WouldBlock;
+        hold_shared(io, created.file) catch {};
+        access.* = .waiting;
+    }
+    if (options.output_opened) |flag| flag.store(true, .release);
+    return created.file;
 }
 
 fn check_file(io: Io, file: Io.File, expected_bytes: u64, options: Options) !void {

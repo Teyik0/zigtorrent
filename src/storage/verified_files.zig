@@ -125,6 +125,7 @@ test "verified files: a file is finished once every piece it touches is verified
 
 const testing_io = @import("../io/testing.zig").io();
 const file_lock = @import("file_lock.zig");
+const creation_rival = @import("testing/creation_rival.zig");
 const torrent_module = @import("../torrent/metainfo.zig");
 const test_piece_bytes = 4;
 const test_content = "aaaabbbbcccc";
@@ -571,4 +572,95 @@ test "verified files: a stop order given before a write closes no other file" {
     try std.testing.expectEqual(open_index, fixture.workspace.pool_slots[0]);
     try fixture.write_all();
     try std.testing.expect(try fixture.settled());
+}
+
+const single_torrent: torrent_module.Torrent = single: {
+    var torrent = test_torrent;
+    torrent.files = &.{.{
+        .length_bytes = test_content.len,
+        .path_components_start = 0,
+        .path_components_count = 1,
+    }};
+    torrent.multi_file = false;
+    break :single torrent;
+};
+
+fn open_beside_rival(
+    fixture: *Fixture,
+    torrent: torrent_module.Torrent,
+    conduct: creation_rival.Conduct,
+    resume_existing: bool,
+) !files.Storage {
+    var vtable = testing_io.vtable.*;
+    creation_rival.attach(&vtable, conduct);
+    var bytes: [files.path_bytes_max]u8 = undefined;
+    const parent_length = try fixture.temporary.dir.realPath(testing_io, &bytes);
+    const suffix = try std.fmt.bufPrint(bytes[parent_length..], "/rival", .{});
+    return files.open(.{ .userdata = testing_io.userdata, .vtable = &vtable }, torrent, .{
+        .path = bytes[0 .. parent_length + suffix.len],
+        .resume_existing = resume_existing,
+    }, &fixture.workspace);
+}
+
+fn expect_single_waits(fixture: *Fixture, reader: ?Io.File) !void {
+    fixture.storage = try open_beside_rival(
+        fixture,
+        single_torrent,
+        .locks_ours,
+        reader != null,
+    );
+    try std.testing.expect(!try fixture.settled());
+    const early = fixture.storage.write(testing_io, test_content, 0);
+    try std.testing.expectError(error.WouldBlock, early);
+    creation_rival.leave();
+    if (reader) |file| file.close(testing_io);
+    try std.testing.expect(try fixture.settled());
+    try fixture.storage.write(testing_io, test_content, 0);
+    var bytes: [test_content.len]u8 = undefined;
+    try std.testing.expectEqual(bytes.len, try fixture.storage.read(testing_io, &bytes, 0));
+    try std.testing.expectEqualStrings(test_content, &bytes);
+}
+
+test "verified files: a single file, new or existing, waits for its reader" {
+    if (!file_lock.convertible) return error.SkipZigTest;
+    for ([_]bool{ false, true }) |exists| {
+        var fixture: Fixture = undefined;
+        try fixture.init(false);
+        defer fixture.deinit();
+        fixture.storage.close(testing_io);
+        const directory = fixture.temporary.dir;
+        if (exists) try directory.writeFile(testing_io, .{ .sub_path = "rival", .data = "" });
+        const reader = if (exists)
+            try file_lock.open(testing_io, directory, "rival", .{}, .shared)
+        else
+            null;
+        try expect_single_waits(&fixture, reader);
+    }
+}
+
+test "verified files: a file that another program creates first is refused and kept" {
+    const Case = struct {
+        torrent: torrent_module.Torrent,
+        name: []const u8,
+        resume_existing: bool,
+    };
+    const cases = [_]Case{
+        .{ .torrent = single_torrent, .name = "rival", .resume_existing = false },
+        .{ .torrent = test_torrent, .name = "rival/a", .resume_existing = false },
+        .{ .torrent = test_torrent, .name = "rival/a", .resume_existing = true },
+    };
+    for (cases) |case| {
+        var fixture: Fixture = undefined;
+        try fixture.init(false);
+        defer fixture.deinit();
+        fixture.storage.close(testing_io);
+        defer fixture.storage = .{ .multi = &fixture.workspace };
+        try std.testing.expectError(
+            error.PathAlreadyExists,
+            open_beside_rival(&fixture, case.torrent, .creates_first, case.resume_existing),
+        );
+        var bytes: [16]u8 = undefined;
+        const kept = try fixture.temporary.dir.readFile(testing_io, case.name, &bytes);
+        try std.testing.expectEqualStrings(creation_rival.foreign_bytes, kept);
+    }
 }

@@ -17,12 +17,7 @@ fn open_options(options: Io.Dir.OpenFileOptions, mode: Mode) Io.Dir.OpenFileOpti
     return result;
 }
 
-fn create_options(options: Io.Dir.CreateFileOptions) Io.Dir.CreateFileOptions {
-    var result = options;
-    result.lock = if (byte_locks_mandatory) .none else .exclusive;
-    result.lock_nonblocking = true;
-    return result;
-}
+pub const Created = struct { file: Io.File, granted: bool };
 
 pub fn open(
     io: Io,
@@ -43,10 +38,22 @@ pub fn create(
     name: []const u8,
     options: Io.Dir.CreateFileOptions,
 ) !Io.File {
-    const file = try dir.createFile(io, name, create_options(options));
+    const created = try create_contended(io, dir, name, options);
+    if (created.granted) return created.file;
+    created.file.close(io);
+    return error.WouldBlock;
+}
+
+pub fn create_contended(
+    io: Io,
+    dir: Io.Dir,
+    name: []const u8,
+    options: Io.Dir.CreateFileOptions,
+) !Created {
+    const file = try dir.createFile(io, name, options);
     errdefer file.close(io);
     try claim(file, .exclusive);
-    return file;
+    return .{ .file = file, .granted = !convertible or try file.tryLock(io, .exclusive) };
 }
 
 pub fn convert(io: Io, file: Io.File, mode: Mode) !void {

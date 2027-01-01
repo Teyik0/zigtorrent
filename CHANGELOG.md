@@ -66,6 +66,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A download waits when another program locks a new file at the moment it is created, as it
+  already did for a file that exists. The torrent stopped with `WouldBlock` and left an empty
+  file: `resume` continued, but adding the torrent again failed with `PathAlreadyExists`. A
+  single-file torrent now waits in both cases. macOS and Linux only
 - `seed`, `seed-trackers`, `seed-dht`, `seed-v2` and `seed-v2-trackers` with a limit of several
   connections no longer stop when one peer fails. They print `peer <address> left: <error>` on
   stderr and serve the next ones, and `seed-utp` now prints that line too. The exit code is 0 once

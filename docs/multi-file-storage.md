@@ -114,6 +114,9 @@ torrent stays in the `transferring` phase meanwhile and writes nothing. A file t
 hard link after completion keeps serving, and its repair fails with `HardLinkUnsupported`.
 With a file pool, a complete file is reopened read-only and shared.
 
+A new file is created, then locked. When another program locks it in between, the download
+waits for that program in the same way.
+
 The sidecar and the part file stay exclusive. A v1 single file without dynamic selection
 becomes shared when the whole torrent completes. On Windows the lock is a byte claim
 outside the file content, which does not stop other programs from copying the file, so no
