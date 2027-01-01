@@ -1,0 +1,47 @@
+name: Outside windows
+on:
+  push:
+    branches: ["ci/outside-windows"]
+permissions:
+  contents: read
+jobs:
+  many_files:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          cmd //c ver
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          head=$(git rev-parse HEAD)
+          base=$(git rev-parse HEAD~2)
+          mkdir -p "$RUNNER_TEMP/new"
+          cp src/session/engine_many_files_test.zig src/session/file_capacity_test.zig "$RUNNER_TEMP/new/"
+          tests() {
+            rm -rf .zig-cache
+            zig build test-unit --summary all -Dunit-filter="outside program" --test-timeout 600s > build.log 2>&1
+            echo "RESULT $1: exit $? $(grep -a 'Build Summary' build.log)"
+            grep -a "OUTSIDE\|files, .*step\|error: '\|: error:" build.log | cut -c1-260 | head -400
+          }
+          tests repaired
+          for ref in; do
+            git checkout -q -f $head; git clean -fdq src; rm -rf src
+            git checkout -q $ref -- src build.zig build.zig.zon
+            cp "$RUNNER_TEMP/new/engine_many_files_test.zig" src/session/
+            [ "$ref" = "$base" ] && cp "$RUNNER_TEMP/new/file_capacity_test.zig" src/session/
+            perl -pi -e 's/^(    _ = \@import\("engine_storage_test.zig"\);)/$1\n    _ = \@import("engine_many_files_test.zig");/' src/session/engine.zig
+            echo "imported $(grep -c engine_many_files src/session/engine.zig)"
+            tests $ref
+          done
+          exit 0

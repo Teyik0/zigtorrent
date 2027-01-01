@@ -3,6 +3,7 @@ const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const engine_module = @import("engine.zig");
 const merkle = @import("../torrent/merkle.zig");
+const file_lock = @import("../storage/file_lock.zig");
 
 const Engine = engine_module.Engine;
 const piece_bytes_len = 16384;
@@ -11,7 +12,10 @@ const files_count_max = 65;
 const rate_bytes_s = 16384;
 const poll_ms = 5;
 const polls_max = 6000;
-const polls_after_delete = 20;
+
+extern "kernel32" fn MoveFileExW([*:0]const u16, [*:0]const u16, u32) callconv(.winapi) c_int;
+extern "kernel32" fn DeleteFileW([*:0]const u16) callconv(.winapi) c_int;
+extern "kernel32" fn GetLastError() callconv(.winapi) u32;
 
 const Format = enum {
     v1,
@@ -333,26 +337,6 @@ const Fixture = struct {
         }
     }
 
-    fn move_outside(self: *Fixture) !void {
-        const dir = self.temporary.dir;
-        for ([_]Io.Dir.OpenFileOptions.Mode{ .read_only, .read_write }) |mode| {
-            const file = try dir.openFile(testing_io, "output/f00", .{ .mode = mode });
-            file.close(testing_io);
-        }
-        try dir.rename("output/f00", dir, "moved", testing_io);
-        try dir.rename("moved", dir, "output/f00", testing_io);
-    }
-
-    fn delete_outside(self: *Fixture) !void {
-        const dir = self.temporary.dir;
-        try dir.deleteFile(testing_io, "output/f00");
-        for (0..polls_after_delete) |_| try self.poll();
-        try std.testing.expectError(
-            error.FileNotFound,
-            dir.access(testing_io, "output/f00", .{}),
-        );
-    }
-
     fn run(self: *Fixture) !void {
         try self.start_seed();
         self.priorities[0] = 7;
@@ -363,8 +347,6 @@ const Fixture = struct {
         try self.select_first_file(0);
         self.step = "download after unselect";
         try self.wait_progress();
-        self.step = "another program moves the file";
-        try self.move_outside();
         if (self.case.stage == .restarted) {
             self.step = "restart";
             try self.restart();
@@ -376,9 +358,100 @@ const Fixture = struct {
         try self.limit(-1);
         try self.wait_complete();
         try self.expect_output();
-        self.step = "another program deletes the file";
+    }
+
+    fn outcome(self: *Fixture, name: []const u8, result: anyerror!void) void {
+        const text = if (result) |_| "ok" else |err| @errorName(err);
+        std.debug.print("OUTSIDE {t} {d} {t}: {s} {s}\n", .{
+            self.case.format, self.case.files_count, self.case.stage, name, text,
+        });
+    }
+
+    fn open_plain(dir: Io.Dir, mode: Io.Dir.OpenFileOptions.Mode) anyerror!void {
+        const file = try dir.openFile(testing_io, "output/f00", .{ .mode = mode });
+        file.close(testing_io);
+    }
+
+    fn open_locked(dir: Io.Dir, mode: file_lock.Mode) anyerror!void {
+        const file = try file_lock.open(
+            testing_io,
+            dir,
+            "output/f00",
+            .{ .mode = .read_write },
+            mode,
+        );
+        file.close(testing_io);
+    }
+
+    fn wide(self: *Fixture, name: []const u8, output: *[1024]u16) ![*:0]const u16 {
+        var buffer: [engine_module.path_bytes_max]u8 = undefined;
+        const text = try self.path(name, &buffer);
+        const len = try std.unicode.wtf8ToWtf16Le(output[0 .. output.len - 1], text);
+        for (output[0..len]) |*unit| {
+            if (unit.* == '/') unit.* = '\\';
+        }
+        output[len] = 0;
+        return output[0..len :0].ptr;
+    }
+
+    fn move_win32(self: *Fixture, from: []const u8, to: []const u8, flags: u32) anyerror!void {
+        var source_units: [1024]u16 = undefined;
+        var target_units: [1024]u16 = undefined;
+        const source = try self.wide(from, &source_units);
+        const target = try self.wide(to, &target_units);
+        if (MoveFileExW(source, target, flags) != 0) return;
+        std.debug.print("OUTSIDE code {d}\n", .{GetLastError()});
+        return error.AccessDenied;
+    }
+
+    fn expect_gone(dir: Io.Dir) anyerror!void {
+        dir.access(testing_io, "output/f00", .{}) catch |err| {
+            if (err == error.FileNotFound) return;
+            return err;
+        };
+        return error.PathAlreadyExists;
+    }
+
+    fn delete_win32(self: *Fixture, name: []const u8) anyerror!void {
+        var units: [1024]u16 = undefined;
+        if (DeleteFileW(try self.wide(name, &units)) != 0) return;
+        std.debug.print("OUTSIDE code {d}\n", .{GetLastError()});
+        return error.AccessDenied;
+    }
+
+    fn outside(self: *Fixture) !void {
+        const dir = self.temporary.dir;
+        self.outcome("rename", self.move_win32("output/f00", "output/moved", 0));
+        self.outcome("rename back", self.move_win32("output/moved", "output/f00", 0));
+        try dir.writeFile(testing_io, .{ .sub_path = "other", .data = "other" });
+        self.outcome("replace", self.move_win32("other", "output/f00", 1));
+        self.outcome("delete", self.delete_win32("output/f00"));
+        self.outcome("gone", expect_gone(dir));
+        self.outcome("create", dir.writeFile(testing_io, .{
+            .sub_path = "output/f00",
+            .data = "new",
+        }));
+    }
+
+    fn run_outside(self: *Fixture) !void {
+        try self.start_seed();
+        self.priorities[0] = 7;
+        try self.start_download(&.{});
+        self.step = "first file";
+        try self.wait_first_file(if (self.case.stage == .unfinished) 1 else pieces_per_file);
+        self.step = "unselect";
         try self.select_first_file(0);
-        try self.delete_outside();
+        self.step = "download after unselect";
+        try self.wait_progress();
+        if (self.case.stage == .restarted) {
+            self.step = "restart";
+            try self.restart();
+            try self.wait_progress();
+        }
+        self.step = "outside";
+        try self.outside();
+        self.step = "download after outside";
+        try self.wait_progress();
     }
 
     fn describe(self: *Fixture, failure: anyerror) void {
@@ -443,4 +516,21 @@ test "engine many files: a hybrid pack of 64 goes on when a file is selected aga
 
 test "engine many files: a hybrid pack of 65 goes on when a file is selected again" {
     try check_reselected(.hybrid, 65);
+}
+
+fn probe_outside(format: Format, files_count: usize) !void {
+    for (std.enums.values(Stage)) |stage| {
+        const fixture = try std.testing.allocator.create(Fixture);
+        defer std.testing.allocator.destroy(fixture);
+        try fixture.init(.{ .format = format, .files_count = files_count, .stage = stage });
+        defer fixture.deinit();
+        fixture.run_outside() catch |err| fixture.describe(err);
+    }
+}
+
+test "outside program: an unselected file" {
+    for (std.enums.values(Format)) |format| {
+        try probe_outside(format, 64);
+        try probe_outside(format, 65);
+    }
 }
