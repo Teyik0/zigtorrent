@@ -123,6 +123,7 @@ pub const peer_wait = @import("session/peer_wait.zig");
 pub const storage_file_paths = @import("storage/file_paths.zig");
 pub const file_path_bindings = @import("bindings/file_paths.zig");
 pub const piece_stage = @import("storage/piece_stage.zig");
+pub const file_look = @import("storage/file_look.zig");
 pub const verified_piece = @import("storage/verified_piece.zig");
 pub const stream = @import("session/stream.zig");
 pub const peer_candidates = @import("session/peer_candidates.zig");
@@ -380,6 +381,7 @@ test {
     _ = manual_peers;
     _ = peer_wait;
     _ = piece_stage;
+    _ = file_look;
     _ = verified_piece;
     _ = stream;
     _ = peer_candidates;
