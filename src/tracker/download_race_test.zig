@@ -554,6 +554,69 @@ test "tracker race: a private download that ends without peers asks failed track
     try expect_private_walk(false);
 }
 
+test "tracker race: a private download asks a tracker again that had no free place" {
+    const io = testing_io;
+    const peer: Io.net.IpAddress = .{ .ip4 = .loopback(7004) };
+    var body_buffer: [64]u8 = undefined;
+    const body = try peer_body(&body_buffer, peer);
+    var farm = try helpers.Farm.init(2);
+    defer farm.destroy(io);
+    try farm.add_options(io, null, false, 0, .{ .body = body });
+    try farm.add(io, null, false, 0);
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    harness.service.private = true;
+    harness.service.deadline_ms = now_ms(io) + 60_000;
+    const catalog = try catalog_of(farm.urls);
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    attach_source(&source, harness);
+    source.private_torrent = true;
+    source.wait_for_peers = true;
+    var context = create_context(io);
+    context.deadline_ms = harness.service.deadline_ms;
+    harness.gate.configure(io, 1);
+    const held = try harness.gate.enter(io, 99, .none);
+    try source.replay_trackers(io, context, 1);
+    try std.testing.expectEqual(@as(?anyerror, error.TrackerDeferred), source.last_error);
+    try std.testing.expectEqual(@as(u32, 0), farm.trackers[0].started.load(.acquire));
+    harness.gate.leave(io, held, .unclear);
+    const batch = (try source.next_batch(io, context)) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(source.peers()[batch.start].eql(&peer));
+    try std.testing.expectEqual(@as(u32, 1), farm.trackers[0].started.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 0), farm.trackers[1].started.load(.acquire));
+    harness.service.stop();
+}
+
+test "tracker race: a failed obfuscated tracker is not repeated and its plain URL stays unasked" {
+    const io = testing_io;
+    var farm = try helpers.Farm.init(2);
+    defer farm.destroy(io);
+    try farm.add_options(io, null, false, 0, .{ .body = "d14:failure reason2:noe" });
+    try farm.add(io, null, false, 0);
+    const harness = try Harness.create(io);
+    defer harness.destroy();
+    harness.service.deadline_ms = now_ms(io) + 60_000;
+    var plain_bytes: [128]u8 = undefined;
+    const plain = try std.fmt.bufPrint(&plain_bytes, "{s}/plain", .{farm.urls[0]});
+    harness.service.network.obfuscated_urls = farm.urls[0..1];
+    const catalog = try catalog_of(&.{ farm.urls[0], plain, farm.urls[1] });
+    var source = try discovery.Source.init_catalog(catalog, &harness.source_workspace, &.{});
+    defer source.deinit(io);
+    try source.set_network(harness.service.network);
+    source.wait_for_peers = true;
+    try std.testing.expectEqual(
+        @as(?discovery.Batch, null),
+        try walk_again(io, harness, &source, 7),
+    );
+    try std.testing.expectEqual(@as(usize, 3), source.trackers_len);
+    try std.testing.expectEqual(@as(discovery.TrackerMask, 1), source.obfuscated_failures);
+    for (farm.trackers) |*tracker| {
+        try std.testing.expectEqual(@as(u32, 1), tracker.started.load(.acquire));
+    }
+    harness.service.stop();
+}
+
 test "tracker race: a tracker never asked does not wait behind a failed one" {
     const io = testing_io;
     const peer: Io.net.IpAddress = .{ .ip4 = .loopback(7003) };

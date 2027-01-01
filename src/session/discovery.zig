@@ -1103,9 +1103,9 @@ pub const Source = struct {
     }
 
     fn delay_deferred(self: *Source, index: usize) void {
-        if (!self.leaves_place(index)) return;
+        const leaves = self.leaves_place(index);
         self.waited_trackers |= tracker_bit(index);
-        self.delayed_trackers |= tracker_bit(index);
+        if (leaves) self.delayed_trackers |= tracker_bit(index);
     }
 
     fn place_wait_ms(self: *const Source, index: usize) ?i64 {
