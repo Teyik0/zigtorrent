@@ -124,23 +124,40 @@ pub const Work = struct {
     started: bool = false,
     future: ?Io.Future(void) = null,
     preparation: ?Io.Future(anyerror!void) = null,
+    preparation_ended: std.atomic.Value(bool) = .init(false),
+    known_len: usize = 0,
     peer_cursor: usize = 0,
     preferred: ?Io.net.IpAddress = null,
     policy: ?*@import("file_policy.zig").Controller = null,
     mirrored: ?*Swarm = null,
 
     pub fn pending_addresses(self: *const Work) []const Io.net.IpAddress {
-        if (self.preparation != null) return &.{};
-        const peers = self.source.peers();
+        const peers = self.available_peers();
         return peers[@min(self.peer_cursor, peers.len)..];
     }
 
-    pub fn start_cached(self: *Work, io: Io, deadline_ms: i64) !void {
-        self.context.announce_only = true;
+    fn available_peers(self: *const Work) []const Io.net.IpAddress {
+        if (self.preparation == null) return self.source.peers();
+        return self.source.workspace.peers[0..self.known_len];
+    }
+
+    pub fn start(self: *Work, io: Io, deadline_ms: i64) !void {
+        if (self.preparing()) return;
+        try self.join_preparation(io);
+        if (self.started) return;
+        self.source.admit_literals();
+        self.known_len = self.source.peers_len;
+        self.context.announce_only = self.source.peer_inbox != null;
+        self.preparation_ended.store(false, .release);
         self.preparation = try io.concurrent(prepare_cached, .{ self, io, deadline_ms });
     }
 
+    fn preparing(self: *const Work) bool {
+        return self.preparation != null and !self.preparation_ended.load(.acquire);
+    }
+
     fn prepare_cached(self: *Work, io: Io, deadline_ms: i64) anyerror!void {
+        defer self.preparation_ended.store(true, .release);
         self.prepare_inner(io, deadline_ms) catch |err| {
             if (err != error.Canceled and discovery.scope(err) == .transfer) {
                 if (self.policy) |policy| policy.report_external_failure(io, err);
@@ -173,17 +190,13 @@ pub const Work = struct {
     }
 
     pub fn next_address(self: *Work, io: Io, deadline_ms: i64) !Next {
+        if (self.preparing()) return self.next_known() orelse .waiting;
         try self.join_preparation(io);
         var context = self.context;
         context.announce_only = false;
         context.deadline_ms = deadline_ms;
         while (true) {
-            const peers = self.source.peers();
-            if (self.peer_cursor < peers.len) {
-                const address = peers[self.peer_cursor];
-                self.peer_cursor += 1;
-                return .{ .address = address };
-            }
+            if (self.next_known()) |known| return known;
             if (self.mirrored) |other| if (other.take_address()) |address|
                 return .{ .address = address };
             if (try self.next_batch(io, context)) |batch| {
@@ -205,6 +218,13 @@ pub const Work = struct {
         }
     }
 
+    fn next_known(self: *Work) ?Next {
+        const pending = self.pending_addresses();
+        if (pending.len == 0) return null;
+        self.peer_cursor += 1;
+        return .{ .address = pending[0] };
+    }
+
     fn next_batch(self: *Work, io: Io, context: discovery.Context) !?discovery.Batch {
         _ = try self.source.adopt_exchanged(io);
         return self.source.poll_batch(io, context);
@@ -220,7 +240,7 @@ pub const Work = struct {
                 .now_ms = now_ms,
                 .timeout_ms = self.context.operation_timeout_ms,
             });
-            return self.prepare(service.io, deadline_ms);
+            return self.start(service.io, deadline_ms);
         }
         if (self.source.tracking) |tracking| self.future = try tracking.start();
         if (self.mirrored) |other| try other.start_tracking();

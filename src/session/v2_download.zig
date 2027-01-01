@@ -253,7 +253,7 @@ pub fn fetch(io: Io, torrent: torrent_module.Torrent, options: Options, scratch:
         try check_deadline(io, finish_ms);
         try verified_files.wait_readers(io);
     }
-    if (options.work) |work| try work.prepare(io, finish_ms);
+    if (options.work) |work| try work.start(io, finish_ms);
     var peer_id: [20]u8 = undefined;
     if (options.peer_id) |provided| peer_id = provided else io.random(&peer_id);
     var connection: Connection = .{
@@ -455,7 +455,7 @@ const Controlled = struct {
             }
             if (self.options.progress) |progress| progress.transferring();
             if (self.options.global_progress) |progress| progress.transferring();
-            if (self.options.work) |work| try work.prepare(self.io, self.finish_ms);
+            if (self.options.work) |work| try work.start(self.io, self.finish_ms);
             self.epoch() catch |err| {
                 if (err == error.WouldBlock and verified_files.refused(self.io, self.storage))
                     continue;

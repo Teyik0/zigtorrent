@@ -165,7 +165,7 @@ pub fn get(
     };
     defer work.stop(io);
     if (replay_required and options.incoming_seed != null)
-        try work.start_cached(io, context.deadline_ms);
+        try work.start(io, context.deadline_ms);
     try fetch_data(io, torrent, context, options, scratch, .{
         .plan = plan,
         .address = address,

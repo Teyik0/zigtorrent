@@ -28,6 +28,7 @@ const tracker_tiers = @import("../tracker/tiers.zig");
 
 pub const peers_max = 64;
 pub const trackers_max = tracker_tiers.trackers_max;
+const inbox_poll_ms = 25;
 pub const TrackerMask = u64;
 
 comptime {
@@ -472,7 +473,7 @@ pub const Source = struct {
             if (self.known_retry_batch(Io.Clock.awake.now(io).toMilliseconds())) |batch|
                 return batch;
             const time = try operation_time(io, context);
-            try io.sleep(.fromMilliseconds(@min(time.timeout_ms, 25)), .awake);
+            try io.sleep(.fromMilliseconds(@min(time.timeout_ms, inbox_poll_ms)), .awake);
         }
     }
 
@@ -534,12 +535,7 @@ pub const Source = struct {
             };
             const start = self.peers_len;
             for (addresses) |address| self.admit_discovered(address);
-            while (self.endpoint_next < self.endpoints_len) {
-                const next = self.workspace.endpoints[self.endpoint_next];
-                const literal = next.literal orelse break;
-                self.admit_discovered(literal);
-                self.endpoint_next += 1;
-            }
+            self.admit_literals();
             if (self.peers_len != start) return .{ .start = start, .end = self.peers_len };
         }
         if (self.races()) {
@@ -580,7 +576,7 @@ pub const Source = struct {
 
     fn races(self: *const Source) bool {
         const service = self.tracking orelse return false;
-        if (self.private_torrent or self.trackers_len < 2) return false;
+        if (self.private_torrent or self.trackers_len == 0) return false;
         if (self.network.obfuscated_urls.len != 0) return false;
         if (self.peer_inbox == null or service.peer_inbox != self.peer_inbox) return false;
         return download_race.table_of(service.*) != null;
@@ -627,7 +623,11 @@ pub const Source = struct {
         context: Context,
     ) !void {
         _ = try operation_time(service.io, context);
-        const finish_ms = @min(open_ms orelse context.deadline_ms, context.deadline_ms);
+        const finish_ms = @min(
+            open_ms orelse context.deadline_ms,
+            context.deadline_ms,
+            lifecycle.now_ms(service.io) + inbox_poll_ms,
+        );
         try service.workspace.crowd.wait_change(service.io, observed, .{ .deadline = .{
             .clock = .awake,
             .raw = .fromNanoseconds(@as(i96, finish_ms) * std.time.ns_per_ms),
@@ -977,6 +977,13 @@ pub const Source = struct {
             adopted += 1;
         }
         return adopted;
+    }
+
+    pub fn admit_literals(self: *Source) void {
+        while (self.endpoint_next < self.endpoints_len) : (self.endpoint_next += 1) {
+            const next = self.workspace.endpoints[self.endpoint_next];
+            self.admit_discovered(next.literal orelse return);
+        }
     }
 
     fn admit_discovered(self: *Source, address: Io.net.IpAddress) void {

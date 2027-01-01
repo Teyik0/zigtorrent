@@ -1009,14 +1009,14 @@ fn transfer_sources(
     torrent: torrent_module.Torrent,
     mode: TransferMode,
 ) !void {
-    const cached = mode.cached;
+    const beside = announces_beside(source, mode);
     var attempts = initial;
     var context_next = context;
     var last_error: anyerror = error.NoPeers;
     if (source.admit_addresses()) attempts.peers = source.peers();
     while (true) {
         transfer_batch(io, source, context_next, torrent, attempts, mode) catch |err| {
-            const exhausted = err == error.NoPeers and !cached;
+            const exhausted = err == error.NoPeers and !beside;
             if (exhausted or download.scope(err) == .transfer) return err;
             if (attempts.policy) |policy|
                 if (policy.external_error(io)) |failure| return failure;
@@ -1043,6 +1043,10 @@ fn transfer_sources(
     }
 }
 
+fn announces_beside(source: *const discovery.Source, mode: TransferMode) bool {
+    return mode.cached or source.peer_inbox != null;
+}
+
 fn transfer_batch(
     io: Io,
     source: *discovery.Source,
@@ -1060,7 +1064,7 @@ fn transfer_batch(
     };
     defer work.stop(io);
     if (attempts.incoming_seed != null) {
-        if (mode.cached) return fetch_cached(io, torrent, attempts, &work);
+        if (announces_beside(source, mode)) return fetch_cached(io, torrent, attempts, &work);
         try work.prepare(io, attempts.deadline_ms);
         return fetch_peers(io, torrent, attempts);
     }
