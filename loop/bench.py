@@ -8,11 +8,13 @@ for mb in (8, 64):
     fs = lt.file_storage(); lt.add_files(fs, d + '/a'); c = lt.create_torrent(fs, 65536, lt.create_torrent.v2_only); lt.set_piece_hashes(c, d); open(W + '/%d.torrent' % mb, 'wb').write(lt.bencode(c.generate()))
 def one(v, mb):
     b = R + '/' + v + '.bin'; out = W + '/out'; shutil.rmtree(out, ignore_errors=True)
-    p = subprocess.Popen(['ip', 'netns', 'exec', 'a', b, 'seed-v2', W + '/%d.torrent' % mb, '10.9.0.1:0', W + '/src%d' % mb, '120000', '2', '--transport=utp'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    port = re.search(r'10\.9\.0\.1:(\d+)', p.stdout.readline())[1]; times = []
+    p = subprocess.Popen(['ip', 'netns', 'exec', 'a', b, 'seed-v2', W + '/%d.torrent' % mb, '10.9.0.1:0', W + '/src%d' % mb, '60000', '2', '--transport=utp'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    line = p.stdout.readline(); m = re.search(r'10\.9\.0\.1:(\d+)', line)
+    if not m: p.kill(); return None, 'seed: ' + line + p.communicate()[1][-300:]
+    port = m[1]; times = []
     for i in range(2):
         shutil.rmtree(out, ignore_errors=True); t = time.time()
-        r = subprocess.run(['ip', 'netns', 'exec', 'b', b, 'fetch-v2', W + '/%d.torrent' % mb, '10.9.0.1:' + port, out, '100000', '--transport=utp'], capture_output=True, text=True)
+        r = subprocess.run(['ip', 'netns', 'exec', 'b', b, 'fetch-v2', W + '/%d.torrent' % mb, '10.9.0.1:' + port, out, '60000', '--transport=utp'], capture_output=True, text=True)
         if r.returncode: p.kill(); return None, 'fetch: ' + r.stderr[-200:]
         times.append(time.time() - t)
     try: e = p.communicate(timeout=10)[1]
@@ -35,4 +37,4 @@ while time.time() < end:
 print('\nrtt load loss | version | MiB/s median (min-max) | queue full, acks replaced (sum) | failures')
 for (case, v), rows in sorted(res.items(), key=lambda x: (x[0][0], x[0][1])):
     mb = 2 * (64 if case[2] == 0 else 8); ok = [mb / r[0] for r in rows if r[0]]; q = [r[1] for r in rows if r[0] and isinstance(r[1], tuple)]
-    print('%2d ms cpu %s loss %d%% | %-5s | %.2f (%.2f-%.2f) n=%d | %d, %d | %d' % (2 * case[0], 'full' if case[1] else 'idle', case[2], v, st.median(ok), min(ok), max(ok), len(ok), sum(x[0] for x in q), sum(x[1] for x in q), len(rows) - len(ok)))
+    print('%2d ms cpu %s loss %d%% | %-5s | %.2f (%.2f-%.2f) n=%d | %d, %d | %d' % (2 * case[0], 'full' if case[1] else 'idle', case[2], v, st.median(ok or [0]), min(ok or [0]), max(ok or [0]), len(ok), sum(x[0] for x in q), sum(x[1] for x in q), len(rows) - len(ok)))
