@@ -1,0 +1,48 @@
+name: Reselect room
+on:
+  push:
+    branches: ["ci/reselect-room"]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          cat > change.py <<'Q'
+          import sys
+          kind = sys.argv[1]
+          R = "src/storage/reselection.zig"; F = "src/storage/files.zig"
+          undo = "    errdefer undo_store(io, torrent, workspace, store_bytes);\n"
+          trim = "    files.trim_unselected_store(io, workspace, store_bytes) catch {};\n"
+          release = "    files.release_unselected_store(io, torrent, workspace) catch {};\n}\n\nfn release_store"
+          single = "    if (!torrent.multi_file) return trim_unselected_store(io, workspace, sidecar_header_bytes);\n"
+          path, old, new = {
+            "no undo": (R, undo, "    errdefer if (store_bytes == 1) undo_store(io, torrent, workspace, store_bytes);\n"),
+            "no trim": (R, trim, "    if (store_bytes == 1) files.trim_unselected_store(io, workspace, store_bytes) catch {};\n"),
+            "no release": (R, release, "    _ = torrent;\n}\n\nfn release_store"),
+            "single keeps": (F, single, "    if (!torrent.multi_file) return;\n"),
+          }[kind]
+          text = open(path).read()
+          assert text.count(old) == 1, (kind, text.count(old))
+          open(path, "w").write(text.replace(old, new))
+          Q
+          tests() {
+            rm -rf .zig-cache
+            zig build test-unit --summary all -Dunit-filter="reselect" -Dunit-filter="v1 padding" -Dunit-filter="storage:" -Dunit-filter="dynamic handover" > build.log 2>&1
+            echo "RESULT $1: exit $? $(grep -a 'Build Summary' build.log)"; grep -a "error:" build.log | sort | uniq | cut -c1-220 | head -20
+          }
+          tests repaired
+          for kind in "no undo" "no trim" "no release" "single keeps"; do
+            python3 change.py "$kind" || echo "RESULT $kind: NOT APPLIED"; tests "$kind"; git checkout -q src
+          done
+          exit 0
