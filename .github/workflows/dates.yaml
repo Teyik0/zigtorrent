@@ -1,0 +1,81 @@
+name: Windows file dates
+on:
+  push:
+    branches: ["ci/windows-dates"]
+permissions:
+  contents: read
+jobs:
+  dates:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - shell: pwsh
+        run: |
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.IO;
+          using System.Runtime.InteropServices;
+          using System.Threading;
+          using Microsoft.Win32.SafeHandles;
+          public static class Dates {
+            [StructLayout(LayoutKind.Sequential)]
+            struct Basic { public long Creation, Access, Write, Change; public uint Attributes; }
+            [DllImport("kernel32.dll", SetLastError = true)]
+            static extern bool SetFileInformationByHandle(SafeFileHandle h, int kind, ref Basic info, uint size);
+            static string path;
+            static FileStream Open() {
+              return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete, 1);
+            }
+            static string Set(FileStream f, long value) {
+              var info = new Basic { Write = value };
+              bool ok = SetFileInformationByHandle(f.SafeFileHandle, 0, ref info, (uint)Marshal.SizeOf<Basic>());
+              return ok ? "ok" : "error " + Marshal.GetLastWin32Error();
+            }
+            static void Put(FileStream f, long at, byte value) { f.Position = at; f.WriteByte(value); f.Flush(); }
+            static DateTime last;
+            static void Mark(string step) {
+              DateTime now = File.GetLastWriteTimeUtc(path);
+              string moved = now == last ? "same" : "MOVED " + (now - last).TotalSeconds.ToString("0.0") + " s";
+              Console.WriteLine("    " + step.PadRight(52) + moved);
+              last = now; Thread.Sleep(5000);
+            }
+            static FileStream Fresh(string name) {
+              path = name; File.Delete(path); var f = Open();
+              f.Write(new byte[100000], 0, 100000); f.Flush(true);
+              last = File.GetLastWriteTimeUtc(path); Thread.Sleep(5000);
+              return f;
+            }
+            public static void Run(string root) {
+              Console.WriteLine("  today: write, flush, close");
+              var f = Fresh(root + "a"); f.Flush(true); Mark("second flush, no write"); f.Dispose(); Mark("close");
+              Console.WriteLine("  frozen after the flush");
+              f = Fresh(root + "b"); Console.WriteLine("    freeze: " + Set(f, -1)); Mark("freeze");
+              f.Flush(true); Mark("second flush, no write"); f.Dispose(); Mark("close");
+              Console.WriteLine("  frozen, another program writes one byte");
+              f = Fresh(root + "c"); Set(f, -1);
+              using (var other = Open()) { Put(other, 5, 9); Mark("its write"); other.Flush(true); Mark("its flush"); }
+              Mark("its close"); f.Dispose(); Mark("our close");
+              Console.WriteLine("  another program writes BEFORE we freeze and is still open");
+              f = Fresh(root + "d"); var early = Open(); Put(early, 5, 9); Mark("its write"); Set(f, -1);
+              f.Dispose(); Mark("our close"); early.Dispose(); Mark("its close");
+              Console.WriteLine("  frozen, then we write again on this handle");
+              f = Fresh(root + "e"); Set(f, -1); Put(f, 7, 9); f.Flush(true); Mark("our write and flush");
+              f.Dispose(); Mark("close");
+              Console.WriteLine("  frozen, unfrozen with -2, then we write again");
+              f = Fresh(root + "f"); Set(f, -1); Console.WriteLine("    unfreeze: " + Set(f, -2));
+              Put(f, 7, 9); f.Flush(true); Mark("our write and flush"); f.Dispose(); Mark("close");
+              Console.WriteLine("  closed and opened again after the flush, no write");
+              f = Fresh(root + "g"); f.Dispose(); Mark("close"); f = Open(); var one = f.ReadByte(); f.Flush(true);
+              Mark("open, read, flush"); f.Dispose(); Mark("second close");
+            }
+          }
+          '@
+          $disks = @(@("FAT32","R"), @("exFAT","S"), @("NTFS","T"))
+          foreach ($d in $disks) {
+            $script = "create vdisk file=$env:RUNNER_TEMP\$($d[0]).vhd maximum=300 type=expandable`nattach vdisk`ncreate partition primary`nformat fs=$($d[0]) quick`nassign letter=$($d[1])"
+            $script | Set-Content "$env:RUNNER_TEMP\d.txt"; diskpart /s "$env:RUNNER_TEMP\d.txt" | Select-Object -Last 2
+          }
+          foreach ($d in $disks) {
+            Write-Output "== $((Get-Volume -DriveLetter $d[1]).FileSystemType)"
+            [Dates]::Run("$($d[1]):\")
+          }
