@@ -36,6 +36,7 @@ pub const scrape_files_max = 8;
 const Record = struct {
     completed_owed: bool = false,
     heard_started: bool = false,
+    start_refused: bool = false,
     url: []const u8 = &.{},
     session: ?client.Session = null,
     http_address: ?Io.net.IpAddress = null,
@@ -66,8 +67,15 @@ const Record = struct {
     }
 
     fn refused(self: *Record, event: udp.Event, attempted_before: bool) void {
-        if (event == .started) self.started_attempted = attempted_before;
+        if (event == .started) {
+            self.started_attempted = attempted_before;
+            self.start_refused = true;
+        }
         if (event == .completed) self.completed_owed = true;
+    }
+
+    fn ends_completed(self: *const Record) bool {
+        return self.completed_owed and (self.started or !self.start_refused);
     }
 
     fn scrape_candidate(self: *const Record) bool {
@@ -665,7 +673,7 @@ pub const Task = struct {
     }
 
     fn completed_due(self: Task, url: []const u8) bool {
-        if (self.find_record(url)) |value| return value.completed_owed and value.heard_started;
+        if (self.find_record(url)) |value| return value.ends_completed() and value.heard_started;
         return self.workspace.completion.unanswered(self.info_hash, url) != null;
     }
 
@@ -1081,7 +1089,7 @@ pub const Task = struct {
         for ([_]bool{ true, false }) |confirmed| {
             for (self.workspace.live_records()) |*value| {
                 if (value.started != confirmed or !value.started_attempted) continue;
-                if (value.completed_owed) self.stop_record(value, .completed, finish_ms);
+                if (value.ends_completed()) self.stop_record(value, .completed, finish_ms);
                 self.stop_record(value, .stopped, finish_ms);
             }
         }
@@ -1122,7 +1130,7 @@ pub const Task = struct {
             .request = request,
             .tracker = farewell.Key.of(self.info_hash, value.url).tracker,
             .budget_ms = stop_budget_ms,
-            .completed_first = value.completed_owed,
+            .completed_first = value.ends_completed(),
             .likely = value.started and value.failed_rounds == 0,
         };
     }

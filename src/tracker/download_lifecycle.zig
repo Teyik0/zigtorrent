@@ -65,6 +65,7 @@ pub const Record = struct {
     started: bool = false,
     started_attempted: bool = false,
     completed_sent: bool = false,
+    start_refused: bool = false,
     working: bool = false,
     idle: bool = false,
     updating: bool = false,
@@ -521,6 +522,7 @@ pub const Service = struct {
         if (completion.owed) for (self.workspace.live_records()) |*record| {
             const query_options = record.query orelse continue;
             if (!record.started_attempted) continue;
+            if (!record.started and record.start_refused) continue;
             completion.hear(self.info_hash, query_options.url, .{
                 .last = if (record.started) .completed else .started,
                 .address = query_options.address,
@@ -567,7 +569,8 @@ pub const Service = struct {
         for (self.workspace.live_records()) |*record| {
             if (!record.started_attempted) continue;
             var message = self.farewell_message(record) orelse continue;
-            message.completed_first = completed and !record.completed_sent;
+            const heard = record.started or !record.start_refused;
+            message.completed_first = completed and heard and !record.completed_sent;
             if (!board.send(self.io, message)) return;
             record.started = false;
             record.started_attempted = false;
@@ -925,7 +928,10 @@ pub const Service = struct {
         };
         if (response == .success)
             return self.announced(record, landing.query, response.success);
-        if (!record.started) record.started_attempted = landing.begun.attempted_before;
+        if (!record.started) {
+            record.started_attempted = landing.begun.attempted_before;
+            record.start_refused = true;
+        }
         if (landing.begun.event == .completed) record.completed_sent = false;
         record.status.record_failure(error.TrackerFailure, response.failure);
         try self.failed_with_hint(record, error.TrackerFailure, landing.hint);

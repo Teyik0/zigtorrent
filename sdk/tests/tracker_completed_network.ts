@@ -326,6 +326,25 @@ async function silent_trackers(version: TorrentVersion, kind: Kind, how: "x.pe" 
     });
 }
 
+async function refused_private(version: TorrentVersion, kind: Kind): Promise<void> {
+    const tracker = new LogTracker(kind, { delay_ms: quiet_ms, refuse: true });
+    const plan = { kind, private_torrent: true, trackers: [tracker], version };
+    await with_fixture(plan, async (fixture) => {
+        const { client } = fixture;
+        const handle = await download(fixture, { dynamic_selection: false }, false);
+        await logged([tracker], ({ log }) => log.length !== 0);
+        unwrap(await client.connect_peer(handle, fixture.source));
+        await until(client, handle, seeding);
+        await delay(quiet_ms * 3);
+        const [status] = unwrap(await client.trackers(handle));
+        assert.equal(status?.last_error, "TrackerFailure");
+        assert.equal(status.message, "refused");
+        unwrap(await client.pause(handle));
+        await delay(quiet_ms * 3);
+        assert.equal(tracker.count("completed"), 0, logs([tracker]));
+    });
+}
+
 async function private_order(version: TorrentVersion, kind: Kind): Promise<void> {
     const trackers = [
         new LogTracker(kind, { delay_ms: slow_ms, refuse: true }),
@@ -362,6 +381,7 @@ async function main(): Promise<void> {
                 known: () => silent_trackers(version, kind, "x.pe"),
                 once: () => completes_once(version, kind, true),
                 private: () => private_order(version, kind),
+                refused: () => refused_private(version, kind),
                 selected: () => selected_files(version, kind),
             };
             for (const [name, run] of Object.entries(runs)) {
