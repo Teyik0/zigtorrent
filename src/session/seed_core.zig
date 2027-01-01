@@ -729,6 +729,7 @@ pub fn Seeder(comptime Format: type) type {
                 .external_address = policy.external_address,
                 .network = policy.network,
                 .ip_filter = seed.tracker_filter(options),
+                .private = session.torrent.private_torrent,
                 .jobs = policy.jobs,
             }).start();
         }

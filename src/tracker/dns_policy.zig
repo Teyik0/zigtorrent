@@ -127,6 +127,7 @@ pub const Resolver = struct {
     servers_len: usize = 0,
     packet: [dns.packet_bytes_max]u8 = undefined,
     text: [preferences_module.text_bytes_max]u8 = undefined,
+    mutex: Io.Mutex = .init,
     preferences: [preferences_module.preferences_max]Preference = undefined,
 
     pub fn decision(
@@ -144,6 +145,8 @@ pub const Resolver = struct {
         var local: [2]Io.net.IpAddress = undefined;
         if ((try dns_client.resolve_local(host, 1, null, &local)) != null) return .unrestricted;
         const name = try dns.Name.init(host);
+        try self.mutex.lock(io);
+        defer self.mutex.unlock(io);
         const now = awake_ms(io);
         if (self.cache.lookup(&name, now)) |cached| return cached;
         const decoded = self.query(io, &name, options) catch |err| {

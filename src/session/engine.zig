@@ -2280,6 +2280,7 @@ pub const Engine = struct {
     dial_control: dial_control.Control = .{},
     http_gate: @import("../tracker/http_client.zig").Gate = .{},
     farewells: @import("../tracker/farewell.zig").Board = .{},
+    tracker_race: @import("../tracker/race.zig").Table = .{},
     farewells_dropped: u32 = 0,
     utp_tuning: utp_mux.TuningSource = .{},
     ssl: ssl_torrents.Service = .{},
@@ -2676,6 +2677,8 @@ pub const Engine = struct {
         self.trust = try .init(allocator);
         self.farewells = try .init(allocator);
         self.http_gate.farewells = &self.farewells;
+        self.tracker_race = try .init(allocator);
+        self.http_gate.race = &self.tracker_race;
         self.tables = try engine_tables.Tables.init(allocator, options.tables());
         self.active_pool = try ActivePool.init(allocator, options.active_memory());
         self.admission = try lazy_memory.alloc(allocator, Admission, 1);
@@ -2838,6 +2841,7 @@ pub const Engine = struct {
         self.resume_workspace.attach(.{});
         self.trust.deinit(allocator);
         self.farewells.deinit(allocator);
+        self.tracker_race.deinit(allocator);
         self.trust_default = &.{};
         lazy_memory.free(allocator, self.slots_reserved);
         self.slots_reserved = &.{};

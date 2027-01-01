@@ -5,6 +5,7 @@ const engine_module = @import("engine.zig");
 const alerts = @import("alerts.zig");
 const network_settings = @import("network_settings.zig");
 const script = @import("../tracker/download_lifecycle_test.zig");
+const race_test = @import("../tracker/race_test.zig");
 const SlowHttpTracker = @import("../tracker/farewell_test.zig").SlowHttpTracker;
 
 const Engine = engine_module.Engine;
@@ -74,6 +75,8 @@ const Tuning = struct {
     auto_scrape_interval_s: ?u32 = null,
     min_announce_interval_s: ?u32 = null,
     transfers_limit: u16 = engine_module.transfers_max,
+    race_head_start_ms: ?i64 = null,
+    source_timeout_ms: u32 = 1000,
 };
 
 const Fixture = struct {
@@ -100,6 +103,7 @@ const Fixture = struct {
         fixture.engine.prepare();
         try fixture.engine.init_with_options(.{ .transfers_limit = tuning.transfers_limit });
         errdefer fixture.engine.deinit();
+        if (tuning.race_head_start_ms) |value| fixture.engine.tracker_race.head_start_ms = value;
         var settings = fixture.engine.session_settings();
         settings.alert_mask = alerts.mask_all;
         if (tuning.auto_scrape_interval_s) |value| settings.tracker.auto_scrape_interval_s = value;
@@ -127,7 +131,7 @@ const Fixture = struct {
             .output_path = path,
             .keep_discovering = true,
             .timeout_ms = 30000,
-            .source_timeout_ms = 1000,
+            .source_timeout_ms = tuning.source_timeout_ms,
         });
         return fixture;
     }
@@ -629,4 +633,61 @@ test "engine trackers: a v2 magnet whose only address is refused starts" {
     try expect_still_running(fixture);
     const refused = try fixture.listed(refused_url) orelse return error.TrackerEntryTimeout;
     try expect_refused(refused, 0);
+}
+
+fn expect_raced(fixture: *Fixture, farm: *race_test.Farm, load: *race_test.Load) !void {
+    const live = &farm.trackers[farm.opened - 1];
+    for (0..polls_max * 2) |_| {
+        if (live.started.load(.acquire) != 0) break;
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    } else return error.TrackerEntryTimeout;
+    _ = try fixture.wait_entry(farm.urls[farm.opened - 1], working);
+    const open_max = load.open_max.load(.acquire);
+    try std.testing.expect(open_max >= 2);
+    try std.testing.expect(open_max <= 3);
+    for (farm.trackers[0..farm.opened], 0..) |*tracker, index| {
+        errdefer std.debug.print("tracker {d}, silent {}, last two started {d} ms apart\n", .{
+            index, tracker.silent.load(.acquire), tracker.started_gap_ms.load(.acquire),
+        });
+        try std.testing.expectEqual(@as(u32, 1), tracker.started.load(.acquire));
+    }
+}
+
+fn start_raced(with_torrent: bool) !void {
+    const io = testing_io;
+    var directory = std.testing.tmpDir(.{});
+    defer directory.cleanup();
+    var load: race_test.Load = .{};
+    var farm = try race_test.Farm.init(4);
+    defer farm.destroy(io);
+    for (0..3) |_| try farm.add(io, &load, true, 0);
+    try farm.add(io, null, false, 0);
+    const listed: []const []const u8 = if (with_torrent) &.{} else farm.urls;
+    const fixture = try Fixture.open_tuned(listed, &directory, .{
+        .race_head_start_ms = 100,
+        .source_timeout_ms = 3000,
+    });
+    defer fixture.close();
+    if (with_torrent) {
+        var announced: Announced = .{};
+        try announced.build(farm.urls, false);
+        var root: [engine_module.path_bytes_max]u8 = undefined;
+        const root_len = try directory.dir.realPath(io, &root);
+        var path: [engine_module.path_bytes_max]u8 = undefined;
+        fixture.started = try fixture.engine.start(.{
+            .magnet = announced.uri[0..announced.uri_len],
+            .torrent = announced.source[0..announced.source_len],
+            .output_path = try std.fmt.bufPrint(&path, "{s}/raced", .{root[0..root_len]}),
+            .keep_discovering = true,
+        });
+    }
+    try expect_raced(fixture, &farm, &load);
+}
+
+test "engine trackers: a magnet asks the next tracker while a silent one is waited for" {
+    try start_raced(false);
+}
+
+test "engine trackers: a torrent download asks the next tracker while a silent one is waited for" {
+    try start_raced(true);
 }

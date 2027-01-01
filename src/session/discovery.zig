@@ -14,6 +14,7 @@ const tracker_url = @import("../tracker/url.zig");
 const tracker = @import("../tracker/udp_client.zig");
 const udp = @import("../tracker/udp.zig");
 const lifecycle = @import("../tracker/download_lifecycle.zig");
+const download_race = @import("../tracker/download_race.zig");
 const announce_network = @import("../tracker/announce_network.zig");
 const obfuscation = @import("../tracker/obfuscation.zig");
 const dht_lookup = @import("../dht/lookup.zig");
@@ -166,6 +167,9 @@ pub const Source = struct {
     delayed_trackers: TrackerMask = 0,
     active_tracker: ?usize = null,
     queried_trackers: TrackerMask = 0,
+    flying_trackers: TrackerMask = 0,
+    failed_trackers: TrackerMask = 0,
+    raced_tracker: ?usize = null,
     addresses_len: usize = 0,
     address_next: usize = 0,
     resolvers_len: usize = 0,
@@ -537,28 +541,189 @@ pub const Source = struct {
             }
             if (self.peers_len != start) return .{ .start = start, .end = self.peers_len };
         }
-        while (try self.next_tracker_address(io, context)) |address| {
-            const index = self.active_tracker orelse return error.InvalidDiscoveryState;
-            const start = self.peers_len;
-            self.queried_trackers |= tracker_bit(index);
-            const candidate = try candidate_context(
-                io,
-                context,
-                self.addresses_len - self.address_next + self.trackers_len - self.tracker_next +
-                    @popCount(self.delayed_trackers),
-            );
-            self.query(io, address, index, candidate) catch |err| {
-                if (scope(err) == .transfer) return err;
-                self.tracker_failed(index, err);
-                continue;
-            };
-            try self.tracker_succeeded(io, index);
-            if (self.peers_len != start) return .{ .start = start, .end = self.peers_len };
+        if (self.races()) {
+            if (try self.race_batch(io, context)) |batch| return batch;
+        } else while (try self.next_tracker_address(io, context)) |address| {
+            if (try self.address_batch(io, address, context)) |batch| return batch;
         }
         if (try self.injected_batch(io)) |batch| return batch;
         if (sources.dht) if (try self.next_dht_batch(io, context)) |batch| return batch;
         if (self.tracking) |tracking| try tracking.refresh_pending(context.deadline_ms);
         return self.injected_batch(io);
+    }
+
+    fn address_batch(
+        self: *Source,
+        io: Io,
+        address: Io.net.IpAddress,
+        context: Context,
+    ) !?Batch {
+        const index = self.active_tracker orelse return error.InvalidDiscoveryState;
+        const start = self.peers_len;
+        self.queried_trackers |= tracker_bit(index);
+        const alternatives = self.addresses_len - self.address_next + self.unasked_trackers();
+        const candidate = try candidate_context(io, context, alternatives);
+        self.query(io, address, index, candidate) catch |err| {
+            if (scope(err) == .transfer) return err;
+            self.tracker_failed(index, err);
+            return null;
+        };
+        try self.tracker_succeeded(io, index);
+        if (self.peers_len == start) return null;
+        return .{ .start = start, .end = self.peers_len };
+    }
+
+    fn unasked_trackers(self: *const Source) usize {
+        return self.trackers_len - self.tracker_next + @popCount(self.delayed_trackers);
+    }
+
+    fn races(self: *const Source) bool {
+        const service = self.tracking orelse return false;
+        if (self.private_torrent or self.trackers_len < 2) return false;
+        if (self.network.obfuscated_urls.len != 0) return false;
+        if (self.peer_inbox == null or service.peer_inbox != self.peer_inbox) return false;
+        return download_race.table_of(service.*) != null;
+    }
+
+    fn race_batch(self: *Source, io: Io, context: Context) !?Batch {
+        const service = self.tracking.?.*;
+        while (true) {
+            if (self.address_next < self.addresses_len) {
+                const address = self.workspace.addresses[self.address_next];
+                self.address_next += 1;
+                if (try self.address_batch(io, address, context)) |batch| return batch;
+                continue;
+            }
+            const observed = try self.collect_flights(io);
+            if (try self.injected_batch(io)) |batch| return batch;
+            const index = self.next_raced(io) orelse {
+                if (self.flying_trackers == 0 or self.answered_enough()) return null;
+                try await_flight(service, observed, null, context);
+                continue;
+            };
+            if (self.failed_trackers & tracker_bit(index) != 0) {
+                if (self.flying_trackers != 0) {
+                    try await_flight(service, observed, null, context);
+                    continue;
+                }
+                if (try self.left_to_schedule(index)) {
+                    self.raced_tracker = null;
+                    continue;
+                }
+            }
+            const open_ms = try download_race.first_open_ms(
+                service,
+                self.workspace.tracker_urls[index],
+            );
+            if (open_ms == null or open_ms.? > lifecycle.now_ms(io)) {
+                try await_flight(service, observed, open_ms, context);
+                continue;
+            }
+            self.raced_tracker = null;
+            if (try self.launch_flight(io, context, index, self.unasked_trackers())) continue;
+            try self.open_addresses(io, index, context);
+        }
+    }
+
+    fn left_to_schedule(self: *const Source, index: usize) !bool {
+        if (!self.wait_for_peers) return false;
+        const url = self.workspace.tracker_urls[index];
+        return try download_race.scheduled_ms(self.tracking.?.*, url) != null;
+    }
+
+    fn await_flight(
+        service: lifecycle.Service,
+        observed: u32,
+        open_ms: ?i64,
+        context: Context,
+    ) !void {
+        _ = try operation_time(service.io, context);
+        const finish_ms = @min(open_ms orelse context.deadline_ms, context.deadline_ms);
+        try service.workspace.crowd.wait_change(service.io, observed, .{ .deadline = .{
+            .clock = .awake,
+            .raw = .fromNanoseconds(@as(i96, finish_ms) * std.time.ns_per_ms),
+        } });
+    }
+
+    fn answered_enough(self: *const Source) bool {
+        return self.fanout != null and self.walk.succeeded_tier != null;
+    }
+
+    fn next_raced(self: *Source, io: Io) ?usize {
+        while (self.raced_tracker orelse self.next_tracker_index(io)) |index| {
+            self.raced_tracker = null;
+            switch (self.tier_step(index)) {
+                .attempt => {
+                    self.raced_tracker = index;
+                    return index;
+                },
+                .skip => continue,
+                .stop => {
+                    self.tracker_next = self.trackers_len;
+                    self.delayed_trackers = 0;
+                    return null;
+                },
+            }
+        }
+        return null;
+    }
+
+    fn launch_flight(
+        self: *Source,
+        io: Io,
+        context: Context,
+        index: usize,
+        alternatives: usize,
+    ) !bool {
+        _ = try operation_time(io, context);
+        var announced = context;
+        if (context.listening_port == null and context.listening_address == null) {
+            announced.listening_port = self.listening_port(io, true) catch |err| {
+                if (scope(err) == .transfer) return err;
+                return false;
+            };
+        }
+        if (!try download_race.launch_first(self.tracking.?.*, .{
+            .source = self,
+            .context = announced,
+            .index = index,
+            .alternatives = alternatives,
+        })) return false;
+        self.queried_trackers |= tracker_bit(index);
+        self.flying_trackers |= tracker_bit(index);
+        return true;
+    }
+
+    fn collect_flights(self: *Source, io: Io) !u32 {
+        const service = self.tracking.?.*;
+        const observed = try download_race.harvest(service);
+        for (0..self.trackers_len) |index| {
+            const bit = tracker_bit(index);
+            if (self.flying_trackers & bit == 0) continue;
+            const outcome = try download_race.outcome(service, index);
+            if (outcome == .flying) continue;
+            self.flying_trackers &= ~bit;
+            switch (outcome) {
+                .none, .flying => {},
+                .answered => try self.tracker_succeeded(io, index),
+                .failed => |err| {
+                    if (scope(err) == .transfer) return err;
+                    self.replayed_trackers &= ~bit;
+                    self.tracker_failed(index, err);
+                },
+            }
+        }
+        return observed;
+    }
+
+    fn open_addresses(self: *Source, io: Io, index: usize, context: Context) !void {
+        self.active_tracker = index;
+        const addresses = self.tracker_addresses(io, index, context) catch |err| {
+            if (scope(err) == .transfer) return err;
+            return self.tracker_failed(index, err);
+        };
+        self.addresses_len = addresses.len;
+        self.address_next = 0;
     }
 
     fn injected_batch(self: *Source, io: Io) !?Batch {
@@ -626,6 +791,7 @@ pub const Source = struct {
         for (0..self.trackers_len) |index| {
             if (mask & tracker_bit(index) == 0) continue;
             _ = try operation_time(io, context);
+            if (try self.replay_flight(io, index, context, mask)) continue;
             const addresses = self.tracker_addresses(io, index, context) catch |err| {
                 if (scope(err) == .transfer) return err;
                 self.tracker_failed(index, err);
@@ -648,6 +814,31 @@ pub const Source = struct {
                 break;
             }
         }
+    }
+
+    fn replay_flight(
+        self: *Source,
+        io: Io,
+        index: usize,
+        context: Context,
+        mask: TrackerMask,
+    ) !bool {
+        if (!self.races()) return false;
+        const service = self.tracking.?.*;
+        while (true) {
+            const observed = try self.collect_flights(io);
+            if (self.flying_trackers & tracker_bit(index) != 0) return true;
+            const open_ms = try download_race.first_open_ms(
+                service,
+                self.workspace.tracker_urls[index],
+            );
+            if (open_ms != null and open_ms.? <= lifecycle.now_ms(io)) break;
+            try await_flight(service, observed, open_ms, context);
+        }
+        if (!try self.launch_flight(io, context, index, remaining_trackers(mask, index)))
+            return false;
+        self.replayed_trackers |= tracker_bit(index);
+        return true;
     }
 
     fn remember_replayed(self: *Source, start: usize) void {
@@ -830,27 +1021,24 @@ pub const Source = struct {
                     return null;
                 },
             }
-            self.active_tracker = index;
-            const addresses = self.tracker_addresses(io, index, context) catch |err| {
-                if (scope(err) == .transfer) return err;
-                self.tracker_failed(index, err);
-                continue;
-            };
-            self.addresses_len = addresses.len;
-            self.address_next = 0;
+            try self.open_addresses(io, index, context);
         }
     }
 
     fn next_tracker_index(self: *Source, io: Io) ?usize {
+        const failed = if (self.races()) self.failed_trackers else 0;
         while (self.tracker_next < self.trackers_len) {
             const index = self.tracker_next;
             self.tracker_next += 1;
-            if (self.replayed_trackers & tracker_bit(index) != 0) continue;
-            if (!self.network.silent(io, self.workspace.tracker_urls[index])) return index;
+            const asked = self.replayed_trackers | self.flying_trackers;
+            if (asked & tracker_bit(index) != 0) continue;
+            const silent = self.network.silent(io, self.workspace.tracker_urls[index]);
+            if (!silent and failed & tracker_bit(index) == 0) return index;
             self.delayed_trackers |= tracker_bit(index);
         }
         if (self.delayed_trackers == 0) return null;
-        const index = @ctz(self.delayed_trackers);
+        const never_failed = self.delayed_trackers & ~failed;
+        const index = @ctz(if (never_failed != 0) never_failed else self.delayed_trackers);
         self.delayed_trackers &= ~tracker_bit(index);
         return index;
     }
@@ -899,6 +1087,7 @@ pub const Source = struct {
 
     fn tracker_failed(self: *Source, index: usize, err: anyerror) void {
         self.last_error = err;
+        self.failed_trackers |= tracker_bit(index);
         if (err == error.TrackerDeferred or !self.tracker_obfuscated(index)) return;
         self.obfuscated_failures |= tracker_bit(index);
     }
@@ -914,7 +1103,7 @@ pub const Source = struct {
         return false;
     }
 
-    fn tracker_addresses(
+    pub fn tracker_addresses(
         self: *Source,
         io: Io,
         index: usize,
@@ -1010,17 +1199,43 @@ pub const Source = struct {
         index: usize,
         context: Context,
     ) !void {
-        if (context.listening_address) |listener| {
-            if (std.meta.activeTag(listener) != std.meta.activeTag(address))
-                return error.AddressFamilyUnsupported;
-            if (listener.getPort() == 0) return error.InvalidPort;
-            if (context.listening_port) |port|
-                if (port != listener.getPort()) return error.InvalidDiscoveryState;
-        }
+        try check_listener(address, context);
         switch (self.workspace.trackers[index]) {
             .udp => |value| try self.query_udp(io, address, value, index, context),
             .http => |value| try self.query_http(io, address, value, index, context),
         }
+    }
+
+    fn check_listener(address: Io.net.IpAddress, context: Context) !void {
+        const listener = context.listening_address orelse return;
+        if (std.meta.activeTag(listener) != std.meta.activeTag(address))
+            return error.AddressFamilyUnsupported;
+        if (listener.getPort() == 0) return error.InvalidPort;
+        if (context.listening_port) |port|
+            if (port != listener.getPort()) return error.InvalidDiscoveryState;
+    }
+
+    pub fn tracked_query(
+        self: *Source,
+        io: Io,
+        address: Io.net.IpAddress,
+        index: usize,
+        context: Context,
+    ) !lifecycle.Query {
+        try check_listener(address, context);
+        const port = context.listening_port orelse if (context.listening_address) |listener|
+            listener.getPort()
+        else
+            try self.listening_port(io, address == .ip4);
+        var tracked = self.lifecycle_query(address, index, port, context);
+        switch (self.workspace.trackers[index]) {
+            .http => |url| tracked.http_url = url,
+            .udp => |url| {
+                tracked.url_data = url.url_data;
+                tracked.host = url.host;
+            },
+        }
+        return tracked;
     }
 
     fn requested_peers(self: *const Source, context: Context) i32 {
@@ -1164,7 +1379,7 @@ pub const Source = struct {
     }
 };
 
-const Timing = struct { timeout_ms: u32, deadline_ms: i64, deadline: Io.Clock.Timestamp };
+pub const Timing = struct { timeout_ms: u32, deadline_ms: i64, deadline: Io.Clock.Timestamp };
 
 const Ordered = struct {
     trackers: [trackers_max]Tracker = undefined,
@@ -1218,7 +1433,7 @@ test "discovery: tracker masks cover the first and the last admitted tracker" {
     try std.testing.expect(all & tracker_bit(trackers_max - 1) != 0);
 }
 
-fn candidate_context(io: Io, context: Context, alternatives: usize) !Context {
+pub fn candidate_context(io: Io, context: Context, alternatives: usize) !Context {
     if (alternatives == 0) return context;
     if (alternatives >= dns.addresses_max + trackers_max) return error.InvalidDiscoveryState;
     var bounded = context;
@@ -1231,7 +1446,7 @@ fn candidate_context(io: Io, context: Context, alternatives: usize) !Context {
     return bounded;
 }
 
-fn operation_time(io: Io, context: Context) !Timing {
+pub fn operation_time(io: Io, context: Context) !Timing {
     if (context.operation_timeout_ms == 0 or context.operation_timeout_ms > 60000) {
         return error.InvalidTimeout;
     }

@@ -382,6 +382,7 @@ fn create_tracking(
         .backoff_pct = options.tracker_tuning.backoff_pct,
         .listen_port = context.listening_port orelse 0,
         .ip_filter = if (options.apply_ip_filter_to_trackers) options.peer_filter else null,
+        .private = if (options.cached_torrent) |torrent| torrent.private_torrent else false,
     };
 }
 
@@ -530,7 +531,10 @@ fn prepare_v1(
     if (torrent.private_torrent and options.dht_bootstrap != null)
         return error.PrivateTorrentDhtForbidden;
     _ = try tcp.layout_for(torrent);
-    if (source.tracking) |tracking| tracking.accounting = .{ .known = torrent.length_bytes };
+    if (source.tracking) |tracking| {
+        tracking.accounting = .{ .known = torrent.length_bytes };
+        tracking.private = torrent.private_torrent;
+    }
     source.private_torrent = source.private_torrent or torrent.private_torrent;
     const initial = initial_selection(options);
     var selected = if (initial != null)

@@ -39,6 +39,7 @@ pub const Monitor = struct {
     mirror: std.atomic.Value(?*Monitor) = .init(null),
     job: std.atomic.Value(?*job_pool.Entry) = .init(null),
     scrape_pending: std.atomic.Value(u32) = .init(0),
+    landing_pending: std.atomic.Value(bool) = .init(false),
     alert_sink: ?*const alerts.Sink = null,
     board: ?*tracker_status.Board = null,
     scrapes: std.atomic.Value(u32) = .init(0),
@@ -129,6 +130,15 @@ pub const Monitor = struct {
         entry.wake(io);
     }
 
+    pub fn land(self: *Monitor, io: Io) void {
+        self.wake(io, &self.landing_pending);
+    }
+
+    pub fn take_landing(self: *Monitor) void {
+        if (!self.landing_pending.swap(false, .acq_rel)) return;
+        if (!self.wake_pending()) self.reannounce_requested.reset();
+    }
+
     pub fn take_reannounce(self: *Monitor) bool {
         if (!self.reannounce_pending.swap(false, .acq_rel)) return false;
         if (!self.wake_pending()) self.reannounce_requested.reset();
@@ -145,6 +155,7 @@ pub const Monitor = struct {
     pub fn wake_pending(self: *const Monitor) bool {
         if (self.reannounce_pending.load(.acquire)) return true;
         if (self.scrape_pending.load(.acquire) != 0) return true;
+        if (self.landing_pending.load(.acquire)) return true;
         const board = self.board orelse return false;
         return board.has_pending();
     }
