@@ -113,7 +113,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   private torrent always asks one tracker at a time, in tier order
 - A download of a `.torrent` that waits for peers no longer asks a tracker a second time right after
   it failed to answer. The tracker waits for its retry time, 15 seconds after the first failure, and
-  the answer of another tracker no longer waits behind that second request
+  the answer of another tracker no longer waits behind that second request. The same rule holds
+  for torrents that ask one tracker at a time, such as private ones, and their order is unchanged
 - With many torrents on the same trackers, an HTTP tracker that has not answered yet gets a twelfth
   of `max_concurrent_http_announces`, 4 by default, instead of half. A torrent that finds no place
   there within 1 second asks its next tracker. Private torrents and torrents with one tracker wait
