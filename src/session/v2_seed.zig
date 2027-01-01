@@ -45,6 +45,8 @@ const tcp_peer = @import("../net/tcp_peer.zig");
 const v2_download = @import("v2_download.zig");
 const seed_handoff = @import("seed_handoff.zig");
 const seed_core = @import("seed_core.zig");
+const seed_mode = @import("seed_mode.zig");
+const file_look = @import("../storage/file_look.zig");
 
 pub const connections_max = 128;
 pub const active_connections_max = seed_server.active_connections_max;
@@ -103,8 +105,8 @@ pub const Workspace = struct {
     available: [availability.bytes_max]u8,
     phase: enum { startup, peers } align(seed.hot_alignment),
     arena: ?seed_peers.Arena align(seed.hot_alignment),
-    lazy: @import("seed_mode.zig").Shared align(@alignOf(u64)),
-    verified: @import("seed_mode.zig").Verified,
+    lazy: seed_mode.Shared align(@alignOf(u64)),
+    verified: seed_mode.Verified,
     super_seed_start: @import("super_seed.zig").Start align(seed.hot_alignment),
     choker: @import("choker.zig").Shared align(seed.choker_alignment),
     relay: seed_relay.Relay align(seed.relay_alignment),
@@ -221,6 +223,12 @@ fn verify_file(
 ) !void {
     if (options.available) |bits| try availability.validate(torrent.piece_count, bits);
     if (options.live) |live| live.begin_check();
+    const watched: Core.WatchedFiles = .{
+        .io = io,
+        .storage = storage,
+        .torrent = torrent,
+        .verified = &options.workspace.verified,
+    };
     var verified_bytes: u64 = 0;
     for (0..torrent.piece_count) |index| {
         if (options.available) |bits| {
@@ -229,6 +237,7 @@ fn verify_file(
         if (options.storage_lock) |lock| try lock.lock(io);
         defer if (options.storage_lock) |lock| lock.unlock(io);
         const info = try layout_module.info_native(torrent, @intCast(index));
+        const settled = watched.settled(V2Format.piece_range(torrent, info));
         try v2_piece.verify_storage(
             io,
             storage,
@@ -237,7 +246,7 @@ fn verify_file(
             options.workspace.peer(0).bytes[0..16384],
             std.math.maxInt(i64),
         );
-        options.workspace.verified.mark(@intCast(index));
+        if (settled) |revision| watched.verified.mark(io, info.index, revision);
         if (options.live) |live| {
             live.count_checked();
             try live.mark_verified(@intCast(index));
@@ -456,7 +465,36 @@ const V2Format = struct {
         return torrent.piece_length_bytes > tcp.piece_bytes_max;
     }
 
-    pub fn read_trusted_block(source: Source, info: Piece, request: wire.Request) !?[]const u8 {
+    pub fn stage_holds(source: Source, info: Piece) bool {
+        if (!staged(source.torrent, info)) return false;
+        const stage = if (source.workspace.stage_cache) |*value| value else return false;
+        const wanted = v2_piece.expected(source.torrent, info.index) catch return false;
+        return stage.ready() and std.meta.eql(stage.expected, wanted);
+    }
+
+    pub fn piece_range(_: Torrent, info: Piece) seed_core.SourceRange {
+        return .{
+            .start_bytes = info.storage_offset_bytes,
+            .length_bytes = info.length_bytes,
+        };
+    }
+
+    pub fn pieces_within(torrent: Torrent, range: seed_core.SourceRange) seed_mode.PieceRange {
+        const end_bytes = range.start_bytes +| range.length_bytes;
+        var pieces: ?seed_mode.PieceRange = null;
+        var offset_bytes: u64 = 0;
+        for (torrent.files) |file| {
+            if (offset_bytes >= end_bytes) break;
+            if (file.length_bytes == 0) continue;
+            offset_bytes += file.length_bytes;
+            if (offset_bytes <= range.start_bytes) continue;
+            const start = if (pieces) |known| known.start else file.piece_start;
+            pieces = .{ .start = start, .end = file.piece_start + file.piece_count };
+        }
+        return pieces orelse .{ .start = 0, .end = 0 };
+    }
+
+    pub fn read_trusted_block(source: Source, info: Piece, request: wire.Request) ![]const u8 {
         const block = source.workspace.bytes[0..request.length_bytes];
         @memset(block, 0);
         if (request.begin_bytes >= info.length_bytes) return block;
@@ -465,7 +503,6 @@ const V2Format = struct {
             return error.InvalidRange;
         if (try source.storage.read(source.io, stored, offset) != stored.len)
             return error.FileLengthMismatch;
-        if (!Core.source_unchanged(source, offset, stored.len)) return null;
         return block;
     }
 
@@ -827,11 +864,26 @@ test "v2 seed: aligned short file requests verify each piece read before sending
     try std.testing.expectEqualStrings("de", second.piece.block);
 }
 
-test "v2 seed: leaf hash reads keep served bytes and verified blocks skip rehash until changed" {
+const timestamp_step_ms = 50;
+
+fn read_watched(source: Source, index: u32, length_bytes: u32) ![]const u8 {
+    return Core.read_upload_block(source, try layout_module.info_native(source.torrent, index), .{
+        .piece_index = index,
+        .begin_bytes = 0,
+        .length_bytes = length_bytes,
+    });
+}
+
+fn pass_margin(workspace: *Workspace) void {
+    for (workspace.storage.files.active_entries()) |*entry|
+        entry.look.first_ms -= file_look.settle_ms + 1;
+}
+
+fn watched_files(hybrid: bool) !void {
     const io = testing_io;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
-    var fixture: Fixture = .{};
+    var fixture: Fixture = .{ .hybrid = hybrid };
     const torrent = try fixture.init();
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
@@ -841,43 +893,86 @@ test "v2 seed: leaf hash reads keep served bytes and verified blocks skip rehash
     }, &workspace.storage);
     defer storage.close(io);
     try storage.write(io, "abcde", 0);
-    const later_ns = Io.Clock.real.now(io).nanoseconds + std.time.ns_per_hour;
-    try workspace.verified.reset(torrent.piece_count, .fromNanoseconds(later_ns));
+    const verified = &workspace.verified;
+    try verified.reset(torrent.piece_count);
     var source = fixture_source(torrent, workspace, storage);
-    source.verified = &workspace.verified;
-    var output: [128]u8 = undefined;
-    var writer: Io.Writer = .fixed(&output);
-    const channel: tcp.Channel = .{
-        .writer = &writer,
-        .frame = &source.workspace.frame,
-        .layout = try layout_module.layout_for(torrent),
-    };
-    const request: wire.Request = .{ .piece_index = 0, .begin_bytes = 1, .length_bytes = 2 };
-    try serve_block(channel, source, request);
-    try std.testing.expect(workspace.verified.has(0) and !workspace.verified.has(1));
+    source.verified = verified;
+    for (0..2) |_| {
+        try std.testing.expectEqualStrings("abc", try read_watched(source, 0, 3));
+        try std.testing.expectEqualStrings("de", try read_watched(source, 1, 2));
+        try std.testing.expect(!verified.has(0) and !verified.has(1));
+    }
     var leaves: [1]merkle.Hash = undefined;
     _ = try source_reader(source).read_piece_hashes(1, 0, &leaves);
-    _ = try source_reader(source).read_piece(1, 0);
-    writer = .fixed(&output);
-    try serve_block(channel, source, request);
-    const again = (try wire.decode(writer.buffered(), channel.layout)).message;
-    try std.testing.expectEqualStrings("bc", again.piece.block);
-    try storage.write(io, "xyzXX", 0);
-    writer = .fixed(&output);
-    try serve_block(channel, source, request);
-    const trusted = (try wire.decode(writer.buffered(), channel.layout)).message;
-    try std.testing.expectEqualStrings("yz", trusted.piece.block);
-    workspace.verified.epoch = .zero;
-    writer = .fixed(&output);
-    try std.testing.expectError(error.HashMismatch, serve_block(channel, source, request));
-    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
-    try std.testing.expectError(error.HashMismatch, serve_block(channel, source, .{
-        .piece_index = 1,
-        .begin_bytes = 0,
-        .length_bytes = 2,
-    }));
-    try std.testing.expectEqual(@as(usize, 0), writer.buffered().len);
-    try std.testing.expect(!workspace.verified.has(1));
+    pass_margin(workspace);
+    try std.testing.expectEqualStrings("abc", try read_watched(source, 0, 3));
+    try std.testing.expectEqualStrings("de", try read_watched(source, 1, 2));
+    try std.testing.expect(verified.has(0) and verified.has(1));
+    const root = torrent.files[0].pieces_root.?;
+    for (fixture.source[root.start..root.end]) |*byte| byte.* ^= 0xff;
+    try std.testing.expectEqualStrings("abc", try read_watched(source, 0, 3));
+    for (fixture.source[root.start..root.end]) |*byte| byte.* ^= 0xff;
+    try io.sleep(.fromMilliseconds(timestamp_step_ms), .awake);
+    try storage.write(io, "aXc", 0);
+    try std.testing.expectError(error.HashMismatch, read_watched(source, 0, 3));
+    try std.testing.expect(!verified.has(0) and verified.has(1));
+    pass_margin(workspace);
+    try std.testing.expectError(error.HashMismatch, read_watched(source, 0, 3));
+    try std.testing.expect(!verified.has(0));
+}
+
+test "v2 seed: each file settles alone and a change forgets only its own pieces" {
+    try watched_files(false);
+}
+
+test "v2 seed: each hybrid file settles alone and a change forgets only its own pieces" {
+    try watched_files(true);
+}
+
+test "v2 seed: a file replaced on disk is checked again before it is trusted" {
+    const io = testing_io;
+    const allocator = std.testing.allocator;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var fixture: Fixture = .{};
+    const torrent = try fixture.init();
+    const workspace = try allocator.create(Workspace);
+    defer allocator.destroy(workspace);
+    var memory = try files_module.Memory.init(allocator, .{
+        .files_capacity = 64,
+        .file_pool_size = 1,
+        .pieces_capacity = 64,
+    });
+    defer memory.deinit(allocator);
+    try temporary.dir.createDirPath(io, "source");
+    for ([_][2][]const u8{ .{ "a", "abc" }, .{ "b", "de" }, .{ "empty", "" } }) |file| {
+        var name: [16]u8 = undefined;
+        try temporary.dir.writeFile(io, .{
+            .sub_path = try std.fmt.bufPrint(&name, "source/{s}", .{file[0]}),
+            .data = file[1],
+        });
+    }
+    var path: [files_module.path_bytes_max]u8 = undefined;
+    const storage = try storage_module.open(io, torrent, .{
+        .path = try fixture_path(temporary.dir, &path),
+        .read_only = true,
+        .file_pool_size = 1,
+        .memory = memory,
+    }, &workspace.storage);
+    defer storage.close(io);
+    const verified = &workspace.verified;
+    try verified.reset(torrent.piece_count);
+    var source = fixture_source(torrent, workspace, storage);
+    source.verified = verified;
+    _ = try read_watched(source, 0, 3);
+    pass_margin(workspace);
+    _ = try read_watched(source, 0, 3);
+    try std.testing.expect(verified.has(0));
+    _ = try read_watched(source, 1, 2);
+    try temporary.dir.writeFile(io, .{ .sub_path = "other", .data = "aXc" });
+    try temporary.dir.rename("other", temporary.dir, "source/a", io);
+    try std.testing.expectError(error.HashMismatch, read_watched(source, 0, 3));
+    try std.testing.expect(!verified.has(0));
 }
 
 test "v2 seed: every file verifies before listening or publishing a bitfield" {
@@ -1870,6 +1965,7 @@ test "v2 seed: native four and sixty four MiB pieces serve payload padding and l
             const torrent = try fixture.init(io, file);
             const source = large_source(torrent, workspace, file);
             defer source.workspace.deinit();
+            try workspace.verified.reset(torrent.piece_count);
             try verify_file(io, source.storage, torrent, .{
                 .workspace = workspace,
                 .live = null,
@@ -2055,6 +2151,7 @@ test "v2 seed: native TCP EOF and cancellation close the private Stage before jo
     const workspace = try std.testing.allocator.create(Workspace);
     defer std.testing.allocator.destroy(workspace);
     for ([_]bool{ false, true }) |canceled| {
+        try workspace.verified.reset(torrent.piece_count);
         const source = large_source(torrent, workspace, file);
         try test_native_connection(source, workspace, canceled);
     }
@@ -2073,6 +2170,7 @@ test "v2 seed: native wrong SHA1 prevents bit publication despite valid Merkle c
     defer std.testing.allocator.destroy(workspace);
     const source = large_source(torrent, workspace, file);
     defer source.workspace.deinit();
+    try workspace.verified.reset(torrent.piece_count);
     var progress: progress_module.Progress = .{};
     var live: stream_module.Live = .{};
     try std.testing.expectError(error.HashMismatch, verify_file(io, source.storage, torrent, .{
@@ -2930,6 +3028,7 @@ test "v2 seed: partial verifies retained available files and skips omitted files
     try storage.write(io, "abc", 0);
     storage.multi.entries[0].selected = false;
     workspace.enter_peers(null);
+    try workspace.verified.reset(torrent.piece_count);
     var progress: progress_module.Progress = .{};
     progress.metadata(torrent.length_bytes, torrent.piece_count);
     try verify_file(io, storage, torrent, .{

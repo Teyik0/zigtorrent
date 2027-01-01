@@ -16,6 +16,7 @@ const availability = @import("seed_availability.zig");
 const seed_receive = @import("seed_receive.zig");
 const seed_relay = @import("seed_relay.zig");
 const seed_mode = @import("seed_mode.zig");
+const file_look = @import("../storage/file_look.zig");
 const super_seed = @import("super_seed.zig");
 const choker_module = @import("choker.zig");
 const transfer_rates = @import("transfer_rates.zig");
@@ -146,25 +147,7 @@ pub fn full_bitfield(count: u32, output: []u8) ![]const u8 {
     return bits;
 }
 
-const SourceRange = struct { start_bytes: u64, length_bytes: u64 };
-
-fn entries_unchanged(
-    io: Io,
-    workspace: *files_module.Workspace,
-    verified: *const seed_mode.Verified,
-    range: SourceRange,
-) bool {
-    const entries = workspace.active_entries();
-    const end_bytes = range.start_bytes +| range.length_bytes;
-    var index = files_module.first_entry_at(entries, range.start_bytes);
-    while (index < entries.len and entries[index].offset_bytes < end_bytes) : (index += 1) {
-        const entry = entries[index];
-        if (entry.virtual or entry.length_bytes == 0) continue;
-        const stat = files_module.entry_stat(io, workspace, index) catch return false;
-        if (!verified.unchanged(stat)) return false;
-    }
-    return true;
-}
+pub const SourceRange = struct { start_bytes: u64, length_bytes: u64 };
 
 fn receive_frame(
     channel: tcp.Channel,
@@ -550,7 +533,7 @@ pub fn Seeder(comptime Format: type) type {
             workspace: *Format.Workspace,
         ) !void {
             if (options.seed_mode) try workspace.lazy.reset(piece_count);
-            try workspace.verified.reset_now(io, piece_count);
+            try workspace.verified.reset(piece_count);
             var seed_bytes: [8]u8 = undefined;
             io.random(&seed_bytes);
             try workspace.choker.reset(
@@ -1450,16 +1433,111 @@ pub fn Seeder(comptime Format: type) type {
         ) ![]const u8 {
             if (source.storage_lock) |lock| try lock.lock(source.io);
             defer if (source.storage_lock) |lock| lock.unlock(source.io);
-            if (verified_known(source, info.index)) {
-                if (try Format.read_trusted_block(source, info, request)) |block| return block;
+            const verified = source.verified orelse
+                return read_checked_block(source, info, request);
+            const watched: WatchedFiles = .{
+                .io = source.io,
+                .storage = source.storage,
+                .torrent = source.torrent,
+                .verified = verified,
+            };
+            const piece = Format.piece_range(source.torrent, info);
+            const revision = verified.revision.load(.acquire);
+            if (verified.has(info.index)) {
+                const block = try Format.read_trusted_block(source, info, request);
+                if (watched.settled(block_range(piece, request)) == revision) return block;
             }
-            const block = if (Format.staged(source.torrent, info))
-                try Format.read_staged_block(source, info, request)
-            else
-                try Format.read_piece_block(source, info, request);
-            mark_verified(source, info.index);
+            const settled = watched.settled(piece);
+            const reads_files = !Format.stage_holds(source, info);
+            const block = try read_checked_block(source, info, request);
+            if (settled) |value| if (reads_files) verified.mark(source.io, info.index, value);
             return block;
         }
+
+        fn read_checked_block(source: Source, info: Piece, request: wire.Request) ![]const u8 {
+            if (Format.staged(source.torrent, info))
+                return Format.read_staged_block(source, info, request);
+            return Format.read_piece_block(source, info, request);
+        }
+
+        fn block_range(piece: SourceRange, request: wire.Request) SourceRange {
+            const begin_bytes = @min(request.begin_bytes, piece.length_bytes);
+            return .{
+                .start_bytes = piece.start_bytes + begin_bytes,
+                .length_bytes = @min(request.length_bytes, piece.length_bytes - begin_bytes),
+            };
+        }
+
+        pub const WatchedFiles = struct {
+            io: Io,
+            storage: files_module.Storage,
+            torrent: Torrent,
+            verified: *seed_mode.Verified,
+
+            pub fn settled(self: WatchedFiles, range: SourceRange) ?u32 {
+                const protection = self.io.swapCancelProtection(.blocked);
+                defer _ = self.io.swapCancelProtection(protection);
+                var revision = self.verified.revision.load(.acquire);
+                const asked: file_look.Now = .read(self.io);
+                const quiet = switch (self.storage) {
+                    .single => |file| self.observe(&revision, &self.verified.single, .{
+                        .stat = file.stat(self.io) catch return null,
+                        .asked = asked,
+                        .file = .{ .start_bytes = 0, .length_bytes = std.math.maxInt(u64) },
+                    }),
+                    .multi => |workspace| self.entries_settled(&revision, workspace, range),
+                };
+                return if (quiet) revision else null;
+            }
+
+            fn entries_settled(
+                self: WatchedFiles,
+                revision: *u32,
+                workspace: *files_module.Workspace,
+                range: SourceRange,
+            ) bool {
+                const entries = workspace.active_entries();
+                const end_bytes = range.start_bytes +| range.length_bytes;
+                var quiet = true;
+                const first = files_module.first_entry_at(entries, range.start_bytes);
+                for (entries[first..], first..) |*entry, index| {
+                    if (entry.offset_bytes >= end_bytes) break;
+                    if (entry.virtual or entry.length_bytes == 0) continue;
+                    const asked: file_look.Now = .read(self.io);
+                    const stat = files_module.entry_stat(self.io, workspace, index) catch {
+                        quiet = false;
+                        continue;
+                    };
+                    const entry_quiet = self.observe(revision, &entry.look, .{
+                        .stat = stat,
+                        .asked = asked,
+                        .file = .{
+                            .start_bytes = entry.offset_bytes,
+                            .length_bytes = entry.length_bytes,
+                        },
+                    });
+                    if (!entry_quiet) quiet = false;
+                }
+                return quiet;
+            }
+
+            fn observe(
+                self: WatchedFiles,
+                revision: *u32,
+                look: *file_look.Look,
+                seen: struct { stat: Io.File.Stat, asked: file_look.Now, file: SourceRange },
+            ) bool {
+                self.verified.mutex.lockUncancelable(self.io);
+                defer self.verified.mutex.unlock(self.io);
+                const outcome = look.observe(seen.stat, seen.asked.answered(self.io));
+                if (outcome.invalidates) {
+                    const current = self.verified.revision.load(.acquire) == revision.*;
+                    self.verified.forget(Format.pieces_within(self.torrent, seen.file));
+                    if (current) revision.* = self.verified.revision.load(.acquire);
+                }
+                return outcome.settled;
+            }
+        };
 
         pub fn track_reset(source: Source) void {
             source.workspace.stats = .{};
@@ -1684,28 +1762,6 @@ pub fn Seeder(comptime Format: type) type {
                     .withdrawn_piece = &source.workspace.withdrawn_piece,
                 },
             );
-        }
-
-        pub fn verified_known(source: Source, index: u32) bool {
-            const verified = source.verified orelse return false;
-            return verified.has(index);
-        }
-
-        pub fn mark_verified(source: Source, index: u32) void {
-            if (source.verified) |verified| verified.mark(index);
-        }
-
-        pub fn source_unchanged(source: Source, start_bytes: u64, length_bytes: u64) bool {
-            const verified = source.verified orelse return false;
-            const protection = source.io.swapCancelProtection(.blocked);
-            defer _ = source.io.swapCancelProtection(protection);
-            return switch (source.storage) {
-                .single => |file| verified.unchanged(file.stat(source.io) catch return false),
-                .multi => |workspace| entries_unchanged(source.io, workspace, verified, .{
-                    .start_bytes = start_bytes,
-                    .length_bytes = length_bytes,
-                }),
-            };
         }
 
         pub fn lazy_servable(source: Source, index: u32) !bool {

@@ -61,11 +61,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   write one part at a time
 - SHA-1 and SHA-256 use the SHA instructions of x86-64 processors, and of ARM processors on
   Linux, found when the program runs, so the published builds use them too. With one fast local
-  peer on x86-64, a 384 MiB v1 download takes about 40 % less time, and a v2 one about 70 %
-  less. On ARM Linux, about 25 % and 50 % less
+  peer on x86-64, a 384 MiB v1 download takes 33 to 41 % less time, and a v2 one 69 to 74 %
+  less. On ARM Linux, 26 to 27 % and 52 to 56 % less
 
 ### Fixed
 
+- Seeding right after a download no longer hashes the whole piece again for every 16 KiB block
+  until the next restart. Once a file has kept the same number, size and dates for 2 s, each of
+  its pieces is checked once and then read directly. A file that changes is checked again. With
+  1 MiB pieces, sending 96 MiB to a second local peer goes from 3 s to 0.2 s, and seeding at
+  5 MB/s uses 0.7 s of processor time instead of 5.1 s. With 4 and 16 MiB pieces, later peers
+  get the data 6 to 10 times faster
 - A seed paused while its full check ends on missing or damaged pieces stays paused. Now and then
   it ended as `complete` with a completion date, and `resume` answered `TransferNotPaused`
 - A download that cannot use a selected file because it is not a regular file, is another
