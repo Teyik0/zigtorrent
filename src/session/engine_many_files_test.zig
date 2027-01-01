@@ -5,6 +5,7 @@ const engine_module = @import("engine.zig");
 const merkle = @import("../torrent/merkle.zig");
 
 const Engine = engine_module.Engine;
+const Slot = @typeInfo(@FieldType(Engine, "slots")).pointer.child;
 const piece_bytes_len = 16384;
 const pieces_per_file = 2;
 const files_count_max = 65;
@@ -12,6 +13,7 @@ const rate_bytes_s = 16384;
 const poll_ms = 5;
 const polls_max = 6000;
 const polls_after_delete = 20;
+const leaving_rounds_count = 4;
 
 const Format = enum {
     v1,
@@ -23,6 +25,7 @@ const Format = enum {
     }
 };
 const Stage = enum { unfinished, finished, restarted };
+const Leaving = enum { pause, remove, close };
 const Case = struct { format: Format, files_count: usize, stage: Stage };
 
 const Fixture = struct {
@@ -381,6 +384,60 @@ const Fixture = struct {
         try self.delete_outside();
     }
 
+    fn slot(self: *Fixture) !*Slot {
+        for (self.leecher.slots) |*candidate| {
+            if (candidate.state != .empty and candidate.handle == self.handle) return candidate;
+        }
+        return error.TestUnexpectedResult;
+    }
+
+    fn finish_paused(self: *Fixture) !void {
+        self.priorities = @splat(1);
+        try self.start_download(&.{});
+        try self.limit(-1);
+        try self.wait_complete();
+        for (0..polls_max) |_| {
+            if ((try self.slot()).done_after_flush.load(.acquire)) break;
+            try self.poll();
+        } else return error.Timeout;
+        _ = try self.leecher.pause(self.handle);
+    }
+
+    fn leave(self: *Fixture, leaving: Leaving) !void {
+        switch (leaving) {
+            .pause => {
+                const paused = try self.leecher.pause(self.handle);
+                return std.testing.expectEqual(engine_module.State.paused, paused.state);
+            },
+            .remove => try self.leecher.remove(self.handle),
+            .close => {
+                const next = try open_engine();
+                close_engine(self.leecher);
+                self.leecher = next;
+                _ = try self.leecher.listen_tcp(.{ .ip4 = .loopback(0) });
+            },
+        }
+        try self.temporary.dir.deleteTree(testing_io, "output");
+    }
+
+    fn leave_while_resuming(self: *Fixture, leaving: Leaving) !void {
+        try self.start_seed();
+        for (0..leaving_rounds_count) |round| {
+            if (round == 0 or leaving != .pause) try self.finish_paused();
+            _ = try self.leecher.resume_transfer(self.handle);
+            self.priorities[0] = @intCast(round % 2);
+            _ = self.leecher.set_file_priorities(self.handle, self.wanted(), false) catch |err| {
+                if (err != error.FilePolicyBusy) return err;
+            };
+            try testing_io.sleep(.fromMilliseconds(@intCast(round)), .awake);
+            try self.leave(leaving);
+        }
+        if (leaving != .pause) return;
+        _ = try self.leecher.resume_transfer(self.handle);
+        try self.select_first_file(1);
+        try self.expect_output();
+    }
+
     fn describe(self: *Fixture, failure: anyerror) void {
         std.debug.print("{t}, {d} files, {t}, step {s}: {t}\n", .{
             self.case.format, self.case.files_count, self.case.stage, self.step, failure,
@@ -419,6 +476,29 @@ fn check_reselected(format: Format, files_count: usize) !void {
         };
     }
     if (failed) |err| return err;
+}
+
+fn check_leaving(leaving: Leaving) !void {
+    const fixture = try std.testing.allocator.create(Fixture);
+    defer std.testing.allocator.destroy(fixture);
+    try fixture.init(.{ .format = .v1, .files_count = 65, .stage = .finished });
+    defer fixture.deinit();
+    fixture.leave_while_resuming(leaving) catch |err| {
+        fixture.describe(err);
+        return err;
+    };
+}
+
+test "engine many files: a finished pack pauses while it starts to seed again" {
+    try check_leaving(.pause);
+}
+
+test "engine many files: a finished pack leaves while it starts to seed again" {
+    try check_leaving(.remove);
+}
+
+test "engine many files: an engine closes while a finished pack starts to seed again" {
+    try check_leaving(.close);
 }
 
 test "engine many files: a v1 pack of 64 goes on when a file is selected again" {

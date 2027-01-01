@@ -26,6 +26,9 @@ const v1_length_bytes = v1_files_count * v1_file_bytes;
 const v1_pieces_count = v1_length_bytes / v1_piece_bytes;
 const name_bytes = 5;
 const capacity_files = 8192;
+const reader_changes_count = 20;
+const reader_burst_count = 64;
+const reader_polls_max = 10000;
 
 const V1Fixture = struct {
     source: [v1_pieces_count * 20 + v1_files_count * name_bytes]u8 = undefined,
@@ -290,6 +293,76 @@ test "file capacity: a pooled selection change keeps one lock per file and leave
             try std.testing.expectEqualSlices(u8, fixture.payload[0..v1_piece_bytes], &bytes);
             try storage.write(io, &bytes, 0);
         }
+    }
+    for (0..10) |index| try claim(temporary.dir, index);
+}
+
+const PoolReader = struct {
+    storage: files.Storage,
+    expected: [v1_piece_bytes]u8,
+    reads_count: std.atomic.Value(u32) = .init(0),
+    stopped: std.atomic.Value(bool) = .init(false),
+
+    fn run(self: *PoolReader, io: Io) !void {
+        while (!self.stopped.load(.acquire)) {
+            for (0..reader_burst_count) |_| try self.read_once(io);
+            try io.sleep(.fromMilliseconds(1), .awake);
+        }
+    }
+
+    fn read_once(self: *PoolReader, io: Io) !void {
+        var bytes: [v1_piece_bytes]u8 = undefined;
+        try std.testing.expectEqual(bytes.len, try self.storage.read(io, &bytes, 0));
+        try std.testing.expectEqualSlices(u8, &self.expected, &bytes);
+        _ = self.reads_count.fetchAdd(1, .release);
+    }
+
+    fn wait_reads(self: *PoolReader, io: Io) !void {
+        const before = self.reads_count.load(.acquire);
+        for (0..reader_polls_max) |_| {
+            if (self.reads_count.load(.acquire) -% before > 1) return;
+            try io.sleep(.fromMilliseconds(1), .awake);
+        }
+        return error.Timeout;
+    }
+};
+
+test "file capacity: a pooled selection change runs beside a reader" {
+    const io = testing_io;
+    const allocator = std.testing.allocator;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const fixture = try allocator.create(V1Fixture);
+    defer allocator.destroy(fixture);
+    in_place.assign_defaults(V1Fixture, fixture);
+    var memory = try V1Memory.init(allocator);
+    defer memory.deinit(allocator);
+    const torrent = try fixture.torrent();
+    var path: [files.path_bytes_max]u8 = undefined;
+    const storage = try files.open(io, torrent, .{
+        .path = try output_path(temporary.dir, &path),
+        .selected_set = fixture.select(),
+        .dynamic_selection = true,
+        .memory = memory.storage,
+    }, &fixture.storage_workspace);
+    {
+        defer storage.close(io);
+        try storage.write(io, fixture.payload[0..v1_piece_bytes], 0);
+        @memset(&fixture.verified, 0);
+        fixture.verified[0] = 0x80;
+        var reader: PoolReader = .{
+            .storage = storage,
+            .expected = fixture.payload[0..v1_piece_bytes].*,
+        };
+        var reading = try io.concurrent(PoolReader.run, .{ &reader, io });
+        defer reading.cancel(io) catch {};
+        for (0..reader_changes_count) |index| {
+            try reselect_first(fixture, storage, index % 2 == 1);
+            try reader.wait_reads(io);
+        }
+        reader.stopped.store(true, .release);
+        try reading.await(io);
+        try std.testing.expectEqual(@as(u8, 0x80), fixture.verified[0]);
     }
     for (0..10) |index| try claim(temporary.dir, index);
 }
