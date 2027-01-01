@@ -230,6 +230,8 @@ pub fn reselect_set(
     if (!differs(workspace.active_entries(), selected)) return transaction.report;
     if (excludes_data(workspace.active_entries(), selected))
         try files.ensure_unselected_store(io, torrent, workspace);
+    const store_bytes = try files.unselected_store_bytes(io, workspace);
+    errdefer undo_store(io, torrent, workspace, store_bytes);
     try files.begin_transaction(io, workspace, &transaction.target);
     errdefer files.abort_transaction(io, workspace, &transaction.target);
     const length = (torrent.piece_count() + 7) / 8;
@@ -244,6 +246,18 @@ pub fn reselect_set(
     transaction.report.selected_files = legacy_mask(workspace.active_entries());
     release_store(io, torrent, workspace);
     return transaction.report;
+}
+
+fn undo_store(
+    io: Io,
+    torrent: metainfo.Torrent,
+    workspace: *files.Workspace,
+    store_bytes: u64,
+) void {
+    const protection = io.swapCancelProtection(.blocked);
+    defer _ = io.swapCancelProtection(protection);
+    files.trim_unselected_store(io, workspace, store_bytes) catch {};
+    files.release_unselected_store(io, torrent, workspace) catch {};
 }
 
 fn release_store(io: Io, torrent: metainfo.Torrent, workspace: *files.Workspace) void {
@@ -887,6 +901,10 @@ test "reselection: single file remains absent until activation and Stage handles
         try std.testing.expectEqual(
             @as(u64, length),
             (try workspace.entries[0].file.stat(io)).size,
+        );
+        try std.testing.expectEqual(
+            @as(u64, files.sidecar_header_bytes),
+            try workspace.sidecar.?.length(io),
         );
         try std.testing.expectEqual(@as(u32, 1), try resume_module.scan_storage(
             io,
