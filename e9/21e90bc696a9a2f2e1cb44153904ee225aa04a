@@ -1,0 +1,21 @@
+sdk/tests/tracker_completed_network.ts
+  s_7be80827c127fe::t_9bd57feebf5148 329-353,403
+src/session/discovery.zig
+  s_7be80827c127fe::t_b0c60ba551d46c 675-678
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e921e90bc696a9a2f2e1cb44153904ee225aa04a",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
