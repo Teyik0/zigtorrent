@@ -62,6 +62,7 @@ const Fixture = struct {
         keep_discovering: bool = true,
         defer_storage: bool = true,
         resume_data: []const u8 = &.{},
+        modified_s: ?i64 = null,
     };
 
     fn write_content(self: *Fixture, case: Case, output: []u8) ![]const u8 {
@@ -70,15 +71,26 @@ const Fixture = struct {
         const root = try std.fmt.bufPrint(&name, "c{d:0>3}", .{case.index});
         const data = if (case.intact) content else damaged;
         if (case.format == .v1) {
-            try self.temporary.dir.writeFile(io, .{ .sub_path = root, .data = data });
+            try self.write_file(root, data, case.modified_s);
         } else {
             self.temporary.dir.createDir(io, root, .default_dir) catch |err|
                 if (err != error.PathAlreadyExists) return err;
             var file: [40]u8 = undefined;
             const path = try std.fmt.bufPrint(&file, "{s}/a", .{root});
-            try self.temporary.dir.writeFile(io, .{ .sub_path = path, .data = data });
+            try self.write_file(path, data, case.modified_s);
         }
         return std.fmt.bufPrint(output, "{s}/{s}", .{ self.parent[0..self.parent_len], root });
+    }
+
+    fn write_file(self: *Fixture, path: []const u8, data: []const u8, modified_s: ?i64) !void {
+        const io = testing_io;
+        try self.temporary.dir.writeFile(io, .{ .sub_path = path, .data = data });
+        const date: Io.Timestamp = .fromNanoseconds(
+            @as(i96, modified_s orelse return) * std.time.ns_per_s,
+        );
+        const file = try self.temporary.dir.openFile(io, path, .{ .mode = .read_write });
+        defer file.close(io);
+        try file.setTimestamps(io, .{ .modify_timestamp = .{ .new = date } });
     }
 
     fn add_seed(self: *Fixture, case: Case) !u32 {
@@ -597,6 +609,92 @@ fn wait_verified(engine: *Engine, handle: u32) !void {
         try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
     }
     return error.Timeout;
+}
+
+fn slot_of(engine: *Engine, handle: u32) !*@TypeOf(engine.slots[0]) {
+    for (engine.slots) |*slot| if (slot.handle == handle) return slot;
+    return error.TestUnexpectedResult;
+}
+
+fn wait_priorities_applied(engine: *Engine, handle: u32) !void {
+    const io = engine.runtime.io();
+    const slot = try slot_of(engine, handle);
+    for (0..polls_max) |_| {
+        engine.tick();
+        const policy = slot.file_policy.snapshot(io);
+        if (!slot.resume_priorities_pending and !policy.pending and !policy.applying) return;
+        try io.sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
+fn wait_damage_found(engine: *Engine, handle: u32) !void {
+    for (0..polls_max) |_| {
+        engine.tick();
+        const status = try engine.torrent_status(handle);
+        if (status.pieces_checked == 1 and status.pieces_verified == 0) return;
+        try engine.runtime.io().sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.Timeout;
+}
+
+test "engine check: resume data spares a complete download its read until a file date moves" {
+    var fixture: Fixture = undefined;
+    try fixture.open(.{ .transfers_limit = 3, .active_transfers_max = 3 });
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    const bytes = try std.testing.allocator.alloc(u8, 64 * 1024);
+    defer std.testing.allocator.free(bytes);
+    for (formats, 0..) |format, index| {
+        errdefer std.debug.print("{t} download\n", .{format});
+        var case: Fixture.Case = .{
+            .index = index,
+            .format = format,
+            .defer_storage = false,
+            .modified_s = 86400,
+        };
+        const first = try fixture.add_download(case);
+        try wait_verified(engine, first);
+        case.resume_data = try fixture.saved(first, bytes);
+        case.resume_existing = false;
+        case.intact = false;
+        try engine.remove(first);
+        const unread = try fixture.add_download(case);
+        try wait_verified(engine, unread);
+        try wait_priorities_applied(engine, unread);
+        const status = try engine.torrent_status(unread);
+        try std.testing.expectEqual(@as(u32, 1), status.pieces_verified);
+        try std.testing.expectEqual(@as(u32, 0), status.pieces_checked);
+        try engine.remove(unread);
+        case.modified_s = 2 * 86400;
+        const moved = try fixture.add_download(case);
+        try wait_damage_found(engine, moved);
+        try engine.remove(moved);
+    }
+}
+
+test "engine check: resume data spares a complete seed its read until a file date moves" {
+    var fixture: Fixture = undefined;
+    try fixture.open(.{ .transfers_limit = 3, .active_transfers_max = 3 });
+    defer fixture.deinit();
+    const engine = fixture.engine;
+    const bytes = try std.testing.allocator.alloc(u8, 64 * 1024);
+    defer std.testing.allocator.free(bytes);
+    for (formats, 0..) |format, index| {
+        errdefer std.debug.print("{t} seed\n", .{format});
+        var case: Fixture.Case = .{ .index = index, .format = format, .modified_s = 86400 };
+        const first = try fixture.add_seed(case);
+        try wait_seeding(engine, first);
+        case.resume_data = try fixture.saved(first, bytes);
+        try engine.remove(first);
+        for ([_]i64{ 86400, 2 * 86400 }, [_]bool{ true, false }) |modified_s, trusted| {
+            case.modified_s = modified_s;
+            const reloaded = try fixture.add_seed(case);
+            try std.testing.expectEqual(trusted, (try slot_of(engine, reloaded)).seed_mode);
+            try wait_seeding(engine, reloaded);
+            try engine.remove(reloaded);
+        }
+    }
 }
 
 test "engine check: a plain reload opens the files of a paused torrent saved before a recheck" {

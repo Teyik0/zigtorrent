@@ -434,6 +434,14 @@ pub const Controller = struct {
         return self.request_files(io, .{ .priorities = priorities, .first_last = first_last });
     }
 
+    pub fn holds(self: *Controller, io: Io, wanted: Request) bool {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        if (!self.configured or self.pending or self.applying) return false;
+        if (self.failure != null or wanted.first_last != self.requested_first_last) return false;
+        return std.mem.eql(u8, wanted.priorities, self.requested_table());
+    }
+
     pub fn request_files(self: *Controller, io: Io, wanted: Request) !u64 {
         const priorities = wanted.priorities;
         self.mutex.lockUncancelable(io);

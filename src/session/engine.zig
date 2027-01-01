@@ -1287,6 +1287,7 @@ const Slot = struct {
                 .source_timeout_ms = source.source_timeout_ms,
                 .peer_timeout_ms = self.v2_options.peer_timeout_ms orelse 3000,
                 .resume_existing = self.v2_options.resume_existing,
+                .verified_pieces = self.v2_options.verified_pieces,
                 .dht_bootstrap = source.dht_bootstrap,
                 .tracker_policy = self.tracker_policy,
                 .tls_root_der = self.tls_roots,
@@ -4576,7 +4577,8 @@ pub const Engine = struct {
             try resume_session.verify_identity(data, hybrid, slot.v2_torrent.info_hash);
             if (!resume_session.complete(data, slot.v2_torrent.piece_count)) {
                 slot.seed_verified = try self.trusted_resume_pieces(slot, data);
-            } else if (data.seed_mode) slot.seed_mode = true;
+            } else slot.seed_mode = data.seed_mode or
+                try self.trusted_resume_pieces(slot, data) != null;
             return;
         }
         try resume_session.verify_identity(data, slot.seed_torrent.info_hash, null);
@@ -4612,7 +4614,9 @@ pub const Engine = struct {
         slot: *Slot,
         data: resume_data.ResumeData,
     ) !?[]const u8 {
-        if (slot.v2 and slot.v2_magnet != null) return null;
+        if (slot.v2) if (slot.v2_magnet) |source| {
+            if (!source.cache.resolved) return null;
+        };
         const torrent = if (slot.v2)
             try v2_storage.file_view(slot.v2_torrent, self.stamp_memory.translated)
         else
@@ -4684,11 +4688,15 @@ pub const Engine = struct {
 
     fn apply_resume_priorities(self: *Engine, slot: *Slot) void {
         if (!slot.resume_priorities_pending) return;
-        const priorities = slot.memory.resume_priorities[0..slot.resume_priorities_len];
-        _ = slot.file_policy.request_files(self.runtime.io(), .{
+        const wanted: file_policy_module.Request = .{
             .files = policy_files(slot),
-            .priorities = priorities,
-        }) catch |err| {
+            .priorities = slot.memory.resume_priorities[0..slot.resume_priorities_len],
+        };
+        if (slot.file_policy.holds(self.runtime.io(), wanted)) {
+            slot.resume_priorities_pending = false;
+            return;
+        }
+        _ = slot.file_policy.request_files(self.runtime.io(), wanted) catch |err| {
             if (err == error.FilePolicyNotReady or err == error.FilePolicyBusy) return;
             slot.resume_priorities_pending = false;
             slot.alert_sink.post_error(self.runtime.io(), .file_prio, err, .none);
