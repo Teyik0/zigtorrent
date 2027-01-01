@@ -1,0 +1,23 @@
+src/tracker/download_lifecycle.zig
+  s_7be80827c127fe::t_96243af95ba42f 2274,2317
+src/session/direct_v2_discovery.zig
+  s_7be80827c127fe::t_2a40dce9ad7f4f 111
+src/session/engine.zig
+  s_7be80827c127fe::t_3ed45a2cdbb1e7 2686
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2974489176ad5c74f44b94846e63a590c969ba34",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
