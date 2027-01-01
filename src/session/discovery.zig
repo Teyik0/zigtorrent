@@ -672,6 +672,10 @@ pub const Source = struct {
                 return false;
             };
         }
+        if (announced.listening_port) |port|
+            self.tracking.?.listen_port = port
+        else if (announced.listening_address) |listener|
+            self.tracking.?.listen_port = listener.getPort();
         if (!try download_race.launch_first(self.tracking.?.*, .{
             .source = self,
             .context = announced,

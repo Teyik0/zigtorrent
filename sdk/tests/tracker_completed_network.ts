@@ -326,6 +326,31 @@ async function silent_trackers(version: TorrentVersion, kind: Kind, how: "x.pe" 
     });
 }
 
+async function added_by_hand(version: TorrentVersion, kind: Kind): Promise<void> {
+    const added = new LogTracker(kind);
+    await added.listen();
+    try {
+        await with_fixture(
+            { kind, trackers: [new LogTracker(kind, { refuse: true })], version },
+            async (fixture) => {
+                const { client } = fixture;
+                const handle = await download(fixture, { dynamic_selection: false }, false);
+                unwrap(await client.add_tracker(handle, added.url));
+                await logged([added], ({ log }) => log.length !== 0);
+                await delay(quiet_ms);
+                unwrap(await client.connect_peer(handle, fixture.source));
+                await until(client, handle, seeding);
+                await delay(quiet_ms * 2);
+                unwrap(await client.pause(handle));
+                await logged([added], ({ log }) => log.at(-1)?.event === "stopped");
+                ordered([added], told([added], "started"));
+            }
+        );
+    } finally {
+        await added.close();
+    }
+}
+
 async function refused_private(version: TorrentVersion, kind: Kind): Promise<void> {
     const tracker = new LogTracker(kind, { delay_ms: quiet_ms, refuse: true });
     const plan = { kind, private_torrent: true, trackers: [tracker], version };
@@ -375,6 +400,7 @@ async function main(): Promise<void> {
     for (const version of ["v1", "v2", "hybrid"] as const) {
         for (const kind of ["udp", "http"] as const) {
             const runs: Record<string, () => Promise<void>> = {
+                added: () => added_by_hand(version, kind),
                 connect: () => silent_trackers(version, kind, "connect"),
                 end: () => stopped_at_the_end(version, kind),
                 fixed: () => completes_once(version, kind, false),
