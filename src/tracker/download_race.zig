@@ -126,6 +126,7 @@ pub fn launch_first(service: lifecycle.Service, request: FirstRequest) !bool {
         table_of(service).?.release(service.io, attempt);
         return false;
     };
+    std.debug.print("TRACE {d} launch_first {d}\n", .{ lifecycle.now_ms(service.io), request.index });
     workspace.first[request.index] = .flying;
     service.monitor.phase.store(.announcing, .release);
     return true;
@@ -280,6 +281,7 @@ fn retake(
         return null;
     };
     if (record.flying or record.started_attempted) {
+        std.debug.print("TRACE {d} retake drops a landed flight\n", .{lifecycle.now_ms(service.io)});
         if (flown.session) |*session| session.deinit(service.io);
         return null;
     }

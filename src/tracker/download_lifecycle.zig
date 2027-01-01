@@ -249,6 +249,9 @@ pub const Service = struct {
             try download_race.land_finished(self);
         }
         if (record.schedule.retired) return error.TrackerRetired;
+        std.debug.print("TRACE {d} query_locked port {d} next {d}\n", .{
+            now_ms(self.io), effective.address.getPort(), record.schedule.next_ms,
+        });
         record.query = effective;
         return self.announce(record, effective, self.query_deadline());
     }
@@ -297,6 +300,7 @@ pub const Service = struct {
         defer self.workspace.mutex.unlock(self.io);
         if (self.workspace.service_active.load(.acquire)) return;
         if (!self.monitor.take_reannounce()) return;
+        std.debug.print("TRACE {d} refresh_pending reannounce\n", .{now_ms(self.io)});
         for (self.workspace.live_records()) |*record| {
             if (record.query == null or record.schedule.retired or record.flying) continue;
             record.schedule.request(now_ms(self.io));
@@ -674,6 +678,7 @@ pub const Service = struct {
         try self.sync_board_locked(finish_ms);
         if (self.monitor.take_scrape()) |request| _ = try self.scrape_locked(request.tracker_index);
         const requested = self.monitor.take_reannounce();
+        if (requested) std.debug.print("TRACE {d} tick reannounce\n", .{now_ms(self.io)});
         const fanout = self.fanout orelse tiers.Fanout{};
         var walks = [2]tiers.Walk{ .{ .fanout = fanout }, .{ .fanout = fanout } };
         self.workspace.sync_order();
@@ -703,6 +708,9 @@ pub const Service = struct {
                     next_ms = @min(next_ms, open_ms);
                     break;
                 }
+                std.debug.print("TRACE {d} tick asks port {d} idle {} next {d} used {d}\n", .{
+                    now_ms(self.io), query_options.address.getPort(), idle, record.schedule.next_ms, self.workspace.records_used,
+                });
                 record.idle = false;
                 record.silence_ignored = false;
                 const asked = self.refresh_query(query_options);
@@ -869,6 +877,9 @@ pub const Service = struct {
         event: udp.Event,
         finish_ms: i64,
     ) !udp.AnnounceResponse {
+        std.debug.print("TRACE {d} ask port {d} event {d} flying {} attempted {}\n", .{
+            now_ms(self.io), query_options.address.getPort(), @backingInt(event), record.flying, record.started_attempted,
+        });
         const waited_ms = if (event == .started) try self.wait_farewell(record) else 0;
         const tracker_index = if (record.query) |value| value.tracker_index else 0;
         self.alerting().announcing(self.io, tracker_index, @backingInt(event));
@@ -878,6 +889,9 @@ pub const Service = struct {
     pub fn land(self: Service, record: *Record, landing: Landing) !void {
         defer self.publish_locked();
         record.updating = false;
+        std.debug.print("TRACE {d} land port {d} {s}\n", .{
+            now_ms(self.io), landing.query.address.getPort(), if (landing.result) |_| "ok" else |err| @errorName(err),
+        });
         const response = landing.result catch |err| {
             if (err == error.TrackerDeferred) {
                 record.schedule.next_ms = now_ms(self.io) + schedule_module.manual_delay_ms_min;
