@@ -1657,6 +1657,40 @@ test "uTP stream: persistent accepted stream renews bounded default reads and fi
     try std.testing.expectEqual(@as(u16, 1), fixture.multiplexer.snapshot(io).tombstones);
 }
 
+test "uTP stream: many small writes never fill the shared queue with acknowledgements" {
+    var fixture = try PersistentTest.init(3000);
+    defer fixture.deinit();
+    const io = fixture.runtime.io();
+    const finish_us = try now_us(io) + 2500000;
+    const address = &fixture.stream.socket.address;
+    for (0..mux.queue_packets_max + 2) |index| {
+        try fixture.stream.write_all_until("piece", finish_us);
+        var bytes: [packet.header_bytes + 5]u8 = undefined;
+        const received = try fixture.peer.receiveTimeout(io, &bytes, deadline(finish_us));
+        const sequence = (try packet.decode(received.data)).seq_nr;
+        const last = index == mux.queue_packets_max + 1;
+        const reply = try packet.encode(.{
+            .kind = if (last) .data else .state,
+            .connection_id = 0,
+            .seq_nr = 8,
+            .ack_nr = sequence,
+            .timestamp_us = 0,
+            .timestamp_difference_us = 0,
+            .window_size = 65536,
+            .payload = if (last) "have" else "",
+        }, &bytes);
+        try fixture.peer.sendTimeout(io, address, reply, deadline(finish_us));
+        while (fixture.multiplexer.snapshot(io).queued == 0) {
+            _ = try fixture.stream.operation_time(finish_us);
+            try io.sleep(.fromMilliseconds(1), .awake);
+        }
+    }
+    try std.testing.expectEqual(@as(u64, 0), fixture.multiplexer.snapshot(io).queue_full);
+    var output: [4]u8 = undefined;
+    try fixture.stream.read_all_until(&output, finish_us);
+    try std.testing.expectEqualStrings("have", &output);
+}
+
 test "uTP stream: a late reader ends cleanly when the peer FIN and RESET wait together" {
     for ([_]bool{ true, false }) |finished| {
         var fixture = try PersistentTest.init_policy(500, true);

@@ -427,7 +427,7 @@ const Router = struct {
         };
         if (decoded.kind == .syn) return self.route_syn(options, decoded);
         if (self.find(options.address, decoded.connection_id)) |index|
-            return self.enqueue(index, options.bytes);
+            return self.enqueue(index, options.bytes, decoded);
         if (self.route_tombstone(options, decoded)) |result| return result;
         self.counters.unknown +|= 1;
         return .dropped;
@@ -459,7 +459,7 @@ const Router = struct {
                 entry.syn_sequence == decoded.seq_nr)
             {
                 self.counters.duplicate_syn +|= 1;
-                return self.enqueue(index, options.bytes);
+                return self.enqueue(index, options.bytes, decoded);
             }
             self.counters.ambiguous +|= 1;
             return .dropped;
@@ -548,10 +548,15 @@ const Router = struct {
         return false;
     }
 
-    fn enqueue(self: *Router, index: u16, bytes: []const u8) Route {
+    fn enqueue(self: *Router, index: u16, bytes: []const u8, decoded: packet.Packet) Route {
         const entry = &self.entries[index];
         if (entry.cancel_reason != null) return .dropped;
-        if (entry.count >= self.queue_limit()) {
+        const limit = self.queue_limit();
+        if (entry.count >= limit / 2 and self.supersedes_tail(entry, decoded)) {
+            self.datagrams[entry.tail].set(bytes);
+            return .{ .queued = index };
+        }
+        if (entry.count >= limit) {
             self.counters.queue_full +|= 1;
             return .dropped;
         }
@@ -570,6 +575,14 @@ const Router = struct {
         entry.tail = slot;
         entry.count += 1;
         return .{ .queued = index };
+    }
+
+    fn supersedes_tail(self: *const Router, entry: *const Endpoint, decoded: packet.Packet) bool {
+        if (decoded.kind != .state or entry.tail == index_none) return false;
+        const datagram = &self.datagrams[entry.tail];
+        const tail = packet.decode(datagram.bytes[0..datagram.length]) catch return false;
+        const ahead = decoded.ack_nr -% tail.ack_nr;
+        return tail.kind == .state and ahead != 0 and ahead < std.math.maxInt(u16) / 2;
     }
 
     fn queue_limit(self: *const Router) usize {
@@ -1834,6 +1847,43 @@ test "uTP multiplexer: queue saturation preserves unread packets and recovers ri
     try std.testing.expectEqualStrings("recovered", test_queued(router, entry, 63)[20..29]);
     try std.testing.expectEqual(@as(u64, 1), router.snapshot().queue_full);
     try std.testing.expectEqual(@as(u8, 1), (try router.dequeue(entry, &output))[20]);
+}
+
+test "uTP multiplexer: waiting acknowledgements never push out the next packet of the peer" {
+    const fixture = try TestRouter.create();
+    defer fixture.destroy();
+    const router = &fixture.router;
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(1000) };
+    const entry = try router.checked(try test_add(router, address, 20, 1));
+    var bytes: [64]u8 = undefined;
+    for (0..4 * queue_packets_max) |index| {
+        const ack = @as(u16, @intCast(index)) -% queue_packets_max;
+        const encoded = try test_packet(&bytes, .state, 21, 7, "");
+        std.mem.writeInt(u16, bytes[18..20], ack, .big);
+        const route = try router.ingest(.{ .address = address, .bytes = encoded, .now_us = 2 });
+        try std.testing.expect(route == .queued);
+    }
+    try std.testing.expectEqual(@as(u16, queue_packets_max / 2), entry.count);
+    try std.testing.expect(try router.ingest(.{
+        .address = address,
+        .bytes = try test_packet(&bytes, .data, 21, 7, "have"),
+        .now_us = 2,
+    }) == .queued);
+    const last = test_queued(router, entry, queue_packets_max / 2 - 1);
+    try std.testing.expectEqual(
+        3 * queue_packets_max - 1,
+        std.mem.readInt(u16, last[18..20], .big),
+    );
+    try std.testing.expectEqualStrings("have", test_queued(router, entry, entry.count - 1)[20..]);
+    const repeated = try test_packet(&bytes, .state, 21, 7, "");
+    const before = entry.count;
+    for (0..3) |_| _ = try router.ingest(.{
+        .address = address,
+        .bytes = repeated,
+        .now_us = 2,
+    });
+    try std.testing.expectEqual(before + 3, entry.count);
+    try std.testing.expectEqual(@as(u64, 0), router.snapshot().queue_full);
 }
 
 test "uTP multiplexer: a larger datagram pool deepens each queue without letting one own it" {
