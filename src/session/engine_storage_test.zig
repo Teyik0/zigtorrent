@@ -1184,3 +1184,43 @@ test "engine storage: the wanted size of a hybrid download follows its selection
     try fixture.engine.remove(restored);
     try fixture.engine.remove(seed);
 }
+
+test "engine storage: a hybrid start keeps its own selection and every finished piece" {
+    const allocator = std.testing.allocator;
+    var fixture: Fixture = undefined;
+    try fixture.init(.{});
+    defer fixture.deinit();
+    try write_seed_files(&fixture, 3);
+    const source = try hybrid_source(allocator, 3);
+    defer allocator.free(source);
+    var seed_path: [engine_module.path_bytes_max]u8 = undefined;
+    const seed = try start_v2_seed(&fixture, source, try fixture.path("seed", &seed_path));
+    const seeding = try fixture.engine.snapshot(seed);
+    var output_path: [engine_module.path_bytes_max]u8 = undefined;
+    var start: engine_module.StartV2 = .{
+        .torrent = source,
+        .address = seeding.network.bound_address.?,
+        .output_path = try fixture.path("out", &output_path),
+        .timeout_ms = 30000,
+        .dynamic_selection = true,
+        .keep_discovering = true,
+        .file_priorities = &.{ 4, 4, 4 },
+    };
+    const output = try allocator.alloc(u8, engine_module.resume_bytes_max);
+    defer allocator.free(output);
+    var handle = try fixture.engine.start_v2(start);
+    try wait_wanted(fixture.engine, handle, 3);
+    _ = try fixture.engine.pause(seed);
+    const selections = [_][]const u8{ &.{ 0, 4, 4 }, &.{ 4, 0, 0 }, &.{ 4, 4, 4 } };
+    for (selections, [_]u64{ 2, 1, 3 }) |after, wanted| {
+        start.resume_data = try fixture.engine.save_resume_data(handle, output);
+        start.file_priorities = after;
+        try fixture.engine.remove(handle);
+        handle = try fixture.engine.start_v2(start);
+        try wait_wanted(fixture.engine, handle, wanted);
+        const policy = try fixture.engine.file_policy(handle);
+        try std.testing.expectEqualSlices(u8, after, policy.applied_priorities[0..3]);
+    }
+    try fixture.engine.remove(handle);
+    try fixture.engine.remove(seed);
+}
