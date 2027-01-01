@@ -1,0 +1,44 @@
+name: Source trace
+on:
+  push:
+    branches: ["ci/source-trace"]
+permissions:
+  contents: read
+jobs:
+  trace:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, ref: next }
+          - { os: windows-latest, ref: v0.1.6 }
+          - { os: macos-latest, ref: next }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          cp .github/trace_test.zig "$RUNNER_TEMP/"
+          if [ "${{ matrix.ref }}" != next ]; then git checkout -q ${{ matrix.ref }}; fi
+          cp "$RUNNER_TEMP/trace_test.zig" src/session/engine_source_return_test.zig
+          grep -q engine_source_return src/session/engine.zig || sed -i.bak '/^    _ = @import("engine_storage_test.zig");/a\
+              _ = @import("engine_source_return_test.zig");
+          ' src/session/engine.zig
+          echo "TRACE imported $(grep -c engine_source_return src/session/engine.zig)"
+          failed=0
+          for round in 1 2 3; do
+            zig build test-unit --summary all -Dunit-filter="source trace" --test-timeout 400s > build.log 2>&1
+            code=$?; [ $code = 0 ] || failed=1
+            echo "TRACE ${{ matrix.os }} ${{ matrix.ref }} round $round: exit $code $(grep -a 'Build Summary' build.log)"
+            grep -a "PEERS\|SOCKET\|BACK\|: error\|ended '" build.log | sed "s/^ */TRACE /"
+            touch src/root.zig; rm -rf .zig-cache/h
+          done
+          exit $failed
