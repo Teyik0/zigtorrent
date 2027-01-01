@@ -425,6 +425,7 @@ test {
     _ = storage_reselection;
     _ = v2_storage_reselection;
     _ = @import("storage/padding_test.zig");
+    _ = @import("storage/reselect_write_test.zig");
     _ = v2_file_policy;
     _ = v2_policy;
     _ = v2_discovery_work;

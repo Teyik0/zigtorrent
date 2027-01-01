@@ -452,6 +452,54 @@ test "v2 reselection: pure and hybrid retain deselected descriptors and verified
     try test_retained_files(true);
 }
 
+fn test_reselect_writes_nothing(hybrid: bool) !void {
+    const WriteSpy = @import("reselect_write_test.zig").WriteSpy;
+    const io = testing_io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var fixture: TestFixture = .{};
+    const torrent = try fixture.torrent(hybrid);
+    var path: [4096]u8 = undefined;
+    var workspace: storage_v2.Workspace = .{};
+    const storage = try storage_v2.open_native(io, torrent, .{
+        .path = try test_path(temporary.dir, &path),
+        .dynamic_selection = true,
+        .selected_files = 1,
+    }, &workspace);
+    defer storage.close(io);
+    try storage.write(io, "abc", 0);
+    const old: Io.Timestamp = .{
+        .nanoseconds = @as(i96, 1_700_000_000) * std.time.ns_per_s,
+    };
+    try workspace.files.entries[0].file.setTimestamps(io, .{
+        .modify_timestamp = .{ .new = old },
+    });
+    const before = (try temporary.dir.statFile(io, "output/a", .{})).mtime.nanoseconds;
+    var buffers: TestBuffers = undefined;
+    in_place.assign_defaults(TestBuffers, &buffers);
+    buffers.verified[0] = 0x80;
+    _ = try reselect(io, storage, torrent, 4, buffers.buffers(), test_options());
+    try std.testing.expectEqual(
+        before,
+        (try temporary.dir.statFile(io, "output/a", .{})).mtime.nanoseconds,
+    );
+    const observed = WriteSpy.observe(io);
+    _ = try reselect(observed, storage, torrent, 1, buffers.buffers(), test_options());
+    try std.testing.expectEqual(@as(u64, 0), WriteSpy.file_bytes);
+    try std.testing.expectEqual(@as(u64, 0), WriteSpy.store_bytes);
+    try std.testing.expectEqual(
+        before,
+        (try temporary.dir.statFile(io, "output/a", .{})).mtime.nanoseconds,
+    );
+    try std.testing.expect(workspace.files.entries[0].selected);
+    try expect_bytes(storage, "abc");
+}
+
+test "v2 reselection: pure and hybrid write nothing when a complete file is selected again" {
+    try test_reselect_writes_nothing(false);
+    try test_reselect_writes_nothing(true);
+}
+
 test "v2 reselection: resume reopens retained omitted paths without creating missing paths" {
     const io = testing_io;
     var temporary = std.testing.tmpDir(.{});

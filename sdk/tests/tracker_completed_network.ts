@@ -466,11 +466,7 @@ async function port_moved(version: TorrentVersion, kind: Kind): Promise<void> {
     });
 }
 
-async function added_by_hand(
-    version: TorrentVersion,
-    kind: Kind,
-    delay_ms: number
-): Promise<void> {
+async function added_by_hand(version: TorrentVersion, kind: Kind, delay_ms: number): Promise<void> {
     const added = new LogTracker(kind, { delay_ms });
     await added.listen();
     try {
@@ -595,9 +591,9 @@ async function main(): Promise<void> {
                 private: () => private_order(version, kind),
                 refused: () => refused_private(version, kind),
                 selected: () => selected_files(version, kind),
-                uploaded: () => uploaded_kept(version, kind),
                 taken: () => port_taken(version, kind, 0),
                 taken_early: () => port_taken(version, kind, slow_ms),
+                uploaded: () => uploaded_kept(version, kind),
             };
             for (const [name, run] of Object.entries(runs)) {
                 if (only && !only.includes(name)) {

@@ -78,9 +78,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   minutes) or the stop. A v1, v2 or hybrid download that ends before a tracker has answered now
   reports `completed` to it too. Each tracker gets it once, after `started`, and only after a real
   download: never for a selection of files, a check, an import or a finished torrent that starts
-  again. A tracker that refuses it gets it again; one whose answer is lost does not
+  again. A tracker that refuses it gets it again; one whose answer is lost does not. When the
+  answer to `started` is lost, the tracker is asked again after 15 s, then later each time, even
+  if another tracker has answered
 - A download that changes to seeding on the same port keeps its place on its trackers. Each of them
   got `stopped` and then `started` again, and could give the torrent no peer in between
+- A busy uTP connection on a shared port no longer loses a packet because acknowledgements wait to
+  be read. Each took one of its 64 places, so the next packet of the peer was dropped, even a
+  request or the end of the connection. Past half of the places, a newer one replaces the last
+- Selecting a complete file again in a v1 torrent no longer writes it again. The bytes kept in the
+  parts file are compared with the file first, and only the ranges that differ are written. The
+  file keeps its date, so a program that watches it sees no change. A short or damaged file
+  is still repaired from the parts file. v2 and hybrid torrents never wrote these bytes.
+  Present in 0.1.5 and 0.1.6
 - `pause`, `remove` and `close` no longer hang when they come before the first tracker has answered
   and no peer is known. The stop was lost, and the call waited for a peer or for `timeout_ms`, while
   every other call to the engine waited behind it. One tracker that answers after a second was
@@ -126,9 +136,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   or when `announce_to_all_tiers` and `announce_to_all_trackers` are both on. At most 32 of these
   requests run in the whole engine; beyond that, trackers are asked one at a time as before. A
   private torrent always asks one tracker at a time, in tier order
-- A download of a `.torrent` that waits for peers no longer asks a tracker a second time right after
-  it failed to answer. The tracker waits for its retry time, 15 seconds after the first failure, and
-  the answer of another tracker no longer waits behind that second request
+- A download of a `.torrent`, v1, v2 or hybrid, that waits for peers no longer asks a tracker a
+  second time right after it failed. The tracker waits for its retry time, 15 seconds after the
+  first failure, and the answer of another tracker no longer waits behind that second request. The
+  same rule holds for torrents that ask one tracker at a time, such as private ones, and their
+  order is unchanged
 - With many torrents on the same trackers, an HTTP tracker that has not answered yet gets a twelfth
   of `max_concurrent_http_announces`, 4 by default, instead of half. A torrent that finds no place
   there within 1 second asks its next tracker. Private torrents and torrents with one tracker wait

@@ -72,6 +72,10 @@ it sends the final events for them. A tracker that the seed does not list, or th
 knows another port, gets completed and stopped from the download, and then started
 from the seed if it is listed.
 
+If the answer to that started is lost, the seed asks this tracker alone again after
+15 s, then with a doubled delay, without waiting for the interval of the trackers
+that answered.
+
 Completed takes at most half of the cleanup budget, so that stopped is always
 sent. Lost datagrams, deadline exhaustion and abrupt process termination can
 leave a stale tracker registration until remote expiry. No delivery guarantee,

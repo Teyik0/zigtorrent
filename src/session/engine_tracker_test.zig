@@ -281,6 +281,26 @@ test "engine trackers: tier failover warning tracker id scrape and runtime add o
     try std.testing.expect(contains(added.request(0), "event=started"));
 }
 
+fn expect_promoted(fixture: *Fixture, remote: *const UdpTracker, url: []const u8) !void {
+    const before = remote.announces.load(.acquire);
+    try fixture.engine.replace_trackers(fixture.handle(), &.{
+        .{ .url = dead_udp, .tier = 0 },
+        .{ .url = url, .tier = 0 },
+    });
+    for (0..polls_max) |_| {
+        const entries = try fixture.engine.trackers(fixture.handle(), &fixture.entries);
+        if (remote.announces.load(.acquire) > before and entries.len == 2 and
+            entries[0].status.working) break;
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    } else return error.PromotionTimeout;
+    _ = try fixture.wait_entry(dead_udp, failed);
+    const entries = try fixture.engine.trackers(fixture.handle(), &fixture.entries);
+    try std.testing.expectEqualStrings(url, entries[0].url_text());
+    try std.testing.expect(entries[0].status.working);
+    try std.testing.expectEqualStrings(dead_udp, entries[1].url_text());
+    try std.testing.expect(entries[1].status.entry.failures >= 1);
+}
+
 test "engine trackers: UDP scrape replies and replaced tiers promote the working tracker" {
     const io = testing_io;
     var remote = try UdpTracker.open(io);
@@ -302,21 +322,23 @@ test "engine trackers: UDP scrape replies and replaced tiers promote the working
     try std.testing.expectEqual(@as(u32, 6), scraped_entry.status.entry.scrape.?.downloaded);
     const reply = try fixture.collect(.scrape_reply, index);
     try std.testing.expectEqual(@as(u32, 5), reply.payload.scrape.complete);
-    const before = remote.announces.load(.acquire);
-    try fixture.engine.replace_trackers(fixture.handle(), &.{
-        .{ .url = dead_udp, .tier = 0 },
-        .{ .url = url, .tier = 0 },
-    });
-    for (0..polls_max) |_| {
-        const entries = try fixture.engine.trackers(fixture.handle(), &fixture.entries);
-        if (remote.announces.load(.acquire) > before and entries.len == 2 and
-            entries[0].status.working) break;
-        try io.sleep(.fromMilliseconds(poll_ms), .awake);
-    } else return error.PromotionTimeout;
-    const entries = try fixture.engine.trackers(fixture.handle(), &fixture.entries);
-    try std.testing.expectEqualStrings(url, entries[0].url_text());
-    try std.testing.expectEqualStrings(dead_udp, entries[1].url_text());
-    try std.testing.expect(entries[1].status.entry.failures >= 1);
+    try expect_promoted(fixture, &remote, url);
+}
+
+test "engine trackers: a failure that lands after the answer of the next tracker is kept" {
+    const io = testing_io;
+    var remote = try UdpTracker.open(io);
+    defer remote.socket.close(io);
+    var future = try io.concurrent(UdpTracker.serve, .{ &remote, io });
+    defer _ = future.cancel(io) catch {};
+    var url_bytes: [64]u8 = undefined;
+    const url = try remote.url(&url_bytes);
+    var directory = std.testing.tmpDir(.{});
+    defer directory.cleanup();
+    const fixture = try Fixture.open_tuned(&.{url}, &directory, .{ .race_head_start_ms = 200 });
+    defer fixture.close();
+    _ = try fixture.wait_entry(url, working);
+    try expect_promoted(fixture, &remote, url);
 }
 
 fn wait_journal(remote: *const SlowHttpTracker, length: usize) !void {
