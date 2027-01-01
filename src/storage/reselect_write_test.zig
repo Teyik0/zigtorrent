@@ -5,6 +5,7 @@ const Io = std.Io;
 const files = @import("files.zig");
 const reselection = @import("reselection.zig");
 const stage_module = @import("piece_stage.zig");
+const part_file = @import("part_file.zig");
 const metainfo = @import("../torrent/metainfo.zig");
 const Span = @import("../bencode.zig").Span;
 
@@ -97,6 +98,8 @@ pub const WriteSpy = struct {
     var store_handle: ?Io.File.Handle = null;
     var refused_handle: ?Io.File.Handle = null;
     var refusal: Io.File.ReadPositionalError = error.InputOutput;
+    var room_bytes: ?u64 = null;
+    var room_failure: Io.File.WritePositionalError = error.NoSpaceLeft;
     pub var store_bytes: u64 = 0;
     pub var file_bytes: u64 = 0;
 
@@ -106,6 +109,7 @@ pub const WriteSpy = struct {
         file_bytes = 0;
         store_handle = null;
         refused_handle = null;
+        room_bytes = null;
         watched = io.vtable.*;
         watched.fileWritePositional = write;
         watched.fileReadPositional = read;
@@ -125,6 +129,15 @@ pub const WriteSpy = struct {
         refused_handle = null;
     }
 
+    fn limit_room(bytes: u64, failure: Io.File.WritePositionalError) void {
+        room_bytes = bytes;
+        room_failure = failure;
+    }
+
+    fn free_room() void {
+        room_bytes = null;
+    }
+
     fn write(
         _: ?*anyopaque,
         file: Io.File,
@@ -133,6 +146,7 @@ pub const WriteSpy = struct {
         splat: usize,
         offset: u64,
     ) Io.File.WritePositionalError!usize {
+        if (room_bytes == 0) return room_failure;
         const count = try base.vtable.fileWritePositional(
             base.userdata,
             file,
@@ -141,6 +155,7 @@ pub const WriteSpy = struct {
             splat,
             offset,
         );
+        if (room_bytes) |left| room_bytes = left -| count;
         if (file.handle == store_handle) store_bytes += count else file_bytes += count;
         return count;
     }
@@ -459,4 +474,62 @@ test "reselect write: canceled read of old file bytes keeps the file unselected"
         try std.testing.expect(!case.workspace.active_entries()[0].selected);
         try expect_storage(&case, storage);
     }
+}
+
+fn expect_store_gone(case: *Case) !void {
+    const torrent = case.fixture.torrent();
+    const part_name = part_file.name(torrent.info_hash);
+    const name: []const u8 = if (case.store == .part) &part_name else files.sidecar_name;
+    var path: [files.path_bytes_max]u8 = undefined;
+    const sub_path = try std.fmt.bufPrint(&path, "output/{s}", .{name});
+    try std.testing.expectError(
+        error.FileNotFound,
+        case.temporary.dir.statFile(testing_io, sub_path, .{}),
+    );
+}
+
+test "reselect write: a failed clear gives its room back and keeps the selection" {
+    for ([_]Store{ .sidecar, .part }) |store| {
+        for ([_]Io.File.WritePositionalError{ error.NoSpaceLeft, error.Canceled }) |failure| {
+            var case: Case = .{};
+            try case.init(store);
+            defer case.deinit();
+            const storage = try case.open(5);
+            defer storage.close(testing_io);
+            try case.write_all(storage);
+            case.buffers.verified[0] = verified_mask;
+            const observed = WriteSpy.observe(testing_io);
+            WriteSpy.limit_room(piece_bytes, failure);
+            const result = case.reselect(observed, storage, 4);
+            WriteSpy.free_room();
+            try std.testing.expectError(failure, result);
+            try std.testing.expect(WriteSpy.file_bytes >= piece_bytes);
+            try expect_store_gone(&case);
+            try std.testing.expect(case.workspace.active_entries()[0].selected);
+            try std.testing.expectEqual(@as(u8, verified_mask), case.buffers.verified[0]);
+            try expect_storage(&case, storage);
+            _ = try case.reselect(testing_io, storage, 4);
+            try expect_storage(&case, storage);
+        }
+    }
+}
+
+test "reselect write: a failed clear cuts the store back to the files it held" {
+    var case: Case = .{};
+    try case.init(.sidecar);
+    defer case.deinit();
+    const storage = try case.open(4);
+    defer storage.close(testing_io);
+    try case.write_all(storage);
+    case.buffers.verified[0] = verified_mask;
+    const held_bytes = try case.workspace.sidecar.?.length(testing_io);
+    const observed = WriteSpy.observe(testing_io);
+    WriteSpy.limit_room(1, error.NoSpaceLeft);
+    const result = case.reselect(observed, storage, 0);
+    WriteSpy.free_room();
+    try std.testing.expectError(error.NoSpaceLeft, result);
+    try std.testing.expect(WriteSpy.file_bytes > 0);
+    try std.testing.expectEqual(held_bytes, try case.workspace.sidecar.?.length(testing_io));
+    try std.testing.expect(case.workspace.active_entries()[2].selected);
+    try expect_storage(&case, storage);
 }

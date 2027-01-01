@@ -88,6 +88,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   file keeps its date, so a program that watches it sees no change. A short or damaged file
   is still repaired from the parts file. v2 and hybrid torrents never wrote these bytes.
   Present in 0.1.5 and 0.1.6
+- Clearing a file of a v1 torrent when the disk has too little room for its copy no longer leaves
+  the disk full. The bytes copied so far are given back, the selection stays as it was, and the
+  error is still shown. The same holds for a timeout or a stop during the copy. When another
+  file listed after it was already cleared, or with `use_part_file` while another file is
+  cleared, the room is kept for later copies and returned once every file is selected. A torrent
+  with a single file also gives back the room of its parts file when the file is selected again
 - `pause`, `remove` and `close` no longer hang when they come before the first tracker has answered
   and no peer is known. The stop was lost, and the call waited for a peer or for `timeout_ms`, while
   every other call to the engine waited behind it. One tracker that answers after a second was
