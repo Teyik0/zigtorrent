@@ -5,63 +5,34 @@ on:
 permissions:
   contents: read
 jobs:
-  loop:
-    runs-on: macos-latest
-    timeout-minutes: 45
+  broken:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-        with: { ref: 32cec2035c9a2ab4e60258db9c54d2b05bb5e1df, path: base }
-      - uses: actions/checkout@v4
-        with: { ref: 8aac59f46ea07ddbe4bb2f12e94ef5188e48cb85, path: private }
-      - uses: actions/checkout@v4
-        with: { ref: 4bc017e34308350ede6eedc3ba5d52d72b4ba11d, path: repaired }
-      - uses: actions/checkout@v4
-        with: { ref: 4bc017e34308350ede6eedc3ba5d52d72b4ba11d, path: lossy }
+        with: { ref: 4bc017e34308350ede6eedc3ba5d52d72b4ba11d }
       - uses: mlugg/setup-zig@v2
         with: { version: 0.17.0 }
       - run: |
           set +e +o pipefail
           unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
-          root=$PWD; mkdir -p logs
-          python3 - <<'P'
-          path = "lossy/src/tracker/download_race.zig"
-          text = open(path).read()
-          old = "    if (retake(service, attempt, flight)) |record| {\n        try service.land("
-          assert text.count(old) == 1
-          open(path, "w").write(text.replace(old, old.replace("    if (retake", "    if (failure == null) if (retake", 1)))
-          P
-          for name in base private repaired lossy; do
-            cd $root/$name; git log -1 --format=%H; git diff --stat
+          tests() {
+            rm -rf .zig-cache
             zig build test-unit --summary all -Dunit-filter="replaced tiers promote" -Dunit-filter="a failure that lands after the answer" > build.log 2>&1
-            echo "RESULT build $name exit $? $(grep -a 'Build Summary' build.log)"; grep -a "error:\|FAIL" build.log | head -8
-            for candidate in $(ls -t .zig-cache/o/*/test); do
-              LC_ALL=C grep -aq "replaced tiers promote" "$candidate" && cp "$candidate" $root/$name.test && break
-            done
-            cd $root
-          done
-          round() {
-            pids=""
-            for lane in $(seq $2); do ./$1.test --seed=$((RANDOM + lane)) > logs/$lane.log 2>&1 & pids="$pids $!"; done
-            lane=0
-            for pid in $pids; do
-              lane=$((lane + 1)); wait $pid; code=$?
-              grep -aq "replaced tiers promote" logs/$lane.log && echo listed >> $1.names
-              if [ $code = 0 ]; then echo green >> $1.names; else echo red >> $1.names; grep -aoE "FAIL.*" logs/$lane.log >> $1.names; fi
-            done
+            echo "RESULT $1 exit $? $(grep -a 'Build Summary' build.log)"; grep -a "error:\|FAIL" build.log | head -12
           }
-          tally() { for name in "$@"; do echo "RESULT $label $name: $(sort $name.names | uniq -c | tr -s ' \n' ' ')"; rm -f $name.names; done; }
-          began=$SECONDS; label="alternating quiet"
-          while [ $((SECONDS - began)) -lt 720 ]; do round base 1; round private 1; round private 1; round base 1; done
-          tally base private
-          for load in 1 12 40; do
-            burners=""; [ $load != 1 ] && for n in $(seq 12); do yes > /dev/null & burners="$burners $!"; done
-            began=$SECONDS; label="load $load"
-            while [ $((SECONDS - began)) -lt 150 ]; do round repaired $load; done
-            tally repaired
-            [ -n "$burners" ] && kill $burners 2>/dev/null; wait $burners 2>/dev/null
-          done
-          label=broken; for n in 1 2 3; do round lossy 1; done; tally lossy
+          tests repaired
+          python3 - <<'P'
+          path = "src/tracker/download_race.zig"
+          text = open(path).read()
+          old = "    if (retake(service, attempt, flight)) |record| {\n"
+          assert text.count(old) == 1
+          new = "    const landed = if (failure == null) retake(service, attempt, flight) else null;\n    if (landed) |record| {\n"
+          open(path, "w").write(text.replace(old, new))
+          P
+          git diff | cat
+          tests lossy
           exit 0
