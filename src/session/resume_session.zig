@@ -5,7 +5,6 @@ const Io = std.Io;
 const resume_data = @import("../storage/resume_data.zig");
 const files_module = @import("../storage/files.zig");
 const reselection = @import("../storage/reselection.zig");
-const file_policy = @import("file_policy.zig");
 const stream_module = @import("stream.zig");
 const local_availability = @import("local_availability.zig");
 const tracker_tiers = @import("../tracker/tiers.zig");
@@ -188,19 +187,6 @@ fn drop_in_place(live: *stream_module.Live, file_priority: []const u8, pieces: [
         .single => {},
         .multi => |files| reselection.drop_in_place(files, torrent, file_priority, pieces),
     }
-}
-
-pub fn selection_kept(data: resume_data.ResumeData, initial: file_policy.Initial) bool {
-    for (data.file_priority, 0..) |priority, index| {
-        const wanted = switch (initial) {
-            .mask => |bits| index >= 64 or bits >> @intCast(index) & 1 != 0,
-            .words => |words| index / 64 < words.len and
-                words[index / 64] >> @intCast(index % 64) & 1 != 0,
-            .priorities => |values| index >= values.len or values[index] != 0,
-        };
-        if (wanted != (priority != 0)) return false;
-    }
-    return true;
 }
 
 fn retained(previous: ?resume_data.ResumeData) resume_data.ResumeData {

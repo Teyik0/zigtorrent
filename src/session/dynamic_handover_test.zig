@@ -71,6 +71,7 @@ const Swarm = struct {
     listening: Io.net.IpAddress = undefined,
     handle: u32 = 0,
     seed_handle: u32 = 0,
+    resume_existing: bool = false,
 
     fn init(self: *Swarm, priorities: []const u8) !void {
         return self.init_beside(priorities, null);
@@ -90,6 +91,7 @@ const Swarm = struct {
             .data = self.setup.content[first_file_bytes_len..],
         });
         if (foreign) |bytes| {
+            self.resume_existing = true;
             try self.temporary.dir.createDirPath(io, "output");
             try self.temporary.dir.writeFile(io, .{ .sub_path = "output/a", .data = bytes });
         }
@@ -119,6 +121,7 @@ const Swarm = struct {
             .seed_after_download = .{},
             .timeout_ms = 30000,
             .resume_data = resume_data,
+            .resume_existing = self.resume_existing,
         });
     }
 
@@ -505,7 +508,13 @@ fn select_all_from_disk(swarm: *Swarm) !void {
     try expect_parts_file_gone(swarm);
 }
 
+fn expect_first_piece_unclaimed(swarm: *Swarm) !void {
+    try std.testing.expect(!try swarm.leecher.have_piece(swarm.handle, 0));
+    try std.testing.expect(try swarm.leecher.have_piece(swarm.handle, 1));
+}
+
 fn serve_second_file(swarm: *Swarm) !void {
+    try swarm.temporary.dir.deleteTree(testing_io, "receiver");
     const receiver = try open_engine();
     defer close_engine(receiver);
     var output: [engine_module.path_bytes_max]u8 = undefined;
@@ -558,6 +567,7 @@ test "dynamic handover: a cleared file survives pause resume and restart without
     _ = try swarm.leecher.set_file_priorities(swarm.handle, &.{ 0, 1 }, false);
     try restart(swarm, &.{ 0, 1 });
     try expect_second_file_whole(swarm);
+    try expect_first_piece_unclaimed(swarm);
     try serve_second_file(swarm);
     try select_all_from_disk(swarm);
 }
@@ -570,6 +580,7 @@ test "dynamic handover: a cleared file is restored from resume data alone" {
     defer swarm.deinit();
     try restart(swarm, &.{});
     try expect_second_file_whole(swarm);
+    try expect_first_piece_unclaimed(swarm);
     try serve_second_file(swarm);
     try select_all_from_disk(swarm);
 }
@@ -633,7 +644,7 @@ test "dynamic handover: clearing one file while another comes back from the stor
     try select_all_from_disk(swarm);
 }
 
-test "dynamic handover: resume data older than the selection is checked again" {
+fn restart_changed(before: []const u8, after: []const u8) !void {
     const swarm = try std.testing.allocator.create(Swarm);
     defer std.testing.allocator.destroy(swarm);
     in_place.assign_defaults(Swarm, swarm);
@@ -641,15 +652,33 @@ test "dynamic handover: resume data older than the selection is checked again" {
     defer swarm.deinit();
     try swarm.wait_selection_complete();
     try swarm.wait_handed_over();
-    try restart(swarm, &.{ 0, 1 });
-    const second = swarm.setup.content[first_file_bytes_len..];
-    for (0..poll_rounds_max) |_| {
-        const status = try swarm.leecher.torrent_status(swarm.handle);
-        if (status.finished and status.total_wanted_bytes == second.len) break;
-        _ = swarm.seeder.connect_peer(swarm.seed_handle, swarm.listening) catch {};
-        try testing_io.sleep(.fromMilliseconds(20), .awake);
-    } else return error.Timeout;
-    try expect_second_file_whole(swarm);
     _ = try swarm.seeder.pause(swarm.seed_handle);
-    try serve_second_file(swarm);
+    _ = try swarm.leecher.set_file_priorities(swarm.handle, before, false);
+    try expect_settled(swarm.leecher, swarm.handle);
+    const output = try std.testing.allocator.alloc(u8, engine_module.resume_bytes_max);
+    defer std.testing.allocator.free(output);
+    const saved = try swarm.leecher.save_resume_data(swarm.handle, output);
+    try swarm.leecher.remove(swarm.handle);
+    try swarm.start(after, saved);
+    const first_bytes: u64 = if (after[0] != 0) first_file_bytes_len else 0;
+    const second_bytes: u64 = if (after[1] != 0) second_file_bytes_len else 0;
+    try swarm.wait_wanted(first_bytes + second_bytes, first_bytes + second_bytes);
+    var applied: [2]u8 = undefined;
+    var requested: [2]u8 = undefined;
+    _ = try swarm.leecher.file_policy_tables(swarm.handle, &requested, &applied);
+    try std.testing.expectEqualSlices(u8, after, &applied);
+    const status = try swarm.leecher.torrent_status(swarm.handle);
+    try std.testing.expectEqual(status.piece_count, status.pieces_verified);
+    _ = try swarm.leecher.set_file_priorities(swarm.handle, &.{ 1, 1 }, false);
+    try swarm.wait_wanted(content_bytes_len, content_bytes_len);
+    try expect_output_file(swarm, "a", swarm.setup.content[0..first_file_bytes_len]);
+    try expect_output_file(swarm, "b", swarm.setup.content[first_file_bytes_len..]);
+}
+
+test "dynamic handover: a start keeps its own selection and every finished piece" {
+    try restart_changed(&.{ 1, 1 }, &.{ 0, 1 });
+    try restart_changed(&.{ 1, 1 }, &.{ 7, 0 });
+    try restart_changed(&.{ 0, 1 }, &.{ 1, 1 });
+    try restart_changed(&.{ 0, 1 }, &.{ 1, 0 });
+    try restart_changed(&.{ 1, 7 }, &.{ 7, 1 });
 }
