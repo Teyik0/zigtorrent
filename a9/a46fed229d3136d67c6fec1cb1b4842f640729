@@ -1,0 +1,26 @@
+src/net/utp/stream.zig
+  s_7be80827c127fe::t_9b5b81fa2d3cb0 1660-1691
+  s_7be80827c127fe::t_cc945f1e60e81c 1692-1693
+src/net/utp/multiplexer.zig
+  s_7be80827c127fe::t_e49daac9d32134 1887-1888,1952
+  s_7be80827c127fe::t_1f8cb63c6108d0 430,462,551,554-559,580-587,1852-1886,1890-1894,1910,1912,1914-1915,1929-1930,1932,1951
+  s_7be80827c127fe::t_3a12e4460e2ca2 1889,1895-1909,1911,1913,1916-1928,1931,1933-1950,1953
+CHANGELOG.md
+  s_7be80827c127fe::t_1f8cb63c6108d0 69-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a9a46fed229d3136d67c6fec1cb1b4842f640729",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
