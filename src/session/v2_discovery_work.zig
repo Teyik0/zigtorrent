@@ -168,9 +168,7 @@ pub const Work = struct {
         if (self.preparation) |*task| {
             const result = task.await(io);
             self.preparation = null;
-            result catch |err| {
-                if (err != error.Canceled and discovery.scope(err) == .transfer) return err;
-            };
+            result catch |err| if (discovery.scope(err) == .transfer) return err;
         }
     }
 
@@ -423,6 +421,33 @@ test "v2 discovery work: cached preparation joins and preserves fatal error prec
             error.NoSpaceLeft, work.finish_cached(io, result));
         try std.testing.expect(work.preparation == null);
     }
+}
+
+const EndlessPreparation = struct {
+    entered: Io.Event = .unset,
+    answered: Io.Event = .unset,
+
+    fn run(self: *EndlessPreparation, io: Io) anyerror!void {
+        self.entered.set(io);
+        try self.answered.wait(io);
+    }
+};
+
+test "v2 discovery work: a cancel that comes while the trackers are awaited is returned" {
+    const io = testing_io;
+    var endless: EndlessPreparation = .{};
+    var work: Work = .{
+        .source = undefined,
+        .context = undefined,
+        .tracker_mask = 0,
+        .replay_required = true,
+    };
+    work.preparation = try io.concurrent(EndlessPreparation.run, .{ &endless, io });
+    var joining = try io.concurrent(Work.join_preparation, .{ &work, io });
+    defer joining.cancel(io) catch {};
+    try endless.entered.wait(io);
+    try std.testing.expectError(error.Canceled, joining.cancel(io));
+    try std.testing.expect(work.preparation == null);
 }
 
 test "v2 discovery work: pending addresses exclude consumed peers and active preparation" {

@@ -179,7 +179,10 @@ pub fn first(
             .deadline = finish,
             .local_network_allowed = lookup.local_network_allowed,
         }, expected, buffers.workspace, buffers.output) catch |err| switch (err) {
-            error.Canceled => return null,
+            error.Canceled => {
+                io.recancel();
+                return null;
+            },
             else => continue,
         };
     };

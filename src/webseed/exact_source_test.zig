@@ -2,7 +2,9 @@ const std = @import("std");
 const testing_io = @import("../io/testing.zig").io();
 const Io = std.Io;
 const exact_source = @import("exact_source.zig");
+const magnet = @import("../torrent/magnet.zig");
 const metainfo = @import("../torrent/metainfo.zig");
+const tcp_deadline = @import("../net/tcp_deadline.zig");
 const bencode = @import("../bencode.zig");
 const proxy_route = @import("../net/proxy/route.zig");
 const test_relay = @import("../net/proxy/test_relay.zig");
@@ -298,4 +300,39 @@ test "exact source: v1-only payloads cannot satisfy a v2 expectation" {
     const text = try std.fmt.bufPrint(&url, "http://127.0.0.1:{d}/v1.torrent", .{port});
     if (fixture.adopt(text, .{ .v2 = @splat(3) })) |_| return error.TestUnexpectedResult else |_| {}
     try std.testing.expect(std.mem.allEqual(u8, &fixture.output, 0));
+}
+
+fn looked_up(io: Io, link: magnet.Magnet, fixture: *Fixture) !void {
+    const found = exact_source.first(io, link, .{
+        .timeout_ms = 10000,
+        .local_network_allowed = true,
+    }, fixture.expected(@splat(1)), .{
+        .workspace = &fixture.workspace,
+        .output = &fixture.output,
+    });
+    try std.testing.expect(found == null);
+    try io.checkCancel();
+}
+
+test "exact source: a cancel during the lookup reaches the caller" {
+    const io = testing_io;
+    var listener = try (Io.net.IpAddress{ .ip4 = .loopback(0) }).listen(io, .{});
+    defer listener.deinit(io);
+    const fixture = try std.testing.allocator.create(Fixture);
+    defer std.testing.allocator.destroy(fixture);
+    var text: [160]u8 = undefined;
+    const port = listener.socket.address.getPort();
+    const source = try std.fmt.bufPrint(&text, "magnet:?xt=urn:btih:{s}&xs=http://127.0.0.1:{d}/t", .{
+        &@as([40]u8, @splat('1')), port,
+    });
+    var parameters: [4]magnet.Parameter = undefined;
+    var decoded: [160]u8 = undefined;
+    const link = try magnet.parse(source, .{ .parameters = &parameters, .decoded = &decoded });
+    var future = try io.concurrent(looked_up, .{ io, link, fixture });
+    defer future.cancel(io) catch {};
+    const silent = try tcp_deadline.accept(io, &listener, .{
+        .duration = .{ .clock = .awake, .raw = .fromMilliseconds(3000) },
+    });
+    defer silent.close(io);
+    try std.testing.expectError(error.Canceled, future.cancel(io));
 }
