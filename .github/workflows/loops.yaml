@@ -1,0 +1,46 @@
+name: Pool loops
+on:
+  push:
+    branches: ["ci/pool-loops"]
+permissions:
+  contents: read
+jobs:
+  reader:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          loop() {
+            rm -rf .zig-cache
+            zig build test-unit --summary all -Dunit-filter="$2" --test-timeout 300s > build.log 2>&1
+            echo "RESULT $1 first: exit $? $(grep -a 'Build Summary' build.log)"
+            grep -a "files, \|error: '\|: error:\|panic" build.log | sort | uniq -c | cut -c1-260 | head
+            bin=$(ls -t $(find .zig-cache/o -type f \( -name test -o -name test.exe \)) | while read -r b; do grep -qa "$2" "$b" && echo "$b" && break; done)
+            [ -n "$bin" ] || { echo "RESULT $1: no binary"; return; }
+            fail=0; start=$SECONDS
+            for n in $(seq 1 $3); do
+              rm -rf .zig-cache/tmp
+              if command -v timeout > /dev/null; then timeout 300 "$bin" > loop.log 2>&1; else "$bin" > loop.log 2>&1; fi
+              code=$?
+              [ $code = 0 ] || { fail=$((fail+1)); echo "round $n exit $code: $(grep -a 'FAIL\|files, \|panic\|error' loop.log | head -3 | cut -c1-200 | tr '\n' '|')"; }
+            done
+            echo "RESULT $1: $fail of $3 rounds failed in $((SECONDS - start)) s; $(grep -a -c "$2" loop.log) lines name the test; last: $(tail -1 loop.log | cut -c1-120)"
+          }
+          loop "leaving (4 rounds each)" "seed again" 5
+          loop "reader, repaired" "runs beside a reader" 20
+          git checkout -q HEAD~2 -- src/storage/files.zig src/storage/reselection.zig src/storage/v2_reselection.zig
+          loop "reader, without the lock" "runs beside a reader" 20
+          exit 0
