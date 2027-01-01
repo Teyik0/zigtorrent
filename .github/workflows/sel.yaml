@@ -1,0 +1,37 @@
+name: Selection at start
+on:
+  push:
+    branches: ["ci/selection-at-start"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [v0.1.5, v0.1.6, 0d40fd5a0c14fb1cf57f06a9e88798c50e02769b]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: kit }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}", path: engine }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.4.5 }
+      - run: cd engine && zig build sdk -Doptimize=ReleaseSafe && cd sdk && bun install --frozen-lockfile
+      - run: |
+          set +e +o pipefail
+          export SDK="$PWD/engine/sdk/src/index.ts" ADDON="$PWD/engine/zig-out/lib/zigtorrent.node" ENGINE="${{ matrix.ref }}"
+          ENGINE="${ENGINE:0:8}"
+          for part in change pause; do for kind in v1 v2 hybrid; do
+            echo "== $ENGINE $part $kind"
+            env WORK="$PWD/work" KIND=$kind PART=$part timeout 500 bun run kit/temporary/sel.ts > last.log 2>&1
+            code=$?; grep -a '^OUT' last.log; [ $code = 0 ] || { echo "FAILED exit $code"; grep -av '^OUT' last.log | tail -6 | cut -c1-300; }
+          done; done
+          exit 0
