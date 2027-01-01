@@ -1862,6 +1862,8 @@ fn asked_with_a_full_share(sharing: Sharing) ![2]bool {
     defer for (held) |place| gate.leave(io, place, .unclear);
     var resolver: discovery.Source = .{ .workspace = &workspace.resolver };
     try std.testing.expectEqual(@as(?u32, 1800), try task.round(&resolver));
+    const delayed = task.find_record(entries[0].url).?.delayed;
+    try std.testing.expectEqual(sharing == .several, delayed);
     return .{
         trackers[0].arrivals[0].load(.acquire) != 0,
         trackers[1].arrivals[0].load(.acquire) != 0,

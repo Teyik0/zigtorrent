@@ -361,6 +361,7 @@ test "engine trackers: a close starts no announce of a torrent that waited for a
     const io = testing_io;
     var remote = try SlowHttpTracker.init(io, null);
     defer remote.deinit(io);
+    remote.started_delay_ms = 20_000;
     var future = try io.concurrent(SlowHttpTracker.serve, .{ &remote, io });
     defer _ = future.cancel(io) catch {};
     var url_bytes: [128]u8 = undefined;
