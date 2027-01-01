@@ -1,0 +1,27 @@
+bench/peers/pair.py
+  s_7be80827c127fe::t_6d70aafbe7d4cc 38-47,77,81-85,100-141,149-150,152,155-163,165-175,177-211,218-230,232-241
+bench/peers/pair_client.ts
+  s_7be80827c127fe::t_5205ceb81636ec 37,41-44,46,48
+bench/peers/pair_client_dbg.ts
+  s_7be80827c127fe::t_71b528974803c6 1-52
+bench/peers/pair_dbg.py
+  s_7be80827c127fe::t_7938a75ca7754d 1-245
+bench/peers/pair_table.py
+  s_7be80827c127fe::t_e2b86ee2347d5d 1-32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1e4ee149b35866fa3c681b996540a5607f8c6b11",
+  "prompts": {},
+  "sessions": {
+    "s_7be80827c127fe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d969f9-2e8d-4b7e-929d-542b3a5c1759",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
