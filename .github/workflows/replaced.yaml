@@ -1,0 +1,91 @@
+name: Replaced trackers
+on:
+  push:
+    branches: ["ci/mac-replaced"]
+permissions:
+  contents: read
+jobs:
+  loop:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: 32cec2035c9a2ab4e60258db9c54d2b05bb5e1df, path: base }
+      - uses: actions/checkout@v4
+        with: { ref: 8aac59f46ea07ddbe4bb2f12e94ef5188e48cb85, path: private }
+      - uses: actions/checkout@v4
+        with: { ref: 8aac59f46ea07ddbe4bb2f12e94ef5188e48cb85, path: forced }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          root=$PWD; sysctl -n hw.ncpu; mkdir -p logs
+          cat > patch.py <<'P'
+          import sys
+          path = sys.argv[1] + "/src/session/engine_tracker_test.zig"
+          text = open(path).read()
+          old = "    try std.testing.expect(entries[1].status.entry.failures >= 1);\n"
+          assert text.count(old) == 1
+          new = """    if (entries[1].status.entry.failures == 0) {
+                  const read_ms = now_ms();
+                  for (0..250) |_| {
+                      const dead = (try fixture.listed(dead_udp)).?;
+                      if (dead.status.entry.failures != 0) {
+                          const working_first = fixture.entries[0].status.working;
+                          std.debug.print("LANDED {d} ms later, failures {d}, working first {}\\n", .{
+                              now_ms() - read_ms, dead.status.entry.failures, working_first,
+                          });
+                          return error.FailureLate;
+                      }
+                      try io.sleep(.fromMilliseconds(poll_ms), .awake);
+                  }
+                  std.debug.print("LANDED never\\n", .{});
+                  return error.FailureLost;
+              }
+          """
+          text = text.replace(old, new)
+          if sys.argv[1] == "forced":
+              i = text.index('test "engine trackers: UDP scrape replies')
+              open_old = "Fixture.open(&.{url}, &directory)"
+              j = text.index(open_old, i)
+              text = text[:j] + "Fixture.open_tuned(&.{url}, &directory, .{ .race_head_start_ms = 300 })" + text[j + len(open_old):]
+          open(path, "w").write(text)
+          P
+          for name in base private forced; do
+            python3 patch.py $name || exit 1
+            cd $root/$name; git log -1 --format=%H; git diff --stat
+            zig build test-unit --summary all -Dunit-filter="replaced tiers promote" > build.log 2>&1
+            echo "RESULT build $name exit $? $(grep -a 'Build Summary' build.log)"; grep -a "error:\|LANDED" build.log | head -8
+            for candidate in $(ls -t .zig-cache/o/*/test); do
+              LC_ALL=C grep -aq "replaced tiers promote" "$candidate" && cp "$candidate" $root/$name.test && break
+            done
+            cd $root
+          done
+          for load in 1 12 40; do
+            for name in base private forced; do
+              [ $name = forced ] && [ $load = 40 ] && continue
+              burners=""; [ $load != 1 ] && for n in $(seq 12); do (while :; do :; done) & burners="$burners $!"; done
+              passed=0; failed=0; listed=0; began=$SECONDS; : > names.log
+              limit=180; [ $name = forced ] && limit=60
+              while [ $((SECONDS - began)) -lt $limit ]; do
+                pids=""
+                for lane in $(seq $load); do ./$name.test --seed=$((RANDOM + lane)) > logs/$lane.log 2>&1 & pids="$pids $!"; done
+                lane=0
+                for pid in $pids; do
+                  lane=$((lane + 1)); wait $pid; code=$?
+                  grep -aq "replaced tiers promote" logs/$lane.log && listed=$((listed + 1))
+                  if [ $code = 0 ]; then passed=$((passed + 1)); else
+                    failed=$((failed + 1)); grep -aoE "LANDED.*|FAIL \(.*" logs/$lane.log >> names.log
+                  fi
+                done
+              done
+              [ -n "$burners" ] && kill $burners 2>/dev/null
+              echo "RESULT $name load $load: passed $passed failed $failed lists the test $listed"
+              grep -v LANDED names.log | sort | uniq -c; grep LANDED names.log | sed -E 's/^LANDED ([0-9]+) ms later/\1/' | sort -n | awk '{a[NR]=$0} END{if(NR) print "landed, ms: first " a[1] " | middle " a[int((NR+1)/2)] " | last " a[NR]}'
+              grep -c "LANDED never" names.log | sed 's/^/never landed: /'
+            done
+          done
