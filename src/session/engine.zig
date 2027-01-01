@@ -14499,6 +14499,7 @@ test {
     _ = @import("engine_redial_test.zig");
     _ = @import("engine_many_files_test.zig");
     _ = @import("engine_parity_test.zig");
+    _ = @import("engine_source_return_test.zig");
     _ = @import("engine_storage_test.zig");
     _ = @import("engine_foreign_file_test.zig");
     _ = @import("engine_linked_file_test.zig");
