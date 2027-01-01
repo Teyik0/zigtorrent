@@ -625,6 +625,8 @@ const ColdSlot = struct {
     peer_list: peer_candidates.Pool = undefined,
 };
 
+const StashedPriorities = struct { len: u32 = 0, pending: bool = false };
+
 test "engine slot: cold bodies fill whole pages ahead of the hot fields" {
     try std.testing.expectEqual(@as(usize, 0), @offsetOf(Slot, "cold"));
     try std.testing.expectEqual(@as(usize, 0), @sizeOf(ColdSlot) % slot_page_alignment);
@@ -699,7 +701,6 @@ const Slot = struct {
     scratch_trimmed: bool align(slot_head_alignment) = false,
     queued_at_add: bool align(slot_head_alignment) = false,
     first_check_due: bool align(slot_head_alignment) = false,
-    files_in_place: bool align(slot_head_alignment) = false,
     incoming: incoming_module.Manager align(slot_head_alignment) = .{},
     tls_roots: []const u8 align(slot_head_alignment) = &.{},
     uri_length: usize align(slot_head_alignment) = 0,
@@ -720,10 +721,9 @@ const Slot = struct {
     totals: resume_session.Totals align(slot_head_alignment) = .{},
     resume_controls: resume_controls.Controls align(slot_head_alignment) = .{},
     resume_length: usize align(slot_head_alignment) = 0,
-    resume_priorities_len: u32 align(slot_head_alignment) = 0,
+    stashed_priorities: StashedPriorities align(slot_head_alignment) = .{},
     start_selection: ?file_policy_module.Initial align(slot_head_alignment) = null,
-    resume_priorities_pending: bool align(slot_head_alignment) = false,
-    requested_priorities_len: u32 align(slot_head_alignment) = 0,
+    files_in_place: bool align(slot_head_alignment) = false,
     resume_trackers: bool align(slot_head_alignment) = false,
     observed_uploaded_bytes: u64 align(slot_head_alignment) = 0,
     observed_received_bytes: u64 align(slot_head_alignment) = 0,
@@ -1035,7 +1035,7 @@ const Slot = struct {
 
     fn copy_selection(self: *Slot, file_priorities: []const u8, selected_set: ?[]const u64) !void {
         self.start_selection = null;
-        self.requested_priorities_len = 0;
+        self.stashed_priorities = .{};
         if (file_priorities.len != 0 and selected_set != null)
             return error.InvalidFilePriority;
         if (file_priorities.len != 0) {
@@ -4453,7 +4453,8 @@ pub const Engine = struct {
             priority.* = file_policy_module.initial_priority(requested, index);
         @memcpy(memory.start_priorities[0..stored.len], stored);
         slot.start_selection = .{ .priorities = memory.start_priorities[0..stored.len] };
-        slot.requested_priorities_len = @intCast(stored.len);
+        slot.stashed_priorities.len = @intCast(stored.len);
+        slot.stashed_priorities.pending = true;
     }
 
     fn direct_v2_options(self: *Engine, slot: *Slot, options: StartV2) !v2_download.Options {
@@ -4630,8 +4631,7 @@ pub const Engine = struct {
         slot.resume_controls.reset();
         slot.live.limits = .{};
         slot.resume_length = 0;
-        slot.resume_priorities_len = 0;
-        slot.resume_priorities_pending = false;
+        if (slot.mode == .seed) slot.stashed_priorities = .{};
         slot.resume_trackers = false;
         slot.upload_mode.store(false, .release);
         slot.options.tracker_override = null;
@@ -4666,27 +4666,27 @@ pub const Engine = struct {
 
     fn stash_priorities(self: *Engine, slot: *Slot, data: resume_data.ResumeData) void {
         _ = self;
-        const requested = slot.mode == .download and slot.requested_priorities_len != 0;
-        const count = if (requested) slot.requested_priorities_len else data.file_priority.len;
+        const requested = slot.stashed_priorities.pending;
+        const count = if (requested) slot.stashed_priorities.len else data.file_priority.len;
         if (count == 0 or count > slot.memory.resume_priorities.len) return;
         if (!requested) @memcpy(slot.memory.resume_priorities[0..count], data.file_priority);
-        slot.resume_priorities_len = @intCast(count);
-        slot.resume_priorities_pending = slot.mode == .download and slot.dynamic_selection;
+        slot.stashed_priorities.len = @intCast(count);
+        slot.stashed_priorities.pending = slot.mode == .download and slot.dynamic_selection;
     }
 
     fn apply_resume_priorities(self: *Engine, slot: *Slot) void {
-        if (!slot.resume_priorities_pending) return;
-        const priorities = slot.memory.resume_priorities[0..slot.resume_priorities_len];
+        if (!slot.stashed_priorities.pending) return;
+        const priorities = slot.memory.resume_priorities[0..slot.stashed_priorities.len];
         _ = slot.file_policy.request_files(self.runtime.io(), .{
             .files = policy_files(slot),
             .priorities = priorities,
         }) catch |err| {
             if (err == error.FilePolicyNotReady or err == error.FilePolicyBusy) return;
-            slot.resume_priorities_pending = false;
+            slot.stashed_priorities.pending = false;
             slot.alert_sink.post_error(self.runtime.io(), .file_prio, err, .none);
             return;
         };
-        slot.resume_priorities_pending = false;
+        slot.stashed_priorities.pending = false;
     }
 
     fn restore_limits(self: *Engine, slot: *Slot, data: resume_data.ResumeData) void {
@@ -4907,14 +4907,14 @@ pub const Engine = struct {
         slot: *Slot,
         previous: ?resume_data.ResumeData,
     ) ?[]const u8 {
-        if (slot.resume_priorities_pending)
-            return slot.memory.resume_priorities[0..slot.resume_priorities_len];
+        if (slot.stashed_priorities.pending)
+            return slot.memory.resume_priorities[0..slot.stashed_priorities.len];
         if (slot.mode == .download and slot.dynamic_selection) {
             const io = self.runtime.io();
             const output = slot.memory.resume_priorities;
             const priorities = slot.file_policy.copy_priorities(io, output) catch &.{};
             if (priorities.len != 0) {
-                slot.resume_priorities_len = @intCast(priorities.len);
+                slot.stashed_priorities.len = @intCast(priorities.len);
                 return priorities;
             }
         }
