@@ -71,6 +71,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is applied as with `set_file_priorities`. Before, the new selection was lost, and a v1 torrent
   with an unticked file dropped the proof of its finished pieces and downloaded them again.
   Present in 0.1.5 and 0.1.6
+- A busy uTP connection on a shared port no longer loses a packet because acknowledgements wait to
+  be read. Each took one of its 64 places, so the next packet of the peer was dropped, even a
+  request or the end of the connection. Past half of the places, a newer one replaces the last
 - Selecting a complete file again in a v1 torrent no longer writes it again. The bytes kept in the
   parts file are compared with the file first, and only the ranges that differ are written. The
   file keeps its date, so a program that watches it sees no change. A short or damaged file
