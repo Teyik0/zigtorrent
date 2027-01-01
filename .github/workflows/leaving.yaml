@@ -1,0 +1,35 @@
+name: Leaving
+on:
+  push:
+    branches: ["ci/pool-leaving"]
+permissions:
+  contents: read
+jobs:
+  reader:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: mlugg/setup-zig@v2
+        with: { version: 0.17.0 }
+      - run: |
+          set +e +o pipefail
+          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
+          zig build test-unit --summary all -Dunit-filter="engine many files" --test-timeout 300s > build.log 2>&1
+          echo "RESULT all: exit $? $(grep -a 'Build Summary' build.log)"
+          grep -a "files, \|error: '\|: error:\|panic\|timed out" build.log | sort | uniq -c | cut -c1-260 | head -40
+          fail=0
+          start=$SECONDS
+          for n in $(seq 1 5); do
+            zig build test-unit --seed $n -Dunit-filter="seed again" --test-timeout 300s > loop.log 2>&1 || { fail=$((fail+1)); grep -a "files, \|error: \|panic" loop.log | head -5 | cut -c1-200; }
+          done
+          echo "RESULT leaving: $fail of 5 runs of 4 rounds failed, $((SECONDS - start)) s with one build"
+          exit 0
