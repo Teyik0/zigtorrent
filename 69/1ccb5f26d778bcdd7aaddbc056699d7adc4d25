@@ -1,0 +1,14 @@
+.github/workflows/mac.yaml
+  h_a2cbd1b0e3ae6e 1-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "691ccb5f26d778bcdd7aaddbc056699d7adc4d25",
+  "prompts": {},
+  "humans": {
+    "h_a2cbd1b0e3ae6e": {
+      "author": "teyik0 <teyik0.fr@icloud.com>"
+    }
+  }
+}
