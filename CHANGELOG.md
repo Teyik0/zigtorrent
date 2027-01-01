@@ -66,6 +66,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A change of selection in a v1 torrent with more than 64 files no longer stops the torrent with
+  `WouldBlock`, and no longer leaves it running without progress. It left files open and locked,
+  and the engine was then refused by its own lock. Another program that uses a file is still
+  refused. Present in 0.1.5 and 0.1.6
 - A download that knows a peer, from the magnet or `connect_peer`, starts with it at once and asks
   its trackers beside. A magnet without metadata, and every v2 or hybrid download, waited for the
   first series of announces: 9 s with three trackers that do not answer, 18 s for a hybrid. The

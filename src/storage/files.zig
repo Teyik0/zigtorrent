@@ -169,6 +169,7 @@ pub const Workspace = struct {
     pool_count: u32 = 0,
     pool_clock: u64 = 0,
     pool_lock: Io.Mutex = .init,
+    pool_owner: ?*Workspace = null,
     pool_torrent: ?torrent_module.Torrent = null,
     read_only: bool = false,
     part: ?part_file.PartFile = null,
@@ -210,6 +211,7 @@ pub const Workspace = struct {
         self.pool_count = 0;
         self.pool_clock = 0;
         self.pool_lock = .init;
+        self.pool_owner = null;
         self.pool_torrent = null;
         self.read_only = false;
         self.part = null;
@@ -410,19 +412,24 @@ fn handle_live(workspace: *const Workspace, entry: Entry) bool {
     return entry.materialized and (!workspace.pooled() or entry.handle_open);
 }
 
-const PoolGuard = enum { unlocked, locked };
+const PoolGuard = union(enum) { unlocked, locked: ?*Workspace };
 
 fn lock_pool(io: Io, workspace: *Workspace) PoolGuard {
     if (!workspace.pooled() and workspace.part == null) return .unlocked;
     workspace.pool_lock.lockUncancelable(io);
-    return .locked;
+    const owner = workspace.pool_owner;
+    if (owner) |target| target.pool_lock.lockUncancelable(io);
+    return .{ .locked = owner };
 }
 
 fn unlock_pool(io: Io, workspace: *Workspace, guard: PoolGuard) void {
-    if (guard == .locked) workspace.pool_lock.unlock(io);
+    if (guard == .unlocked) return;
+    if (guard.locked) |target| target.pool_lock.unlock(io);
+    workspace.pool_lock.unlock(io);
 }
 
-fn acquire_file(io: Io, workspace: *Workspace, index: usize) !Io.File {
+fn acquire_file(io: Io, requested: *Workspace, index: usize) !Io.File {
+    const workspace = requested.pool_owner orelse requested;
     const entries = workspace.active_entries();
     const entry = &entries[index];
     if (!workspace.pooled()) return entry.file;
@@ -1783,7 +1790,9 @@ pub fn begin_transaction(io: Io, source: *Workspace, target: *Workspace) !void {
     @memcpy(source.staged_entries[0..source.count], source.external_entries[0..source.count]);
     copy_unlocked_fields(target, source);
     target.external_entries = source.staged_entries;
-    if (source.pooled()) target.pool_slots = source.staged_pool_slots;
+    if (!source.pooled()) return;
+    target.pool_slots = source.staged_pool_slots;
+    source.pool_owner = target;
 }
 
 fn close_pool(io: Io, workspace: *Workspace) void {
@@ -1830,6 +1839,7 @@ pub fn abort_transaction(io: Io, source: *Workspace, target: *Workspace) void {
     if (target.pooled()) {
         for (target.pool_slots[0..target.pool_count]) |index| staged[index].file.close(io);
         target.pool_count = 0;
+        source.pool_owner = null;
         return;
     }
     const original = source.active_entries();
