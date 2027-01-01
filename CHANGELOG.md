@@ -133,6 +133,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A v1 download whose places are all taken no longer refuses an incoming peer while one of its
   outgoing attempts starts or ends. The peer waits for that place, at most for the peer time
   limit. With no other peer to call, the download could wait until its own time limit
+- An automatically managed seed whose full check found missing or damaged pieces stays paused. The
+  queue started it again at once, so the check ran without end. `resume` and `force_recheck` check
+  it again; a `resume` without a free place waits for one
 
 ## [0.1.6] - 2026-12-31
 
