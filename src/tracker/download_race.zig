@@ -81,6 +81,21 @@ pub fn outcome(service: lifecycle.Service, index: usize) !Outcome {
     return service.workspace.first[index];
 }
 
+pub fn scheduled_ms(service: lifecycle.Service, url: []const u8) !?i64 {
+    try service.workspace.mutex.lock(service.io);
+    defer service.workspace.mutex.unlock(service.io);
+    const record = find_record(service.workspace, url) orelse return null;
+    return if (record.flying) std.math.maxInt(i64) else record.schedule.next_ms;
+}
+
+fn find_record(workspace: *lifecycle.Workspace, url: []const u8) ?*const lifecycle.Record {
+    for (workspace.live_records()) |*record| {
+        const query = record.query orelse continue;
+        if (std.mem.eql(u8, query.url, url)) return record;
+    }
+    return null;
+}
+
 pub fn first_open_ms(service: lifecycle.Service, url: []const u8) !?i64 {
     try service.workspace.mutex.lock(service.io);
     defer service.workspace.mutex.unlock(service.io);
@@ -102,10 +117,7 @@ pub fn launch_first(service: lifecycle.Service, request: FirstRequest) !bool {
     const url = request.source.tracker_url_at(request.index).?;
     if (workspace.first[request.index] == .flying) return false;
     if (workspace.records_used + workspace.crowd.flying() >= lifecycle.records_max) return false;
-    for (workspace.live_records()) |*record| {
-        const query = record.query orelse continue;
-        if (std.mem.eql(u8, query.url, url)) return false;
-    }
+    if (find_record(workspace, url) != null) return false;
     const attempt = claim(service, url) orelse return false;
     const flight = table_of(service).?.flight(attempt);
     flight.reset(request.context.deadline_ms);

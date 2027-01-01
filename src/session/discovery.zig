@@ -168,6 +168,7 @@ pub const Source = struct {
     active_tracker: ?usize = null,
     queried_trackers: TrackerMask = 0,
     flying_trackers: TrackerMask = 0,
+    failed_trackers: TrackerMask = 0,
     raced_tracker: ?usize = null,
     addresses_len: usize = 0,
     address_next: usize = 0,
@@ -600,6 +601,16 @@ pub const Source = struct {
                 try await_flight(service, observed, null, context);
                 continue;
             };
+            if (self.failed_trackers & tracker_bit(index) != 0) {
+                if (self.flying_trackers != 0) {
+                    try await_flight(service, observed, null, context);
+                    continue;
+                }
+                if (try self.left_to_schedule(index)) {
+                    self.raced_tracker = null;
+                    continue;
+                }
+            }
             const open_ms = try download_race.first_open_ms(
                 service,
                 self.workspace.tracker_urls[index],
@@ -612,6 +623,12 @@ pub const Source = struct {
             if (try self.launch_flight(io, context, index, self.unasked_trackers())) continue;
             try self.open_addresses(io, index, context);
         }
+    }
+
+    fn left_to_schedule(self: *const Source, index: usize) !bool {
+        if (!self.wait_for_peers) return false;
+        const url = self.workspace.tracker_urls[index];
+        return try download_race.scheduled_ms(self.tracking.?.*, url) != null;
     }
 
     fn await_flight(
@@ -1067,6 +1084,7 @@ pub const Source = struct {
 
     fn tracker_failed(self: *Source, index: usize, err: anyerror) void {
         self.last_error = err;
+        self.failed_trackers |= tracker_bit(index);
         if (err == error.TrackerDeferred or !self.tracker_obfuscated(index)) return;
         self.obfuscated_failures |= tracker_bit(index);
     }
