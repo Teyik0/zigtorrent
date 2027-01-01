@@ -18,7 +18,7 @@ const PRIVATE = env.PRIVATE === "1";
 const ANSWER_MS = Number(env.ANSWER_MS ?? "0");
 const PROTOCOL = env.PROTOCOL ?? "http";
 const HTTP_MAX = Number(env.HTTP_MAX ?? "0");
-const FINISH_MS = 240_000;
+const FINISH_MS = Number(env.FINISH_MS ?? "60000");
 const PROXY = env.PROXY ?? "";
 const TOFU = env.TOFU === "1";
 const CLOSE_AT_MS = Number(env.CLOSE_AT_MS ?? "0");
@@ -235,6 +235,7 @@ async function add(from: number, to: number): Promise<number> {
                 ...(TOFU ? { defer_storage: true, dynamic_selection: true } : {}),
                 ...(TOFU && PROXY === "" ? { seed_after_download: {} } : {}),
             })));
+        if (KIND !== "seed" && TOFU) await ok("admit_storage", engine.admit_storage(handles.at(-1)!));
     }
     return began;
 }

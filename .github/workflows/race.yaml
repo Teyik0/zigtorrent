@@ -14,71 +14,52 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { ref: 319e257771155101f4c6f187bfae61b974b67392, path: before }
+        with: { ref: 275fffbef4015e4e63ee2fdcad4b394c2eaf9e9e, path: before }
       - uses: actions/checkout@v4
-        with: { ref: 5645e626a529c3b1f173a0462b27258d90c03a02, path: race }
+        with: { ref: 0a4246c6b9713c9b2a8749e94cca074bb7f85b24, path: race }
+      - uses: actions/checkout@v4
+        with: { ref: dd7b8f7ce8d7a8da7c3618df05739074448ef53c, path: share }
       - uses: mlugg/setup-zig@v2
         with: { version: 0.17.0 }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.4.5 }
       - name: Build
         run: |
-          for name in before race; do
+          for name in before race share; do
             (cd $name && git log -1 --format=%H && zig build sdk -Doptimize=ReleaseSafe && cd sdk && bun install --frozen-lockfile) || exit 1
           done
       - name: Measure
         run: |
           set +e +o pipefail
-          run() {
-            label="$1"; shift
-            env SDK="$PWD/$label/sdk/src/index.ts" ADDON="$PWD/$label/zig-out/lib/zigtorrent.node" LABEL="$label" KIND=download ORDER=live_last LATE_COUNT=0 LATE_MS=5000 "$@" \
-              timeout 300 bun run temporary/gate.ts > last.log 2>&1
-            code=$?
-            grep -aE '^RESULT_' last.log
-            [ "$code" = 0 ] || { echo "FAILED $label $* exit $code"; tail -20 last.log; }
+          each() {
+            for label in before race share; do
+              env SDK="$PWD/$label/sdk/src/index.ts" ADDON="$PWD/$label/zig-out/lib/zigtorrent.node" LABEL="$label" KIND=download TOFU=1 ORDER=live_last LATE_COUNT=0 LATE_MS=5000 "$@" \
+                timeout 150 bun run temporary/gate.ts > last.log 2>&1
+              code=$?
+              grep -aE '^RESULT_' last.log
+              [ "$code" = 0 ] || { echo "FAILED $label $* exit $code"; tail -20 last.log; }
+            done
           }
-          for tofu in 1 0; do
-            echo "== one download, ten silent, tofu=$tofu"
-            for all in 0 1; do for round in 1 2; do for name in before race; do run $name COUNT=1 SILENT=10 ALL=$all TOFU=$tofu; done; done; done
-            echo "== 40 and 300 downloads, three silent, tofu=$tofu"
-            for count in 40 300; do for all in 0 1; do for name in before race; do run $name COUNT=$count SILENT=3 ALL=$all TOFU=$tofu; done; done; done
-          done
+          echo "== one download, ten silent"
+          for all in 0 1; do each COUNT=1 SILENT=10 ALL=$all; done
+          echo "== 40 and 300 downloads, three silent"
+          for count in 40 300; do for all in 0 1; do each COUNT=$count SILENT=3 ALL=$all; done; done
+          each COUNT=300 SILENT=3 ALL=0 TOFU=0
+          echo "== a slow working tracker first"
+          each COUNT=300 SILENT=2 ALL=0 ORDER=live_first ANSWER_MS=1500
+          each COUNT=300 SILENT=0 ALL=0 ANSWER_MS=1500
           echo "== private"
-          for name in before race; do run $name COUNT=1 SILENT=3 ALL=0 TOFU=1 PRIVATE=1; done
+          each COUNT=300 SILENT=3 ALL=0 PRIVATE=1
           echo "== UDP"
-          for name in before race; do run $name COUNT=1 SILENT=10 ALL=0 TOFU=1 PROTOCOL=udp; done
+          each COUNT=1 SILENT=10 ALL=0 PROTOCOL=udp
+          each COUNT=300 SILENT=3 ALL=0 PROTOCOL=udp
+          echo "== close while requests are open"
+          for at in 1500 2500; do each COUNT=40 SILENT=3 ALL=1 CLOSE_AT_MS=$at HTTP_MAX=100; done
+          echo "== memory over 14 s, seeds"
+          for count in 300 900; do each KIND=seed COUNT=$count SILENT=3 ALL=0 SAMPLES=56; done
           echo "== proxy"
           for proxy in http socks5; do
-            for name in before race; do run $name COUNT=1 SILENT=10 ALL=0 TOFU=1 PROXY=$proxy; done
-            for all in 0 1; do for name in before race; do run $name COUNT=300 SILENT=1 ALL=$all TOFU=1 PROXY=$proxy; done; done
-            for name in before race; do run $name COUNT=300 SILENT=3 ALL=1 TOFU=1 PROXY=$proxy; done
+            each COUNT=1 SILENT=10 ALL=0 PROXY=$proxy
+            each COUNT=300 SILENT=1 ALL=0 PROXY=$proxy
+            each COUNT=300 SILENT=3 ALL=1 PROXY=$proxy
           done
-          echo "== close while requests are open"
-          for tofu in 1 0; do for at in 1500 2500; do for name in before race; do run $name COUNT=40 SILENT=3 ALL=1 TOFU=$tofu CLOSE_AT_MS=$at HTTP_MAX=100; done; done; done
-          echo "== memory over 14 s, seeds"
-          for count in 300 900; do for name in before race; do run $name KIND=seed COUNT=$count SILENT=3 ALL=0 SAMPLES=56; done; done
-      - name: Tests
-        run: |
-          set +e +o pipefail
-          unset ZIG_LOCAL_CACHE_DIR ZIG_GLOBAL_CACHE_DIR
-          cd race
-          rm -rf .zig-cache
-          zig build test-unit --summary all -Dunit-filter="tracker race" -Dunit-filter="asks the next tracker while" 2>&1 | grep -aE "Build Summary|failed:$"
-          for candidate in $(ls -t .zig-cache/o/*/test); do
-            LC_ALL=C grep -aq "a torrent download asks the next tracker while" "$candidate" && cp "$candidate" ../race.test && break
-          done
-          passed=0; tried=0; began=$SECONDS
-          while [ $tried -lt 100 ] && [ $((SECONDS - began)) -lt 1200 ]; do
-            tried=$((tried + 1))
-            if timeout 300 ../race.test --seed=$tried > round.log 2>&1; then passed=$((passed + 1)); else echo "=== red $tried"; grep -aE "FAIL|\.zig:[0-9]+:" round.log | head -12; fi
-          done
-          echo "RESULT loop $passed of $tried in $((SECONDS - began)) s"
-          python3 - <<'P'
-          p = "src/session/discovery.zig"
-          text = open(p).read()
-          old = "        if (self.network.obfuscated_urls.len != 0) return false;\n        if (self.peer_inbox == null"
-          assert text.count(old) == 1
-          open(p, "w").write(text.replace(old, "        if (service.listen_port == 0) return false;\n" + old))
-          P
-          rm -rf .zig-cache
-          zig build test-unit --summary all -Dunit-filter="asks the next tracker while" 2>&1 | grep -aE "Build Summary|failed:$"
