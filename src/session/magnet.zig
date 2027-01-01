@@ -763,7 +763,11 @@ fn resume_seed(
     if (!live.storage_ready.load(.acquire))
         reopen_v1_storage(io, magnet, torrent, options, workspace) catch |err|
             return swarm.local_failure(err);
-    files_module.share_all(io, live.storage);
+    {
+        try live.storage_mutex.lock(io);
+        defer live.storage_mutex.unlock(io);
+        files_module.share_all(io, live.storage);
+    }
     const retired = try retire_incoming(io, options);
     var identity: [24]u8 = undefined;
     io.random(&identity);

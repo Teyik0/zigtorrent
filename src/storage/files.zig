@@ -169,6 +169,7 @@ pub const Workspace = struct {
     pool_count: u32 = 0,
     pool_clock: u64 = 0,
     pool_lock: Io.Mutex = .init,
+    pool_owner: ?*Workspace = null,
     pool_torrent: ?torrent_module.Torrent = null,
     read_only: bool = false,
     part: ?part_file.PartFile = null,
@@ -210,6 +211,7 @@ pub const Workspace = struct {
         self.pool_count = 0;
         self.pool_clock = 0;
         self.pool_lock = .init;
+        self.pool_owner = null;
         self.pool_torrent = null;
         self.read_only = false;
         self.part = null;
@@ -410,19 +412,24 @@ fn handle_live(workspace: *const Workspace, entry: Entry) bool {
     return entry.materialized and (!workspace.pooled() or entry.handle_open);
 }
 
-const PoolGuard = enum { unlocked, locked };
+const PoolGuard = union(enum) { unlocked, locked: ?*Workspace };
 
 fn lock_pool(io: Io, workspace: *Workspace) PoolGuard {
     if (!workspace.pooled() and workspace.part == null) return .unlocked;
     workspace.pool_lock.lockUncancelable(io);
-    return .locked;
+    const owner = workspace.pool_owner;
+    if (owner) |target| target.pool_lock.lockUncancelable(io);
+    return .{ .locked = owner };
 }
 
 fn unlock_pool(io: Io, workspace: *Workspace, guard: PoolGuard) void {
-    if (guard == .locked) workspace.pool_lock.unlock(io);
+    if (guard == .unlocked) return;
+    if (guard.locked) |target| target.pool_lock.unlock(io);
+    workspace.pool_lock.unlock(io);
 }
 
-fn acquire_file(io: Io, workspace: *Workspace, index: usize) !Io.File {
+fn acquire_file(io: Io, requested: *Workspace, index: usize) !Io.File {
+    const workspace = requested.pool_owner orelse requested;
     const entries = workspace.active_entries();
     const entry = &entries[index];
     if (!workspace.pooled()) return entry.file;
@@ -1643,9 +1650,9 @@ fn open_entry_mode(
 fn read_multi(io: Io, workspace: *Workspace, output: []u8, offset_bytes: u64) !usize {
     if (offset_bytes > workspace.total_bytes) return error.InvalidStorageRange;
     const wanted: usize = @intCast(@min(output.len, workspace.total_bytes - offset_bytes));
-    try validate_selected_range(workspace, offset_bytes, wanted);
     const guard = lock_pool(io, workspace);
     defer unlock_pool(io, workspace, guard);
+    try validate_selected_range(workspace, offset_bytes, wanted);
     const entries = workspace.active_entries();
     var copied: usize = 0;
     var index = first_entry_at(entries, offset_bytes);
@@ -1690,9 +1697,9 @@ fn write_multi(
     const total = file_parts.total_len(parts);
     if (offset_bytes > workspace.total_bytes or
         total > workspace.total_bytes - offset_bytes) return error.InvalidStorageRange;
-    try validate_selected_range(workspace, offset_bytes, total);
     const guard = lock_pool(io, workspace);
     defer unlock_pool(io, workspace, guard);
+    try validate_selected_range(workspace, offset_bytes, total);
     const entries = workspace.active_entries();
     var cursor: file_parts.Cursor = .{ .parts = parts };
     var index = first_entry_at(entries, offset_bytes);
@@ -1774,21 +1781,23 @@ fn write_part(io: Io, part: *part_file.PartFile, chunk: []const u8, position: u6
 pub fn begin_transaction(io: Io, source: *Workspace, target: *Workspace) !void {
     std.debug.assert(source != target);
     target.pool_lock = .init;
+    const guard = lock_pool(io, source);
+    defer unlock_pool(io, source, guard);
     copy_unlocked_fields(target, source);
     if (!source.large) return;
     if (source.staged_entries.len < source.count) return error.BufferTooSmall;
     if (source.pooled() and source.staged_pool_slots.len < source.pool_limit)
         return error.BufferTooSmall;
-    if (source.pooled()) close_pool(io, source);
+    if (source.pooled()) close_pool_locked(io, source);
     @memcpy(source.staged_entries[0..source.count], source.external_entries[0..source.count]);
     copy_unlocked_fields(target, source);
     target.external_entries = source.staged_entries;
-    if (source.pooled()) target.pool_slots = source.staged_pool_slots;
+    if (!source.pooled()) return;
+    target.pool_slots = source.staged_pool_slots;
+    source.pool_owner = target;
 }
 
-fn close_pool(io: Io, workspace: *Workspace) void {
-    const guard = lock_pool(io, workspace);
-    defer unlock_pool(io, workspace, guard);
+fn close_pool_locked(io: Io, workspace: *Workspace) void {
     const entries = workspace.active_entries();
     for (workspace.pool_slots[0..workspace.pool_count]) |index| {
         entries[index].file.close(io);
@@ -1804,8 +1813,10 @@ fn copy_unlocked_fields(target: *Workspace, source: *const Workspace) void {
     }
 }
 
-pub fn commit_transaction(source: *Workspace, target: *const Workspace) void {
+pub fn commit_transaction(io: Io, source: *Workspace, target: *const Workspace) void {
     std.debug.assert(source != target);
+    const guard = lock_pool(io, source);
+    defer unlock_pool(io, source, guard);
     if (!source.large) {
         copy_unlocked_fields(source, target);
         return;
@@ -1825,11 +1836,14 @@ pub fn commit_transaction(source: *Workspace, target: *const Workspace) void {
 }
 
 pub fn abort_transaction(io: Io, source: *Workspace, target: *Workspace) void {
+    const guard = lock_pool(io, source);
+    defer unlock_pool(io, source, guard);
     if (target.part) |part| source.part = part;
     const staged = target.active_entries();
     if (target.pooled()) {
         for (target.pool_slots[0..target.pool_count]) |index| staged[index].file.close(io);
         target.pool_count = 0;
+        source.pool_owner = null;
         return;
     }
     const original = source.active_entries();
@@ -3869,7 +3883,7 @@ test "storage files: transactions never copy or overwrite the pool lock" {
     try std.testing.expectEqual(@as(usize, 3), target.count);
     try std.testing.expect(target.pool_lock.tryLock());
     target.count = 5;
-    commit_transaction(&source, &target);
+    commit_transaction(testing_io, &source, &target);
     try std.testing.expectEqual(@as(usize, 5), source.count);
     try std.testing.expect(!source.pool_lock.tryLock());
     source.pool_lock.unlock(testing_io);
