@@ -176,7 +176,7 @@ pub fn reselect_set(
     try check(io, options.deadline_ms);
     try (files.Storage{ .multi = &transaction.target }).sync(io);
     try check(io, options.deadline_ms);
-    files.commit_transaction(workspace, &transaction.target);
+    files.commit_transaction(io, workspace, &transaction.target);
     @memcpy(buffers.verified[0..length], transaction.verified[0..length]);
     transaction.report.selected_files = legacy_mask(workspace.active_entries());
     return transaction.report;
