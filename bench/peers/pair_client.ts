@@ -34,13 +34,18 @@ const handle = unwrap(
     })
 );
 for (const peer of peers) unwrap(await engine.connect_peer(handle, peer));
+const received = new Map<string, number>();
 while (true) {
     const snapshot = unwrap(await engine.snapshot(handle));
     if (snapshot.error) throw new Error(JSON.stringify(snapshot.error));
+    for (const peer of unwrap(await engine.peer_info(handle))) {
+        const key = `${peer.endpoint?.address}:${peer.endpoint?.port}`;
+        received.set(key, Math.max(received.get(key) ?? 0, Number(peer.downloaded_bytes)));
+    }
     if (snapshot.total_bytes > 0n && snapshot.verified_bytes === snapshot.total_bytes) break;
-    await Bun.sleep(5);
+    await Bun.sleep(50);
 }
-console.log(JSON.stringify({ done: true }));
+console.log(JSON.stringify({ received: Object.fromEntries(received) }));
 await lines.next();
 await engine.close();
 process.exit(0);

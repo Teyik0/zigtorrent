@@ -2,8 +2,6 @@
 import argparse
 import json
 import os
-import shutil
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -37,9 +35,16 @@ def libtorrent_client(torrent, output):
     for peer in peers:
         host, port = peer.split(":")
         handle.connect_peer((host, int(port)))
-    while not handle.status().is_seeding:
-        time.sleep(.005)
-    print(json.dumps({"done": True}), flush=True)
+    received = {}
+    while True:
+        finished = handle.status().is_seeding
+        for peer in handle.get_peer_info():
+            key = f"{peer.ip[0]}:{peer.ip[1]}"
+            received[key] = max(received.get(key, 0), peer.total_download)
+        if finished:
+            break
+        time.sleep(.05)
+    print(json.dumps({"received": received}), flush=True)
     sys.stdin.readline()
     os._exit(0)
 
@@ -69,13 +74,15 @@ def magnet_link(info):
 
 
 def client_command(options, client, folder, magnet, index):
-    name, _, addon = client.partition("=")
+    name, _, paths = client.partition("=")
     output = folder / f"output-{index}"
     if name == "libtorrent":
         output.mkdir()
-        return [sys.executable, __file__, "libtorrent-client", folder / "torrent", output]
-    return ["bun", HERE / "pair_client.ts", options.sdk.resolve(), Path(addon).resolve(),
-            folder / "torrent", magnet, output]
+        return [sys.executable, "-W", "ignore", __file__, "libtorrent-client",
+                folder / "torrent", output]
+    addon, _, sdk = paths.partition(",")
+    return ["bun", HERE / "pair_client.ts", Path(sdk or options.sdk).resolve(),
+            Path(addon).resolve(), folder / "torrent", magnet, output]
 
 
 def read_message(process):
@@ -85,20 +92,53 @@ def read_message(process):
     return json.loads(line)
 
 
-def wait_done(process, started, seconds, index):
-    try:
-        read_message(process)
-        seconds[index] = time.monotonic() - started
-    except (RuntimeError, ValueError):
-        pass
-
-
 def downloaded(output):
     files = [path for path in (output, *output.rglob("*")) if path.is_file()]
     return files[0].read_bytes() if len(files) == 1 else None
 
 
-def measure(options, client, version):
+class Client:
+    def __init__(self, options, text, folder, magnet, index):
+        self.name = text.partition("=")[0]
+        self.output = folder / f"output-{index}"
+        self.seconds = None
+        self.received = {}
+        with open(options.log, "a") as errors:
+            self.process = subprocess.Popen(
+                list(map(str, client_command(options, text, folder, magnet, index))),
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True)
+
+    def start(self, peers):
+        self.started = time.monotonic()
+        self.process.stdin.write(" ".join(peers) + "\n")
+        self.process.stdin.flush()
+        self.wait = threading.Thread(target=self.finish, daemon=True)
+        self.wait.start()
+
+    def finish(self):
+        try:
+            self.received = read_message(self.process)["received"]
+            self.seconds = time.monotonic() - self.started
+        except (RuntimeError, ValueError):
+            pass
+
+    def result(self, seed, size):
+        from_seed = self.received.get(seed, 0)
+        total = sum(self.received.values())
+        return {"name": self.name, "seconds": self.seconds, "from_seed": from_seed / size,
+                "from_other": (total - from_seed) / size, "twice": (total - size) / size}
+
+
+def watch(source, started, samples):
+    peers = [peer.pieces for peer in source.get_peer_info()]
+    if len(peers) != 2:
+        return
+    first, second = (sum(pieces) for pieces in peers)
+    common = sum(a and b for a, b in zip(*peers))
+    samples.append([round(time.monotonic() - started), first, second, common])
+
+
+def measure(options, pair, version, delay_s):
     with tempfile.TemporaryDirectory(prefix="pair-", dir=options.output) as text:
         folder = Path(text)
         info = create(folder, version, options.size_mib, options.piece_kib)
@@ -106,93 +146,99 @@ def measure(options, client, version):
         source = seeder.add_torrent({
             "ti": info, "save_path": str(folder / "source"), "flags": lt.torrent_flags.seed_mode})
         magnet = magnet_link(info)
-        errors = open(options.log, "a")
-        processes = [
-            subprocess.Popen(list(map(str, client_command(options, client, folder, magnet,
-                                                         index))),
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors,
-                             text=True)
-            for index in range(2)
-        ]
+        clients = [Client(options, name, folder, magnet, index)
+                   for index, name in enumerate(pair)]
         try:
-            addresses = [read_message(process)["address"] for process in processes]
+            addresses = [read_message(client.process)["address"] for client in clients]
             seed = f"127.0.0.1:{seeder.listen_port()}"
             started = time.monotonic()
-            for process, peers in zip(processes, ([seed], [seed, addresses[0]])):
-                process.stdin.write(" ".join(peers) + "\n")
-                process.stdin.flush()
-            seconds = [None, None]
-            waits = [threading.Thread(target=wait_done, daemon=True,
-                                      args=(process, started, seconds, index))
-                     for index, process in enumerate(processes)]
-            for wait in waits:
-                wait.start()
-            for wait in waits:
-                wait.join(max(0, started + options.timeout_s - time.monotonic()))
-            copies = source.status().total_payload_upload / info.total_size()
+            clients[0].start([seed])
+            time.sleep(delay_s)
+            clients[1].start([seed, addresses[0]])
+            samples = []
+            while any(client.wait.is_alive() for client in clients):
+                if time.monotonic() - started > options.timeout_s:
+                    break
+                watch(source, started, samples)
+                time.sleep(2)
             expected = (folder / "source/data").read_bytes()
-            same = None not in seconds and all(
-                downloaded(folder / f"output-{index}") == expected for index in range(2))
-            return {"first_s": min(seconds), "last_s": max(seconds), "seed_copies": copies} \
-                if same else {"failed": True, "seconds": seconds, "seed_copies": copies}
+            same = all(client.seconds is not None and downloaded(client.output) == expected
+                       for client in clients)
+            size = info.total_size()
+            return {
+                "failed": not same,
+                "seed_copies": source.status().total_payload_upload / size,
+                "last_s": max((client.started - started + client.seconds for client in clients
+                               if client.seconds is not None), default=None),
+                "clients": [client.result(seed, size) for client in clients],
+                "pieces": [info.num_pieces(), samples],
+            }
         finally:
-            for process in processes:
-                process.kill()
-                process.wait()
-            errors.close()
+            for client in clients:
+                client.process.kill()
+                client.process.wait()
 
 
-def run(options):
-    ideal_s = options.size_mib * 1024 / options.rate_kib
-    for version in options.versions:
-        rows = {client: [] for client in options.clients}
-        failed = dict.fromkeys(options.clients, 0)
-        for index in range(options.rounds):
-            first = index % len(options.clients)
-            for client in options.clients[first:] + options.clients[:first]:
-                row = measure(options, client, version)
-                print(json.dumps({"round": index, "version": version,
-                                  "client": client.partition("=")[0], **row}), flush=True)
-                if "failed" in row:
-                    failed[client] += 1
-                else:
-                    rows[client].append(row)
-        for client in options.clients:
-            result = {"version": version, "client": client.partition("=")[0],
-                      "rounds": len(rows[client]), "failed": failed[client],
-                      "ideal_s": round(ideal_s, 2)}
-            for name in ("first_s", "last_s", "seed_copies") if rows[client] else ():
-                values = [row[name] for row in rows[client]]
-                result[name] = round(statistics.median(values), 2)
-                result[f"{name}_range"] = [round(min(values), 2), round(max(values), 2)]
-            print(json.dumps({"summary": result}), flush=True)
+def run_round(options, version, delay_s, index):
+    pairs = [text.split("+") for text in options.pairs]
+    jobs = []
+    for pair in pairs:
+        names = [options.clients[name] for name in (pair if index % 2 == 0 else pair[::-1])]
+        command = [sys.executable, "-W", "ignore", __file__, "one", "--version", version,
+                   "--delay-s", delay_s, *forwarded(options), *names]
+        jobs.append(subprocess.Popen(list(map(str, command)), stdout=subprocess.PIPE, text=True))
+    for text, job in zip(options.pairs, jobs):
+        line, _ = job.communicate()
+        row = json.loads(line) if job.returncode == 0 else {"failed": True}
+        print(json.dumps({"round": index, "version": version, "delay_s": delay_s, "pair": text,
+                          **row}), flush=True)
 
 
-def parse_client(text):
-    name, _, addon = text.partition("=")
-    if name != "libtorrent" and not Path(addon).is_file():
-        raise argparse.ArgumentTypeError(f"expected libtorrent or NAME=ADDON, got {text}")
-    return text
+def forwarded(options):
+    names = ("size_mib", "piece_kib", "rate_kib", "timeout_s", "sdk", "log")
+    values = [value for name in names
+              for value in (f"--{name.replace('_', '-')}", getattr(options, name))]
+    return [*values, *(["--output", options.output] if options.output else [])]
+
+
+def add_shared(parser):
+    parser.add_argument("--size-mib", type=int, default=256)
+    parser.add_argument("--piece-kib", type=int, default=256)
+    parser.add_argument("--rate-kib", type=int, default=4096)
+    parser.add_argument("--timeout-s", type=int, default=400)
+    parser.add_argument("--sdk", default=HERE.parent.parent / "sdk/src/index.ts")
+    parser.add_argument("--output")
+    parser.add_argument("--log", default=os.devnull)
 
 
 def main():
     if sys.argv[1:2] == ["libtorrent-client"]:
         return libtorrent_client(*sys.argv[2:4])
     parser = argparse.ArgumentParser()
-    parser.add_argument("--version", action="append", dest="versions",
-                        choices=("v1", "v2", "hybrid"))
-    parser.add_argument("--rounds", type=int, default=11)
-    parser.add_argument("--size-mib", type=int, default=64)
-    parser.add_argument("--piece-kib", type=int, default=256)
-    parser.add_argument("--rate-kib", type=int, default=4096)
-    parser.add_argument("--timeout-s", type=int, default=180)
-    parser.add_argument("--sdk", type=Path, default=HERE.parent.parent / "sdk/src/index.ts")
-    parser.add_argument("--output")
-    parser.add_argument("--log", default=os.devnull)
-    parser.add_argument("clients", nargs="+", type=parse_client)
+    commands = parser.add_subparsers(dest="command", required=True)
+    one = commands.add_parser("one")
+    one.add_argument("--version", required=True)
+    one.add_argument("--delay-s", type=float, default=0)
+    one.add_argument("pair", nargs=2)
+    add_shared(one)
+    bench = commands.add_parser("run")
+    bench.add_argument("--version", action="append", dest="versions")
+    bench.add_argument("--delay-s", type=float, action="append", dest="delays")
+    bench.add_argument("--rounds", type=int, default=5)
+    bench.add_argument("--client", action="append", default=[], metavar="NAME=ADDON[,SDK]")
+    bench.add_argument("pairs", nargs="+", metavar="NAME+NAME")
+    add_shared(bench)
     options = parser.parse_args()
-    options.versions = options.versions or ["v1", "v2"]
-    run(options)
+    if options.command == "one":
+        row = measure(options, options.pair, options.version, options.delay_s)
+        return print(json.dumps(row), flush=True)
+    options.clients = {text.partition("=")[0]: text for text in ["libtorrent", *options.client]}
+    print(json.dumps({"libtorrent": lt.__version__, "size_mib": options.size_mib,
+                      "piece_kib": options.piece_kib, "rate_kib": options.rate_kib}), flush=True)
+    for index in range(options.rounds):
+        for version in options.versions or ["v1", "v2", "hybrid"]:
+            for delay_s in options.delays or [0, 10]:
+                run_round(options, version, delay_s, index)
 
 
 if __name__ == "__main__":
