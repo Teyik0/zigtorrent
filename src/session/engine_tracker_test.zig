@@ -383,6 +383,42 @@ test "engine trackers: an engine opened again announces to an HTTP tracker" {
     try std.testing.expectEqualStrings("+-+-+", remote.noted(&bytes));
 }
 
+fn wait_announced(remote: *const UdpTracker, count: u32) !void {
+    for (0..polls_max) |_| {
+        if (remote.announces.load(.acquire) >= count) return;
+        try testing_io.sleep(.fromMilliseconds(poll_ms), .awake);
+    }
+    return error.TrackerEntryTimeout;
+}
+
+test "engine trackers: an engine opened again announces to UDP trackers" {
+    const io = testing_io;
+    var remotes = [_]UdpTracker{ try .open(io), try .open(io) };
+    defer for (&remotes) |*remote| remote.socket.close(io);
+    var first = try io.concurrent(UdpTracker.serve, .{ &remotes[0], io });
+    defer _ = first.cancel(io) catch {};
+    var second = try io.concurrent(UdpTracker.serve, .{ &remotes[1], io });
+    defer _ = second.cancel(io) catch {};
+    var url_bytes: [2][64]u8 = undefined;
+    var urls: [2][]const u8 = undefined;
+    for (&remotes, &url_bytes, &urls) |*remote, *bytes, *url| url.* = try remote.url(bytes);
+    var pair_bytes: [160]u8 = undefined;
+    const pair = try std.fmt.bufPrint(&pair_bytes, "{s}&tr={s}", .{ urls[0], urls[1] });
+    var directory = std.testing.tmpDir(.{});
+    defer directory.cleanup();
+    const fixture = try Fixture.open_tuned(&urls, &directory, .{ .transfers_limit = 6 });
+    defer fixture.close();
+    try wait_announced(&remotes[0], 1);
+    for ("23") |digit| {
+        try fixture.engine.close();
+        const before = remotes[0].announces.load(.acquire);
+        try fixture.engine.init_with_options(.{ .transfers_limit = 6 });
+        try std.testing.expect(!fixture.engine.http_gate.closing.load(.acquire));
+        _ = try fixture.add(pair, digit);
+        try wait_announced(&remotes[0], before + 1);
+    }
+}
+
 test "engine trackers: closing one engine leaves the announces of another one" {
     const io = testing_io;
     var remote = try SlowHttpTracker.init(io, 0);
